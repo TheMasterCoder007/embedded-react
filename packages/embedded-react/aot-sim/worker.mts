@@ -168,16 +168,8 @@ function output(line: string): void {
   });
 }
 
-simulator.onAppLog = line => {
-  post({kind: 'log', line});
-  if (attached) {
-    post({
-      kind: 'event',
-      event: 'output',
-      body: {category: 'stdout', output: `${line}\n`},
-    });
-  }
-};
+// A debug session reads the app's lines from the runtime's log, with the place that logged each.
+simulator.onAppLog = line => post({kind: 'log', line});
 
 simulator.onDebugBreak = () => {
   if (!attached || !appDebugger.atBreak()) {

@@ -16,7 +16,8 @@
 
 // What the simulator's debugger reads from the running app: the runtime's descriptor, the app's state, lists, rows
 // and locals, and the places a value is set at. It reads the same descriptor (erb_debug.h) and debug file as
-// gdb/erb.py does on a board, and shows values the same way.
+// gdb/erb.py does on a board, and shows values the same way. The debug adapter reads a board's log and state with it
+// too, from the parts of the board's memory it fetched (debug-live.mts).
 
 import type {
   DebugField,
@@ -28,7 +29,7 @@ import type {
 } from '../aot/compiler/package/debug-file.mts';
 
 export const ERB_DEBUG_MAGIC = 0x44425245;
-export const ERB_DEBUG_VERSION = 3;
+export const ERB_DEBUG_VERSION = 4;
 export const DEBUG_FILE_FORMAT = 3;
 
 export const NO_FUNCTION = 0xffff;
@@ -94,6 +95,14 @@ export interface Memory {
   bytes(): Uint8Array;
 }
 
+/** A board's memory, of which only parts are at hand. It can't be written. */
+export interface Parts {
+  /** What the messages call it: `the board`. */
+  host: string;
+  /** Some bytes. It throws when they aren't at hand. */
+  part(address: number, length: number): Uint8Array;
+}
+
 /** A value the debugger can't read, and what it shows in its place. */
 export class Unreadable {
   readonly text: string;
@@ -125,22 +134,35 @@ export type Found = Place | Value;
 // Reading the simulator
 // --------------------------------------------------------------------------------------------------------------------
 
-/** Reads and writes the simulator's memory, little-endian with 4-byte pointers. */
-export class Target {
-  private readonly memory: Memory;
+const STRING_STEP = 32;
 
-  constructor(memory: Memory) {
+/** Reads and writes the simulator's memory, or reads a board's, little-endian with 4-byte pointers. */
+export class Target {
+  readonly memory: Memory | Parts;
+  /** What the messages call where the app runs. */
+  readonly host: string;
+
+  constructor(memory: Memory | Parts) {
     this.memory = memory;
+    this.host = 'host' in memory ? memory.host : 'the simulator';
   }
 
-  private view(address: number, length: number): DataView {
+  private part(address: number, length: number): Uint8Array {
+    if ('part' in this.memory) {
+      return this.memory.part(address, length);
+    }
     const bytes = this.memory.bytes();
     if (address <= 0 || address + length > bytes.length) {
       throw new DebugError(
         `can't read 0x${address.toString(16)} (${length} bytes)`,
       );
     }
-    return new DataView(bytes.buffer, bytes.byteOffset + address, length);
+    return bytes.subarray(address, address + length);
+  }
+
+  private view(address: number, length: number): DataView {
+    const part = this.part(address, length);
+    return new DataView(part.buffer, part.byteOffset, length);
   }
 
   /** A copy of some bytes. */
@@ -150,6 +172,9 @@ export class Target {
   }
 
   write(address: number, data: Uint8Array): void {
+    if ('part' in this.memory) {
+      throw new DebugError(`${this.host} can't be written while it runs`);
+    }
     const view = this.view(address, data.length);
     new Uint8Array(view.buffer, view.byteOffset, data.length).set(data);
   }
@@ -186,6 +211,16 @@ export class Target {
   string(address: number, limit = LONGEST_STRING): string | null {
     if (!address) {
       return null;
+    }
+    if ('part' in this.memory) {
+      const found: number[] = [];
+      for (let at = address; at < address + limit; at += STRING_STEP) {
+        const step = this.memory.part(at, STRING_STEP);
+        const end = step.indexOf(0);
+        found.push(...step.subarray(0, end >= 0 ? end : STRING_STEP));
+        if (end >= 0) break;
+      }
+      return decodeText(Uint8Array.from(found.slice(0, limit)));
     }
     const bytes = this.memory.bytes();
     const end = Math.min(address + limit, bytes.length);
@@ -250,7 +285,12 @@ const RUNTIME_LAYOUT = new Layout([
   ['halted', 'ptr', 1],
   ['control', 'ptr', 1],
   ['stop_capacity', 'u16', 1],
+  ['reserved_log', 'u16', 1],
+  ['log', 'ptr', 1],
 ]);
+
+/** The descriptor's size, for a reader that fetches it whole. */
+export const RUNTIME_BYTES = RUNTIME_LAYOUT.size;
 
 const ERROR_FIELDS = [
   'status_at',
@@ -287,6 +327,8 @@ export class Runtime {
   readonly frameCells: number;
   readonly control: number;
   readonly stopCapacity: number;
+  /** The logged lines (ErbDebugLog), or 0 for a runtime that keeps none. */
+  readonly log: number;
   private readonly reasons: number;
   private readonly reasonCount: number;
   private readonly errorAddress: number;
@@ -298,13 +340,17 @@ export class Runtime {
     const field = (name: string) => address + RUNTIME_LAYOUT.offsets[name];
     if (target.u32(field('magic')) !== ERB_DEBUG_MAGIC) {
       throw new DebugError(
-        "the simulator's runtime has no debug descriptor: its build doesn't match this embedded-react",
+        `${target.host}'s runtime has no debug descriptor: its build doesn't match this embedded-react`,
       );
     }
     const version = target.u16(field('version'));
     if (version !== ERB_DEBUG_VERSION) {
       throw new DebugError(
-        `the simulator's runtime descriptor is version ${version}, but this debugger reads version ${ERB_DEBUG_VERSION}: the prebuilt simulator doesn't match this embedded-react`,
+        `${target.host}'s runtime descriptor is version ${version}, but this debugger reads version ${ERB_DEBUG_VERSION}: ${
+          'part' in target.memory
+            ? 'the firmware was built with another embedded-react'
+            : "the prebuilt simulator doesn't match this embedded-react"
+        }`,
       );
     }
     this.frameCells = target.u16(field('frame_cells'));
@@ -319,6 +365,7 @@ export class Runtime {
     ) as Record<(typeof ERROR_FIELDS)[number], number>;
     this.control = target.u32(field('control'));
     this.stopCapacity = target.u16(field('stop_capacity'));
+    this.log = target.u32(field('log'));
   }
 
   private pointer(name: RuntimeField): number {
@@ -585,13 +632,13 @@ export class App {
     const buildId = runtime.u32('build_id');
     if (this.loaded && buildId !== debugFile.buildId >>> 0) {
       throw new DebugError(
-        `the simulator runs build ${buildHex(buildId)}, but its debug file is build ${buildHex(debugFile.buildId)}`,
+        `${runtime.target.host} runs build ${buildHex(buildId)}, but its debug file is build ${buildHex(debugFile.buildId)}`,
       );
     }
     const panel = this.loaded ? runtime.u16('panel') : 0;
     if (panel >= debugFile.panels.length) {
       throw new DebugError(
-        `the simulator runs layout ${panel}, but the debug file has ${debugFile.panels.length}`,
+        `${runtime.target.host} runs layout ${panel}, but the debug file has ${debugFile.panels.length}`,
       );
     }
     this.panel = debugFile.panels[panel];

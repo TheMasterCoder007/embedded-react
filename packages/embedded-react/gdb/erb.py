@@ -37,7 +37,7 @@ import gdb
 
 DEBUG_FILE_FORMAT = 3
 ERB_DEBUG_MAGIC = 0x44425245
-ERB_DEBUG_VERSION = 3
+ERB_DEBUG_VERSION = 4
 ER_DEBUG_MAGIC = 0x45445245
 ER_DEBUG_VERSION = 3
 
@@ -197,6 +197,8 @@ def runtime_layout():
             ("halted", "ptr", 1),
             ("control", "ptr", 1),
             ("stop_capacity", "u16", 1),
+            ("reserved_log", "u16", 1),
+            ("log", "ptr", 1),
         ]
     )
 
@@ -402,6 +404,7 @@ class Runtime:
         }
         self.control = self.pointer("control")
         self.stop_capacity = unpack("H", data, field("stop_capacity"))
+        self.log = self.pointer("log")
 
     def flag(self, name):
         return read_value("B", self.pointer(name)) != 0
@@ -1752,6 +1755,7 @@ erb step             Run to the next statement, into a function the app calls.
 erb next             Run to the next statement, over a function the app calls.
 erb finish           Run until the function returns to its caller.
 erb pools            What the app and the engine use of their pools.
+erb console          The lines the app logged that the firmware still holds, each with its source line.
 er nodes             The node tree, with each node's rect and source line.
 er outline TAG       Outlines a node on the panel until the board resumes; er outline off removes it.
 
@@ -2145,6 +2149,64 @@ A list stops when its rows are added or removed, not when a row's field changes.
         print("Watching %s (watchpoint %d); it is %s" % (watchpoint.label, watchpoint.number, watchpoint.previous))
         if state["type"] == "list":
             print("A list stops when rows are added or removed; a change to a row's field doesn't stop.")
+
+
+LOG_HEADER_BYTES = 8
+LOG_REPORT = 0x8000
+
+
+def logged_lines(runtime):
+    """The lines the firmware holds, oldest first: each one's text, whether the runtime reported it, and the function
+    and offset that logged it. None when the firmware keeps no lines."""
+    if not runtime.log:
+        return None
+    written, first, capacity = struct.unpack(endian() + "III", read(runtime.log, 12))
+    data_address = read_pointer(runtime.log + 12)
+    count = (written - first) & 0xFFFFFFFF
+    if not capacity or count > capacity:
+        return []
+    start = first % capacity
+    head = min(count, capacity - start)
+    data = read(data_address + start, head) if head else b""
+    if count > head:
+        data += read(data_address, count - head)
+    lines = []
+    at = 0
+    while at + LOG_HEADER_BYTES <= len(data):
+        function, length, offset = struct.unpack_from(endian() + "HHI", data, at)
+        report = bool(length & LOG_REPORT)
+        length &= ~LOG_REPORT
+        text = data[at + LOG_HEADER_BYTES : at + LOG_HEADER_BYTES + length].decode("utf-8", "replace")
+        lines.append((text, report, function, offset))
+        at += LOG_HEADER_BYTES + length
+    return lines
+
+
+class ErbConsole(gdb.Command):
+    """The lines the app logged that the firmware still holds, oldest first, each with its source line."""
+
+    def __init__(self):
+        super().__init__("erb console", gdb.COMMAND_STATUS)
+
+    def invoke(self, argument, from_tty):
+        runtime = Runtime()
+        lines = logged_lines(runtime)
+        if lines is None:
+            print("The firmware keeps no logged lines: it does when it is built with ERB_DEBUG_HOOK=1 or gives ERB_DEBUG_LOG_BYTES a size.")
+            return
+        if not lines:
+            print("The app has logged nothing.")
+            return
+        try:
+            app = App(need_running=False)
+        except gdb.GdbError:
+            app = None
+        for text, report, function, offset in lines:
+            place = None
+            if app and app.loaded and function != NO_FUNCTION:
+                found = statement_line(app.panel, function, offset)[1]
+                place = found and shown(found)
+            print("%s%s%s" % ("ERB: " if report else "", text, "  (%s)" % place if place else ""))
 
 
 class ErbPools(gdb.Command):
@@ -3175,7 +3237,18 @@ STEP_KINDS = {"into": STEP_INTO, "over": STEP_OVER, "out": STEP_OUT}
 
 
 def dap_info(request):
-    return {"files": debug_file["files"] if debug_file else None, "source": source_path(), "hook": has_hook()}
+    info = {"files": debug_file["files"] if debug_file else None, "source": source_path(), "hook": has_hook()}
+    try:
+        # Where the adapter reads the app's log and state from while the board runs.
+        info["descriptor"] = symbol_address("erb_debug")
+    except ErbError:
+        pass
+    return info
+
+
+def dap_read(request):
+    """The board's memory, for the adapter: each range's bytes in hex."""
+    return {"memory": [read(address, length).hex() for address, length in request["ranges"]]}
 
 
 def dap_status(request):
@@ -3487,6 +3560,7 @@ def dap_outline(request):
 
 DAP_REQUESTS = {
     "info": dap_info,
+    "read": dap_read,
     "status": dap_status,
     "breakpoints": dap_breakpoints,
     "faults": dap_faults,
@@ -3588,6 +3662,7 @@ ErbStep()
 ErbNext()
 ErbFinish()
 ErbPools()
+ErbConsole()
 ErbDap()
 ErCommand()
 ErNodes()

@@ -83,6 +83,11 @@
     "views": {
       "debug": [
         {
+          "id": "embedded-react.state",
+          "name": "Live State",
+          "when": "debugType == 'embedded-react'"
+        },
+        {
           "id": "embedded-react.nodes",
           "name": "Node Tree",
           "when": "debugType == 'embedded-react'"
@@ -90,6 +95,10 @@
       ]
     },
     "viewsWelcome": [
+      {
+        "view": "embedded-react.state",
+        "contents": "The app's state shows here as it changes, while the app runs."
+      },
       {
         "view": "embedded-react.nodes",
         "contents": "The app's nodes show here when it stops: each one's rect, its element's line and its props."
@@ -241,6 +250,25 @@
                 },
                 "description": "Environment variables for GDB and the GDB server, over the editor's own."
               },
+              "live": {
+                "type": "boolean",
+                "description": "Show what the app logs in the debug console and its state in the Live State view while it runs.",
+                "default": true
+              },
+              "liveTcl": {
+                "type": "string",
+                "description": "Where OpenOCD's Tcl port is, which reads the board's memory while it runs. Without it, port 6666 on the target's host."
+              },
+              "liveHalt": {
+                "type": "boolean",
+                "description": "Halt the board for a moment to read the app's log and state, where the probe can't read them while it runs.",
+                "default": false
+              },
+              "liveInterval": {
+                "type": "number",
+                "description": "How often the app's log and state are read, in milliseconds.",
+                "default": 250
+              },
               "simulator": {
                 "type": [
                   "boolean",
@@ -304,6 +332,11 @@
                   "type": "string"
                 },
                 "description": "Environment variables for GDB and the GDB server, over the editor's own."
+              },
+              "live": {
+                "type": "boolean",
+                "description": "Show what the app logs in the debug console and its state in the Live State view while it runs.",
+                "default": true
               },
               "simulator": {
                 "type": [

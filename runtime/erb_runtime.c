@@ -104,6 +104,14 @@ static uint8_t s_tree_parent[ERB_MAX_ANIM_TREE];
 static volatile bool s_debug_update; /**< A debugger wrote state: the next erb_tick() runs the update. */
 static volatile bool s_debug_halted; /**< The board was halted: the next erb_tick() counts no time. */
 
+#if ERB_DEBUG_LOG_BYTES
+#if ERB_DEBUG_LOG_BYTES < 64u
+#error "ERB_DEBUG_LOG_BYTES is 0 or at least 64"
+#endif
+static uint8_t s_debug_log_data[ERB_DEBUG_LOG_BYTES];
+static ErbDebugLog s_debug_log = {.capacity = ERB_DEBUG_LOG_BYTES, .data = s_debug_log_data};
+#endif
+
 const ErbDebug erb_debug = {
     .magic = ERB_DEBUG_MAGIC,
     .version = ERB_DEBUG_VERSION,
@@ -140,6 +148,9 @@ const ErbDebug erb_debug = {
 #if ERB_DEBUG_HOOK
     .control = &erb_debug_control,
     .stop_capacity = ERB_DEBUG_STOPS,
+#endif
+#if ERB_DEBUG_LOG_BYTES
+    .log = &s_debug_log,
 #endif
 };
 
@@ -487,6 +498,51 @@ void erb_fault_record_app(ERFaultRecord* record)
     }
 }
 
+#if ERB_DEBUG_LOG_BYTES
+static void debug_log_put(uint32_t at, const void* bytes, uint32_t count)
+{
+    const uint8_t* from = bytes;
+    for (uint32_t index = 0; index < count; index++)
+    {
+        s_debug_log_data[(at + index) % ERB_DEBUG_LOG_BYTES] = from[index];
+    }
+}
+#endif
+
+/** @brief Keeps a line for a debugger: its text, ERB_DEBUG_LOG_REPORT or 0, and the place that logged it. */
+static void debug_log(const char* text, uint16_t flags, uint16_t function, uint32_t offset)
+{
+#if ERB_DEBUG_LOG_BYTES
+    size_t length = strlen(text);
+    if (length > ERB_DEBUG_LOG_BYTES - ERB_DEBUG_LOG_HEADER)
+    {
+        length = ERB_DEBUG_LOG_BYTES - ERB_DEBUG_LOG_HEADER;
+    }
+    const uint32_t line_bytes = ERB_DEBUG_LOG_HEADER + (uint32_t)length;
+    const uint32_t written = s_debug_log.written;
+    /* The oldest lines make room first, so a reader never takes a line that is half overwritten for a whole one. */
+    uint32_t first = s_debug_log.first;
+    while (written + line_bytes - first > ERB_DEBUG_LOG_BYTES)
+    {
+        const uint16_t oldest = (uint16_t)(s_debug_log_data[(first + 2u) % ERB_DEBUG_LOG_BYTES]
+                                           | (s_debug_log_data[(first + 3u) % ERB_DEBUG_LOG_BYTES] << 8));
+        first += ERB_DEBUG_LOG_HEADER + (oldest & (uint16_t)~ERB_DEBUG_LOG_REPORT);
+    }
+    s_debug_log.first = first;
+    const uint16_t length_and_flags = (uint16_t)(length | flags);
+    debug_log_put(written, &function, sizeof(function));
+    debug_log_put(written + 2u, &length_and_flags, sizeof(length_and_flags));
+    debug_log_put(written + 4u, &offset, sizeof(offset));
+    debug_log_put(written + ERB_DEBUG_LOG_HEADER, text, (uint32_t)length);
+    s_debug_log.written = written + line_bytes;
+#else
+    (void)text;
+    (void)flags;
+    (void)function;
+    (void)offset;
+#endif
+}
+
 void erb_rt_report(const char* what, uint16_t function, uint32_t offset)
 {
     for (uint32_t index = 0; index < s_reported_count; index++)
@@ -523,6 +579,7 @@ void erb_rt_report(const char* what, uint16_t function, uint32_t offset)
         }
         g_erb.config.log(line, g_erb.config.context);
     }
+    debug_log(what, ERB_DEBUG_LOG_REPORT, function, offset);
 }
 
 void erb_rt_log(const char* line)
@@ -531,6 +588,7 @@ void erb_rt_log(const char* line)
     {
         g_erb.config.log(line, g_erb.config.context);
     }
+    debug_log(line, 0u, g_erb_vm.function, g_erb_vm.program_counter);
 }
 
 /*----------------------------------------------------------------------------------------------------------------------

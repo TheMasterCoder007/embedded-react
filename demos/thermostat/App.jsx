@@ -339,6 +339,7 @@ export function App() {
               nothing is ever drawn below y=139 here and a 44 px target clears the arc's end by 6 px. */}
             <Pressable
               onPressIn={() => {
+                console.log('step down in', mode);
                 // AUTO steps whichever end the last drag grabbed, carrying the other along at RANGE_GAP
                 // rather than stopping dead — the same rule the drag uses.
                 const lowerLow =
@@ -389,6 +390,7 @@ export function App() {
               nothing is ever drawn below y=139 here and a 44 px target clears the arc's end by 6 px. */}
             <Pressable
               onPressIn={() => {
+                console.log('step up in', mode);
                 const raisedLow =
                   Math.round(low) + 1 > MAX_FAHRENHEIT - RANGE_GAP
                     ? MAX_FAHRENHEIT - RANGE_GAP

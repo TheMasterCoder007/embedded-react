@@ -15,7 +15,7 @@
  */
 
 /*
- * Where the Flow B runtime keeps the running app, for a debugger reading a halted board. Nothing reads it on the
+ * Where the Flow B runtime keeps the running app, for a debugger reading the board's memory. Nothing reads it on the
  * board: the GDB script finds it by its symbol, so it doesn't depend on the runtime's private names or structs.
  */
 
@@ -37,7 +37,7 @@ extern "C"
 #define ERB_DEBUG_MAGIC 0x44425245u
 
 /** @brief Raised when a field of ErbDebug or ErbDebugControl changes, or an event is added. */
-#define ERB_DEBUG_VERSION 3u
+#define ERB_DEBUG_VERSION 4u
 
 /**
  * @brief Set to 1 to build the VM's breakpoint hook, for breakpoints, stepping and a stop at a fault from GDB. Off,
@@ -59,6 +59,38 @@ extern "C"
 #ifndef ERB_DEBUG_STOPS
 #define ERB_DEBUG_STOPS 16u
 #endif
+
+/**
+ * @brief Bytes of console lines and reports the runtime keeps for a debugger to read while the board runs. 0 keeps
+ *        none. A build with the hook keeps 1 KiB unless it says otherwise.
+ */
+#ifndef ERB_DEBUG_LOG_BYTES
+#define ERB_DEBUG_LOG_BYTES (ERB_DEBUG_HOOK ? 1024u : 0u)
+#endif
+
+/** @brief Bytes of a line's header in ErbDebugLog::data. */
+#define ERB_DEBUG_LOG_HEADER 8u
+
+/** @brief ErbDebugLog line flag: a report of the runtime's, not a line the app logged. */
+#define ERB_DEBUG_LOG_REPORT 0x8000u
+
+    /**
+     * @brief The lines the app logged, oldest first, in a ring the runtime writes and a debugger reads without
+     *        halting the board. A line is a header and its text, and wraps at the end of data. The header is the
+     *        function that logged it (uint16_t, ERB_NONE for none), the text's length in bytes with
+     *        ERB_DEBUG_LOG_REPORT (uint16_t) and the instruction (uint32_t, a word offset).
+     *
+     * The counts only grow, and a byte counted n is at data[n % capacity]. The runtime moves first past the lines
+     * it is about to overwrite before it writes, and written after: a reader takes written, reads from first or
+     * where it left off, and drops what it read if first has passed its start.
+     */
+    typedef struct
+    {
+        volatile uint32_t written; /**< Bytes written since boot. */
+        volatile uint32_t first;   /**< Where the oldest whole line starts. */
+        uint32_t capacity;
+        uint8_t* data;
+    } ErbDebugLog;
 
     /** @brief When a step ends, in ErbDebugControl::step. */
     typedef enum
@@ -148,6 +180,8 @@ extern "C"
         volatile bool* halted; /**< Set by a debugger when the board halts: the next erb_tick() counts no time. */
         volatile ErbDebugControl* control; /**< The hook's, or NULL when the firmware is built without it. */
         uint16_t stop_capacity;            /**< ERB_DEBUG_STOPS, or 0 without the hook. */
+        uint16_t reserved_log;
+        const ErbDebugLog* log; /**< The logged lines, or NULL when ERB_DEBUG_LOG_BYTES is 0. */
     } ErbDebug;
 
     extern const ErbDebug erb_debug;

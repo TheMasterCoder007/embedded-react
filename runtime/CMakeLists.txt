@@ -92,6 +92,7 @@ set(ERB_MAX_TEMPLATE_DEPTH "32" CACHE STRING "Flow B: how deeply a template may 
 set(ERB_REPORT_PLACES "32" CACHE STRING "Flow B: places a limit is reported from before repeats stop being filtered")
 option(ERB_DEBUG_HOOK "Flow B: the VM's hook for breakpoints, stepping and a stop at a fault from GDB (debug builds)" OFF)
 set(ERB_DEBUG_STOPS "16" CACHE STRING "Flow B: breakpoint places the debug hook holds (8 B each)")
+set(ERB_DEBUG_LOG_BYTES "" CACHE STRING "Flow B: bytes of console lines kept for a debugger to read while the board runs (empty: 1024 with the hook, else 0)")
 option(ERB_DEBUG_HOST "Flow B: the debug hook calls the host's erb_debug_host_break(), for a host that serves a debugger itself" OFF)
 
 # PUBLIC: erb_internal.h sizes structs by these, so every file that includes it must agree.
@@ -109,6 +110,9 @@ target_compile_definitions(erb-runtime PUBLIC
         ERB_DEBUG_STOPS=${ERB_DEBUG_STOPS}
         ERB_DEBUG_HOST=$<BOOL:${ERB_DEBUG_HOST}>
 )
+if(NOT ERB_DEBUG_LOG_BYTES STREQUAL "")
+    target_compile_definitions(erb-runtime PUBLIC ERB_DEBUG_LOG_BYTES=${ERB_DEBUG_LOG_BYTES}u)
+endif()
 
 target_link_libraries(erb-runtime
         PUBLIC

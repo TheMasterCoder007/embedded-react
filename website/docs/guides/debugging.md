@@ -38,6 +38,11 @@ A breakpoint takes one for each statement that starts on its line, so a line can
 `erb break` says when the breakpoints need more places than the hook has. The RP2040 example has too little RAM
 left beside its framebuffer for 16, and holds 8.
 
+A firmware with the hook also keeps the last lines the app logged, for a debug session to show
+[while the app runs](#while-the-app-runs): 1 KiB of RAM, which `ERB_DEBUG_LOG_BYTES` changes, and 0 keeps none.
+A firmware without the hook keeps them when it gives `ERB_DEBUG_LOG_BYTES` a size. The RP2040 example keeps
+none: its RAM is full beside the framebuffer, so its session shows the state and not the log.
+
 ### What the hook costs
 
 Measured in November 2026 on the board examples, against the same firmware without the hook:
@@ -186,6 +191,7 @@ A halted core runs nothing: no frames, no touch, no timers.
 | `erb watch NAME`     | Stops when a state changes, and names the line that wrote it                                |
 | `erb error`          | The last fault or refused load: the reason, the amounts, and the source line                |
 | `erb pools`          | What the app and the engine use of their pools                                              |
+| `erb console`        | The lines the app logged that the firmware still holds, each with its source line           |
 | `er nodes`           | The node tree: each node's type, its rect on the screen, and the source line of its element |
 | `er outline TAG`     | Outlines a node on the panel, by its number in `er nodes`. `er outline off` removes it      |
 | `erb break [LINE]`   | Stops at a source line (`Card.tsx:12`, or `41` in `App.tsx`). With no line, lists them      |
@@ -540,6 +546,7 @@ An RP2040 with a debug probe:
 ```
 
 Once attached, the board keeps running; `"stopOnAttach": true` leaves it halted.
+[While the app runs](#while-the-app-runs) has the fields that say how its log and state are read.
 
 ### A debug file from another build
 
@@ -603,6 +610,66 @@ A breakpoint in a C file works as in any C debug session, and so does **Pause**.
   frames sit inside the VM's frame, so the stack reads from the C down to the app's line that made the call.
 - **The Variables pane** has the C frame's own variables, and **App state** on every frame.
 - **The step buttons** step C.
+
+### While the app runs
+
+A session shows what the app does between stops, without halting the board.
+
+- **The Debug Console** prints each line the app logs with `console.log`, as it logs it, with the source line that
+  logged it at the right. The runtime's own reports, such as a text cut at its cap, print there too. The firmware
+  keeps the lines in a small ring for the debugger, so it needs [the hook's build](#what-it-needs) or
+  `ERB_DEBUG_LOG_BYTES`. When the app logs more than the ring holds between two reads, the console says lines are
+  missing.
+- **The Live State view** of the Run and Debug sidebar shows every state by name and refreshes a few times a
+  second: a counter climbs as its button is pressed. An object opens to its fields and a list to its first rows.
+  It is read while the view shows. A value read in the middle of an update can be half of the old one and half of
+  the new for one refresh.
+
+GDB can't read a board that runs, so the adapter reads the memory another way: through **OpenOCD's Tcl port**
+(6666), which OpenOCD serves beside GDB's. `"liveTcl": "localhost:6667"` names another port. Whether a read works
+while the core runs is up to the chip's debug port:
+
+| Chip, through OpenOCD 0.12 or later                 | While the app runs                              |
+| --------------------------------------------------- | ----------------------------------------------- |
+| STM32, with an ST-Link                              | Read without a halt                             |
+| RP2040, with a CMSIS-DAP probe                      | Read without a halt                             |
+| ESP32-S3 and ESP32, built-in JTAG or a JTAG adapter | Not readable: the core has to halt for any read |
+| The simulator                                       | Read from its own memory                        |
+
+The ESP32-S3 and the simulator were run. The STM32 and RP2040 rows are from OpenOCD's source, which reads a
+running Cortex-M's memory without a check for a halt, and were not run on a board.
+
+Where the board can't be read as it runs, the lines and the state show **at each stop**, and the Debug Console
+says so once. `"liveHalt": true` in the configuration has the adapter halt the board for a moment about once a
+second to read them. Each halt freezes the panel and the app for the time of the read, about 120 ms on the
+ESP32-S3's built-in JTAG in November 2026, so it is off unless the configuration asks. On the ESP32-S3's RGB
+panel each halt shows as a glitch and not only a freeze: the chip feeds the panel as it runs, so a halted chip
+sends it stale lines.
+
+| Field          | What it does                                                               |
+| -------------- | -------------------------------------------------------------------------- |
+| `live`         | `false` reads nothing while the app runs                                   |
+| `liveTcl`      | Where OpenOCD's Tcl port is. Without it, port 6666 on the target's host    |
+| `liveHalt`     | `true` halts a board that can't be read as it runs, for each read          |
+| `liveInterval` | Milliseconds between reads: 250, and at least 1000 between reads that halt |
+
+Other GDB servers were looked at in November 2026, from their documentation and source, not on a board. None of
+them is read while the app runs yet, so with them the lines and the state show at each stop or with `liveHalt`:
+
+| GDB server        | What it has for a running board                                                    |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| J-Link GDB Server | Reads a running Cortex-M for a second GDB connection, and serves RTT on port 19021 |
+| pyOCD             | GDB's non-stop mode, and an RTT server                                             |
+| ST-LINK_gdbserver | A second connection, which STM32CubeIDE's Live Expressions use                     |
+| probe-rs          | Its own debug adapter reads memory, and RTT                                        |
+| Black Magic Probe | RTT alone                                                                          |
+
+OpenOCD has no non-stop mode, which is why the adapter asks it on the Tcl port and not through GDB.
+
+Another editor gets the console's lines as they are, in `output` events with a `source` and a `line`. For the
+state it sends the adapter the `embedded-react.live` request with `state: true`, and `false` when it no longer
+shows it. The state then comes in `embedded-react.state` events, each time it has changed: `states` is the
+values, each with a `name`, a `value`, a `type` and, for one that opens, `children`, or null when no app runs.
 
 ### The node tree
 
