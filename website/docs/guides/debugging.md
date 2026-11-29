@@ -1,6 +1,6 @@
 ---
 title: 'Debugging on a board'
-description: 'Debug a Flow B app on the board through a debug probe: GDB commands that read the app by its own names, expressions over its locals and state, breakpoints with conditions and stepping in its source, a stop when the app faults, and the same from VS Code, an Eclipse-based IDE or CLion.'
+description: 'Debug a Flow B app on the board through a debug probe: GDB commands that read the app by its own names, expressions over its locals and state, breakpoints with conditions and stepping in its source, a stop when the app faults, its log, state, node tree and update trace, and the same from VS Code, an Eclipse-based IDE or CLion, or in the simulator with no board.'
 ---
 
 A Flow B app on a board can be debugged the way its firmware is: through a debug probe, with GDB. A script in the
@@ -824,7 +824,10 @@ What a session has, beside VS Code's:
 | Hover and Watch                          | Hover, and the Expressions view                                                                               |
 | The Debug Console                        | The session's console: GDB's commands, and the script's                                                       |
 | Break on Value Change                    | Not there. [`erb watch`](#commands) in the console is                                                         |
+| The app's log while it runs              | Not there. [`erb console`](#commands) in the console prints it at a stop                                      |
+| The Live State view                      | Not there. [`erb state`](#commands) in the console is                                                         |
 | The Node Tree view                       | Not there. [`er nodes` and `er outline`](#commands) in the console are                                        |
+| The Update Trace view                    | Not there. [`erb trace`](#example-what-an-update-did) in the console is                                       |
 | The stop at a fault, with its reason     | It stops on the line, and the reason is in the console. `erb faults off` ends it                              |
 | Disconnect leaves the board running      | The same, for **Terminate** too                                                                               |
 | The simulator in a split                 | The console has the page's address, to open in a browser                                                      |

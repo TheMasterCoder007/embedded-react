@@ -69,7 +69,7 @@ The STM32 one fills in this:
   "name": "Debug the app on the board",
   "program": "${workspaceFolder}/build/firmware.elf",
   "debugFile": "${workspaceFolder}/dist/app.erdbg",
-  "gdb": "arm-none-eabi-gdb",
+  "gdb": "gdb",
   "server": [
     "openocd",
     "-f",
@@ -82,6 +82,9 @@ The STM32 one fills in this:
   "disconnectCommands": ["monitor resume"]
 }
 ```
+
+The Arm GNU Toolchain's `arm-none-eabi-gdb` has no Python: use its `arm-none-eabi-gdb-py`, or a `gdb` or
+`gdb-multiarch` that has it.
 
 A configuration's `"cli"` names the `embedded-react` CLI to run the adapter from, when it isn't the one in the
 project's `node_modules`. A debug file that isn't the one of the app on the board ends the session with a message
