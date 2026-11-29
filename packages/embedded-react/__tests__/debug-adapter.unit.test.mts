@@ -207,6 +207,7 @@ class FakeGdb {
           nodes: [
             {
               tag: 0,
+              serial: 1,
               type: 'view',
               rect: [0, 0, 240, 320],
               file: null,
@@ -217,6 +218,7 @@ class FakeGdb {
               children: [
                 {
                   tag: 3,
+                  serial: 7,
                   type: 'text',
                   rect: [10, 12, 220, 20],
                   file: 1,
@@ -597,12 +599,14 @@ describe('debug adapter', () => {
     expect(tree.body.nodes).toEqual([
       {
         id: 0,
+        serial: 1,
         type: 'view',
         rect: {x: 0, y: 0, width: 240, height: 320},
         props: [{name: 'width', value: '240'}],
         children: [
           {
             id: 3,
+            serial: 7,
             type: 'text',
             rect: {x: 10, y: 12, width: 220, height: 20},
             source: {

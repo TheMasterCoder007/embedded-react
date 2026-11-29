@@ -630,9 +630,9 @@ The tree is read when the view shows, so a stop costs nothing more while it is c
 view keeps the last stop's tree and says so.
 
 Another editor's wrapper gets the tree from the adapter with the `embedded-react.nodes` request, which takes no
-arguments. Its response has `nodes`, the top of the tree, each with `id`, `type`, `rect` (`x`, `y`, `width`,
+arguments. Its response has `nodes`, the top of the tree, each with `id`, `serial`, `type`, `rect` (`x`, `y`, `width`,
 `height`), `source` (`path`, `line`, `column`) for a node an element made, `props` (each a `name` and a `value`),
-and `children`. The `embedded-react.outline` request outlines a node on the panel: its `rect` is a node's, and
+and `children`. A later stop may give a node's `id` to another node, and `serial` with it tells them apart. The `embedded-react.outline` request outlines a node on the panel: its `rect` is a node's, and
 with none the outline goes. Its response's `shown` says whether it is there.
 
 ## In an Eclipse-based IDE

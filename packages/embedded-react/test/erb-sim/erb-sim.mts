@@ -352,6 +352,7 @@ async function session(project: string, port: number): Promise<void> {
             prop.name === 'backgroundColor' && prop.value === '#182030',
         ) &&
         plus?.type === 'pressable' &&
+        plus.serial > 0 &&
         plus.source?.path === source &&
         plus.rect.x <= PLUS.x &&
         PLUS.x < plus.rect.x + plus.rect.width &&

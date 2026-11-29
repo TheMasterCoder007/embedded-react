@@ -143,6 +143,7 @@ interface Opened {
 /** A node of the tree, as the script answers it. */
 interface ScriptNode {
   tag: number;
+  serial: number;
   type: string;
   rect: [number, number, number, number];
   file: number | null;
@@ -157,6 +158,8 @@ interface ScriptNode {
 export interface TreeNode {
   /** The engine's tag for the node, which a later stop may give to another. */
   id: number;
+  /** The engine's count when it made the node: with `id`, the same node at a later stop. */
+  serial: number;
   /** The node's type: view, text, pressable and so on. */
   type: string;
   /** Where layout put it on the screen. */
@@ -2038,6 +2041,7 @@ export class DebugAdapter {
       this.initializeArguments.columnsStartAt1 === false ? 1 : 0;
     const shown = (node: ScriptNode): TreeNode => ({
       id: node.tag,
+      serial: node.serial,
       type: node.type,
       rect: {
         x: node.rect[0],

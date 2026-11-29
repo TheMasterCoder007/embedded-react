@@ -34,6 +34,8 @@ const LONGEST_SUMMARY = 80;
 /** A node, as the adapter answers it. */
 interface TreeNode {
   id: number;
+  /** With `id`, the same node at a later stop: the engine gives a node's id to a later one. */
+  serial?: number;
   type: string;
   rect: {x: number; y: number; width: number; height: number};
   source?: {name: string; path?: string; line: number; column?: number};
@@ -44,6 +46,9 @@ interface TreeNode {
 }
 
 /** A row of the view: a node, the group of its props, or one prop. */
+/** What a node is known by from one stop to the next. */
+const keyOf = (node: TreeNode): string => `${node.id}:${node.serial ?? 0}`;
+
 type Row =
   | {kind: 'node'; node: TreeNode; parent: Row | undefined}
   | {kind: 'props'; node: TreeNode; parent: Row}
@@ -59,8 +64,8 @@ class NodeTree implements vscode.TreeDataProvider<Row> {
   private outdated = false;
   private tops: Row[] = [];
   private readonly rows = new Map<TreeNode, Row>();
-  /** The id of the node the view has selected, which keeps its outline at the next stop. */
-  private selected: number | null = null;
+  /** The key of the node the view has selected, which keeps its outline at the next stop. */
+  private selected: string | null = null;
   view: vscode.TreeView<Row> | null = null;
 
   /**
@@ -123,11 +128,11 @@ class NodeTree implements vscode.TreeDataProvider<Row> {
     try {
       const answer = await session.customRequest(NODES_REQUEST);
       this.show(answer?.nodes ?? []);
-      // The view keeps a node selected by its id, and running on took its outline off.
+      // The view keeps a node selected by its key, and running on took its outline off.
       const kept = [...this.rows.keys()].find(
-        node => node.id === this.selected,
+        node => keyOf(node) === this.selected,
       );
-      this.selected = kept?.id ?? null;
+      this.selected = kept ? keyOf(kept) : null;
       if (kept) {
         this.draw(kept.rect);
       }
@@ -156,7 +161,7 @@ class NodeTree implements vscode.TreeDataProvider<Row> {
       return row.node.props.map(prop => ({
         kind: 'prop',
         ...prop,
-        id: `prop:${row.node.id}:${prop.name}`,
+        id: `prop:${keyOf(row.node)}:${prop.name}`,
         parent: row,
       }));
     }
@@ -180,7 +185,7 @@ class NodeTree implements vscode.TreeDataProvider<Row> {
         'props',
         vscode.TreeItemCollapsibleState.Collapsed,
       );
-      item.id = `props:${node.id}`;
+      item.id = `props:${keyOf(node)}`;
       const summary = node.props
         .map(prop => `${prop.name}: ${prop.value}`)
         .join(', ');
@@ -200,7 +205,7 @@ class NodeTree implements vscode.TreeDataProvider<Row> {
           ? vscode.TreeItemCollapsibleState.Collapsed
           : vscode.TreeItemCollapsibleState.Expanded,
     );
-    item.id = `node:${node.id}`;
+    item.id = `node:${keyOf(node)}`;
     const {x, y, width, height} = node.rect;
     const text = node.props.find(prop => prop.name === 'text')?.value;
     const place = node.source ? `${node.source.name}:${node.source.line}` : '';
@@ -239,7 +244,7 @@ class NodeTree implements vscode.TreeDataProvider<Row> {
    */
   outline(selected: readonly Row[]): void {
     const row = selected.find(candidate => candidate.kind === 'node');
-    this.selected = row?.node.id ?? null;
+    this.selected = row ? keyOf(row.node) : null;
     this.draw(row?.node.rect);
   }
 

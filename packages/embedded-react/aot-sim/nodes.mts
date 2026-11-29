@@ -246,6 +246,8 @@ const VIEW_NODES = ['view', 'scroll_view', 'flat_list', 'pressable', 'modal'];
 /** A node of the tree, as the adapter gets it. */
 export interface TreeNode {
   tag: number;
+  /** Tells this node from a later one that gets its tag. */
+  serial: number;
   type: string;
   /** Left, top, width and height on the screen. */
   rect: [number, number, number, number];
@@ -564,6 +566,7 @@ export function nodeTree(app: App, engineAddress: number): TreeNode[] {
       scrolledY + Math.trunc(record.getFloat32(fields.scrollY, true));
     return {
       tag,
+      serial: record.getUint32(fields.serial, true),
       type,
       rect: [
         record.getInt16(fields.rect, true) - scrolledX,

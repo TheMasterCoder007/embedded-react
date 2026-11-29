@@ -360,6 +360,7 @@ async function session(
   check(
     "the node tree has the button's text, with its rect and its element's line",
     next?.type === 'text' &&
+      next.serial > 0 &&
       next.rect.width > 0 &&
       next.source?.name === 'native-calls.tsx' &&
       readFileSync(FIXTURE, 'utf8')

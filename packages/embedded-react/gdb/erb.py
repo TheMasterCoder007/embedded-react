@@ -2349,6 +2349,8 @@ def node_tree(app):
         scroll_y = scrolled_y + int(unpack("f", record, fields["scroll_y_at"]))
         return {
             "tag": tag,
+            # Tells this node from a later one that gets its tag.
+            "serial": unpack("I", record, fields["serial_at"]),
             "type": kind,
             "rect": [x - scrolled_x, y - scrolled_y, width, height],
             "place": source,
