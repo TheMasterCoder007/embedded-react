@@ -33,7 +33,6 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `embedded-react dev --aot` runs a Flow B app in a simulator, with a reload on every save.
 - Flow B: an editor debugs an app in the simulator with no board, probe or GDB (`"simulator": true` in a launch
   configuration).
-
 - Flow B: every `build --aot` and `dev --aot` writes `app.erdbg` beside the package, with each state's name
   and each node's source line, for host tools.
 - `embedded-react where <function> <offset>` prints the source line of a Flow B fault.
@@ -48,7 +47,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B: `embedded-react debug-adapter` debugs an app from an editor through GDB, with a VS Code extension
   (`editors/vscode`) that registers it.
 - Flow B: the debug adapter checks its GDB before a session and says what to change when it is too old or has no
-  Python. Espressif's GDB gets a Python it was built for, with no `PATH` in the configuration.
+  Python. Espressif's GDB gets a Python it was built for, with no `PATH` in the configuration, and the Arm GNU
+  Toolchain's `arm-none-eabi-gdb-py` on Windows gets an installed Python 3.8 that isn't on `PATH`.
 - Flow B: a debugger stops when the app faults or a load is refused, with the reason and the handler that
   faulted (`erb faults`, and "Stop on app faults" in an editor).
 - A hard fault's record holds the link register, the fault status registers, words of the stack, and where a

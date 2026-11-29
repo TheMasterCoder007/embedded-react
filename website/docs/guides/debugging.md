@@ -79,15 +79,21 @@ Not every toolchain's GDB has Python, and some are older than 14. As of November
 | `gdb-multiarch` from MSYS2, on Windows | Works, with MSYS2's `mingw64\bin` on `PATH`                                                                                                                                                   |
 
 `arm-none-eabi-gdb-py` doesn't carry its Python. It is linked against one version, which has to be installed:
-Python 3.8 on Linux (`libpython3.8`) and Windows, and a Homebrew Python on macOS. It doesn't start without it, and
-the loader's error names the version.
+Python 3.8 on Linux (`libpython3.8`) and Windows (`python38.dll`, still in 15.3.Rel2), and a Homebrew Python on
+macOS. It doesn't start without it, and the loader's error names the version. On Windows it finds `python38.dll`
+only beside itself or on `PATH`, and Python's installer leaves its folder off `PATH` unless asked. Python 3.8's last
+Windows installer is 3.8.10. The Arm GNU Toolchain for Windows is a zip, from the release's page at
+[gitlab.arm.com/tooling/gnu-toolchains-for-arm](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm): take the
+`mingw-w64-x86_64-arm-none-eabi` one.
 
 Espressif's GDB has a build for each Python from 3.8 up to the newest at its release (3.14 for GDB 17.1). It runs
 the one for the first `python3` on `PATH`, or `python` on Windows, and falls back to a build with no Python
 without saying so when that version is newer or older than its builds.
 
 From an editor the debug adapter checks all of this before a session starts, and its error says which of these is
-wrong and what to use. For Espressif's GDB it finds a Python the GDB has a build for by itself.
+wrong and what to use. For Espressif's GDB it finds a Python the GDB has a build for by itself. For
+`arm-none-eabi-gdb-py` on Windows it finds an installed Python 3.8 from the registry and puts it on the GDB's `PATH`,
+so the configuration needs no `environment`.
 
 ## Connect the probe
 

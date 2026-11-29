@@ -22,6 +22,10 @@
 // Espressif's GDB is a launcher beside one build per Python version. It asks the first Python on PATH for its
 // version and runs the build for it, or the build with no Python when it has none. For that GDB the check finds a
 // Python it has a build for, and returns an environment with it first on PATH.
+//
+// A Windows GDB linked against a Python DLL, as the Arm GNU Toolchain's `arm-none-eabi-gdb-py` is, finds it only
+// beside itself or on PATH, where Python's installer doesn't put it. For that GDB the check finds the Python's
+// folder in the registry, and returns an environment with it first on PATH.
 
 import {execFile} from 'node:child_process';
 import {
@@ -60,6 +64,8 @@ export interface Host {
   real(path: string): string;
   /** A file's bytes as text, or none when it can't be read. */
   read(path: string): string;
+  /** A Windows registry key's default value, or null when it has none. */
+  registry(key: string): Promise<string | null>;
   /** Makes a folder that holds one link, and returns the folder. */
   link(name: string, target: string): string;
   remove(folder: string): void;
@@ -137,6 +143,20 @@ const hostMachine: Host = {
       return '';
     }
   },
+  registry: key =>
+    new Promise(done => {
+      execFile(
+        'reg',
+        ['query', key, '/ve'],
+        {timeout: RUN_TIMEOUT_MS, windowsHide: true},
+        (error, stdout) =>
+          done(
+            error
+              ? null
+              : (/\sREG_(?:EXPAND_)?SZ\s+(.*?)\s*$/m.exec(stdout)?.[1] ?? null),
+          ),
+      );
+    }),
   link: (name, target) => {
     const folder = mkdtempSync(join(tmpdir(), 'embedded-react-gdb-'));
     symlinkSync(target, join(folder, name));
@@ -162,10 +182,19 @@ export async function checkGdb(
   environment: NodeJS.ProcessEnv,
   host: Host = hostMachine,
 ): Promise<CheckedGdb> {
-  const probe = await host.run(command, PROBE, cwd, environment);
+  let probe = await host.run(command, PROBE, cwd, environment);
+  let note: string | null = null;
+  if (probe.status === DLL_NOT_FOUND) {
+    const installed = await registeredPython(command, cwd, environment, host);
+    if (installed) {
+      environment = withFirst(environment, installed.folder, host);
+      note = `${command} runs with Python ${installed.version} from ${installed.folder}.`;
+      probe = await host.run(command, PROBE, cwd, environment);
+    }
+  }
   const version = started(command, cwd, environment, probe, host);
   if (pythonOf(probe.output)) {
-    return {environment, note: null, cleanUp: () => {}};
+    return {environment, note, cleanUp: () => {}};
   }
   if (!/Python scripting is not supported/.test(probe.output)) {
     throw new Error(
@@ -288,6 +317,40 @@ function missingPythonDll(
     host.list(folder).some(name => name.toLowerCase() === dll[0].toLowerCase()),
   );
   return found ? null : `${dll[1]}.${dll[2]}`;
+}
+
+/**
+ * An installed Python whose DLL a Windows program needs and can't find. Python's installer doesn't put its folder
+ * on PATH unless asked, so this reads the folder from the registry, the current user's install first.
+ *
+ * @param command  The program, as the configuration names it.
+ * @param cwd  The folder it runs in.
+ * @param environment  Its environment.
+ * @param host  The machine.
+ *
+ * @returns The Python's version and the folder that holds its DLL, or null when it isn't installed.
+ */
+async function registeredPython(
+  command: string,
+  cwd: string | undefined,
+  environment: NodeJS.ProcessEnv,
+  host: Host,
+): Promise<{version: string; folder: string} | null> {
+  const version = missingPythonDll(command, cwd, environment, host);
+  if (!version) {
+    return null;
+  }
+  const dll = `python${version.replace('.', '')}.dll`;
+  for (const hive of ['HKCU', 'HKLM']) {
+    const value = await host.registry(
+      `${hive}\\Software\\Python\\PythonCore\\${version}\\InstallPath`,
+    );
+    const folder = value?.replace(/[\\/]+$/, '');
+    if (folder && host.list(folder).some(name => name.toLowerCase() === dll)) {
+      return {version, folder};
+    }
+  }
+  return null;
 }
 
 /**

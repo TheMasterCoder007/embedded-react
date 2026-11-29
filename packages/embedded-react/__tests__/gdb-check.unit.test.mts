@@ -33,6 +33,8 @@ interface Machine {
   folders: Record<string, string[]>;
   /** Each file's bytes. */
   files?: Record<string, string>;
+  /** Each Windows registry key's default value. */
+  registry?: Record<string, string>;
   /** What each program prints, by its path. GDB's is given the first folder on its PATH. */
   programs: Record<string, (firstOnPath: string) => Ran>;
 }
@@ -66,6 +68,7 @@ function machine(setup: Machine): Host & {made: string[]; removed: string[]} {
     list: folder => folders[folder] ?? [],
     real: path => path,
     read: path => setup.files?.[path] ?? '',
+    registry: async key => setup.registry?.[key] ?? null,
     link: (name, target) => {
       const folder = `/tmp/link-${made.length}`;
       folders[folder] = [name];
@@ -235,6 +238,74 @@ describe('checkGdb', () => {
         windows({'C:\\Python38': ['Python38.dll']}),
       ),
     ).rejects.toThrow('Windows could not find a DLL it needs');
+  });
+
+  describe('a Windows GDB whose Python is installed but not on PATH', () => {
+    const gdb = 'C:\\arm\\bin\\arm-none-eabi-gdb-py.exe';
+    const USER_KEY = 'HKCU\\Software\\Python\\PythonCore\\3.8\\InstallPath';
+    const ALL_KEY = 'HKLM\\Software\\Python\\PythonCore\\3.8\\InstallPath';
+    const USER_PYTHON =
+      'C:\\Users\\dev\\AppData\\Local\\Programs\\Python\\Python38';
+    const ALL_PYTHON = 'C:\\Program Files\\Python38';
+    /** The GDB starts when the first folder on its PATH has Python's DLL. */
+    const windows = (
+      registry: Record<string, string>,
+      folders: Record<string, string[]>,
+    ) =>
+      machine({
+        platform: 'win32',
+        folders: {'C:\\arm\\bin': ['arm-none-eabi-gdb-py.exe'], ...folders},
+        files: {[gdb]: 'MZ...KERNEL32.dll\0python38.dll\0...'},
+        registry,
+        programs: {
+          [gdb]: first =>
+            folders[first]?.includes('python38.dll')
+              ? ran(
+                  'GNU gdb (Arm GNU Toolchain 15.3.Rel2) 16.3.90\nerb-python 3.8\n',
+                )
+              : ran('', 0xc0000135),
+        },
+      });
+
+    it('runs it with the Python the registry names', async () => {
+      const checked = await checkGdb(
+        gdb,
+        undefined,
+        {Path: 'C:\\Windows'},
+        windows(
+          {[USER_KEY]: `${USER_PYTHON}\\`},
+          {[USER_PYTHON]: ['python.exe', 'python38.dll']},
+        ),
+      );
+      expect(checked.environment.Path).toBe(`${USER_PYTHON};C:\\Windows`);
+      expect(checked.environment.PATH).toBeUndefined();
+      expect(checked.note).toBe(
+        `${gdb} runs with Python 3.8 from ${USER_PYTHON}.`,
+      );
+    });
+
+    it('finds a Python installed for all users', async () => {
+      const checked = await checkGdb(
+        gdb,
+        undefined,
+        {Path: 'C:\\Windows'},
+        windows({[ALL_KEY]: ALL_PYTHON}, {[ALL_PYTHON]: ['python38.dll']}),
+      );
+      expect(checked.environment.Path).toBe(`${ALL_PYTHON};C:\\Windows`);
+    });
+
+    it('says to install it when the registry names a folder without its DLL', async () => {
+      await expect(
+        checkGdb(
+          gdb,
+          undefined,
+          {Path: 'C:\\Windows'},
+          windows({[USER_KEY]: USER_PYTHON}, {[USER_PYTHON]: []}),
+        ),
+      ).rejects.toThrow(
+        "it is linked against Python 3.8, which isn't installed",
+      );
+    });
   });
 
   it('does not blame Python for a missing DLL of a Windows GDB that needs none', async () => {
