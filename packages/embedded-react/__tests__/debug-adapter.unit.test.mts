@@ -219,6 +219,27 @@ class FakeGdb {
           default:
             return {error: `nothing here is named ${request.expression}`};
         }
+      case 'trace':
+        return {
+          items: [
+            {
+              kind: 'event',
+              text: 'onPress',
+              file: 0,
+              line: 40,
+              children: [
+                {kind: 'state', text: 'count 0 -> 1', file: 0, line: 41},
+                {
+                  kind: 'pass',
+                  text: 'update pass 1',
+                  children: [
+                    {kind: 'node', text: 'text changed', file: 1, line: 18},
+                  ],
+                },
+              ],
+            },
+          ],
+        };
       case 'nodes':
         return {
           nodes: [
@@ -659,6 +680,43 @@ describe('debug adapter', () => {
       line: 17,
       column: 5,
     });
+  });
+
+  it("answers what the last events did, each with its line in the editor's terms, halting a running board", async () => {
+    const editor = new Editor();
+    await editor.start('launch', {}, {linesStartAt1: false});
+    const trace = await editor.request('embedded-react.trace');
+    expect(editor.gdb.asked).toEqual(['pause', 'erb trace', 'continue']);
+    expect(editor.events.some(event => event.event === 'stopped')).toBe(false);
+    expect(trace.body.items).toEqual([
+      {
+        kind: 'event',
+        text: 'onPress',
+        source: {name: 'App.tsx', path: APP_PATH, line: 39},
+        children: [
+          {
+            kind: 'state',
+            text: 'count 0 -> 1',
+            source: {name: 'App.tsx', path: APP_PATH, line: 40},
+          },
+          {
+            kind: 'pass',
+            text: 'update pass 1',
+            children: [
+              {
+                kind: 'node',
+                text: 'text changed',
+                source: {
+                  name: 'Card.tsx',
+                  path: '/work/app/parts/Card.tsx',
+                  line: 17,
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ]);
   });
 
   it('outlines a node on the stopped panel, and takes the outline off before the app runs on', async () => {

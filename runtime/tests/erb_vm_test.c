@@ -1858,6 +1858,131 @@ static void test_queries(void)
           "a responder query answers from its function");
 }
 
+#if ERB_DEBUG_TRACE_ENTRIES
+/** @brief The entry counted @p number in the debugger's trace. */
+static const ErbDebugTraceEntry* trace_entry(uint32_t number)
+{
+    return &erb_debug.trace->entries[number % erb_debug.trace->capacity];
+}
+
+/** @brief The number of the first entry of @p kind from @p number on, or UINT32_MAX when there is none. */
+static uint32_t trace_find(uint32_t number, uint8_t kind, uint16_t subject)
+{
+    for (; number < erb_debug.trace->written; number++)
+    {
+        if (trace_entry(number)->kind == kind && trace_entry(number)->subject == subject)
+        {
+            return number;
+        }
+    }
+    return UINT32_MAX;
+}
+
+static int32_t trace_int(const uint8_t* value)
+{
+    int32_t number;
+    memcpy(&number, value, sizeof(number));
+    return number;
+}
+
+/** @brief The debugger's trace keeps each event's handler, the states it set, the passes, nodes and effects. */
+static void test_debug_trace(void)
+{
+    const ErbDebugTrace* trace = erb_debug.trace;
+    base();
+    count_to_label_update();
+    CHECK(load(), "loads");
+    CHECK(trace->entry_bytes == sizeof(ErbDebugTraceEntry) && trace->capacity == ERB_DEBUG_TRACE_ENTRIES,
+          "the trace says its size");
+    CHECK(trace_entry(0)->kind == ERB_DEBUG_TRACE_EVENT && trace_entry(0)->subject == ERB_DEBUG_TRACE_LOAD,
+          "a load starts it again");
+
+    const uint32_t press = trace->written;
+    fire(slot_node(SLOT_ROOT, 0), ER_EVENT_PRESS);
+    const ErbDebugTraceEntry* event = trace_entry(press);
+    CHECK(event->kind == ERB_DEBUG_TRACE_EVENT && event->subject == ERB_DEBUG_TRACE_HANDLER
+              && event->function == FUNCTION_PRESS,
+          "a press starts its event with its handler");
+    const uint32_t count = trace_find(press, ERB_DEBUG_TRACE_STATE, SLOT_COUNT);
+    CHECK(count != UINT32_MAX && trace_int(trace_entry(count)->before) == 5
+              && trace_int(trace_entry(count)->after) == 12 && trace_entry(count)->function != ERB_NONE,
+          "the state it set, with the old and new value and the instruction");
+    const uint32_t pass = trace_find(count, ERB_DEBUG_TRACE_PASS, 1u);
+    const uint32_t label = trace_find(press, ERB_DEBUG_TRACE_STATE, SLOT_LABEL);
+    CHECK(pass != UINT32_MAX && label > pass && trace_entry(label)->function == FUNCTION_UPDATE,
+          "then the update pass, and what it set");
+    CHECK(memcmp(trace_entry(label)->before, "5", 2) == 0 && memcmp(trace_entry(label)->after, "12", 3) == 0,
+          "a string's text is kept");
+
+    const uint32_t input = trace->written;
+    CHECK(erb_input_set_int(erb_input_find("steps"), 40), "an input is set");
+    CHECK(trace_entry(input)->kind == ERB_DEBUG_TRACE_EVENT && trace_entry(input)->subject == ERB_DEBUG_TRACE_INPUT,
+          "an input starts its event");
+    CHECK(trace_entry(input + 1u)->kind == ERB_DEBUG_TRACE_STATE && trace_entry(input + 1u)->function == ERB_NONE
+              && trace_int(trace_entry(input + 1u)->after) == 40,
+          "with the firmware's write");
+    CHECK(trace_find(input + 1u, ERB_DEBUG_TRACE_EVENT, ERB_DEBUG_TRACE_UPDATE) == UINT32_MAX,
+          "and its update is part of that event");
+
+    /* A commit is kept when it changes the node. */
+    base();
+    const uint8_t types[] = {ERB_TYPE_FLOAT, ERB_TYPE_INT, ERB_TYPE_NODE, ERB_TYPE_PAIR};
+    const uint32_t angle = add_const(45.0f);
+    const uint32_t code[] = {
+        OP_ABX(LOADK, 0, angle),
+        OP_ABX(PROPS, 0, ERB_NONE),
+        OP_ABX(PSETF, 0, PROP_ROTATE_Z),
+        OP_ABX(GET64, 2, SLOT_ROOT),
+        OP_ABC(COMMIT, 2, 0, 0),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    const uint16_t rotate = helper(types, 4, 0, 0, code, 6);
+    CHECK(load(), "loads");
+    const uint32_t first = trace->written;
+    call(rotate, 0, 0);
+    const ErbDebugTraceEntry* node = trace_entry(first);
+    const ERNodeRef root = er_node_ref(slot_node(SLOT_ROOT, 0));
+    CHECK(trace->written == first + 1u && node->kind == ERB_DEBUG_TRACE_NODE && node->row == ERB_DEBUG_TRACE_PROPS
+              && node->subject == root.tag && node->extra == root.serial && node->offset == 4u,
+          "a node whose props change is kept, with the commit's place");
+    call(rotate, 0, 0);
+    CHECK(trace->written == first + 1u, "one whose props stay is not");
+
+    /* An update loop's last entries are its effect, the state it sets, and the fault. */
+    base();
+    {
+        const uint32_t update[] = {
+            OP_ABX(JDIRTY, 0, 1),
+            1u,
+            OP_ABC(RET, 0, 0, 0),
+            OP_ABX(EFFECT, 0, FUNCTION_EFFECT),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        tpkg_set_code(&s_package_spec, FUNCTION_UPDATE, NULL, 0, update, 5);
+        const uint8_t effect_types[] = {ERB_TYPE_INT, ERB_TYPE_INT};
+        const uint32_t effect[] = {
+            OP_ABX(GET32, 0, SLOT_COUNT),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABC(ADD, 0, 0, 1),
+            OP_ABX(SET32, 0, SLOT_COUNT),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        tpkg_set_code(&s_package_spec, FUNCTION_EFFECT, effect_types, 2, effect, 5);
+    }
+    CHECK(!load(), "a loop is a fault");
+    const uint32_t last = trace->written - 1u;
+    CHECK(trace->written > trace->capacity, "that fills the ring");
+    CHECK(trace_entry(last)->kind == ERB_DEBUG_TRACE_FAULT && trace_entry(last)->subject == ERB_ERROR_UPDATE_LOOP,
+          "the fault is the last entry, and stays once the app is torn down");
+    CHECK(trace_entry(last - 2u)->kind == ERB_DEBUG_TRACE_EFFECT && trace_entry(last - 2u)->function == FUNCTION_EFFECT
+              && trace_entry(last - 1u)->kind == ERB_DEBUG_TRACE_STATE && trace_entry(last - 1u)->subject == SLOT_COUNT
+              && trace_entry(last - 1u)->offset == 3u,
+          "after the effect and its write");
+    CHECK(trace_entry(last - 3u)->kind == ERB_DEBUG_TRACE_PASS && trace_entry(last - 3u)->subject == 50u,
+          "in the last pass");
+}
+#endif
+
 static void test_timers_and_effects(void)
 {
     base();
@@ -2318,6 +2443,9 @@ int main(void)
     test_events_and_inputs();
     test_queries();
     test_timers_and_effects();
+#if ERB_DEBUG_TRACE_ENTRIES
+    test_debug_trace();
+#endif
     test_animations();
     test_faults();
     test_reload();

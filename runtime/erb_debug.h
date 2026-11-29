@@ -37,7 +37,7 @@ extern "C"
 #define ERB_DEBUG_MAGIC 0x44425245u
 
 /** @brief Raised when a field of ErbDebug or ErbDebugControl changes, or an event is added. */
-#define ERB_DEBUG_VERSION 4u
+#define ERB_DEBUG_VERSION 5u
 
 /**
  * @brief Set to 1 to build the VM's breakpoint hook, for breakpoints, stepping and a stop at a fault from GDB. Off,
@@ -91,6 +91,79 @@ extern "C"
         uint32_t capacity;
         uint8_t* data;
     } ErbDebugLog;
+
+/**
+ * @brief Entries of what each event did the runtime keeps for a debugger, 32 bytes each. 0 keeps none. A build with
+ *        the hook keeps 64 unless it says otherwise.
+ */
+#ifndef ERB_DEBUG_TRACE_ENTRIES
+#define ERB_DEBUG_TRACE_ENTRIES (ERB_DEBUG_HOOK ? 64u : 0u)
+#endif
+
+    /** @brief What a trace entry says, in ErbDebugTraceEntry::kind. */
+    typedef enum
+    {
+        ERB_DEBUG_TRACE_EVENT = 1, /**< An event starts: subject is an ErbDebugTraceCause, function its handler. */
+        ERB_DEBUG_TRACE_PASS,      /**< An update pass starts: subject is its number in the event, from 1. */
+        ERB_DEBUG_TRACE_EFFECT,    /**< An effect runs: function is the effect. */
+        ERB_DEBUG_TRACE_STATE,     /**< A state changed: subject is its slot, before and after its values. */
+        ERB_DEBUG_TRACE_NODE,      /**< A node changed: subject is its tag, row an ErbDebugTraceChange. */
+        ERB_DEBUG_TRACE_FAULT,     /**< The app faulted: subject is the ErbStatus. */
+    } ErbDebugTraceKind;
+
+    /** @brief Why an event ran, in an ERB_DEBUG_TRACE_EVENT entry's subject. */
+    typedef enum
+    {
+        ERB_DEBUG_TRACE_HANDLER = 0, /**< A handler, a timer or a callback ran. */
+        ERB_DEBUG_TRACE_UPDATE,      /**< The update alone: the clock, the screen or a debugger changed something. */
+        ERB_DEBUG_TRACE_INPUT,       /**< The firmware set an input: the state entry follows. */
+        ERB_DEBUG_TRACE_LOAD,        /**< The package loaded. */
+    } ErbDebugTraceCause;
+
+    /** @brief How a node changed, in an ERB_DEBUG_TRACE_NODE entry's row. */
+    typedef enum
+    {
+        ERB_DEBUG_TRACE_PROPS = 0, /**< Its props changed. */
+        ERB_DEBUG_TRACE_BUILT,     /**< It was built, with what is under it. */
+        ERB_DEBUG_TRACE_REMOVED,   /**< It was removed, with what is under it. */
+        ERB_DEBUG_TRACE_DRAWN,     /**< Its drawing changed. */
+    } ErbDebugTraceChange;
+
+/** @brief A state entry's detail: before and after are a list's row counts. */
+#define ERB_DEBUG_TRACE_COUNT 0x01u
+/** @brief A state entry's detail: the string before was longer than its 8 bytes. */
+#define ERB_DEBUG_TRACE_CUT_BEFORE 0x02u
+/** @brief A state entry's detail: the string after was longer than its 8 bytes. */
+#define ERB_DEBUG_TRACE_CUT_AFTER 0x04u
+
+    /** @brief One thing an event did. */
+    typedef struct
+    {
+        uint8_t kind;      /**< An ErbDebugTraceKind. */
+        uint8_t detail;    /**< A state's ERB_DEBUG_TRACE_COUNT and _CUT_ flags; a node's ERNodeType. */
+        uint16_t function; /**< The function, or ERB_NONE for the runtime or the firmware. */
+        uint32_t offset;   /**< The instruction that did it, a word offset. */
+        uint16_t subject;  /**< Says what the kind is about. */
+        uint16_t row;      /**< A state's row, ERB_NONE for the whole state; a node's change; an event's instance. */
+        uint32_t extra;    /**< A row's field; a node's serial. */
+        uint8_t before[8]; /**< A state's value, a list's row count or a string's first bytes, before and after. */
+        uint8_t after[8];
+    } ErbDebugTraceEntry;
+
+    /**
+     * @brief What the events did since the package loaded, oldest first, in a ring the runtime writes and a debugger
+     *        reads. Entry n is at entries[n % capacity]. The runtime writes an entry, then counts it, so the entries
+     *        from written - capacity + 1 on are whole when written is read after them.
+     */
+    typedef struct
+    {
+        volatile uint32_t written; /**< Entries written since the package loaded. */
+        uint32_t capacity;         /**< Entries the ring holds. */
+        uint32_t build_id;         /**< The package the entries are of: it stays after a fault. */
+        uint16_t panel;            /**< Its layout. */
+        uint16_t entry_bytes;      /**< sizeof(ErbDebugTraceEntry). */
+        ErbDebugTraceEntry* entries;
+    } ErbDebugTrace;
 
     /** @brief When a step ends, in ErbDebugControl::step. */
     typedef enum
@@ -181,7 +254,8 @@ extern "C"
         volatile ErbDebugControl* control; /**< The hook's, or NULL when the firmware is built without it. */
         uint16_t stop_capacity;            /**< ERB_DEBUG_STOPS, or 0 without the hook. */
         uint16_t reserved_log;
-        const ErbDebugLog* log; /**< The logged lines, or NULL when ERB_DEBUG_LOG_BYTES is 0. */
+        const ErbDebugLog* log;     /**< The logged lines, or NULL when ERB_DEBUG_LOG_BYTES is 0. */
+        const ErbDebugTrace* trace; /**< What the events did, or NULL when ERB_DEBUG_TRACE_ENTRIES is 0. */
     } ErbDebug;
 
     extern const ErbDebug erb_debug;

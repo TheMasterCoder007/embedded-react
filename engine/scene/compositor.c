@@ -4238,10 +4238,10 @@ static void copy_view_shadow_and_gradient(ERNode* node, const ERProps* props)
         node->props.view.gradient_stops[stop_index] = props->gradient_stops[stop_index];
 }
 
-void er_node_set_props(ERNode* node, const ERProps* props)
+bool er_node_set_props(ERNode* node, const ERProps* props)
 {
     if (!node || !props)
-        return;
+        return false;
 
     /* Skip the layout/repaint invalidation when the props are byte-identical to what's already
      * applied (e.g. React re-running a render with freshly-allocated but equal inline-style objects).
@@ -4642,6 +4642,7 @@ void er_node_set_props(ERNode* node, const ERProps* props)
         if (!node->subtree_hidden)
             er_mark_dirty_upward(node);
     }
+    return props_changed;
 }
 
 /*----------------------------------------------------------------------------------------------------------------------

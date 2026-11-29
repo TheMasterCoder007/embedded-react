@@ -65,6 +65,7 @@ set(ERB_DEBUG_HOOK  ON    CACHE BOOL   "" FORCE)
 set(ERB_DEBUG_HOST  ON    CACHE BOOL   "" FORCE)
 set(ERB_DEBUG_STOPS "256" CACHE STRING "" FORCE)
 set(ERB_DEBUG_LOG_BYTES "16384" CACHE STRING "" FORCE)
+set(ERB_DEBUG_TRACE_ENTRIES "1024" CACHE STRING "" FORCE)
 
 # The QuickJS bridge brings in the engine + QuickJS-ng + er_runtime. We don't need its aux executables.
 set(ER_BRIDGE_QUICKJS_SMOKE   OFF CACHE BOOL "" FORCE)

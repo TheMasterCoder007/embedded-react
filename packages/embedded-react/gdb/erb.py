@@ -37,7 +37,7 @@ import gdb
 
 DEBUG_FILE_FORMAT = 3
 ERB_DEBUG_MAGIC = 0x44425245
-ERB_DEBUG_VERSION = 4
+ERB_DEBUG_VERSION = 5
 ER_DEBUG_MAGIC = 0x45445245
 ER_DEBUG_VERSION = 3
 
@@ -199,6 +199,7 @@ def runtime_layout():
             ("stop_capacity", "u16", 1),
             ("reserved_log", "u16", 1),
             ("log", "ptr", 1),
+            ("trace", "ptr", 1),
         ]
     )
 
@@ -405,6 +406,7 @@ class Runtime:
         self.control = self.pointer("control")
         self.stop_capacity = unpack("H", data, field("stop_capacity"))
         self.log = self.pointer("log")
+        self.trace = self.pointer("trace")
 
     def flag(self, name):
         return read_value("B", self.pointer(name)) != 0
@@ -1756,6 +1758,8 @@ erb next             Run to the next statement, over a function the app calls.
 erb finish           Run until the function returns to its caller.
 erb pools            What the app and the engine use of their pools.
 erb console          The lines the app logged that the firmware still holds, each with its source line.
+erb trace [N]        What the last events did: each handler, the states it set, the update passes, the nodes they
+                     changed and the effects, each with its source line. N shows the last N events.
 er nodes             The node tree, with each node's rect and source line.
 er outline TAG       Outlines a node on the panel until the board resumes; er outline off removes it.
 
@@ -2208,6 +2212,338 @@ class ErbConsole(gdb.Command):
                 found = statement_line(app.panel, function, offset)[1]
                 place = found and shown(found)
             print("%s%s%s" % ("ERB: " if report else "", text, "  (%s)" % place if place else ""))
+
+
+TRACE_HEADER_BYTES = 20
+TRACE_ENTRY_BYTES = 32
+TRACE_EVENT, TRACE_PASS, TRACE_EFFECT, TRACE_STATE, TRACE_NODE, TRACE_FAULT = 1, 2, 3, 4, 5, 6
+TRACE_HANDLER, TRACE_UPDATE, TRACE_INPUT, TRACE_LOAD = 0, 1, 2, 3
+TRACE_COUNT = 0x01
+TRACE_CUT_BEFORE = 0x02
+TRACE_CUT_AFTER = 0x04
+TRACE_CHANGES = ["changed", "built", "removed", "redrawn"]
+NO_ROW = 0xFFFF
+ERROR_UPDATE_LOOP = 28
+# The most units a repeat folds together, and how many times a block runs in a row before it is folded.
+MOST_PERIOD = 8
+LEAST_REPEATS = 3
+
+
+def trace_entries(runtime):
+    """The trace's entries, oldest first, with the build and layout they are of, and how many the ring no longer
+    holds. None when the firmware keeps no trace."""
+    if not runtime.trace:
+        return None
+    written, capacity, build_id, panel, entry_bytes = struct.unpack(endian() + "IIIHH", read(runtime.trace, 16))
+    entries_address = read_pointer(runtime.trace + 16)
+    if not capacity or entry_bytes != TRACE_ENTRY_BYTES:
+        raise ErbError("the trace's entries are %d bytes, but this script reads %d" % (entry_bytes, TRACE_ENTRY_BYTES))
+    data = read(entries_address, capacity * TRACE_ENTRY_BYTES)
+    # An entry the runtime was writing while the ring was read is dropped with those before it.
+    written_after = read_value("I", runtime.trace)
+    first = max(0, written - capacity, written_after - capacity + 1)
+    entries = []
+    for number in range(first, written):
+        at = (number % capacity) * TRACE_ENTRY_BYTES
+        kind, detail, function, offset, subject, row, extra = struct.unpack_from(endian() + "BBHIHHI", data, at)
+        entries.append(
+            {
+                "kind": kind,
+                "detail": detail,
+                "function": function,
+                "offset": offset,
+                "subject": subject,
+                "row": row,
+                "extra": extra,
+                "before": data[at + 16 : at + 24],
+                "after": data[at + 24 : at + 32],
+            }
+        )
+    return {"build_id": build_id, "panel": panel, "entries": entries, "dropped": first}
+
+
+def trace_value(kind, data, cut, values=None):
+    """A state's value as the trace shows it: a string's first bytes, with ... when the runtime cut it."""
+    if kind == "string":
+        end = data.find(b"\0")
+        text = show(data[: end if end >= 0 else len(data)].decode("utf-8", "replace"))
+        return text[:-1] + '..."' if cut else text
+    return show(read_typed(kind, data, 0, values=values))
+
+
+def trace_state_text(panel, entry):
+    """What a state entry says, or None for a slot that is no state of the app's."""
+    state = next((candidate for candidate in panel["states"] if candidate["slot"] == entry["subject"]), None)
+    if state is None or state["hidden"]:
+        return None
+    label = state_labels(panel)[state["storage"]]
+    cut_before = bool(entry["detail"] & TRACE_CUT_BEFORE)
+    cut_after = bool(entry["detail"] & TRACE_CUT_AFTER)
+    if entry["detail"] & TRACE_COUNT:
+
+        def rows(data):
+            count = unpack("I", data)
+            return "%d %s" % (count, "row" if count == 1 else "rows")
+
+        return "%s %s -> %s" % (label, rows(entry["before"]), rows(entry["after"]))
+    if entry["row"] != NO_ROW:
+        fields = state.get("fields") or []
+        if entry["extra"] >= len(fields):
+            return "%s[%d] changed" % (label, entry["row"])
+        field = fields[entry["extra"]]
+        values = field.get("values")
+        return "%s[%d].%s %s -> %s" % (
+            label,
+            entry["row"],
+            field["name"],
+            trace_value(field["type"], entry["before"], cut_before, values),
+            trace_value(field["type"], entry["after"], cut_after, values),
+        )
+    return "%s %s -> %s" % (
+        label,
+        trace_value(state["type"], entry["before"], cut_before, state.get("values")),
+        trace_value(state["type"], entry["after"], cut_after, state.get("values")),
+    )
+
+
+def trace_line(panel, function, offset):
+    """The line of an instruction, or of a function's first statement when offset is None."""
+    if function == NO_FUNCTION:
+        return None
+    if offset is None:
+        found = statements(panel, function)
+        return found[0][1] if found else None
+    return statement_line(panel, function, offset)[1]
+
+
+def trace_shape(item, loose):
+    """What an item is for folding: its kind and texts, with the values left out when loose, so a loop's passes
+    match."""
+    text = item["text"]
+    if loose and item["kind"] == "state":
+        text = text.split(" ")[0]
+    elif loose and item["kind"] == "pass":
+        text = "pass"
+    return (item["kind"], text, item.get("line"), tuple(trace_shape(child, loose) for child in item.get("children", [])))
+
+
+def trace_fold(items, loose, repeated=None):
+    """Folds a block of items that runs again and again: it is shown once, then how many more times it ran. Blocks
+    match whatever values they set when loose, as a loop's passes do; events match only when they set the same
+    values, so each press of a button that counts shows."""
+    shapes = [trace_shape(item, loose) for item in items]
+    folded = []
+    at = 0
+    while at < len(items):
+        best = None
+        period = 1
+        while period <= MOST_PERIOD and at + period * LEAST_REPEATS <= len(items):
+            repeats = 1
+            while (
+                at + (repeats + 1) * period <= len(items)
+                and shapes[at + repeats * period : at + (repeats + 1) * period] == shapes[at : at + period]
+            ):
+                repeats += 1
+            if repeats >= LEAST_REPEATS and (best is None or repeats * period > best[0] * best[1]):
+                best = (repeats, period)
+            period += 1
+        if best is None:
+            folded.append(items[at])
+            at += 1
+            continue
+        repeats, period = best
+        block = items[at : at + period]
+        folded.extend(block)
+        more = repeats - 1
+        folded.append({"kind": "repeat", "text": "the same again %d %s" % (more, "time" if more == 1 else "times")})
+        if repeated:
+            repeated(block)
+        at += period * repeats
+    return folded
+
+
+def trace_loop_note(block):
+    """Says which effect of a block that loops sets which states."""
+    effect = next(
+        (
+            item
+            for item in block
+            if item["kind"] == "effect" and any(child["kind"] == "state" for child in item.get("children", []))
+        ),
+        None,
+    )
+    if effect is None:
+        return None
+    names = []
+    for child in effect["children"]:
+        if child["kind"] == "state":
+            name = re.split(r"[ \[]", child["text"])[0]
+            if name not in names:
+                names.append(name)
+    return {
+        "kind": "note",
+        "text": "a loop: %s sets %s, which the update reads, and the update runs it again" % (effect["text"], ", ".join(names)),
+        "line": effect.get("line"),
+    }
+
+
+def trace_items(runtime):
+    """What each event did, oldest first: each event with what it did under it, as the simulator's trace.mts has it,
+    word for word.
+    None when the firmware keeps no trace."""
+    found = trace_entries(runtime)
+    if found is None:
+        return None
+    if debug_file is None:
+        raise ErbError("no debug file: load the app's with `erb file dist/app.erdbg`")
+    if found["build_id"] != debug_file["buildId"] & 0xFFFFFFFF:
+        raise ErbError(
+            "the trace is of build %s, but the debug file is build %s"
+            % (build_hex(found["build_id"]), build_hex(debug_file["buildId"]))
+        )
+    if found["panel"] >= len(debug_file["panels"]):
+        raise ErbError("the trace is of layout %d, but the debug file has %d" % (found["panel"], len(debug_file["panels"])))
+    panel = debug_file["panels"][found["panel"]]
+    node_types = debug_file.get("nodeTypes", [])
+
+    def node_type(number):
+        name = node_types[number] if number < len(node_types) and node_types[number] else "type %d" % number
+        return name.replace("ER_NODE_", "").lower()
+
+    def function_name(function):
+        functions = panel["functions"]
+        return (functions[function]["name"] if function < len(functions) else "") or "function %d" % function
+
+    events = []
+    looped = []
+    at = {"event": None, "under": None}
+
+    def start(item):
+        events.append(item)
+        at["event"] = item
+        at["under"] = item
+        return item
+
+    def current():
+        # Entries before the first event the ring holds are of one whose start was overwritten.
+        return at["event"] or start({"kind": "event", "text": "an earlier event, whose start the ring no longer holds", "children": []})
+
+    def add(item, into):
+        (into or current())["children"].append(item)
+
+    for entry in found["entries"]:
+        kind = entry["kind"]
+        if kind == TRACE_EVENT:
+            cause = entry["subject"]
+            text = {
+                TRACE_INPUT: "an input the firmware set",
+                TRACE_LOAD: "load",
+                TRACE_UPDATE: "update",
+            }.get(cause, "event %d" % cause)
+            line = None
+            if cause == TRACE_HANDLER:
+                text = function_name(entry["function"])
+                line = trace_line(panel, entry["function"], None)
+            start({"kind": "event", "text": text, "line": line, "children": []})
+        elif kind in (TRACE_PASS, TRACE_EFFECT):
+            if kind == TRACE_PASS:
+                item = {"kind": "pass", "text": "update pass %d" % entry["subject"], "children": []}
+            else:
+                item = {
+                    "kind": "effect",
+                    # The compiler names it: `effect 2`, `mount effect 1`.
+                    "text": function_name(entry["function"]),
+                    "line": trace_line(panel, entry["function"], None),
+                    "children": [],
+                }
+            add(item, current())
+            at["under"] = item
+        elif kind == TRACE_STATE:
+            text = trace_state_text(panel, entry)
+            if text is not None:
+                add({"kind": "state", "text": text, "line": trace_line(panel, entry["function"], entry["offset"])}, at["under"])
+        elif kind == TRACE_NODE:
+            change = TRACE_CHANGES[entry["row"]] if entry["row"] < len(TRACE_CHANGES) else "changed"
+            add(
+                {
+                    "kind": "node",
+                    "text": "%s %s" % (node_type(entry["detail"]), change),
+                    "line": trace_line(panel, entry["function"], entry["offset"]),
+                },
+                at["under"],
+            )
+        elif kind == TRACE_FAULT:
+            event = current()
+            add(
+                {
+                    "kind": "fault",
+                    "text": "fault: %s" % runtime.reason(entry["subject"]),
+                    "line": trace_line(panel, entry["function"], entry["offset"]),
+                },
+                event,
+            )
+            if entry["subject"] == ERROR_UPDATE_LOOP:
+                looped.append(event)
+
+    for event in events:
+        blocks = []
+        event["children"] = trace_fold(event["children"], True, blocks.append)
+        notes = [note for note in (trace_loop_note(block) for block in blocks) if note]
+        if notes and any(event is other for other in looped):
+            event["children"].append(notes[0])
+    return trace_fold(events, False)
+
+
+def trace_printed(items, depth=0):
+    """The trace as text: an item a line, each one's children indented under it."""
+    lines = []
+    for item in items:
+        line = item.get("line")
+        lines.append("%s%s%s" % ("  " * depth, item["text"], "  (%s)" % shown(line) if line else ""))
+        lines.extend(trace_printed(item.get("children", []), depth + 1))
+    return lines
+
+
+def trace_answer(items):
+    """The trace as the adapter takes it: each line as its file's index and its line."""
+    answered = []
+    for item in items:
+        found = {"kind": item["kind"], "text": item["text"]}
+        line = item.get("line")
+        if line:
+            found["file"], found["line"] = line
+        if item.get("children"):
+            found["children"] = trace_answer(item["children"])
+        answered.append(found)
+    return answered
+
+
+class ErbTrace(gdb.Command):
+    """What the last events did: each handler, the states it set, the update passes, the nodes they changed and the
+    effects, each with its source line. Usage: erb trace [N], for the last N events."""
+
+    def __init__(self):
+        super().__init__("erb trace", gdb.COMMAND_STATUS)
+
+    def invoke(self, argument, from_tty):
+        argument = argument.strip()
+        if argument and not argument.isdigit():
+            raise ErbError("usage: erb trace [N], for the last N events")
+        items = trace_items(Runtime())
+        if items is None:
+            print("The firmware keeps no trace: it does when it is built with ERB_DEBUG_HOOK=1 or gives ERB_DEBUG_TRACE_ENTRIES a size.")
+            return
+        # Drop items with no children left empty by the fold.
+        for item in items:
+            if not item.get("children"):
+                item.pop("children", None)
+        if argument:
+            items = items[-int(argument) :] if int(argument) else []
+        if not items:
+            print("The trace holds no events.")
+            return
+        for line in trace_printed(items):
+            print(line)
 
 
 class ErbPools(gdb.Command):
@@ -3248,6 +3584,12 @@ def dap_info(request):
     return info
 
 
+def dap_trace(request):
+    """What the last events did, as `erb trace` prints it: null when the firmware keeps no trace."""
+    items = trace_items(Runtime())
+    return {"items": None if items is None else trace_answer(items)}
+
+
 def dap_read(request):
     """The board's memory, for the adapter: each range's bytes in hex."""
     return {"memory": [read(address, length).hex() for address, length in request["ranges"]]}
@@ -3563,6 +3905,7 @@ def dap_outline(request):
 DAP_REQUESTS = {
     "info": dap_info,
     "read": dap_read,
+    "trace": dap_trace,
     "status": dap_status,
     "breakpoints": dap_breakpoints,
     "faults": dap_faults,
@@ -3665,6 +4008,7 @@ ErbNext()
 ErbFinish()
 ErbPools()
 ErbConsole()
+ErbTrace()
 ErbDap()
 ErCommand()
 ErNodes()
