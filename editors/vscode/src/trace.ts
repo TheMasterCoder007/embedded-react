@@ -56,6 +56,8 @@ class UpdateTrace implements vscode.TreeDataProvider<TraceEntry> {
   /** Set when the trace must be read again, which waits until the view shows. */
   private outdated = false;
   private events: TraceEntry[] = [];
+  /** Counts the reads and the session's end, so an answer a later one made stale is dropped. */
+  private generation = 0;
   view: vscode.TreeView<TraceEntry> | null = null;
 
   /**
@@ -64,6 +66,7 @@ class UpdateTrace implements vscode.TreeDataProvider<TraceEntry> {
    * @param session  The session.
    */
   read(session: vscode.DebugSession): void {
+    this.generation++;
     this.session = session;
     this.outdated = true;
     this.changed.fire(undefined);
@@ -89,6 +92,7 @@ class UpdateTrace implements vscode.TreeDataProvider<TraceEntry> {
     if (session.id !== this.session?.id) {
       return;
     }
+    this.generation++;
     this.session = null;
     this.outdated = false;
     this.show([]);
@@ -108,8 +112,12 @@ class UpdateTrace implements vscode.TreeDataProvider<TraceEntry> {
     if (!session) {
       return;
     }
+    const generation = this.generation;
     try {
       const answer = await session.customRequest(TRACE_REQUEST);
+      if (generation !== this.generation) {
+        return;
+      }
       if (answer?.items === null) {
         this.show(
           [],
@@ -120,7 +128,9 @@ class UpdateTrace implements vscode.TreeDataProvider<TraceEntry> {
         this.show(events, events.length ? undefined : 'No events yet.');
       }
     } catch (error) {
-      this.show([], error instanceof Error ? error.message : String(error));
+      if (generation === this.generation) {
+        this.show([], error instanceof Error ? error.message : String(error));
+      }
     }
   }
 
