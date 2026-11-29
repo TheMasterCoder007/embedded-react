@@ -152,6 +152,8 @@ export class TclLink {
           }
           const timer = setTimeout(() => {
             this.waiting = null;
+            // A late answer would be taken for the next command's, so the link ends here.
+            this.close();
             reject(new Error('OpenOCD did not answer'));
           }, TCL_ANSWER_MS);
           this.waiting = {

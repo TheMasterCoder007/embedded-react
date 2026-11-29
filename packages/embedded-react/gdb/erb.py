@@ -2161,7 +2161,8 @@ def logged_lines(runtime):
     if not runtime.log:
         return None
     written, first, capacity = struct.unpack(endian() + "III", read(runtime.log, 12))
-    data_address = read_pointer(runtime.log + 12)
+    # The pointer follows three 32-bit counts, at its own alignment.
+    data_address = read_pointer(runtime.log + (12 if pointer_bytes() == 4 else 16))
     count = (written - first) & 0xFFFFFFFF
     if not capacity or count > capacity:
         return []

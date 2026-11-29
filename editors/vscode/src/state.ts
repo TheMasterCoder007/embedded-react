@@ -71,7 +71,14 @@ class LiveState implements vscode.TreeDataProvider<Row> {
    */
   ask(session: vscode.DebugSession | null = this.session): void {
     if (session?.id !== this.session?.id) {
+      // The session the view leaves stops sending its state.
+      this.session
+        ?.customRequest(LIVE_REQUEST, {state: false})
+        .then(undefined, () => {});
       this.states = [];
+      if (this.view) {
+        this.view.message = undefined;
+      }
       this.changed.fire(undefined);
     }
     this.session = session;
@@ -151,12 +158,10 @@ export function registerLiveState(context: vscode.ExtensionContext): void {
         state.ask(session);
       }
     }),
-    vscode.debug.onDidChangeActiveDebugSession(session => {
-      const active = ofType(session);
-      if (active) {
-        state.ask(active);
-      }
-    }),
+    // Another debugger's session takes the view off this one's.
+    vscode.debug.onDidChangeActiveDebugSession(session =>
+      state.ask(ofType(session)),
+    ),
     vscode.debug.onDidReceiveDebugSessionCustomEvent(event => {
       if (event.session.type === DEBUG_TYPE && event.event === STATE_EVENT) {
         state.show(event.session, event.body?.states ?? null);

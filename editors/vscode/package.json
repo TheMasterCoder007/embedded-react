@@ -338,6 +338,16 @@
                 "description": "Show what the app logs in the debug console and its state in the Live State view while it runs.",
                 "default": true
               },
+              "liveHalt": {
+                "type": "boolean",
+                "description": "Halt a program GDB runs for a moment to read the app's log and state. The simulator needs no halt.",
+                "default": false
+              },
+              "liveInterval": {
+                "type": "number",
+                "description": "How often the app's log and state are read, in milliseconds.",
+                "default": 250
+              },
               "simulator": {
                 "type": [
                   "boolean",

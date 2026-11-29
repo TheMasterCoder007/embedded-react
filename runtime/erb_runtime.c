@@ -518,6 +518,11 @@ static void debug_log(const char* text, uint16_t flags, uint16_t function, uint3
     {
         length = ERB_DEBUG_LOG_BYTES - ERB_DEBUG_LOG_HEADER;
     }
+    /* The length shares its 16 bits with the report flag. */
+    if (length > ERB_DEBUG_LOG_REPORT - 1u)
+    {
+        length = ERB_DEBUG_LOG_REPORT - 1u;
+    }
     const uint32_t line_bytes = ERB_DEBUG_LOG_HEADER + (uint32_t)length;
     const uint32_t written = s_debug_log.written;
     /* The oldest lines make room first, so a reader never takes a line that is half overwritten for a whole one. */

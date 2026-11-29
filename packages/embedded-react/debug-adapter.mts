@@ -220,6 +220,7 @@ export const LIVE_REQUEST = 'embedded-react.live';
 /** The app's state: its `states` are the values, each with a name, a value, a type and what it holds, or null when no app runs. */
 export const STATE_EVENT = 'embedded-react.state';
 const LIVE_INTERVAL_MS = 250;
+const LIVE_LEAST_INTERVAL_MS = 20;
 /** The least time between two reads that halt the board. */
 const LIVE_HALT_INTERVAL_MS = 1000;
 const TCL_PORT = 6666;
@@ -1570,7 +1571,11 @@ export class DebugAdapter {
     if (!this.liveOn) {
       return;
     }
-    const interval = Number(this.config.liveInterval) || LIVE_INTERVAL_MS;
+    const asked = Number(this.config.liveInterval);
+    const interval =
+      Number.isFinite(asked) && asked > 0
+        ? Math.max(asked, LIVE_LEAST_INTERVAL_MS)
+        : LIVE_INTERVAL_MS;
     this.liveTimer = setTimeout(
       () => {
         void this.pollLive().then(() => this.scheduleLive());
