@@ -470,6 +470,21 @@ void erb_rt_trace_state(
 
 /** @brief Keeps a string's change: the first 8 bytes of each text. */
 void erb_rt_trace_text(uint16_t slot, uint16_t row, uint32_t field, const char* before, const char* after);
+
+/** @brief Bytes of a string a trace entry is made from: its 8, and one more to say it is longer. */
+#define ERB_TRACE_TEXT_KEPT 9u
+
+/** @brief Copies a string's first ERB_TRACE_TEXT_KEPT bytes, for its trace entry once it has been overwritten. */
+static inline void erb_rt_trace_keep_text(char* kept, const char* text)
+{
+    size_t length = 0;
+    while (length < ERB_TRACE_TEXT_KEPT && text[length])
+    {
+        kept[length] = text[length];
+        length++;
+    }
+    kept[length] = '\0';
+}
 #endif
 
 #endif

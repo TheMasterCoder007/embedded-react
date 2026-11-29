@@ -1039,7 +1039,8 @@ store_string(const uint8_t* slot, char* buffer, uint32_t capacity, const char* t
         return;
     }
 #if ERB_DEBUG_TRACE_ENTRIES
-    erb_rt_trace_text(slot_index(slot), row, field, buffer, text);
+    char before[ERB_TRACE_TEXT_KEPT + 1u];
+    erb_rt_trace_keep_text(before, buffer);
 #else
     (void)row;
     (void)field;
@@ -1048,6 +1049,10 @@ store_string(const uint8_t* slot, char* buffer, uint32_t capacity, const char* t
     {
         report("string cut short at its cap");
     }
+#if ERB_DEBUG_TRACE_ENTRIES
+    /* What the state holds now, cut at its cap. */
+    erb_rt_trace_text(slot_index(slot), row, field, before, buffer);
+#endif
     mark(slot);
 }
 

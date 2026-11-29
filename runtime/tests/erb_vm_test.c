@@ -1577,6 +1577,34 @@ static void test_events_and_inputs(void)
     CHECK(call64(date, 0, 0) >= 1700000000000LL, "DATENOW reads the wall clock");
 }
 
+#if ERB_DEBUG_TRACE_ENTRIES
+/** @brief The entry counted @p number in the debugger's trace. */
+static const ErbDebugTraceEntry* trace_entry(uint32_t number)
+{
+    return &erb_debug.trace->entries[number % erb_debug.trace->capacity];
+}
+
+/** @brief The number of the first entry of @p kind from @p number on, or UINT32_MAX when there is none. */
+static uint32_t trace_find(uint32_t number, uint8_t kind, uint16_t subject)
+{
+    for (; number < erb_debug.trace->written; number++)
+    {
+        if (trace_entry(number)->kind == kind && trace_entry(number)->subject == subject)
+        {
+            return number;
+        }
+    }
+    return UINT32_MAX;
+}
+
+static int32_t trace_int(const uint8_t* value)
+{
+    int32_t number;
+    memcpy(&number, value, sizeof(number));
+    return number;
+}
+#endif
+
 static void test_native_events(void)
 {
     /* sensors.reading's handler sets the count to its int while its bool is true. */
@@ -1601,8 +1629,17 @@ static void test_native_events(void)
     CHECK(!erb_native_post(NATIVE_READING, NULL), "a post with no app running is refused");
     CHECK(load(), "loads");
     const int32_t seven[2] = {7, 1};
+#if ERB_DEBUG_TRACE_ENTRIES
+    const uint32_t posted = erb_debug.trace->written;
+#endif
     CHECK(erb_native_post(NATIVE_READING, seven), "a post is taken");
     CHECK(slot_int(SLOT_COUNT) == 7, "its handler runs with its values");
+#if ERB_DEBUG_TRACE_ENTRIES
+    CHECK(trace_entry(posted)->kind == ERB_DEBUG_TRACE_EVENT && trace_entry(posted)->subject == ERB_DEBUG_TRACE_HANDLER
+              && trace_entry(posted)->function == package->native_events[0].function
+              && trace_find(posted, ERB_DEBUG_TRACE_EVENT, ERB_DEBUG_TRACE_UPDATE) == UINT32_MAX,
+          "the trace starts the post's event with its handler, and keeps its update under it");
+#endif
     CHECK(strcmp((const char*)slot(SLOT_LABEL), "7") == 0, "then the update");
     const int32_t nine[2] = {9, 0};
     CHECK(erb_native_post(NATIVE_READING, nine) && slot_int(SLOT_COUNT) == 7, "the handler reads its bool");
@@ -1859,32 +1896,6 @@ static void test_queries(void)
 }
 
 #if ERB_DEBUG_TRACE_ENTRIES
-/** @brief The entry counted @p number in the debugger's trace. */
-static const ErbDebugTraceEntry* trace_entry(uint32_t number)
-{
-    return &erb_debug.trace->entries[number % erb_debug.trace->capacity];
-}
-
-/** @brief The number of the first entry of @p kind from @p number on, or UINT32_MAX when there is none. */
-static uint32_t trace_find(uint32_t number, uint8_t kind, uint16_t subject)
-{
-    for (; number < erb_debug.trace->written; number++)
-    {
-        if (trace_entry(number)->kind == kind && trace_entry(number)->subject == subject)
-        {
-            return number;
-        }
-    }
-    return UINT32_MAX;
-}
-
-static int32_t trace_int(const uint8_t* value)
-{
-    int32_t number;
-    memcpy(&number, value, sizeof(number));
-    return number;
-}
-
 /** @brief The debugger's trace keeps each event's handler, the states it set, the passes, nodes and effects. */
 static void test_debug_trace(void)
 {

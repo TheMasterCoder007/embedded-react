@@ -2442,12 +2442,17 @@ static bool input_set(int input, uint8_t type, const void* value, size_t bytes)
         if (changed)
         {
 #if ERB_DEBUG_TRACE_ENTRIES
-            erb_rt_trace_text(slot_index, ERB_NONE, 0u, (const char*)data, (const char*)value);
+            char before[ERB_TRACE_TEXT_KEPT + 1u];
+            erb_rt_trace_keep_text(before, (const char*)data);
 #endif
             const size_t length = strlen((const char*)value);
             const size_t take = length < capacity ? length : capacity;
             memcpy(data, value, take);
             data[take] = '\0';
+#if ERB_DEBUG_TRACE_ENTRIES
+            /* What the state holds now, cut at its cap. */
+            erb_rt_trace_text(slot_index, ERB_NONE, 0u, before, (const char*)data);
+#endif
         }
     }
     else
@@ -2566,6 +2571,11 @@ static bool post_native(int native, const int32_t* arguments)
             continue;
         }
         memset(&g_erb.event, 0, sizeof(g_erb.event));
+        TRACE(ERB_DEBUG_TRACE_EVENT,
+              erb_u16(record + ERB_NATIVE_EVENT_FUNCTION_AT),
+              0u,
+              ERB_DEBUG_TRACE_HANDLER,
+              ERB_NONE);
         g_erb.in_vm = true;
         status = erb_vm_run(erb_u16(record + ERB_NATIVE_EVENT_FUNCTION_AT), registers, NULL);
         g_erb.in_vm = false;
@@ -2576,7 +2586,14 @@ static bool post_native(int native, const int32_t* arguments)
         ErbEvent update;
         memset(&update, 0, sizeof(update));
         update.kind = ERB_EVENT_UPDATE;
+#if ERB_DEBUG_TRACE_ENTRIES
+        /* The last handler's entry starts the update's event. */
+        s_trace_event_said = true;
+#endif
         dispatch(&update);
+#if ERB_DEBUG_TRACE_ENTRIES
+        s_trace_event_said = false;
+#endif
     }
     if (s_fault_pending && !g_erb.in_vm)
     {
