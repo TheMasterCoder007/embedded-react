@@ -47,6 +47,7 @@ const KIND_EFFECT = 3;
 const KIND_STATE = 4;
 const KIND_NODE = 5;
 const KIND_FAULT = 6;
+const KIND_SUBSCRIBER = 7;
 
 const CAUSE_HANDLER = 0;
 const CAUSE_UPDATE = 1;
@@ -95,6 +96,7 @@ export type TraceMemoryRead = [address: number, length: number];
 export interface TraceItem {
   kind:
     | 'event'
+    | 'handler'
     | 'pass'
     | 'effect'
     | 'state'
@@ -418,17 +420,26 @@ export function traceItems(
         break;
       }
       case KIND_PASS:
-      case KIND_EFFECT: {
+      case KIND_EFFECT:
+      case KIND_SUBSCRIBER: {
         const item: TraceItem =
           entry.kind === KIND_PASS
             ? {kind: 'pass', text: `update pass ${entry.subject}`, children: []}
-            : {
-                kind: 'effect',
-                // The compiler names it: `effect 2`, `mount effect 1`.
-                text: functionName(panel, entry.function),
-                line: lineAt(panel, entry.function, null),
-                children: [],
-              };
+            : entry.kind === KIND_SUBSCRIBER
+              ? {
+                  // Another component's handler of the same native event.
+                  kind: 'handler',
+                  text: functionName(panel, entry.function),
+                  line: lineAt(panel, entry.function, null),
+                  children: [],
+                }
+              : {
+                  kind: 'effect',
+                  // The compiler names it: `effect 2`, `mount effect 1`.
+                  text: functionName(panel, entry.function),
+                  line: lineAt(panel, entry.function, null),
+                  children: [],
+                };
         add(item, current());
         at.under = item;
         break;

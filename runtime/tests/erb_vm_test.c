@@ -1936,6 +1936,35 @@ static void test_debug_trace(void)
     CHECK(trace_find(input + 1u, ERB_DEBUG_TRACE_EVENT, ERB_DEBUG_TRACE_UPDATE) == UINT32_MAX,
           "and its update is part of that event");
 
+    /* One post to a native event two components subscribe to is one event, the second handler inside it. */
+    base();
+    count_to_label_update();
+    {
+        TPkg* package = &s_package_spec;
+        const uint16_t name = (uint16_t)package->string_count;
+        package->strings[package->string_count++] = "sensors.reading";
+        package->strings[package->string_count++] = "v:ib";
+        const uint8_t types[] = {ERB_TYPE_INT, ERB_TYPE_BOOL};
+        const uint32_t code[] = {OP_ABX(SET32, 0, SLOT_COUNT), OP_ABC(RET, 0, 0, 0)};
+        for (uint32_t subscriber = 0; subscriber < 2u; subscriber++)
+        {
+            const uint16_t handler = tpkg_function(package, ERB_FUNCTION_KIND_NATIVE_EVENT, 2, 0, types, 2, code, 2);
+            package->native_events[package->native_event_count++] =
+                (TNativeEvent){name, 1, (uint16_t)(name + 1), handler};
+        }
+    }
+    CHECK(load(), "loads");
+    const uint32_t post = trace->written;
+    const int32_t reading[2] = {9, 1};
+    CHECK(erb_native_post(NATIVE_READING, reading), "a post is taken");
+    const uint32_t second = trace_find(post, ERB_DEBUG_TRACE_SUBSCRIBER, 0u);
+    CHECK(trace_entry(post)->kind == ERB_DEBUG_TRACE_EVENT && second != UINT32_MAX
+              && trace_entry(second)->function == s_package_spec.native_events[1].function
+              && trace_find(post + 1u, ERB_DEBUG_TRACE_EVENT, ERB_DEBUG_TRACE_HANDLER) == UINT32_MAX
+              && trace_find(post, ERB_DEBUG_TRACE_EVENT, ERB_DEBUG_TRACE_UPDATE) == UINT32_MAX
+              && trace_find(second, ERB_DEBUG_TRACE_PASS, 1u) != UINT32_MAX,
+          "the second subscriber's handler runs inside the first's event, and the update after both");
+
     /* A commit is kept when it changes the node. */
     base();
     const uint8_t types[] = {ERB_TYPE_FLOAT, ERB_TYPE_INT, ERB_TYPE_NODE, ERB_TYPE_PAIR};

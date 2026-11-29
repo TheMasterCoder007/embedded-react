@@ -103,12 +103,13 @@ extern "C"
     /** @brief What a trace entry says, in ErbDebugTraceEntry::kind. */
     typedef enum
     {
-        ERB_DEBUG_TRACE_EVENT = 1, /**< An event starts: subject is an ErbDebugTraceCause, function its handler. */
-        ERB_DEBUG_TRACE_PASS,      /**< An update pass starts: subject is its number in the event, from 1. */
-        ERB_DEBUG_TRACE_EFFECT,    /**< An effect runs: function is the effect. */
-        ERB_DEBUG_TRACE_STATE,     /**< A state changed: subject is its slot, before and after its values. */
-        ERB_DEBUG_TRACE_NODE,      /**< A node changed: subject is its tag, row an ErbDebugTraceChange. */
-        ERB_DEBUG_TRACE_FAULT,     /**< The app faulted: subject is the ErbStatus. */
+        ERB_DEBUG_TRACE_EVENT = 1,  /**< An event starts: subject is an ErbDebugTraceCause, function its handler. */
+        ERB_DEBUG_TRACE_PASS,       /**< An update pass starts: subject is its number in the event, from 1. */
+        ERB_DEBUG_TRACE_EFFECT,     /**< An effect runs: function is the effect. */
+        ERB_DEBUG_TRACE_STATE,      /**< A state changed: subject is its slot, before and after its values. */
+        ERB_DEBUG_TRACE_NODE,       /**< A node changed: subject is its tag, row an ErbDebugTraceChange. */
+        ERB_DEBUG_TRACE_FAULT,      /**< The app faulted: subject is the ErbStatus. */
+        ERB_DEBUG_TRACE_SUBSCRIBER, /**< Another handler of the same native event runs: function is the handler. */
     } ErbDebugTraceKind;
 
     /** @brief Why an event ran, in an ERB_DEBUG_TRACE_EVENT entry's subject. */

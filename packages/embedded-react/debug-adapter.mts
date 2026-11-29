@@ -175,7 +175,7 @@ interface ScriptTraceItem {
 
 /** A thing an event did, as an editor gets it. */
 export interface TraceEntry {
-  /** event, pass, effect, state, node, fault, repeat or note. */
+  /** event, handler, pass, effect, state, node, fault, repeat or note. */
   kind: string;
   /** What it says: `onPress`, `count 3 -> 4`, `update pass 1`, `text changed`. */
   text: string;

@@ -757,8 +757,8 @@ with the old and new value, each update pass with the nodes it changed, and each
 its line. **Refresh**, in the view's title, reads it again, and on a running board halts the board for the read.
 
 Another editor's wrapper gets it with the `embedded-react.trace` request, which takes no arguments. Its response's
-`items` are the events, oldest first, each with `kind` (`event`, `pass`, `effect`, `state`, `node`, `fault`,
-`repeat` or `note`), `text`, `source` (`path`, `line`) where it has a line, and `children`. They are `null` when the
+`items` are the events, oldest first, each with `kind` (`event`, `handler`, `pass`, `effect`, `state`, `node`,
+`fault`, `repeat` or `note`), `text`, `source` (`path`, `line`) where it has a line, and `children`. They are `null` when the
 firmware keeps no trace.
 
 ## In an Eclipse-based IDE

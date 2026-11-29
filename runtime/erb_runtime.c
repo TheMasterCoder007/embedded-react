@@ -2571,10 +2571,11 @@ static bool post_native(int native, const int32_t* arguments)
             continue;
         }
         memset(&g_erb.event, 0, sizeof(g_erb.event));
-        TRACE(ERB_DEBUG_TRACE_EVENT,
+        /* One post is one event: the first subscriber's handler starts it, and the others run inside it. */
+        TRACE(ran ? ERB_DEBUG_TRACE_SUBSCRIBER : ERB_DEBUG_TRACE_EVENT,
               erb_u16(record + ERB_NATIVE_EVENT_FUNCTION_AT),
               0u,
-              ERB_DEBUG_TRACE_HANDLER,
+              ran ? 0u : ERB_DEBUG_TRACE_HANDLER,
               ERB_NONE);
         g_erb.in_vm = true;
         status = erb_vm_run(erb_u16(record + ERB_NATIVE_EVENT_FUNCTION_AT), registers, NULL);
@@ -2587,7 +2588,7 @@ static bool post_native(int native, const int32_t* arguments)
         memset(&update, 0, sizeof(update));
         update.kind = ERB_EVENT_UPDATE;
 #if ERB_DEBUG_TRACE_ENTRIES
-        /* The last handler's entry starts the update's event. */
+        /* The first handler's entry starts the update's event. */
         s_trace_event_said = true;
 #endif
         dispatch(&update);

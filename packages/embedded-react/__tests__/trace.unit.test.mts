@@ -42,6 +42,7 @@ const EFFECT = 3;
 const STATE = 4;
 const NODE = 5;
 const FAULT = 6;
+const SUBSCRIBER = 7;
 const HANDLER = 0;
 const INPUT = 2;
 const LOAD = 3;
@@ -463,6 +464,42 @@ describe('the update trace', () => {
     );
   });
 
+  it("shows another component's handler of the same native event inside the event", () => {
+    expect(
+      text(
+        items([
+          {kind: EVENT, function: PRESS_FUNCTION, subject: HANDLER},
+          {
+            kind: STATE,
+            function: PRESS_FUNCTION,
+            offset: 4,
+            subject: 0,
+            before: 1,
+            after: 2,
+          },
+          {kind: SUBSCRIBER, function: EFFECT_FUNCTION},
+          {
+            kind: STATE,
+            function: EFFECT_FUNCTION,
+            offset: 3,
+            subject: 0,
+            before: 2,
+            after: 3,
+          },
+          {kind: PASS, function: UPDATE_FUNCTION, subject: 1},
+        ]),
+      ),
+    ).toBe(
+      [
+        'onPress  (App.tsx:18)',
+        '  count 1 -> 2  (App.tsx:19)',
+        '  effect 1  (App.tsx:12)',
+        '    count 2 -> 3  (App.tsx:12)',
+        '  update pass 1',
+      ].join('\n'),
+    );
+  });
+
   it('refuses a trace of another build', () => {
     const memory = ring(press, 8);
     new DataView(memory.buffer).setUint32(TRACE + 12, 7, true);
@@ -475,7 +512,11 @@ describe('the update trace', () => {
     if (!hasPython) {
       return;
     }
-    const loop: Entry[] = [{kind: EVENT, subject: LOAD}, ...press];
+    const loop: Entry[] = [
+      {kind: EVENT, subject: LOAD},
+      ...press,
+      {kind: SUBSCRIBER, function: EFFECT_FUNCTION},
+    ];
     for (let pass = 1; pass <= 6; pass++) {
       loop.push(
         {kind: PASS, function: UPDATE_FUNCTION, subject: pass},

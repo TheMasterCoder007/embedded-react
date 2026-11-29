@@ -2216,7 +2216,7 @@ class ErbConsole(gdb.Command):
 
 TRACE_HEADER_BYTES = 20
 TRACE_ENTRY_BYTES = 32
-TRACE_EVENT, TRACE_PASS, TRACE_EFFECT, TRACE_STATE, TRACE_NODE, TRACE_FAULT = 1, 2, 3, 4, 5, 6
+TRACE_EVENT, TRACE_PASS, TRACE_EFFECT, TRACE_STATE, TRACE_NODE, TRACE_FAULT, TRACE_SUBSCRIBER = 1, 2, 3, 4, 5, 6, 7
 TRACE_HANDLER, TRACE_UPDATE, TRACE_INPUT, TRACE_LOAD = 0, 1, 2, 3
 TRACE_COUNT = 0x01
 TRACE_CUT_BEFORE = 0x02
@@ -2445,9 +2445,17 @@ def trace_items(runtime, last=None):
                 text = function_name(entry["function"])
                 line = trace_line(panel, entry["function"], None)
             start({"kind": "event", "text": text, "line": line, "children": []})
-        elif kind in (TRACE_PASS, TRACE_EFFECT):
+        elif kind in (TRACE_PASS, TRACE_EFFECT, TRACE_SUBSCRIBER):
             if kind == TRACE_PASS:
                 item = {"kind": "pass", "text": "update pass %d" % entry["subject"], "children": []}
+            elif kind == TRACE_SUBSCRIBER:
+                # Another component's handler of the same native event.
+                item = {
+                    "kind": "handler",
+                    "text": function_name(entry["function"]),
+                    "line": trace_line(panel, entry["function"], None),
+                    "children": [],
+                }
             else:
                 item = {
                     "kind": "effect",

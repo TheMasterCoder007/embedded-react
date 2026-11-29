@@ -38,6 +38,7 @@ interface TraceEntry {
 
 const ICONS: Record<string, string> = {
   event: 'zap',
+  handler: 'zap',
   pass: 'sync',
   effect: 'run',
   state: 'symbol-variable',
