@@ -74,6 +74,10 @@ class NodeTree implements vscode.TreeDataProvider<Row> {
    * @param session  The session.
    */
   read(session: vscode.DebugSession): void {
+    // Another session's nodes are other nodes, whatever their keys.
+    if (session.id !== this.session?.id) {
+      this.selected = null;
+    }
     this.session = session;
     this.outdated = true;
     this.changed.fire(undefined);
@@ -101,6 +105,7 @@ class NodeTree implements vscode.TreeDataProvider<Row> {
     }
     this.session = null;
     this.outdated = false;
+    this.selected = null;
     this.show([]);
     this.changed.fire(undefined);
   }
