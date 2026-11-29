@@ -34,6 +34,12 @@
 //
 // The app's commands only work on a halted board, so one that arrives while it runs halts it and resumes it.
 //
+// What the app logs shows in the debug console with the line that logged it, and the `embedded-react.live` request
+// has the app's state sent in `embedded-react.state` events as it changes, both while the app runs. A board's
+// memory is read through OpenOCD's Tcl port, which reads it beside GDB without a halt where the chip allows it.
+// Where it doesn't, they show at each stop, or "liveHalt" in the configuration halts the board for a moment to read them
+// (debug-live.mts).
+//
 // With "simulator" in the configuration there is no board and no GDB: the Flow B simulator (`embedded-react dev
 // --aot`) answers the same requests about the app from its own memory, and the editor's side is unchanged.
 
@@ -45,6 +51,7 @@ import {fileURLToPath} from 'node:url';
 import type {Readable, Writable} from 'node:stream';
 import {SimulatorLink} from './aot-sim/adapter-link.mts';
 import {startGuard, type Guard} from './debug-guard.mts';
+import {BoardLive, TclLink, type LiveAnswer} from './debug-live.mts';
 import {flashStampPath} from './flash.mts';
 import {checkGdb, type CheckedGdb} from './gdb-check.mts';
 
@@ -205,6 +212,22 @@ export const NODES_REQUEST = 'embedded-react.nodes';
  * none the outline goes. Its response's `shown` is false when the app runs or the panel can't be drawn on.
  */
 export const OUTLINE_REQUEST = 'embedded-react.outline';
+/**
+ * The editor's request to be sent the app's state while it runs: its `state` is true while a view shows it. The
+ * state then comes in STATE_EVENT events, each time it has changed.
+ */
+export const LIVE_REQUEST = 'embedded-react.live';
+/** The app's state: its `states` are the values, each with a name, a value, a type and what it holds, or null when no app runs. */
+export const STATE_EVENT = 'embedded-react.state';
+const LIVE_INTERVAL_MS = 250;
+const LIVE_LEAST_INTERVAL_MS = 20;
+/** The least time between two reads that halt the board. */
+const LIVE_HALT_INTERVAL_MS = 1000;
+const TCL_PORT = 6666;
+/** Reads that fail in a row before the session says so. */
+const LIVE_FAILURES_SAID = 3;
+/** How long after a read's halt the server's lines about it still come. */
+const QUIET_AFTER_HALT_MS = 150;
 const GDB_EXIT_MS = 1000;
 const ERRORS_KEPT = 2000;
 const ANSWER_MARK = '@erb ';
@@ -258,6 +281,10 @@ const OWN_FIELDS = [
   'port',
   'request',
   'screen',
+  'live',
+  'liveTcl',
+  'liveHalt',
+  'liveInterval',
 ];
 
 /**
@@ -474,6 +501,37 @@ export class DebugAdapter {
   private outlined = false;
   /** Said once: why the panel has no outline. */
   private outlineNote = '';
+  /** Reads a board's log and state. The simulator reads its own. */
+  private boardLive: BoardLive | null = null;
+  private tcl: TclLink | null = null;
+  /** Why OpenOCD's Tcl port can't be asked, when it can't. */
+  private tclNote = '';
+  /** OpenOCD reads this board only while it is halted. */
+  private tclHalts = false;
+  private liveOn = false;
+  private liveTimer: NodeJS.Timeout | null = null;
+  private liveBusy = false;
+  /** Where the next read of the log starts. */
+  private livePosition: number | null = null;
+  /** The editor shows the state. */
+  private stateWanted = false;
+  private stateSent = '';
+  /** The last read halted the board. */
+  private liveHalted = false;
+  /** The firmware keeps no logged lines. */
+  private noLog = false;
+  private liveNote = '';
+  /** A read has the board halted: what GDB and the server print of the halt isn't shown. */
+  private quietHalt = false;
+  /** They print the resume a moment after it. */
+  private quietUntil = 0;
+
+  private get haltIsQuiet(): boolean {
+    return this.quietHalt || Date.now() < this.quietUntil;
+  }
+
+  /** Reads that failed in a row. */
+  private liveFailures = 0;
 
   /** Requests that must not overlap: the app's breakpoints, and the start of the run. */
   private lane: Promise<void> = Promise.resolve();
@@ -581,6 +639,12 @@ export class DebugAdapter {
         return this.nodes(request);
       case OUTLINE_REQUEST:
         return this.outline(request, args);
+      case LIVE_REQUEST:
+        await this.started;
+        this.stateWanted = Boolean(args.state);
+        this.stateSent = '';
+        this.respond(request, {live: this.liveOn});
+        return this.pollLive();
       case 'configurationDone':
         return this.inLane(() => {
           this.running = this.session === 'launch' || this.simulator !== null;
@@ -810,6 +874,10 @@ export class DebugAdapter {
         this.ended = true;
         break;
     }
+    // What GDB prints of a halt the session made to read the app.
+    if (message.event === 'output' && this.haltIsQuiet) {
+      return;
+    }
     this.event(message.event, message.body);
   }
 
@@ -884,6 +952,8 @@ export class DebugAdapter {
       }
     }
     this.event('stopped', stopped);
+    // What the app logged on its way here, and the state it stopped with.
+    void this.pollLive();
   }
 
   /** Drops what `flash --changed` goes by, so the next flash writes the package whatever the last one wrote. */
@@ -991,6 +1061,7 @@ export class DebugAdapter {
       // The app runs on while the editor sends its breakpoints.
       this.running = true;
       this.respond(request);
+      this.startLive();
       return;
     }
 
@@ -1023,6 +1094,8 @@ export class DebugAdapter {
       throw error;
     }
     this.respond(request);
+    await this.openTcl(config);
+    this.startLive();
   }
 
   /**
@@ -1144,6 +1217,15 @@ export class DebugAdapter {
     this.appFiles = info.files ?? null;
     this.appSource = config.source ?? (info.source || null);
     this.hook = Boolean(info.hook);
+    if (
+      config.live !== false &&
+      typeof info.descriptor === 'number' &&
+      // The reader is for a board's 4-byte pointers: a program on a 64-bit host has no live reads.
+      info.pointerBytes === 4 &&
+      typeof config.debugFile === 'string'
+    ) {
+      this.boardLive = new BoardLive(info.descriptor, config.debugFile);
+    }
     if (config.program && !info.hook) {
       this.say(
         'embedded-react: the firmware has no breakpoint hook, so breakpoints and stepping in the app are off. Build it with ERB_DEBUG_HOOK=1.',
@@ -1318,7 +1400,9 @@ export class DebugAdapter {
     const onOutput = (chunk: Buffer) => {
       const text = chunk.toString('utf8');
       printed = (printed + text).slice(-ERRORS_KEPT);
-      this.event('output', {category: 'console', output: text});
+      if (!this.haltIsQuiet) {
+        this.event('output', {category: 'console', output: text});
+      }
     };
     if (guard) {
       // The guard starts it, outside the adapter's process tree.
@@ -1379,6 +1463,9 @@ export class DebugAdapter {
   }
 
   private async disconnect(request: Message): Promise<void> {
+    // A read that has the board halted resumes it before the session leaves.
+    this.stopLive();
+    await this.lane;
     if (this.simulator) {
       // The simulator drops the breakpoints and runs the app on when the connection closes.
       this.ended = true;
@@ -1414,6 +1501,9 @@ export class DebugAdapter {
    * @param now  True when the adapter itself is ending, so GDB can't be given time to end by itself.
    */
   end(now = false): void {
+    this.stopLive();
+    this.tcl?.close();
+    this.tcl = null;
     this.simulator?.close();
     this.simulator = null;
     this.server?.kill();
@@ -1429,6 +1519,218 @@ export class DebugAdapter {
     } else if (gdb) {
       gdb.stdin.end();
       setTimeout(() => gdb.kill(), GDB_EXIT_MS).unref();
+    }
+  }
+
+  // --------------------------------------------------------------------------------------------------------------
+  // The log and the state while the app runs
+  // --------------------------------------------------------------------------------------------------------------
+
+  /**
+   * Connects to OpenOCD's Tcl port, which reads a board's memory while GDB has it running.
+   *
+   * @param config  The launch configuration.
+   */
+  private async openTcl(config: Record<string, any>): Promise<void> {
+    // Only beside a GDB server: a program GDB runs itself has none.
+    if (!this.boardLive || !config.target) {
+      return;
+    }
+    const named = /^([^:]*):(\d+)$/.exec(String(config.liveTcl ?? ''));
+    const host =
+      named?.[1] ||
+      /^(?:tcp:)?([^:]*):\d+$/.exec(config.target)?.[1] ||
+      'localhost';
+    const port = named ? Number(named[2]) : TCL_PORT;
+    this.tcl = await TclLink.open(host, port);
+    if (!this.tcl) {
+      this.tclNote = `no OpenOCD answers on its Tcl port at ${host}:${port}`;
+    }
+  }
+
+  /** Starts the reads of the app's log and state. */
+  private startLive(): void {
+    if (
+      this.config.live === false ||
+      this.ended ||
+      (!this.simulator && !this.boardLive)
+    ) {
+      return;
+    }
+    this.liveOn = true;
+    this.scheduleLive();
+  }
+
+  private stopLive(): void {
+    this.liveOn = false;
+    if (this.liveTimer) {
+      clearTimeout(this.liveTimer);
+      this.liveTimer = null;
+    }
+  }
+
+  private scheduleLive(): void {
+    if (!this.liveOn) {
+      return;
+    }
+    const asked = Number(this.config.liveInterval);
+    const interval =
+      Number.isFinite(asked) && asked > 0
+        ? Math.max(asked, LIVE_LEAST_INTERVAL_MS)
+        : LIVE_INTERVAL_MS;
+    this.liveTimer = setTimeout(
+      () => {
+        void this.pollLive().then(() => this.scheduleLive());
+      },
+      this.liveHalted ? Math.max(interval, LIVE_HALT_INTERVAL_MS) : interval,
+    );
+    this.liveTimer.unref();
+  }
+
+  /** Says something about the live reads once, not at every read. */
+  private noteLive(note: string): void {
+    if (note !== this.liveNote) {
+      this.liveNote = note;
+      this.say(`embedded-react: ${note}`);
+    }
+  }
+
+  /** Reads what the app logged since the last read, and its state when the editor shows it, and sends them on. */
+  private async pollLive(): Promise<void> {
+    // With no log to read and no view to fill, there is nothing to halt a board for.
+    if (!this.liveOn || this.liveBusy || (this.noLog && !this.stateWanted)) {
+      return;
+    }
+    this.liveBusy = true;
+    try {
+      const wanted = this.stateWanted;
+      const answer = this.simulator
+        ? ((await this.simulator.ask({
+            do: 'live',
+            position: this.livePosition,
+            state: wanted,
+          })) as LiveAnswer)
+        : await this.readBoard(wanted);
+      if (answer && this.liveOn) {
+        this.sendLive(answer, wanted);
+      }
+      this.liveFailures = 0;
+    } catch (error: any) {
+      // A board caught as it boots reads as anything: a read that fails is said when the next ones fail too.
+      if (this.liveOn && ++this.liveFailures >= LIVE_FAILURES_SAID) {
+        this.noteLive(
+          `the app's log and state can't be read: ${error.message}`,
+        );
+      }
+    } finally {
+      this.liveBusy = false;
+    }
+  }
+
+  /**
+   * Reads a board's log and state: through OpenOCD's Tcl port, or else through GDB, which reads a halted board.
+   *
+   * @param state  Whether to read the state.
+   *
+   * @returns What was read, or null when the board runs and can't be read as it does.
+   */
+  private async readBoard(state: boolean): Promise<LiveAnswer | null> {
+    const live = this.boardLive;
+    if (!live) {
+      return null;
+    }
+    this.liveHalted = false;
+    const tcl = this.tcl;
+    // OpenOCD prints each read it refuses, so a running board that refused one isn't asked again.
+    if (tcl?.open && !(this.running && this.tclHalts)) {
+      const running = this.running;
+      try {
+        return await live.poll(
+          (address, length) => tcl.read(address, length),
+          this.livePosition,
+          state,
+        );
+      } catch (error: any) {
+        this.tclHalts ||= running;
+        this.tclNote = `OpenOCD says: ${String(error.message)
+          .trim()
+          .replace(/\s*\n\s*/g, ', ')}`;
+      }
+    }
+    let answer: LiveAnswer | null = null;
+    await this.inLane(async () => {
+      if (!this.gdb || !this.liveOn) {
+        return;
+      }
+      const read = () =>
+        live.poll(
+          async (address, length) => {
+            const found = await this.erb({
+              do: 'read',
+              ranges: [[address, length]],
+            });
+            return Uint8Array.from(Buffer.from(found.memory[0], 'hex'));
+          },
+          this.livePosition,
+          state,
+        );
+      if (!this.running) {
+        answer = await read();
+      } else if (this.config.liveHalt) {
+        this.liveHalted = true;
+        this.quietHalt = true;
+        try {
+          answer = await this.whileHalted(read);
+        } finally {
+          this.quietHalt = false;
+          this.quietUntil = Date.now() + QUIET_AFTER_HALT_MS;
+        }
+      } else {
+        this.noteLive(
+          `the app's log and state show at each stop, as the board can't be read while it runs (${this.tclNote || 'it has no OpenOCD'}). "liveHalt": true in the configuration halts it for a moment to read them.`,
+        );
+      }
+    });
+    return answer;
+  }
+
+  /**
+   * Sends the editor what a read found: the lines to the debug console, and the state when it changed.
+   *
+   * @param answer  What was read.
+   * @param wanted  Whether the state was asked for.
+   */
+  private sendLive(answer: LiveAnswer, wanted: boolean): void {
+    if (answer.position === null && !this.noLog) {
+      this.noLog = true;
+      this.noteLive(
+        "the firmware keeps no logged lines for the debugger, so the app's console output isn't shown here. It keeps them when it is built with ERB_DEBUG_HOOK=1 or gives ERB_DEBUG_LOG_BYTES a size.",
+      );
+    }
+    this.noLog = answer.position === null;
+    this.livePosition = answer.position;
+    if (answer.lost) {
+      this.say(
+        'embedded-react: the app logged more than the firmware keeps between two reads, so some lines are missing here.',
+      );
+    }
+    for (const line of answer.lines) {
+      const body: Record<string, any> = {
+        category: line.report ? 'console' : 'stdout',
+        output: `${line.report ? 'ERB: ' : ''}${line.text}\n`,
+      };
+      if (line.file !== undefined && line.line !== undefined) {
+        body.source = this.appSourceOf(line.file);
+        body.line = line.line - this.lineShift;
+      }
+      this.event('output', body);
+    }
+    if (wanted && this.stateWanted && answer.states !== undefined) {
+      const states = JSON.stringify(answer.states);
+      if (states !== this.stateSent) {
+        this.stateSent = states;
+        this.event(STATE_EVENT, {states: answer.states});
+      }
     }
   }
 

@@ -278,6 +278,14 @@ const COUNTER_STOP = new RegExp(
 );
 const COUNTER_CHECKS: Check[] = [
   {command: 'erb print count', expected: /^count = 4$/m},
+  // What the app logged on its way here, from the lines the firmware keeps.
+  {
+    command: 'erb console',
+    expected: new RegExp(
+      `^bump 1 from 0  \\(${file}:18\\)$[\\s\\S]*^bump 1 from 4  \\(${file}:18\\)$`,
+      'm',
+    ),
+  },
   {
     command: 'erb print mood === "calm" && label.length > 3',
     expected: / = true$/m,

@@ -20,7 +20,7 @@
 // configuration, which starts `embedded-react dev --aot` there. Then it sets a breakpoint in a handler, taps the
 // button through the simulator's page connection as a browser would, and checks the stop, the call stack, the locals
 // and state, stepping, setting state, that the panel is frozen at a stop, a save's reload keeping the breakpoint, a
-// pause, and a break on a state's change. A second session attaches to a simulator that already runs the list-fault
+// pause, and a break on a state's change, and that a logged line and the state arrive while the app runs. A second session attaches to a simulator that already runs the list-fault
 // fixture, whose handler reads a row its list doesn't have, and checks the stop at the fault.
 //
 // It needs the prebuilt simulator in sim/ (node tools/web-sim/build.mts).
@@ -296,6 +296,15 @@ async function session(project: string, port: number): Promise<void> {
       threads.body,
     );
 
+    await editor.request('embedded-react.live', {state: true});
+    const running = await editor.event('embedded-react.state');
+    check(
+      "the app's state is sent while it runs",
+      value(running.body?.states, 'count') === '0' &&
+        value(running.body?.states, 'label') === '"none yet"',
+      running.body,
+    );
+
     page = new Page(port);
     await page.opened();
     page.tap(PLUS);
@@ -305,6 +314,16 @@ async function session(project: string, port: number): Promise<void> {
       stop.body?.reason === 'breakpoint' &&
         stop.body.hitBreakpointIds?.[0] === breakpoint?.id,
       stop.body,
+    );
+    const logged = await editor.event(
+      'output',
+      event => event.body?.output === 'bump 1 from 0\n',
+    );
+    check(
+      'a line the app logged shows with the line that logged it',
+      logged.body?.source?.path === source &&
+        logged.body.line === line("console.log('bump'"),
+      logged.body,
     );
     let frames = await editor.stack();
     // The compiler inlines bump() into the handler, so the handler is the one frame.
@@ -533,6 +552,15 @@ async function session(project: string, port: number): Promise<void> {
       breakpoints: [],
     });
     await editor.request('continue', {threadId: 1});
+    const climbed = await editor.event(
+      'embedded-react.state',
+      event => value(event.body?.states, 'count') === '1',
+    );
+    check(
+      'the state is sent again when the running app changes it',
+      value(climbed.body?.states, 'label') === '"last up at 1"',
+      climbed.body,
+    );
 
     await editor.request('pause', {threadId: 1});
     const paused = await editor.event('stopped');

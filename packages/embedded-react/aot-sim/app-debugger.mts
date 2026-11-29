@@ -59,6 +59,7 @@ import {
   typeName,
 } from './values.mts';
 import type {Found, Frame, Line, Memory, Value} from './values.mts';
+import {drainLog, liveState, loggedAt} from './live.mts';
 
 const STEP_NONE = 0;
 const STEP_INTO = 1;
@@ -792,6 +793,8 @@ export class AppDebugger {
           return this.watch(request);
         case 'evaluate':
           return this.evaluateRequest(request);
+        case 'live':
+          return this.live(request);
         case 'nodes': {
           const app = this.app();
           return {nodes: nodeTree(app, app.runtime.engineAddress)};
@@ -805,6 +808,39 @@ export class AppDebugger {
       // Whatever a request trips over is its own failure: the simulator runs on.
       return {error: error instanceof Error ? error.message : String(error)};
     }
+  }
+
+  /**
+   * What the app logged since the adapter last asked, and its state when the request asks for it. It needs no stop.
+   */
+  private live(request: Record<string, any>): Record<string, any> {
+    const runtime = this.runtime();
+    let app: App | null = null;
+    try {
+      app = this.app();
+    } catch {
+      // No app runs: what it logged before it ended is still there.
+    }
+    const answer: Record<string, any> = {lines: [], position: null};
+    if (runtime.log) {
+      const reader = drainLog(runtime.log, request.position ?? null);
+      let step = reader.next();
+      while (!step.done) {
+        step = reader.next(this.target.read(...step.value));
+      }
+      const panel = app?.panel;
+      answer.position = step.value.position;
+      answer.lost = step.value.lost;
+      answer.lines = step.value.lines.map(logged => ({
+        text: logged.text,
+        report: logged.report,
+        ...(panel ? loggedAt(panel, logged) : null),
+      }));
+    }
+    if (request.state) {
+      answer.states = app ? liveState(app) : null;
+    }
+    return answer;
   }
 
   /** Where the app stopped: its frames, and whether the hook made the stop. */

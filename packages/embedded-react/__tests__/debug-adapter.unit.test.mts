@@ -24,6 +24,7 @@ import {
   type AdapterOptions,
   type Message,
 } from '../debug-adapter.mts';
+import {Board, DESCRIPTOR, LOG_LINE} from './board-memory.mts';
 
 const APP_ID = 0x10000000;
 const STATE_ID = 0x20000000;
@@ -49,6 +50,9 @@ class FakeGdb {
   sync: Body = {};
   /** Whether the firmware has the hook. */
   hook = true;
+  /** The board whose memory `erb dap read` reads, for a firmware whose descriptor the script finds. */
+  board: Board | null = null;
+  pointerBytes = 4;
   /** The exception filters GDB was last given. */
   exceptionFilters: string[] = [];
   /** The arguments of each request's last call, by its command. */
@@ -78,7 +82,17 @@ class FakeGdb {
     });
   }
 
-  private erb(request: Body): Body {
+  private async erb(request: Body): Promise<Body> {
+    if (request.do === 'read') {
+      // Counted once for a run of reads.
+      if (this.asked.at(-1) !== 'erb read') this.asked.push('erb read');
+      const [address, length] = request.ranges[0];
+      return {
+        memory: [
+          Buffer.from(await this.board!.read(address, length)).toString('hex'),
+        ],
+      };
+    }
     this.asked.push(`erb ${request.do}`);
     this.erbRequests.push(request);
     switch (request.do) {
@@ -92,6 +106,9 @@ class FakeGdb {
           ],
           source: '',
           hook: true,
+          ...(this.board
+            ? {descriptor: DESCRIPTOR, pointerBytes: this.pointerBytes}
+            : null),
         };
       case 'status':
         return this.status;
@@ -245,7 +262,7 @@ class FakeGdb {
     }
   }
 
-  private onRequest(request: Message): void {
+  private async onRequest(request: Message): Promise<void> {
     const args: Body = request.arguments ?? {};
     if (request.command === 'evaluate' && args.context === 'repl') {
       const encoded = /^erb dap (.+)$/.exec(args.expression);
@@ -253,7 +270,7 @@ class FakeGdb {
         this.consoleCommands.push(args.expression);
         return this.respond(request, {result: '', variablesReference: 0});
       }
-      const answer = this.erb(
+      const answer = await this.erb(
         JSON.parse(Buffer.from(encoded[1], 'base64').toString('utf8')),
       );
       return this.respond(request, {
@@ -289,6 +306,7 @@ class FakeGdb {
         return this.respond(request, {});
       case 'pause':
         this.running = false;
+        this.event('output', {category: 'stdout', output: 'Target halted\n'});
         this.respond(request);
         return this.event('stopped', {reason: 'pause', threadId: 1});
       case 'stackTrace':
@@ -1436,6 +1454,122 @@ describe('debug adapter', () => {
       'monitor resume',
       'disconnect',
     ]);
+  });
+
+  /** Waits for an event that passes a test. */
+  const eventually = async (
+    editor: Editor,
+    passes: (event: Message) => boolean,
+  ): Promise<Message> => {
+    for (let waited = 0; waited < 10000; waited += 5) {
+      const found = editor.events.find(passes);
+      if (found) return found;
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    throw new Error('no such event');
+  };
+  const printed = (text: string) => (event: Message) =>
+    event.event === 'output' && String(event.body?.output).includes(text);
+
+  it('reads what the app logged and its state at a stop, through GDB', async () => {
+    const editor = new Editor();
+    const board = new Board();
+    editor.gdb.board = board;
+    await editor.start('launch', {
+      debugFile: board.debugFile(),
+      liveInterval: 10,
+    });
+    board.log('bump 1 from 0');
+    await editor.stopInApp();
+    const line = await eventually(editor, printed('bump 1 from 0'));
+    expect(line.body).toMatchObject({
+      category: 'stdout',
+      output: 'bump 1 from 0\n',
+      source: {name: 'App.tsx'},
+      line: LOG_LINE,
+    });
+    expect(editor.gdb.asked).not.toContain('pause');
+
+    expect(
+      (await editor.request('embedded-react.live', {state: true})).body,
+    ).toEqual({live: true});
+    const state = await eventually(
+      editor,
+      event => event.event === 'embedded-react.state',
+    );
+    expect(state.body.states).toEqual([
+      {name: 'count', value: '0', type: 'int'},
+      {name: 'label', value: '"none yet"', type: 'string'},
+    ]);
+  });
+
+  it('leaves a running board alone when it has no way to read it, and says so once', async () => {
+    const editor = new Editor();
+    const board = new Board();
+    editor.gdb.board = board;
+    await editor.start('launch', {
+      debugFile: board.debugFile(),
+      liveInterval: 5,
+    });
+    board.log('bump 1 from 0');
+    await eventually(editor, printed('show at each stop'));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(editor.gdb.asked).toEqual([]);
+    expect(editor.events.filter(printed('show at each stop')).length).toBe(1);
+    expect(editor.events.some(printed('bump 1'))).toBe(false);
+  });
+
+  it('halts a running board for a moment to read it when the configuration lets it', async () => {
+    const editor = new Editor();
+    const board = new Board();
+    editor.gdb.board = board;
+    await editor.start('launch', {
+      debugFile: board.debugFile(),
+      liveHalt: true,
+      liveInterval: 5,
+    });
+    board.log('bump 1 from 0');
+    await eventually(editor, printed('bump 1 from 0'));
+    expect(editor.gdb.asked.slice(0, 3)).toEqual([
+      'pause',
+      'erb read',
+      'continue',
+    ]);
+    expect(editor.events.some(event => event.event === 'stopped')).toBe(false);
+    // What GDB prints of such a halt stays out of the console.
+    expect(editor.events.some(printed('Target halted'))).toBe(false);
+  });
+
+  it('turns the live reads off with "live": false', async () => {
+    const editor = new Editor();
+    const board = new Board();
+    editor.gdb.board = board;
+    await editor.start('launch', {
+      debugFile: board.debugFile(),
+      live: false,
+      liveHalt: true,
+      liveInterval: 5,
+    });
+    board.log('bump 1 from 0');
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(editor.gdb.asked).toEqual([]);
+    expect(
+      (await editor.request('embedded-react.live', {state: true})).body,
+    ).toEqual({live: false});
+  });
+
+  it('reads nothing while a program with 8-byte pointers runs', async () => {
+    const editor = new Editor();
+    const board = new Board();
+    editor.gdb.board = board;
+    editor.gdb.pointerBytes = 8;
+    await editor.start('launch', {
+      debugFile: board.debugFile(),
+      liveHalt: true,
+      liveInterval: 5,
+    });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(editor.gdb.asked).toEqual([]);
   });
 
   it("refuses to attach with a debug file of another build than the board's app", async () => {

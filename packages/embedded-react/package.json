@@ -53,6 +53,7 @@
     "fault-decode.mts",
     "debug-adapter.mts",
     "debug-guard.mts",
+    "debug-live.mts",
     "gdb-check.mts",
     "compile-bin.mts",
     "persist-transform.mts",

@@ -13,6 +13,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Added
 
+- Flow B: a debug session prints what the app logs in the Debug Console, each line with its source line, and the VS
+  Code extension's Live State view shows the state as it changes, both while the app runs. A board is read
+  through OpenOCD without a halt where the chip allows it.
 - Flow B: the VS Code extension shows the app's node tree at a stop, with each node's rect and props. A click on a
   node opens its element's line and outlines it on the panel, on an STM32 with an LTDC panel and in the simulator.
 - Flow B: an app debugs from an Eclipse-based IDE through LSP4E and from CLion through LSP4IJ, with a guide section

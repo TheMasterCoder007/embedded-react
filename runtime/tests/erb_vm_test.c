@@ -869,6 +869,52 @@ static void test_log(void)
           "with no log hook it does nothing");
 }
 
+#if ERB_DEBUG_LOG_BYTES
+/** @brief Copies @p count bytes of the debugger's log from the byte counted @p at. */
+static void debug_log_read(uint32_t at, void* bytes, uint32_t count)
+{
+    const ErbDebugLog* log = erb_debug.log;
+    for (uint32_t index = 0; index < count; index++)
+    {
+        ((uint8_t*)bytes)[index] = log->data[(at + index) % log->capacity];
+    }
+}
+
+/** @brief The debugger's log keeps whole lines with the place that logged each, and drops the oldest for room. */
+static void test_debug_log(void)
+{
+    const ErbDebugLog* log = erb_debug.log;
+    const uint16_t function = log_helper(true);
+    const uint32_t line_bytes = ERB_DEBUG_LOG_HEADER + 7u;
+    const uint32_t before = log->written;
+    /* Enough to overwrite the ring twice. */
+    const uint32_t lines = 2u * log->capacity / line_bytes + 1u;
+    for (uint32_t index = 0; index < lines; index++)
+    {
+        s_log[0] = '\0';
+        call(function, 0, 0);
+    }
+    CHECK(log->written - before == lines * line_bytes, "each logged line is counted with its header");
+    CHECK(log->written - log->first <= log->capacity, "the lines kept fit the ring");
+    CHECK((log->written - log->first) % line_bytes == 0u && log->written - log->first > log->capacity - line_bytes,
+          "and only whole lines were dropped for room");
+    uint32_t whole = 0;
+    for (uint32_t at = log->first; at != log->written; at += line_bytes)
+    {
+        uint16_t logged_by = 0;
+        uint16_t length = 0;
+        uint32_t offset = 0;
+        char text[8] = {0};
+        debug_log_read(at, &logged_by, sizeof(logged_by));
+        debug_log_read(at + 2u, &length, sizeof(length));
+        debug_log_read(at + 4u, &offset, sizeof(offset));
+        debug_log_read(at + ERB_DEBUG_LOG_HEADER, text, 7u);
+        whole += (logged_by == function && length == 7u && offset == 4u && strcmp(text, "count 7") == 0) ? 1u : 0u;
+    }
+    CHECK(whole == (log->written - log->first) / line_bytes, "each kept line has its function, its FMTLOG and its text");
+}
+#endif
+
 /** @brief The label toUpperCase leaves after printing @p first, then @p second as the last piece. */
 static const char* upper_cased(const char* first, const char* second)
 {
@@ -2258,6 +2304,9 @@ int main(void)
     test_integer_text();
     test_fixed_text();
     test_log();
+#if ERB_DEBUG_LOG_BYTES
+    test_debug_log();
+#endif
     test_string_helpers();
     test_lists();
     test_split();
