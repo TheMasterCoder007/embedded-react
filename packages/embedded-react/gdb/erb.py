@@ -2234,14 +2234,14 @@ def trace_entries(runtime):
     holds. None when the firmware keeps no trace."""
     if not runtime.trace:
         return None
-    written, capacity, build_id, panel, entry_bytes = struct.unpack(endian() + "IIIHH", read(runtime.trace, 16))
-    entries_address = read_pointer(runtime.trace + 16)
+    written, _, capacity, build_id, panel, entry_bytes = struct.unpack(endian() + "IIIIHH", read(runtime.trace, 20))
+    entries_address = read_pointer(runtime.trace + (20 if pointer_bytes() == 4 else 24))
     if not capacity or entry_bytes != TRACE_ENTRY_BYTES:
         raise ErbError("the trace's entries are %d bytes, but this script reads %d" % (entry_bytes, TRACE_ENTRY_BYTES))
     data = read(entries_address, capacity * TRACE_ENTRY_BYTES)
-    # An entry the runtime was writing while the ring was read is dropped with those before it.
-    written_after = read_value("I", runtime.trace)
-    first = max(0, written - capacity, written_after - capacity + 1)
+    # An entry the runtime started while the ring was read, or before a halt, overwrote those before it.
+    writing = read_value("I", runtime.trace + 4)
+    first = max(0, written - capacity, writing - capacity)
     entries = []
     for number in range(first, written):
         at = (number % capacity) * TRACE_ENTRY_BYTES

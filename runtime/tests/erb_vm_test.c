@@ -1894,6 +1894,7 @@ static void test_debug_trace(void)
     CHECK(load(), "loads");
     CHECK(trace->entry_bytes == sizeof(ErbDebugTraceEntry) && trace->capacity == ERB_DEBUG_TRACE_ENTRIES,
           "the trace says its size");
+    CHECK(trace->writing == trace->written, "and no entry is being written between events");
     CHECK(trace_entry(0)->kind == ERB_DEBUG_TRACE_EVENT && trace_entry(0)->subject == ERB_DEBUG_TRACE_LOAD,
           "a load starts it again");
 

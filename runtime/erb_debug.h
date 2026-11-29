@@ -152,12 +152,14 @@ extern "C"
 
     /**
      * @brief What the events did since the package loaded, oldest first, in a ring the runtime writes and a debugger
-     *        reads. Entry n is at entries[n % capacity]. The runtime writes an entry, then counts it, so the entries
-     *        from written - capacity + 1 on are whole when written is read after them.
+     *        reads. Entry n is at entries[n % capacity]. The runtime counts an entry in writing, writes it, then counts
+     *        it in written. A reader takes written, reads the entries, then takes writing: those from
+     *        writing - capacity on are whole.
      */
     typedef struct
     {
         volatile uint32_t written; /**< Entries written since the package loaded. */
+        volatile uint32_t writing; /**< Entries started: one more than written while one is being written. */
         uint32_t capacity;         /**< Entries the ring holds. */
         uint32_t build_id;         /**< The package the entries are of: it stays after a fault. */
         uint16_t panel;            /**< Its layout. */

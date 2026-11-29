@@ -470,7 +470,9 @@ size_t erb_error_message(const ErbError* error, char* buffer, size_t capacity)
 void erb_rt_trace(const ErbDebugTraceEntry* entry)
 {
     const uint32_t written = s_debug_trace.written;
-    s_debug_trace_entries[written % ERB_DEBUG_TRACE_ENTRIES] = *entry;
+    /* A board halted from here until written moves has the oldest entry half overwritten. */
+    s_debug_trace.writing = written + 1u;
+    ((volatile ErbDebugTraceEntry*)s_debug_trace_entries)[written % ERB_DEBUG_TRACE_ENTRIES] = *entry;
     s_debug_trace.written = written + 1u;
 }
 
@@ -2155,6 +2157,7 @@ static ErbStatus start(const ErbConfig* config)
     g_erb.error.function = ERB_NONE;
 #if ERB_DEBUG_TRACE_ENTRIES
     s_debug_trace.written = 0u;
+    s_debug_trace.writing = 0u;
     s_debug_trace.build_id = g_erb.program.build_id;
     s_debug_trace.panel = g_erb.program.panel;
     s_trace_event_said = false;

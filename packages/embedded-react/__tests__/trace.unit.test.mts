@@ -151,15 +151,21 @@ const value = (written: number | string | undefined): Uint8Array => {
 };
 
 /** A ring of `capacity` entries the runtime has written `entries` to, in a memory to read it from. */
-function ring(entries: Entry[], capacity: number): Uint8Array {
+function ring(
+  entries: Entry[],
+  capacity: number,
+  midWrite = false,
+): Uint8Array {
   const memory = new Uint8Array(ENTRIES + capacity * 32);
   const view = new DataView(memory.buffer);
   view.setUint32(TRACE, entries.length, true);
-  view.setUint32(TRACE + 4, capacity, true);
-  view.setUint32(TRACE + 8, BUILD, true);
-  view.setUint16(TRACE + 12, 0, true);
-  view.setUint16(TRACE + 14, 32, true);
-  view.setUint32(TRACE + 16, ENTRIES, true);
+  // Halted while the runtime wrote the next entry.
+  view.setUint32(TRACE + 4, entries.length + (midWrite ? 1 : 0), true);
+  view.setUint32(TRACE + 8, capacity, true);
+  view.setUint32(TRACE + 12, BUILD, true);
+  view.setUint16(TRACE + 16, 0, true);
+  view.setUint16(TRACE + 18, 32, true);
+  view.setUint32(TRACE + 20, ENTRIES, true);
   entries.forEach((entry, number) => {
     const at = ENTRIES + (number % capacity) * 32;
     memory.fill(0, at, at + 32);
@@ -295,9 +301,10 @@ describe('the update trace', () => {
   it('keeps the entries the ring still holds once it has wrapped', () => {
     const entries = [...press, ...press];
     const found = read(ring(entries, 10));
-    // The oldest is dropped too: a board paused while the runtime wrote the next entry has half overwritten it.
-    expect(found.entries).toHaveLength(9);
-    expect(found.dropped).toBe(entries.length - 9);
+    expect(found.entries).toHaveLength(10);
+    expect(found.dropped).toBe(entries.length - 10);
+    // A board halted while the runtime wrote the next entry has the oldest half overwritten.
+    expect(read(ring(entries, 10, true)).entries).toHaveLength(9);
     expect(text(items(entries, 10)).split('\n')[0]).toBe(
       'an earlier event, whose start the ring no longer holds',
     );
@@ -381,7 +388,7 @@ describe('the update trace', () => {
 
   it('refuses a trace of another build', () => {
     const memory = ring(press, 8);
-    new DataView(memory.buffer).setUint32(TRACE + 8, 7, true);
+    new DataView(memory.buffer).setUint32(TRACE + 12, 7, true);
     expect(() => traceItems(file, read(memory), () => '')).toThrow(
       /build 00000007, but the debug file is build 1234abcd/,
     );

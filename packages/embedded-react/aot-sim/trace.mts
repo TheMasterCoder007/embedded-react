@@ -35,8 +35,9 @@ import type {
   DebugState,
 } from '../aot/compiler/package/debug-file.mts';
 
-const HEADER_BYTES = 20;
-const ENTRIES_AT = 16;
+const HEADER_BYTES = 24;
+const WRITING_AT = 4;
+const ENTRIES_AT = 20;
 const ENTRY_BYTES = 32;
 const VALUE_BYTES = 8;
 
@@ -122,10 +123,10 @@ export function* readTrace(
   const header = yield [trace, HEADER_BYTES];
   const view = new DataView(header.buffer, header.byteOffset, HEADER_BYTES);
   const written = view.getUint32(0, true);
-  const capacity = view.getUint32(4, true);
-  const buildId = view.getUint32(8, true);
-  const panel = view.getUint16(12, true);
-  const entryBytes = view.getUint16(14, true);
+  const capacity = view.getUint32(8, true);
+  const buildId = view.getUint32(12, true);
+  const panel = view.getUint16(16, true);
+  const entryBytes = view.getUint16(18, true);
   const entries = view.getUint32(ENTRIES_AT, true);
   if (capacity === 0 || entryBytes !== ENTRY_BYTES) {
     throw new DebugError(
@@ -133,14 +134,13 @@ export function* readTrace(
     );
   }
   const data = yield [entries, capacity * ENTRY_BYTES];
-  // An entry the runtime was writing while the ring was read is dropped with those before it.
-  const again = yield [trace, 4];
-  const writtenAfter = new DataView(
-    again.buffer,
-    again.byteOffset,
-    4,
-  ).getUint32(0, true);
-  const first = Math.max(0, written - capacity, writtenAfter - capacity + 1);
+  // An entry the runtime started while the ring was read, or before a halt, overwrote those before it.
+  const again = yield [trace + WRITING_AT, 4];
+  const writing = new DataView(again.buffer, again.byteOffset, 4).getUint32(
+    0,
+    true,
+  );
+  const first = Math.max(0, written - capacity, writing - capacity);
   const found: TraceEntry[] = [];
   const read = new DataView(data.buffer, data.byteOffset, data.byteLength);
   for (let number = first; number < written; number++) {
