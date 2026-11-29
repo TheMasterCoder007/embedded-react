@@ -108,7 +108,7 @@ gdb build/firmware.elf -ex "target extended-remote :3333"
 ```
 
 The Arm GNU toolchain's `arm-none-eabi-gdb` and STM32CubeIDE's have no Python. Use the Arm GNU toolchain's
-`arm-none-eabi-gdb-py`, or your system's `gdb` or `gdb-multiarch`:
+`arm-none-eabi-gdb-py`, `gdb-multiarch` on Linux, or Homebrew's `gdb` on macOS:
 [A GDB for the board](#a-gdb-for-the-board). Attaching halts the board where it was, without a reset.
 
 ### ESP32-S3, over its built-in JTAG
@@ -539,6 +539,9 @@ An STM32 with an ST-Link:
 ```
 
 On a dual-bank STM32H7 the server's arguments gain `"-c", "set DUAL_BANK 1"` before the target file.
+
+On Linux, `"gdb"` here and in the RP2040's configuration is `"gdb-multiarch"`: the system's `gdb` debugs only
+the host. Homebrew's `gdb` on macOS debugs Arm boards too. The snippets ask which to run.
 
 An ESP32-S3 over its built-in JTAG:
 
