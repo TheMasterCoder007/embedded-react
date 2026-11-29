@@ -31,6 +31,8 @@
 //   - the `embedded-react.nodes` request, which is the adapter's own, answers the node tree as `er nodes` prints it,
 //     with each node's props, for an editor to show, and `embedded-react.outline` outlines a node on the halted
 //     board's panel
+//   - the `embedded-react.trace` request answers what the last events did as `erb trace` prints it: each handler,
+//     the states it set, the update passes, the nodes they changed and the effects, each with its source line
 //
 // The app's commands only work on a halted board, so one that arrives while it runs halts it and resumes it.
 //
@@ -161,6 +163,27 @@ interface ScriptNode {
   children: ScriptNode[];
 }
 
+/** A thing an event did, as the script and the simulator answer it. */
+interface ScriptTraceItem {
+  kind: string;
+  text: string;
+  /** Its line: the file by its index in the debug file's files. */
+  file?: number;
+  line?: number;
+  children?: ScriptTraceItem[];
+}
+
+/** A thing an event did, as an editor gets it. */
+export interface TraceEntry {
+  /** event, handler, pass, effect, state, node, fault, repeat or note. */
+  kind: string;
+  /** What it says: `onPress`, `count 3 -> 4`, `update pass 1`, `text changed`. */
+  text: string;
+  /** The source line it was done at. */
+  source?: {name: string; path?: string; line: number};
+  children?: TraceEntry[];
+}
+
 /** A node of the tree, as an editor gets it. */
 export interface TreeNode {
   /** The engine's tag for the node, which a later stop may give to another. */
@@ -207,6 +230,11 @@ const SIMULATOR_ATTACH_MS = 2000;
 const SIMULATOR_EVENT = 'embedded-react.simulator';
 /** The editor's request for the node tree. Its response's `nodes` are the tops, each a TreeNode. */
 export const NODES_REQUEST = 'embedded-react.nodes';
+/**
+ * The editor's request for what the last events did. Its response's `items` are the events, oldest first, each a
+ * TraceEntry with what it did under it: null when the firmware keeps no trace.
+ */
+export const TRACE_REQUEST = 'embedded-react.trace';
 /**
  * The editor's request to outline a node on the panel while the app is stopped: its `rect` is a node's, and with
  * none the outline goes. Its response's `shown` is false when the app runs or the panel can't be drawn on.
@@ -639,6 +667,9 @@ export class DebugAdapter {
         return this.nodes(request);
       case OUTLINE_REQUEST:
         return this.outline(request, args);
+      case TRACE_REQUEST:
+        await this.started;
+        return this.trace(request);
       case LIVE_REQUEST:
         await this.started;
         this.stateWanted = Boolean(args.state);
@@ -2375,6 +2406,31 @@ export class DebugAdapter {
       this.respond(request, {
         nodes: (answer.nodes as ScriptNode[]).map(shown),
       });
+    });
+  }
+
+  /**
+   * Answers what the last events did. A running board is halted for the read and resumed.
+   *
+   * @param request  The request.
+   */
+  private trace(request: Message): Promise<void> {
+    const shown = (item: ScriptTraceItem): TraceEntry => ({
+      kind: item.kind,
+      text: item.text,
+      source:
+        item.line === undefined
+          ? undefined
+          : {
+              ...this.appSourceOf(item.file ?? 0),
+              line: item.line - this.lineShift,
+            },
+      children: item.children?.map(shown),
+    });
+    return this.inLane(async () => {
+      const answer = await this.whileHalted(() => this.erb({do: 'trace'}));
+      const items = answer.items as ScriptTraceItem[] | null;
+      this.respond(request, {items: items === null ? null : items.map(shown)});
     });
   }
 

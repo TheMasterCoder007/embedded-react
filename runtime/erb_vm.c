@@ -993,17 +993,66 @@ static void mark(const uint8_t* slot)
     }
 }
 
-/** @brief Writes a string into a string buffer of @p capacity, marking @p slot dirty when it changed. */
-static void store_string(const uint8_t* slot, char* buffer, uint32_t capacity, const char* text)
+#if ERB_DEBUG_TRACE_ENTRIES
+static uint16_t slot_index(const uint8_t* slot)
+{
+    return (uint16_t)((uint32_t)(slot - g_erb.program.slots) / ERB_SLOT_SIZE);
+}
+
+/** @brief Keeps a list's change of row count, or of its rows when the count stays. */
+static void trace_count(const uint8_t* slot, uint32_t before, uint32_t after)
+{
+    erb_rt_trace_state(slot_index(slot), ERB_NONE, 0u, ERB_DEBUG_TRACE_COUNT, &before, &after, sizeof(before));
+}
+
+/** @brief Keeps a node's change, at the instruction that made it. */
+static void trace_node(ERNode* node, uint16_t change)
+{
+    const ERNodeRef ref = er_node_ref(node);
+    ErbDebugTraceEntry entry;
+    memset(&entry, 0, sizeof(entry));
+    entry.kind = ERB_DEBUG_TRACE_NODE;
+    entry.detail = (uint8_t)er_node_get_type(node);
+    entry.function = g_erb_vm.function;
+    entry.offset = g_erb_vm.program_counter;
+    entry.subject = ref.tag;
+    entry.row = change;
+    entry.extra = ref.serial;
+    erb_rt_trace(&entry);
+}
+#define TRACE_COUNT(slot, before, after) trace_count((slot), (before), (after))
+#define TRACE_NODE(node, change) trace_node((node), (change))
+#else
+#define TRACE_COUNT(slot, before, after) ((void)0)
+#define TRACE_NODE(node, change) ((void)0)
+#endif
+
+/**
+ * @brief Writes a string into a string buffer of @p capacity, marking @p slot dirty when it changed. @p row and
+ *        @p field say which row's field it is, for the trace: ERB_NONE and 0 for the slot's own string.
+ */
+static void
+store_string(const uint8_t* slot, char* buffer, uint32_t capacity, const char* text, uint16_t row, uint32_t field)
 {
     if (strcmp(buffer, text) == 0)
     {
         return;
     }
+#if ERB_DEBUG_TRACE_ENTRIES
+    char before[ERB_TRACE_TEXT_KEPT + 1u];
+    erb_rt_trace_keep_text(before, buffer);
+#else
+    (void)row;
+    (void)field;
+#endif
     if (!copy_capped(buffer, capacity, text))
     {
         report("string cut short at its cap");
     }
+#if ERB_DEBUG_TRACE_ENTRIES
+    /* What the state holds now, cut at its cap. */
+    erb_rt_trace_text(slot_index(slot), row, field, before, buffer);
+#endif
     mark(slot);
 }
 
@@ -1112,6 +1161,7 @@ static void split_into(const uint8_t* slot, const char* text, const char* separa
     }
     if (changed)
     {
+        TRACE_COUNT(slot, count, pieces);
         mark(slot);
     }
     if (full)
@@ -1235,6 +1285,13 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 uint8_t* data = slot_data(slot);
                 if (memcmp(data, &registers[operand_a], bytes) != 0)
                 {
+#if ERB_DEBUG_TRACE_ENTRIES
+                    /* A node's handle isn't the app's state. */
+                    if (slot[ERB_SLOT_TYPE_AT] != ERB_TYPE_NODE && slot[ERB_SLOT_TYPE_AT] != ERB_TYPE_ANIMATION)
+                    {
+                        erb_rt_trace_state(operand_bx, ERB_NONE, 0u, 0u, data, &registers[operand_a], (uint32_t)bytes);
+                    }
+#endif
                     memcpy(data, &registers[operand_a], bytes);
                     mark(slot);
                 }
@@ -1243,8 +1300,12 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
             case ERB_OP_SETS:
             {
                 const uint8_t* slot = erb_slot(program, operand_bx);
-                store_string(
-                    slot, (char*)slot_data(slot), erb_u16(slot + ERB_SLOT_CAP_AT), string_of(registers[operand_a]));
+                store_string(slot,
+                             (char*)slot_data(slot),
+                             erb_u16(slot + ERB_SLOT_CAP_AT),
+                             string_of(registers[operand_a]),
+                             ERB_NONE,
+                             0u);
                 break;
             }
             case ERB_OP_GETNI:
@@ -1287,10 +1348,24 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 }
                 else if (type == ERB_TYPE_STRING)
                 {
-                    store_string(slot, (char*)data, erb_u16(field + ERB_FIELD_CAP_AT), string_of(registers[operand_a]));
+                    store_string(slot,
+                                 (char*)data,
+                                 erb_u16(field + ERB_FIELD_CAP_AT),
+                                 string_of(registers[operand_a]),
+                                 (uint16_t)registers[operand_b],
+                                 ERB_EXTENSION_OPERAND(code[program_counter + 1u]));
                 }
                 else if (memcmp(data, &registers[operand_a], erb_type_cells(type) * sizeof(int32_t)) != 0)
                 {
+#if ERB_DEBUG_TRACE_ENTRIES
+                    erb_rt_trace_state(slot_index(slot),
+                                       (uint16_t)registers[operand_b],
+                                       ERB_EXTENSION_OPERAND(code[program_counter + 1u]),
+                                       0u,
+                                       data,
+                                       &registers[operand_a],
+                                       erb_type_cells(type) * (uint32_t)sizeof(int32_t));
+#endif
                     memcpy(data, &registers[operand_a], erb_type_cells(type) * sizeof(int32_t));
                     mark(slot);
                 }
@@ -1329,6 +1404,7 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                     }
                     cell += erb_type_cells(field[ERB_FIELD_TYPE_AT]);
                 }
+                TRACE_COUNT(slot, count, count + 1u);
                 count++;
                 memcpy(pool, &count, sizeof(count));
                 mark(slot);
@@ -1355,6 +1431,7 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 }
                 if (kept != count)
                 {
+                    TRACE_COUNT(slot, count, kept);
                     memcpy(pool, &kept, sizeof(kept));
                     mark(slot);
                 }
@@ -1378,6 +1455,7 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                     memmove(pool + ERB_LIST_HEADER_SIZE,
                             pool + ERB_LIST_HEADER_SIZE + (uint32_t)start * row_size,
                             kept * row_size);
+                    TRACE_COUNT(slot, count, kept);
                     memcpy(pool, &kept, sizeof(kept));
                     mark(slot);
                 }
@@ -1400,6 +1478,7 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 const uint32_t removed = (uint32_t)registers[operand_a];
                 uint8_t* row = pool + ERB_LIST_HEADER_SIZE + removed * row_size;
                 memmove(row, row + row_size, (count - removed - 1u) * row_size);
+                TRACE_COUNT(slot, count, count - 1u);
                 count--;
                 memcpy(pool, &count, sizeof(count));
                 mark(slot);
@@ -1804,7 +1883,9 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                             store_string(slot,
                                          (char*)slot_data(slot),
                                          erb_u16(slot + ERB_SLOT_CAP_AT),
-                                         erb_native_string(value[cell]));
+                                         erb_native_string(value[cell]),
+                                         ERB_NONE,
+                                         0u);
                             returned[0] = (int32_t)(ERB_STRING_ARENA | erb_u32(slot + ERB_SLOT_OFFSET_AT));
                             break;
                         }
@@ -1908,7 +1989,7 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 else if (ERB_OP(word) == ERB_OP_FMTSET)
                 {
                     const uint8_t* slot = erb_slot(program, operand_bx);
-                    store_string(slot, (char*)slot_data(slot), erb_u16(slot + ERB_SLOT_CAP_AT), s_format);
+                    store_string(slot, (char*)slot_data(slot), erb_u16(slot + ERB_SLOT_CAP_AT), s_format, ERB_NONE, 0u);
                 }
                 else if (ERB_OP(word) == ERB_OP_FMTTEXT)
                 {
@@ -1968,7 +2049,10 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                     status = stale();
                     break;
                 }
-                er_node_set_props(node, props);
+                if (er_node_set_props(node, props))
+                {
+                    TRACE_NODE(node, ERB_DEBUG_TRACE_PROPS);
+                }
                 break;
             }
 
@@ -2000,6 +2084,10 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 status = erb_rt_build(
                     ERB_LOW16(extension), parent, before, index == ERB_NO_REGISTER ? 0 : registers[index], &built);
                 erb_rt_set_node(&registers[operand_a], built);
+                if (built)
+                {
+                    TRACE_NODE(built, ERB_DEBUG_TRACE_BUILT);
+                }
                 break;
             }
             case ERB_OP_DESTROY:
@@ -2007,6 +2095,7 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 ERNode* node = erb_rt_node(&registers[operand_a]);
                 if (node)
                 {
+                    TRACE_NODE(node, ERB_DEBUG_TRACE_REMOVED);
                     erb_rt_destroy(node);
                 }
                 else
@@ -2040,11 +2129,13 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 {
                     const uint8_t* slot = erb_slot(program, operand_bx);
                     const char* text = er_text_input_get_text(node);
-                    store_string(slot, (char*)slot_data(slot), erb_u16(slot + ERB_SLOT_CAP_AT), text ? text : "");
+                    store_string(
+                        slot, (char*)slot_data(slot), erb_u16(slot + ERB_SLOT_CAP_AT), text ? text : "", ERB_NONE, 0u);
                 }
                 else if (ERB_OP(word) == ERB_OP_VCOMMIT || ERB_OP(word) == ERB_OP_VCOMMITP)
                 {
                     erb_rt_commit_tape(node, operand_bx, tape, ERB_OP(word) == ERB_OP_VCOMMITP);
+                    TRACE_NODE(node, ERB_DEBUG_TRACE_DRAWN);
                 }
                 else
                 {

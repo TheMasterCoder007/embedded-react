@@ -29,7 +29,7 @@ import type {
 } from '../aot/compiler/package/debug-file.mts';
 
 export const ERB_DEBUG_MAGIC = 0x44425245;
-export const ERB_DEBUG_VERSION = 4;
+export const ERB_DEBUG_VERSION = 5;
 export const DEBUG_FILE_FORMAT = 3;
 
 export const NO_FUNCTION = 0xffff;
@@ -287,6 +287,7 @@ const RUNTIME_LAYOUT = new Layout([
   ['stop_capacity', 'u16', 1],
   ['reserved_log', 'u16', 1],
   ['log', 'ptr', 1],
+  ['trace', 'ptr', 1],
 ]);
 
 /** The descriptor's size, for a reader that fetches it whole. */
@@ -329,6 +330,8 @@ export class Runtime {
   readonly stopCapacity: number;
   /** The logged lines (ErbDebugLog), or 0 for a runtime that keeps none. */
   readonly log: number;
+  /** What the events did (ErbDebugTrace), or 0 for a runtime that keeps none. */
+  readonly trace: number;
   private readonly reasons: number;
   private readonly reasonCount: number;
   private readonly errorAddress: number;
@@ -366,6 +369,7 @@ export class Runtime {
     this.control = target.u32(field('control'));
     this.stopCapacity = target.u16(field('stop_capacity'));
     this.log = target.u32(field('log'));
+    this.trace = target.u32(field('trace'));
   }
 
   private pointer(name: RuntimeField): number {
@@ -395,7 +399,8 @@ export class Runtime {
     return this.target.u32(this.address + RUNTIME_LAYOUT.offsets.engine);
   }
 
-  private reason(status: number): string {
+  /** An ErbStatus's reason, as erb_status_name() gives it. */
+  reason(status: number): string {
     if (status >= 0 && status < this.reasonCount) {
       return (
         this.target.string(

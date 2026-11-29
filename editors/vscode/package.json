@@ -91,6 +91,11 @@
           "id": "embedded-react.nodes",
           "name": "Node Tree",
           "when": "debugType == 'embedded-react'"
+        },
+        {
+          "id": "embedded-react.trace",
+          "name": "Update Trace",
+          "when": "debugType == 'embedded-react'"
         }
       ]
     },
@@ -102,6 +107,10 @@
       {
         "view": "embedded-react.nodes",
         "contents": "The app's nodes show here when it stops: each one's rect, its element's line and its props."
+      },
+      {
+        "view": "embedded-react.trace",
+        "contents": "What the last events did shows here when the app stops: each handler, the states it set, the update passes, the nodes they changed and the effects."
       }
     ],
     "commands": [
@@ -115,6 +124,17 @@
         "command": "embedded-react.openNode",
         "title": "Open the Element",
         "category": "Embedded React"
+      },
+      {
+        "command": "embedded-react.refreshTrace",
+        "title": "Refresh the Update Trace",
+        "category": "Embedded React",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "embedded-react.openTraceLine",
+        "title": "Open the Line",
+        "category": "Embedded React"
       }
     ],
     "menus": {
@@ -122,6 +142,11 @@
         {
           "command": "embedded-react.refreshNodes",
           "when": "view == embedded-react.nodes",
+          "group": "navigation"
+        },
+        {
+          "command": "embedded-react.refreshTrace",
+          "when": "view == embedded-react.trace",
           "group": "navigation"
         }
       ],
@@ -132,6 +157,14 @@
         },
         {
           "command": "embedded-react.openNode",
+          "when": "false"
+        },
+        {
+          "command": "embedded-react.refreshTrace",
+          "when": "debugType == 'embedded-react'"
+        },
+        {
+          "command": "embedded-react.openTraceLine",
           "when": "false"
         }
       ]

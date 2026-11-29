@@ -1185,8 +1185,10 @@ extern "C"
      *
      * @param[in] node   Target node.
      * @param[in] props  Properties to apply.
+     *
+     * @return Whether they differ from the props it had.
      */
-    void er_node_set_props(ERNode* node, const ERProps* props);
+    bool er_node_set_props(ERNode* node, const ERProps* props);
 
     /**
      * @brief Appends a child node to the end of a parent's child list.

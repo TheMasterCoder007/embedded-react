@@ -25,6 +25,7 @@
  * an offset of its own size, so fields are read with plain loads.
  */
 
+#include "erb_debug.h"
 #include "erb_format.h"
 #include "erb_runtime.h"
 
@@ -455,5 +456,35 @@ int32_t erb_rt_timer_start(uint16_t function, int32_t interval_ms, bool repeat);
 void erb_rt_timer_clear(int32_t timer_id);
 uint32_t erb_rt_anim_start(uint16_t descriptor, uint16_t done_function, const int32_t* to_cells);
 void erb_rt_anim_stop(uint32_t handle);
+
+#if ERB_DEBUG_TRACE_ENTRIES
+/** @brief Keeps an entry of what an event did, for a debugger. */
+void erb_rt_trace(const ErbDebugTraceEntry* entry);
+
+/**
+ * @brief Keeps a state's change: a slot, or a field of a list's row, and the first 8 bytes of its values before and
+ *        after. The VM's instruction made it, or the firmware when the VM isn't running.
+ */
+void erb_rt_trace_state(
+    uint16_t slot, uint16_t row, uint32_t field, uint8_t detail, const void* before, const void* after, uint32_t bytes);
+
+/** @brief Keeps a string's change: the first 8 bytes of each text. */
+void erb_rt_trace_text(uint16_t slot, uint16_t row, uint32_t field, const char* before, const char* after);
+
+/** @brief Bytes of a string a trace entry is made from: its 8, and one more to say it is longer. */
+#define ERB_TRACE_TEXT_KEPT 9u
+
+/** @brief Copies a string's first ERB_TRACE_TEXT_KEPT bytes, for its trace entry once it has been overwritten. */
+static inline void erb_rt_trace_keep_text(char* kept, const char* text)
+{
+    size_t length = 0;
+    while (length < ERB_TRACE_TEXT_KEPT && text[length])
+    {
+        kept[length] = text[length];
+        length++;
+    }
+    kept[length] = '\0';
+}
+#endif
 
 #endif

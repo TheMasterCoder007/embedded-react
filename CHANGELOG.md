@@ -13,6 +13,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Added
 
+- Flow B: a debug build keeps a trace of what each event did: the handler, the states it set, the update passes,
+  the nodes they changed and the effects, each with its line. `erb trace` prints it, and the VS Code extension's
+  Update Trace view shows it.
 - Flow B: a debug session prints what the app logs in the Debug Console, each line with its source line, and the VS
   Code extension's Live State view shows the state as it changes, both while the app runs. A board is read
   through OpenOCD without a halt where the chip allows it.

@@ -43,6 +43,12 @@ A firmware with the hook also keeps the last lines the app logged, for a debug s
 A firmware without the hook keeps them when it gives `ERB_DEBUG_LOG_BYTES` a size. The RP2040 example keeps
 none: its RAM is full beside the framebuffer, so its session shows the state and not the log.
 
+It keeps a trace of what the last events did too, for [`erb trace`](#example-what-an-update-did) and the editor's
+[Update Trace view](#the-update-trace): 64 entries of 32 bytes, 2 KiB of RAM, which `ERB_DEBUG_TRACE_ENTRIES`
+changes, and 0 keeps none. A press that sets two states and redraws three nodes takes about seven entries. A
+firmware without the hook keeps it when it gives `ERB_DEBUG_TRACE_ENTRIES` a size, and a release build has none of
+it. The RP2040 example keeps no trace either.
+
 ### What the hook costs
 
 Measured in November 2026 on the board examples, against the same firmware without the hook:
@@ -192,6 +198,7 @@ A halted core runs nothing: no frames, no touch, no timers.
 | `erb error`          | The last fault or refused load: the reason, the amounts, and the source line                |
 | `erb pools`          | What the app and the engine use of their pools                                              |
 | `erb console`        | The lines the app logged that the firmware still holds, each with its source line           |
+| `erb trace [N]`      | What the last N events did: handlers, states set, update passes, nodes and effects          |
 | `er nodes`           | The node tree: each node's type, its rect on the screen, and the source line of its element |
 | `er outline TAG`     | Outlines a node on the panel, by its number in `er nodes`. `er outline off` removes it      |
 | `erb break [LINE]`   | Stops at a source line (`Card.tsx:12`, or `41` in `App.tsx`). With no line, lists them      |
@@ -391,6 +398,46 @@ target: 21 → 18, written at the runtime (a host input, a load, or a reset)
 ```
 
 Here the firmware set it through an input, and the backtrace names the C that did.
+
+## Example: what an update did
+
+A press shows the wrong count. `erb trace` prints what the last events did, oldest first: the handler that ran,
+each state it set with its old and new value, each update pass and the nodes it changed, and each effect, each with
+its source line:
+
+```text
+(gdb) erb trace 1
+onPress  (App.tsx:18)
+  count 3 -> 4  (App.tsx:20)
+  label "last up ..." -> "last up ..."  (App.tsx:21)
+  update pass 1
+    text changed  (App.tsx:26)
+    text changed  (App.tsx:29)
+    text changed  (App.tsx:30)
+```
+
+A node is listed when its props changed, or when it was built, removed or redrawn. A string shows its first 8
+bytes, and `...` when it is longer. A state the firmware set through an input shows under
+`an input the firmware set`, with no line.
+
+An update loop's trace shows the effect and the state that keep each other going. The ring holds the last entries,
+so the event's start may be gone, and a block that runs again and again is shown once:
+
+```text
+(gdb) erb trace 1
+an earlier event, whose start the ring no longer holds
+  ...
+  effect 1  (App.tsx:17)
+    spins 42 -> 43  (App.tsx:18)
+  update pass 45
+    text changed  (App.tsx:28)
+  the same again 5 times
+  fault: update loop  (App.tsx:18)
+  a loop: effect 1 sets spins, which the update reads, and the update runs it again  (App.tsx:17)
+```
+
+The firmware keeps the trace after a fault, so `erb trace` works at the fault's stop and at the error screen. A
+new load starts it again.
 
 ## From an editor
 
@@ -702,6 +749,18 @@ arguments. Its response has `nodes`, the top of the tree, each with `id`, `seria
 and `children`. A later stop may give a node's `id` to another node, and `serial` with it tells them apart. The `embedded-react.outline` request outlines a node on the panel: its `rect` is a node's, and
 with none the outline goes. Its response's `shown` says whether it is there.
 
+### The update trace
+
+The **Update Trace** view of the Run and Debug sidebar shows what the last events did at the stop, which
+[`erb trace`](#example-what-an-update-did) prints as text. The last event opens: its handler, each state it set
+with the old and new value, each update pass with the nodes it changed, and each effect. A click on an entry opens
+its line. **Refresh**, in the view's title, reads it again, and on a running board halts the board for the read.
+
+Another editor's wrapper gets it with the `embedded-react.trace` request, which takes no arguments. Its response's
+`items` are the events, oldest first, each with `kind` (`event`, `handler`, `pass`, `effect`, `state`, `node`,
+`fault`, `repeat` or `note`), `text`, `source` (`path`, `line`) where it has a line, and `children`. They are `null` when the
+firmware keeps no trace.
+
 ## In an Eclipse-based IDE
 
 An Eclipse-based IDE, such as STM32CubeIDE, runs the debug adapter through LSP4E, Eclipse's own client for debug
@@ -881,7 +940,7 @@ To debug a simulator you started yourself, attach to it:
 
 The editor's side is what it is on a board: breakpoints with conditions, hit counts and log messages, the step
 buttons, the app's frames, its locals and state in the Variables pane, hover and Watch, Break on Value Change on a
-state, the node tree, and the stop at a fault. What differs:
+state, the node tree, the update trace, and the stop at a fault. What differs:
 
 - **A stop freezes the panel.** The page dims it and says so. The app counts no time while it is stopped, so
   timers and animations carry on from where they were.

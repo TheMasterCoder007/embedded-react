@@ -37,4 +37,8 @@ if(CONFIG_ER_FLOW_B)
             target_compile_definitions(${COMPONENT_LIB} PUBLIC ERB_DEBUG_STOPS=${ERB_DEBUG_STOPS}u)
         endif()
     endif()
+    # `-D ERB_DEBUG_TRACE_ENTRIES=128` sizes the trace, with the hook or without it.
+    if(DEFINED ERB_DEBUG_TRACE_ENTRIES)
+        target_compile_definitions(${COMPONENT_LIB} PUBLIC ERB_DEBUG_TRACE_ENTRIES=${ERB_DEBUG_TRACE_ENTRIES}u)
+    endif()
 endif()

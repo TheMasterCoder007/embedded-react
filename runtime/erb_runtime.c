@@ -112,6 +112,19 @@ static uint8_t s_debug_log_data[ERB_DEBUG_LOG_BYTES];
 static ErbDebugLog s_debug_log = {.capacity = ERB_DEBUG_LOG_BYTES, .data = s_debug_log_data};
 #endif
 
+#if ERB_DEBUG_TRACE_ENTRIES
+#if ERB_DEBUG_TRACE_ENTRIES < 8u
+#error "ERB_DEBUG_TRACE_ENTRIES is 0 or at least 8"
+#endif
+static ErbDebugTraceEntry s_debug_trace_entries[ERB_DEBUG_TRACE_ENTRIES];
+static ErbDebugTrace s_debug_trace = {
+    .capacity = ERB_DEBUG_TRACE_ENTRIES,
+    .entry_bytes = sizeof(ErbDebugTraceEntry),
+    .entries = s_debug_trace_entries,
+};
+static bool s_trace_event_said; /**< The next event's entry was written by what raised it. */
+#endif
+
 const ErbDebug erb_debug = {
     .magic = ERB_DEBUG_MAGIC,
     .version = ERB_DEBUG_VERSION,
@@ -151,6 +164,9 @@ const ErbDebug erb_debug = {
 #endif
 #if ERB_DEBUG_LOG_BYTES
     .log = &s_debug_log,
+#endif
+#if ERB_DEBUG_TRACE_ENTRIES
+    .trace = &s_debug_trace,
 #endif
 };
 
@@ -450,8 +466,75 @@ size_t erb_error_message(const ErbError* error, char* buffer, size_t capacity)
     return length;
 }
 
+#if ERB_DEBUG_TRACE_ENTRIES
+void erb_rt_trace(const ErbDebugTraceEntry* entry)
+{
+    const uint32_t written = s_debug_trace.written;
+    /* A board halted from here until written moves has the oldest entry half overwritten. */
+    s_debug_trace.writing = written + 1u;
+    ((volatile ErbDebugTraceEntry*)s_debug_trace_entries)[written % ERB_DEBUG_TRACE_ENTRIES] = *entry;
+    s_debug_trace.written = written + 1u;
+}
+
+/** @brief Keeps an entry with no values. */
+static void trace(uint8_t kind, uint16_t function, uint32_t offset, uint16_t subject, uint16_t row)
+{
+    ErbDebugTraceEntry entry;
+    memset(&entry, 0, sizeof(entry));
+    entry.kind = kind;
+    entry.function = function;
+    entry.offset = offset;
+    entry.subject = subject;
+    entry.row = row;
+    erb_rt_trace(&entry);
+}
+
+void erb_rt_trace_state(
+    uint16_t slot, uint16_t row, uint32_t field, uint8_t detail, const void* before, const void* after, uint32_t bytes)
+{
+    ErbDebugTraceEntry entry;
+    memset(&entry, 0, sizeof(entry));
+    entry.kind = ERB_DEBUG_TRACE_STATE;
+    entry.detail = detail;
+    entry.function = g_erb.in_vm ? g_erb_vm.function : ERB_NONE;
+    entry.offset = g_erb.in_vm ? g_erb_vm.program_counter : 0u;
+    entry.subject = slot;
+    entry.row = row;
+    entry.extra = field;
+    if (bytes > sizeof(entry.before))
+    {
+        bytes = sizeof(entry.before);
+    }
+    memcpy(entry.before, before, bytes);
+    memcpy(entry.after, after, bytes);
+    erb_rt_trace(&entry);
+}
+
+/** @brief A text's first bytes, in a value of a trace entry. @return @p cut when it is longer, else 0. */
+static uint8_t trace_text_bytes(uint8_t* value, const char* text, uint8_t cut)
+{
+    const size_t length = strlen(text);
+    const size_t take = length < 8u ? length : 8u;
+    memcpy(value, text, take);
+    return length > take ? cut : 0u;
+}
+
+void erb_rt_trace_text(uint16_t slot, uint16_t row, uint32_t field, const char* before, const char* after)
+{
+    uint8_t before_bytes[8] = {0};
+    uint8_t after_bytes[8] = {0};
+    const uint8_t detail = (uint8_t)(trace_text_bytes(before_bytes, before, ERB_DEBUG_TRACE_CUT_BEFORE)
+                                     | trace_text_bytes(after_bytes, after, ERB_DEBUG_TRACE_CUT_AFTER));
+    erb_rt_trace_state(slot, row, field, detail, before_bytes, after_bytes, 8u);
+}
+#define TRACE(kind, function, offset, subject, row) trace((kind), (function), (offset), (subject), (row))
+#else
+#define TRACE(kind, function, offset, subject, row) ((void)0)
+#endif
+
 ErbStatus erb_rt_fault(ErbStatus status, const char* detail, const char* name, uint16_t function, uint32_t offset)
 {
+    TRACE(ERB_DEBUG_TRACE_FAULT, function, offset, (uint16_t)status, ERB_NONE);
     ErbError* error = &g_erb.error;
     memset(error, 0, sizeof(*error));
     error->status = status;
@@ -897,6 +980,7 @@ static ErbStatus settle(void)
                                     last_change.program_counter);
             }
             passes_alone++;
+            TRACE(ERB_DEBUG_TRACE_PASS, g_erb.program.update_function, 0u, (uint16_t)passes, ERB_NONE);
             /* The pass reads its own copy, so what it sets lands in the next pass. */
             uint32_t* words = dirty_words();
             memcpy(words + g_erb.program.dirty_words, words, g_erb.program.dirty_words * sizeof(uint32_t));
@@ -916,6 +1000,7 @@ static ErbStatus settle(void)
         }
         ErbEvent effect;
         queue_pop(&effect);
+        TRACE(ERB_DEBUG_TRACE_EFFECT, effect.function, 0u, 0u, ERB_NONE);
         s_effect_change.function = ERB_NONE;
         s_effect_running = true;
         const ErbStatus status = run(effect.function, 0, NULL);
@@ -935,6 +1020,20 @@ static ErbStatus settle(void)
 /** @brief Runs one event to its end: its function, the update passes, and their effects. */
 static ErbStatus run_event(const ErbEvent* event)
 {
+#if ERB_DEBUG_TRACE_ENTRIES
+    if (s_trace_event_said)
+    {
+        s_trace_event_said = false;
+    }
+    else if (event->kind == ERB_EVENT_UPDATE)
+    {
+        trace(ERB_DEBUG_TRACE_EVENT, ERB_NONE, 0u, ERB_DEBUG_TRACE_UPDATE, ERB_NONE);
+    }
+    else
+    {
+        trace(ERB_DEBUG_TRACE_EVENT, event->function, 0u, ERB_DEBUG_TRACE_HANDLER, (uint16_t)event->instance);
+    }
+#endif
     ErbStatus status = ERB_OK;
     if (event->kind != ERB_EVENT_UPDATE)
     {
@@ -1028,6 +1127,7 @@ static bool on_query(ERNode* node, const EREventData* data, void* user_data)
     g_erb.event.motion_x = data->vx;
     g_erb.event.motion_y = data->vy;
     g_erb.event.touches = (uint16_t)er_touch_active_count();
+    TRACE(ERB_DEBUG_TRACE_EVENT, g_erb.event.function, 0u, ERB_DEBUG_TRACE_HANDLER, (uint16_t)g_erb.event.instance);
     int32_t answer = 0;
     if (run(g_erb.event.function, g_erb.event.instance, &answer) != ERB_OK)
     {
@@ -1036,7 +1136,14 @@ static bool on_query(ERNode* node, const EREventData* data, void* user_data)
     ErbEvent update;
     memset(&update, 0, sizeof(update));
     update.kind = ERB_EVENT_UPDATE;
+#if ERB_DEBUG_TRACE_ENTRIES
+    /* The handler's entry starts the update's event. */
+    s_trace_event_said = true;
+#endif
     dispatch(&update);
+#if ERB_DEBUG_TRACE_ENTRIES
+    s_trace_event_said = false;
+#endif
     return answer != 0;
 }
 
@@ -2048,6 +2155,14 @@ static ErbStatus start(const ErbConfig* config)
     s_reported_count = 0;
     memset(&g_erb.error, 0, sizeof(g_erb.error));
     g_erb.error.function = ERB_NONE;
+#if ERB_DEBUG_TRACE_ENTRIES
+    s_debug_trace.written = 0u;
+    s_debug_trace.writing = 0u;
+    s_debug_trace.build_id = g_erb.program.build_id;
+    s_debug_trace.panel = g_erb.program.panel;
+    s_trace_event_said = false;
+#endif
+    TRACE(ERB_DEBUG_TRACE_EVENT, ERB_NONE, 0u, ERB_DEBUG_TRACE_LOAD, ERB_NONE);
 
     /* Step 7: an empty scene with no error screen up, then the asset pack, registered in place. It passed its
      * check-only pass, so this can't fail part way. */
@@ -2309,6 +2424,16 @@ static bool input_set(int input, uint8_t type, const void* value, size_t bytes)
         return false;
     }
     uint8_t* data = slot_data(slot_index);
+#if ERB_DEBUG_TRACE_ENTRIES
+    ErbDebugTraceEntry said;
+    memset(&said, 0, sizeof(said));
+    said.kind = ERB_DEBUG_TRACE_EVENT;
+    said.function = ERB_NONE;
+    said.subject = ERB_DEBUG_TRACE_INPUT;
+    said.row = ERB_NONE;
+    said.extra = (uint32_t)input;
+    erb_rt_trace(&said);
+#endif
     bool changed;
     if (type == ERB_TYPE_STRING)
     {
@@ -2316,15 +2441,29 @@ static bool input_set(int input, uint8_t type, const void* value, size_t bytes)
         changed = strcmp((const char*)data, (const char*)value) != 0;
         if (changed)
         {
+#if ERB_DEBUG_TRACE_ENTRIES
+            char before[ERB_TRACE_TEXT_KEPT + 1u];
+            erb_rt_trace_keep_text(before, (const char*)data);
+#endif
             const size_t length = strlen((const char*)value);
             const size_t take = length < capacity ? length : capacity;
             memcpy(data, value, take);
             data[take] = '\0';
+#if ERB_DEBUG_TRACE_ENTRIES
+            /* What the state holds now, cut at its cap. */
+            erb_rt_trace_text(slot_index, ERB_NONE, 0u, before, (const char*)data);
+#endif
         }
     }
     else
     {
         changed = memcmp(data, value, bytes) != 0;
+#if ERB_DEBUG_TRACE_ENTRIES
+        if (changed)
+        {
+            erb_rt_trace_state(slot_index, ERB_NONE, 0u, 0u, data, value, (uint32_t)bytes);
+        }
+#endif
         memcpy(data, value, bytes);
     }
     if (changed && (slot[ERB_SLOT_FLAGS_AT] & ERB_SLOT_TRACKED))
@@ -2334,7 +2473,13 @@ static bool input_set(int input, uint8_t type, const void* value, size_t bytes)
     ErbEvent event;
     memset(&event, 0, sizeof(event));
     event.kind = ERB_EVENT_UPDATE;
+#if ERB_DEBUG_TRACE_ENTRIES
+    s_trace_event_said = true;
+#endif
     dispatch(&event);
+#if ERB_DEBUG_TRACE_ENTRIES
+    s_trace_event_said = false;
+#endif
     if (s_fault_pending && !g_erb.in_vm)
     {
         handle_fault();
@@ -2426,6 +2571,12 @@ static bool post_native(int native, const int32_t* arguments)
             continue;
         }
         memset(&g_erb.event, 0, sizeof(g_erb.event));
+        /* One post is one event: the first subscriber's handler starts it, and the others run inside it. */
+        TRACE(ran ? ERB_DEBUG_TRACE_SUBSCRIBER : ERB_DEBUG_TRACE_EVENT,
+              erb_u16(record + ERB_NATIVE_EVENT_FUNCTION_AT),
+              0u,
+              ran ? 0u : ERB_DEBUG_TRACE_HANDLER,
+              ERB_NONE);
         g_erb.in_vm = true;
         status = erb_vm_run(erb_u16(record + ERB_NATIVE_EVENT_FUNCTION_AT), registers, NULL);
         g_erb.in_vm = false;
@@ -2436,7 +2587,14 @@ static bool post_native(int native, const int32_t* arguments)
         ErbEvent update;
         memset(&update, 0, sizeof(update));
         update.kind = ERB_EVENT_UPDATE;
+#if ERB_DEBUG_TRACE_ENTRIES
+        /* The first handler's entry starts the update's event. */
+        s_trace_event_said = true;
+#endif
         dispatch(&update);
+#if ERB_DEBUG_TRACE_ENTRIES
+        s_trace_event_said = false;
+#endif
     }
     if (s_fault_pending && !g_erb.in_vm)
     {

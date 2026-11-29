@@ -55,7 +55,7 @@ export class Board {
     const flash = new DataView(this.flash.buffer);
     const at = DESCRIPTOR - FLASH;
     flash.setUint32(at, 0x44425245, true);
-    flash.setUint16(at + 4, 4, true);
+    flash.setUint16(at + 4, 5, true);
     flash.setUint32(at + 44, LOADED, true);
     flash.setUint32(at + 56, BUILD_ID, true);
     flash.setUint32(at + 60, PANEL, true);

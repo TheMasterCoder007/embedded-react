@@ -60,6 +60,8 @@ import {
 } from './values.mts';
 import type {Found, Frame, Line, Memory, Value} from './values.mts';
 import {drainLog, liveState, loggedAt} from './live.mts';
+import {readTrace, traceAnswer, traceItems} from './trace.mts';
+import type {AnsweredItem} from './trace.mts';
 
 const STEP_NONE = 0;
 const STEP_INTO = 1;
@@ -795,6 +797,8 @@ export class AppDebugger {
           return this.evaluateRequest(request);
         case 'live':
           return this.live(request);
+        case 'trace':
+          return {items: this.trace()};
         case 'nodes': {
           const app = this.app();
           return {nodes: nodeTree(app, app.runtime.engineAddress)};
@@ -841,6 +845,28 @@ export class AppDebugger {
       answer.states = app ? liveState(app) : null;
     }
     return answer;
+  }
+
+  /**
+   * What each event did, from the runtime's trace: null when it keeps none. It needs no stop, and reads the trace
+   * after a fault too.
+   */
+  private trace(): AnsweredItem[] | null {
+    const runtime = this.runtime();
+    if (!runtime.trace) {
+      return null;
+    }
+    if (this.debugFile === null) {
+      throw new DebugError('no app has been built yet');
+    }
+    const reader = readTrace(runtime.trace);
+    let step = reader.next();
+    while (!step.done) {
+      step = reader.next(this.target.read(...step.value));
+    }
+    return traceAnswer(
+      traceItems(this.debugFile, step.value, status => runtime.reason(status)),
+    );
   }
 
   /** Where the app stopped: its frames, and whether the hook made the stop. */

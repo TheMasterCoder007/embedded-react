@@ -20,7 +20,7 @@
 // configuration, which starts `embedded-react dev --aot` there. Then it sets a breakpoint in a handler, taps the
 // button through the simulator's page connection as a browser would, and checks the stop, the call stack, the locals
 // and state, stepping, setting state, that the panel is frozen at a stop, a save's reload keeping the breakpoint, a
-// pause, and a break on a state's change, and that a logged line and the state arrive while the app runs. A second session attaches to a simulator that already runs the list-fault
+// pause, the update trace of a press, and a break on a state's change, and that a logged line and the state arrive while the app runs. A second session attaches to a simulator that already runs the list-fault
 // fixture, whose handler reads a row its list doesn't have, and checks the stop at the fault.
 //
 // It needs the prebuilt simulator in sim/ (node tools/web-sim/build.mts).
@@ -571,6 +571,28 @@ async function session(project: string, port: number): Promise<void> {
       paused.body?.reason === 'pause' &&
         value(shown['App state'], 'count') === '1',
       {stop: paused.body, shown},
+    );
+
+    const trace = await editor.request('embedded-react.trace');
+    const press = trace.body?.items?.at(-1);
+    const pass = press?.children?.find((item: any) => item.kind === 'pass');
+    // The save above moved the lines.
+    const saved = readFileSync(source, 'utf8').split('\n');
+    const savedLine = (text: string) =>
+      saved.findIndex(candidate => candidate.includes(text)) + 1;
+    check(
+      'the trace reads from the handler through the states it set to the nodes that changed',
+      press?.text === 'onPress' &&
+        press.children[0]?.text === 'count 0 -> 1' &&
+        press.children[0].source?.path === source &&
+        press.children[0].source.line === savedLine('setCount(count + step)') &&
+        pass?.children?.some(
+          (item: any) =>
+            item.kind === 'node' &&
+            item.source?.line ===
+              savedLine('<Text style={styles.label}>{label}'),
+        ),
+      press,
     );
 
     const info = await editor.request('dataBreakpointInfo', {

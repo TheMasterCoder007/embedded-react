@@ -164,9 +164,10 @@ target_compile_definitions(er_runtime PUBLIC
     ERB_REPORT_PLACES=16
 )
 # -DERB_DEBUG_HOOK=1 adds the VM's hook for breakpoints and stepping from GDB. It holds 8 places and keeps no
-# logged lines for the debugger: the defaults, 16 places and 1024 bytes, don't fit beside the framebuffer.
+# logged lines or trace for the debugger: the defaults, 16 places, 1024 bytes and 64 entries, don't fit beside the
+# framebuffer.
 if(ERB_DEBUG_HOOK)
-    target_compile_definitions(er_runtime PUBLIC ERB_DEBUG_HOOK=1 ERB_DEBUG_STOPS=8u ERB_DEBUG_LOG_BYTES=0u)
+    target_compile_definitions(er_runtime PUBLIC ERB_DEBUG_HOOK=1 ERB_DEBUG_STOPS=8u ERB_DEBUG_LOG_BYTES=0u ERB_DEBUG_TRACE_ENTRIES=0u)
 endif()
 # The VM's dispatch loop stays in flash: at about 12 KB it doesn't fit in SRAM beside the framebuffer.
 

@@ -25,7 +25,7 @@
 // animations fixture stops in a fade's completion, which another function calls. The list-fault fixture's handler reads a
 // row its list doesn't have, which stops the run by itself, and runs through with fault stops off. A package cut
 // short is refused, which stops the run too. The update-loop fixture's effect keeps setting its own state, which stops
-// with that effect's line. Each command's output is checked against what the app must show at that
+// with that effect's line, and its trace shows the loop. Each command's output is checked against what the app must show at that
 // point.
 //
 // Needs CMake, a C compiler and GDB with Python, so it runs on Linux.
@@ -286,6 +286,20 @@ const COUNTER_CHECKS: Check[] = [
       'm',
     ),
   },
+  // The press before this one, from its handler through the states it set to the nodes that changed.
+  {
+    command: 'erb trace 2',
+    expected: new RegExp(
+      [
+        `^onPress  \\(${file}:18\\)$`,
+        `^  count 3 -> 4  \\(${file}:20\\)$`,
+        `^  label "last up \\.\\.\\." -> "last up \\.\\.\\."  \\(${file}:21\\)$`,
+        '^  update pass 1$',
+        `^    text changed  \\(${file}:26\\)$`,
+      ].join('\\n'),
+      'm',
+    ),
+  },
   {
     command: 'erb print mood === "calm" && label.length > 3',
     expected: / = true$/m,
@@ -388,6 +402,14 @@ const LOOP_CHECKS: Check[] = [
     command: 'erb error',
     expected: new RegExp(
       `^update loop$[\\s\\S]*^  at ${file}:18  effect 1$[\\s\\S]*^The app stopped\\.$`,
+      'm',
+    ),
+  },
+  // The trace folds the loop to the effect and the state that keep each other going.
+  {
+    command: 'erb trace 1',
+    expected: new RegExp(
+      `^  effect 1  \\(${file}:17\\)\\n    spins \\d+ -> \\d+  \\(${file}:18\\)$[\\s\\S]*^  the same again \\d+ times$[\\s\\S]*^  fault: update loop  \\(${file}:18\\)\\n  a loop: effect 1 sets spins, which the update reads, and the update runs it again  \\(${file}:17\\)$`,
       'm',
     ),
   },
