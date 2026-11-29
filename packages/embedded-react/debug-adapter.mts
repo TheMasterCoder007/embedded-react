@@ -35,9 +35,9 @@
 // The app's commands only work on a halted board, so one that arrives while it runs halts it and resumes it.
 //
 // What the app logs shows in the debug console with the line that logged it, and the `embedded-react.live` request
-// has the app's state sent in `embedded-react.state` events as it changes, both while the app runs. A board's are
-// read through OpenOCD's Tcl port, which reads memory beside GDB without a halt where the chip allows it. Where it
-// doesn't, they show at each stop, or "liveHalt" in the configuration halts the board for a moment to read them
+// has the app's state sent in `embedded-react.state` events as it changes, both while the app runs. A board's
+// memory is read through OpenOCD's Tcl port, which reads it beside GDB without a halt where the chip allows it.
+// Where it doesn't, they show at each stop, or "liveHalt" in the configuration halts the board for a moment to read them
 // (debug-live.mts).
 //
 // With "simulator" in the configuration there is no board and no GDB: the Flow B simulator (`embedded-react dev
@@ -1220,6 +1220,8 @@ export class DebugAdapter {
     if (
       config.live !== false &&
       typeof info.descriptor === 'number' &&
+      // The reader is for a board's 4-byte pointers: a program on a 64-bit host has no live reads.
+      info.pointerBytes === 4 &&
       typeof config.debugFile === 'string'
     ) {
       this.boardLive = new BoardLive(info.descriptor, config.debugFile);

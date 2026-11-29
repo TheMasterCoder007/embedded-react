@@ -3242,6 +3242,7 @@ def dap_info(request):
     try:
         # Where the adapter reads the app's log and state from while the board runs.
         info["descriptor"] = symbol_address("erb_debug")
+        info["pointerBytes"] = pointer_bytes()
     except ErbError:
         pass
     return info

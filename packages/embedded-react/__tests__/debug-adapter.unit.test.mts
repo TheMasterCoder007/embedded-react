@@ -52,6 +52,7 @@ class FakeGdb {
   hook = true;
   /** The board whose memory `erb dap read` reads, for a firmware whose descriptor the script finds. */
   board: Board | null = null;
+  pointerBytes = 4;
   /** The exception filters GDB was last given. */
   exceptionFilters: string[] = [];
   /** The arguments of each request's last call, by its command. */
@@ -105,7 +106,9 @@ class FakeGdb {
           ],
           source: '',
           hook: true,
-          ...(this.board ? {descriptor: DESCRIPTOR} : null),
+          ...(this.board
+            ? {descriptor: DESCRIPTOR, pointerBytes: this.pointerBytes}
+            : null),
         };
       case 'status':
         return this.status;
@@ -1553,6 +1556,20 @@ describe('debug adapter', () => {
     expect(
       (await editor.request('embedded-react.live', {state: true})).body,
     ).toEqual({live: false});
+  });
+
+  it('reads nothing while a program with 8-byte pointers runs', async () => {
+    const editor = new Editor();
+    const board = new Board();
+    editor.gdb.board = board;
+    editor.gdb.pointerBytes = 8;
+    await editor.start('launch', {
+      debugFile: board.debugFile(),
+      liveHalt: true,
+      liveInterval: 5,
+    });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(editor.gdb.asked).toEqual([]);
   });
 
   it("refuses to attach with a debug file of another build than the board's app", async () => {
