@@ -238,6 +238,83 @@ const press: Entry[] = [
   },
 ];
 
+/** Whether python3 runs here, for the tests of gdb/erb.py. */
+const hasPython = spawnSync('python3', ['--version']).status === 0;
+
+// A stand-in for GDB's module: memory is read from the ring, and nothing else is there.
+const DRIVER = `
+import json, sys, types
+gdb = types.ModuleType("gdb")
+class GdbError(Exception): pass
+class error(RuntimeError): pass
+class MemoryError_(RuntimeError): pass
+gdb.GdbError, gdb.error, gdb.MemoryError = GdbError, error, MemoryError_
+class Command:
+    def __init__(self, *args): pass
+gdb.Command = Command
+class Breakpoint: pass
+gdb.Breakpoint = Breakpoint
+for name in ["COMMAND_DATA", "COMMAND_STATUS", "COMMAND_BREAKPOINTS", "COMMAND_RUNNING", "COMMAND_STACK",
+             "COMMAND_SUPPORT", "COMMAND_FILES", "COMPLETE_NONE", "COMPLETE_FILENAME", "WP_WRITE", "WP_ACCESS",
+             "BP_WATCHPOINT", "BP_BREAKPOINT"]:
+    setattr(gdb, name, 0)
+class Registry:
+    def connect(self, listener): pass
+gdb.events = types.SimpleNamespace(stop=Registry(), cont=Registry(), new_objfile=Registry())
+gdb.frame_filters = {}
+class Void:
+    def pointer(self): return types.SimpleNamespace(sizeof=4)
+gdb.lookup_type = lambda name: Void()
+gdb.execute = lambda command, to_string=False: "The target endianness is set automatically (currently little endian)"
+def parse_and_eval(text): raise error("no symbol")
+gdb.parse_and_eval = parse_and_eval
+given = json.load(open(sys.argv[2]))
+memory = bytes.fromhex(given["memory"])
+class Inferior:
+    def read_memory(self, address, length): return memory[address : address + length]
+gdb.selected_inferior = lambda: Inferior()
+sys.modules["gdb"] = gdb
+namespace = {"__name__": "erb"}
+exec(compile(open(sys.argv[1]).read(), sys.argv[1], "exec"), namespace)
+namespace["debug_file"] = given["debugFile"]
+reasons = {${UPDATE_LOOP}: "update loop"}
+runtime = types.SimpleNamespace(trace=given["trace"], reason=lambda status: reasons.get(status, "status %d" % status))
+print(json.dumps(namespace["trace_answer"](namespace["trace_items"](runtime, given.get("last")))))
+`;
+
+/**
+ * What gdb/erb.py answers for a ring, under the stand-in.
+ *
+ * @param memory  The memory with the ring at TRACE.
+ * @param last  The last events to take, as `erb trace N` does.
+ *
+ * @returns Its answer, as the adapter takes it.
+ */
+function scriptAnswer(memory: Uint8Array, last?: number): unknown {
+  const folder = mkdtempSync(join(tmpdir(), 'erb-trace-'));
+  writeFileSync(
+    join(folder, 'input.json'),
+    JSON.stringify({
+      memory: Buffer.from(memory).toString('hex'),
+      debugFile: file,
+      trace: TRACE,
+      last,
+    }),
+  );
+  writeFileSync(join(folder, 'driver.py'), DRIVER);
+  const run = spawnSync(
+    'python3',
+    [
+      join(folder, 'driver.py'),
+      fileURLToPath(new URL('../gdb/erb.py', import.meta.url)),
+      join(folder, 'input.json'),
+    ],
+    {encoding: 'utf8'},
+  );
+  expect(run.stderr).toBe('');
+  return JSON.parse(run.stdout);
+}
+
 describe('the update trace', () => {
   it('reads from the handler through the states it set to the nodes that changed, each with its line', () => {
     expect(text(items(press))).toBe(
@@ -395,8 +472,7 @@ describe('the update trace', () => {
   });
 
   it('is read by gdb/erb.py as the simulator reads it', () => {
-    const python = spawnSync('python3', ['--version']);
-    if (python.status !== 0) {
+    if (!hasPython) {
       return;
     }
     const loop: Entry[] = [{kind: EVENT, subject: LOAD}, ...press];
@@ -425,66 +501,27 @@ describe('the update trace', () => {
       status === UPDATE_LOOP ? 'update loop' : `status ${status}`;
     const expected = traceAnswer(traceItems(file, read(memory), reason));
 
-    const folder = mkdtempSync(join(tmpdir(), 'erb-trace-'));
-    writeFileSync(
-      join(folder, 'input.json'),
-      JSON.stringify({
-        memory: Buffer.from(memory).toString('hex'),
-        debugFile: file,
-        trace: TRACE,
-      }),
-    );
-    // A stand-in for GDB's module: memory is read from the ring above, and nothing else is there.
-    const driver = `
-import json, sys, types
-gdb = types.ModuleType("gdb")
-class GdbError(Exception): pass
-class error(RuntimeError): pass
-class MemoryError_(RuntimeError): pass
-gdb.GdbError, gdb.error, gdb.MemoryError = GdbError, error, MemoryError_
-class Command:
-    def __init__(self, *args): pass
-gdb.Command = Command
-class Breakpoint: pass
-gdb.Breakpoint = Breakpoint
-for name in ["COMMAND_DATA", "COMMAND_STATUS", "COMMAND_BREAKPOINTS", "COMMAND_RUNNING", "COMMAND_STACK",
-             "COMMAND_SUPPORT", "COMMAND_FILES", "COMPLETE_NONE", "COMPLETE_FILENAME", "WP_WRITE", "WP_ACCESS",
-             "BP_WATCHPOINT", "BP_BREAKPOINT"]:
-    setattr(gdb, name, 0)
-class Registry:
-    def connect(self, listener): pass
-gdb.events = types.SimpleNamespace(stop=Registry(), cont=Registry(), new_objfile=Registry())
-gdb.frame_filters = {}
-class Void:
-    def pointer(self): return types.SimpleNamespace(sizeof=4)
-gdb.lookup_type = lambda name: Void()
-gdb.execute = lambda command, to_string=False: "The target endianness is set automatically (currently little endian)"
-def parse_and_eval(text): raise error("no symbol")
-gdb.parse_and_eval = parse_and_eval
-given = json.load(open(sys.argv[2]))
-memory = bytes.fromhex(given["memory"])
-class Inferior:
-    def read_memory(self, address, length): return memory[address : address + length]
-gdb.selected_inferior = lambda: Inferior()
-sys.modules["gdb"] = gdb
-namespace = {"__name__": "erb"}
-exec(compile(open(sys.argv[1]).read(), sys.argv[1], "exec"), namespace)
-namespace["debug_file"] = given["debugFile"]
-reasons = {${UPDATE_LOOP}: "update loop"}
-runtime = types.SimpleNamespace(trace=given["trace"], reason=lambda status: reasons.get(status, "status %d" % status))
-print(json.dumps(namespace["trace_answer"](namespace["trace_items"](runtime))))
-`;
-    writeFileSync(join(folder, 'driver.py'), driver);
-    const run = spawnSync(
-      'python3',
-      [
-        join(folder, 'driver.py'),
-        fileURLToPath(new URL('../gdb/erb.py', import.meta.url)),
-        join(folder, 'input.json'),
-      ],
-      {encoding: 'utf8'},
-    );
-    expect(run.stderr).toBe('');
-    expect(JSON.parse(run.stdout)).toEqual(expected);
+    expect(scriptAnswer(memory)).toEqual(expected);
+  });
+
+  it("gives gdb/erb.py's last events whole, not the fold's repeat", () => {
+    if (!hasPython) {
+      return;
+    }
+    const tick: Entry[] = [
+      {kind: EVENT, function: PRESS_FUNCTION},
+      {kind: PASS, function: UPDATE_FUNCTION, subject: 1},
+    ];
+    expect(
+      scriptAnswer(ring([...tick, ...tick, ...tick, ...tick], 64), 1),
+    ).toEqual([
+      {
+        kind: 'event',
+        text: 'onPress',
+        file: 0,
+        line: 18,
+        children: [{kind: 'pass', text: 'update pass 1'}],
+      },
+    ]);
   });
 });

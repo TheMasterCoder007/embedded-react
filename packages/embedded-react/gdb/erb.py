@@ -2387,9 +2387,9 @@ def trace_loop_note(block):
     }
 
 
-def trace_items(runtime):
+def trace_items(runtime, last=None):
     """What each event did, oldest first: each event with what it did under it, as the simulator's trace.mts has it,
-    word for word.
+    word for word. With last, only the last that many events, taken before repeats are folded.
     None when the firmware keeps no trace."""
     found = trace_entries(runtime)
     if found is None:
@@ -2491,6 +2491,8 @@ def trace_items(runtime):
         notes = [note for note in (trace_loop_note(block) for block in blocks) if note]
         if notes and any(event is other for other in looped):
             event["children"].append(notes[0])
+    if last is not None:
+        events = events[-last:] if last else []
     return trace_fold(events, False)
 
 
@@ -2529,16 +2531,10 @@ class ErbTrace(gdb.Command):
         argument = argument.strip()
         if argument and not argument.isdigit():
             raise ErbError("usage: erb trace [N], for the last N events")
-        items = trace_items(Runtime())
+        items = trace_items(Runtime(), int(argument) if argument else None)
         if items is None:
             print("The firmware keeps no trace: it does when it is built with ERB_DEBUG_HOOK=1 or gives ERB_DEBUG_TRACE_ENTRIES a size.")
             return
-        # Drop items with no children left empty by the fold.
-        for item in items:
-            if not item.get("children"):
-                item.pop("children", None)
-        if argument:
-            items = items[-int(argument) :] if int(argument) else []
         if not items:
             print("The trace holds no events.")
             return
