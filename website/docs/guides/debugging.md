@@ -104,7 +104,7 @@ Name the target file for your chip (`stm32f7x.cfg`, `stm32h7x.cfg`). On a dual-b
 `-c "set DUAL_BANK 1"` before the target file, or breakpoints in the second bank never fire.
 
 ```bash
-gdb build/firmware.elf -ex "target extended-remote :3333"
+gdb-multiarch build/firmware.elf -ex "target extended-remote :3333"
 ```
 
 The Arm GNU toolchain's `arm-none-eabi-gdb` and STM32CubeIDE's have no Python. Use the Arm GNU toolchain's
@@ -137,8 +137,10 @@ openocd -f interface/cmsis-dap.cfg -f target/rp2040.cfg -c "adapter speed 5000"
 ```
 
 ```bash
-gdb build/embedded-react-watch.elf -ex "target extended-remote :3333"
+gdb-multiarch build/embedded-react-watch.elf -ex "target extended-remote :3333"
 ```
+
+On macOS, run Homebrew's `gdb` in place of `gdb-multiarch`, here and on an STM32.
 
 ### ESP32 CYD
 
@@ -524,7 +526,7 @@ An STM32 with an ST-Link:
   "name": "Debug the app on the STM32",
   "program": "${workspaceFolder}/build/firmware.elf",
   "debugFile": "${workspaceFolder}/dist/app.erdbg",
-  "gdb": "gdb",
+  "gdb": "gdb-multiarch",
   "server": [
     "openocd",
     "-f",
@@ -540,8 +542,8 @@ An STM32 with an ST-Link:
 
 On a dual-bank STM32H7 the server's arguments gain `"-c", "set DUAL_BANK 1"` before the target file.
 
-On Linux, `"gdb"` here and in the RP2040's configuration is `"gdb-multiarch"`: the system's `gdb` debugs only
-the host. Homebrew's `gdb` on macOS debugs Arm boards too. The snippets ask which to run.
+On macOS, `"gdb-multiarch"` here and in the RP2040's configuration is `"gdb"`: Homebrew's `gdb` debugs Arm boards
+too, where a Linux system's `gdb` debugs only the host. The snippets ask which to run.
 
 An ESP32-S3 over its built-in JTAG:
 
@@ -579,7 +581,7 @@ An RP2040 with a debug probe:
   "name": "Debug the app on the RP2040",
   "program": "${workspaceFolder}/build/embedded-react-watch.elf",
   "debugFile": "${workspaceFolder}/dist/app.erdbg",
-  "gdb": "gdb",
+  "gdb": "gdb-multiarch",
   "server": [
     "openocd",
     "-f",
@@ -866,7 +868,7 @@ locals and not the app's state.
   "program": "${workspaceFolder}/../firmware/build/firmware.elf",
   "debugFile": "${workspaceFolder}/dist/app.erdbg",
   "cwd": "${workspaceFolder}",
-  "gdb": "gdb",
+  "gdb": "gdb-multiarch",
   "server": [
     "openocd",
     "-f",
