@@ -40,4 +40,5 @@ Not sure which flow your board wants? [Two flows](../concepts/two-flows.md) has 
 - [Memory](./memory.md): the engine's compile-time pools, the JavaScript heap in Flow A, and how the
   three board examples were sized to fit.
 - [Debugging on a board](./debugging.md): a Flow B app through a debug probe, with GDB commands that read it by
-  its own names, breakpoints in its source, and the same from VS Code.
+  its own names, breakpoints in its source, and the same from VS Code, an Eclipse-based IDE, CLion or the
+  simulator with no board.

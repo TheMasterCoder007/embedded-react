@@ -1,6 +1,6 @@
 ---
 title: 'Debugging on a board'
-description: 'Debug a Flow B app on the board through a debug probe: GDB commands that read the app by its own names, expressions over its locals and state, breakpoints with conditions and stepping in its source, a stop when the app faults, and the same from VS Code, an Eclipse-based IDE or CLion.'
+description: 'Debug a Flow B app on the board through a debug probe: GDB commands that read the app by its own names, expressions over its locals and state, breakpoints with conditions and stepping in its source, a stop when the app faults, its log, state, node tree and update trace, and the same from VS Code, an Eclipse-based IDE or CLion, or in the simulator with no board.'
 ---
 
 A Flow B app on a board can be debugged the way its firmware is: through a debug probe, with GDB. A script in the
@@ -104,11 +104,11 @@ Name the target file for your chip (`stm32f7x.cfg`, `stm32h7x.cfg`). On a dual-b
 `-c "set DUAL_BANK 1"` before the target file, or breakpoints in the second bank never fire.
 
 ```bash
-gdb build/firmware.elf -ex "target extended-remote :3333"
+gdb-multiarch build/firmware.elf -ex "target extended-remote :3333"
 ```
 
 The Arm GNU toolchain's `arm-none-eabi-gdb` and STM32CubeIDE's have no Python. Use the Arm GNU toolchain's
-`arm-none-eabi-gdb-py`, or your system's `gdb` or `gdb-multiarch`:
+`arm-none-eabi-gdb-py`, `gdb-multiarch` on Linux, or Homebrew's `gdb` on macOS:
 [A GDB for the board](#a-gdb-for-the-board). Attaching halts the board where it was, without a reset.
 
 ### ESP32-S3, over its built-in JTAG
@@ -137,8 +137,10 @@ openocd -f interface/cmsis-dap.cfg -f target/rp2040.cfg -c "adapter speed 5000"
 ```
 
 ```bash
-gdb build/embedded-react-watch.elf -ex "target extended-remote :3333"
+gdb-multiarch build/embedded-react-watch.elf -ex "target extended-remote :3333"
 ```
+
+On macOS, run Homebrew's `gdb` in place of `gdb-multiarch`, here and on an STM32.
 
 ### ESP32 CYD
 
@@ -524,7 +526,7 @@ An STM32 with an ST-Link:
   "name": "Debug the app on the STM32",
   "program": "${workspaceFolder}/build/firmware.elf",
   "debugFile": "${workspaceFolder}/dist/app.erdbg",
-  "gdb": "gdb",
+  "gdb": "gdb-multiarch",
   "server": [
     "openocd",
     "-f",
@@ -539,6 +541,9 @@ An STM32 with an ST-Link:
 ```
 
 On a dual-bank STM32H7 the server's arguments gain `"-c", "set DUAL_BANK 1"` before the target file.
+
+On macOS, `"gdb-multiarch"` here and in the RP2040's configuration is `"gdb"`: Homebrew's `gdb` debugs Arm boards
+too, where a Linux system's `gdb` debugs only the host. The snippets ask which to run.
 
 An ESP32-S3 over its built-in JTAG:
 
@@ -576,7 +581,7 @@ An RP2040 with a debug probe:
   "name": "Debug the app on the RP2040",
   "program": "${workspaceFolder}/build/embedded-react-watch.elf",
   "debugFile": "${workspaceFolder}/dist/app.erdbg",
-  "gdb": "gdb",
+  "gdb": "gdb-multiarch",
   "server": [
     "openocd",
     "-f",
@@ -824,7 +829,10 @@ What a session has, beside VS Code's:
 | Hover and Watch                          | Hover, and the Expressions view                                                                               |
 | The Debug Console                        | The session's console: GDB's commands, and the script's                                                       |
 | Break on Value Change                    | Not there. [`erb watch`](#commands) in the console is                                                         |
+| The app's log while it runs              | Not there. [`erb console`](#commands) in the console prints it at a stop                                      |
+| The Live State view                      | Not there. [`erb state`](#commands) in the console is                                                         |
 | The Node Tree view                       | Not there. [`er nodes` and `er outline`](#commands) in the console are                                        |
+| The Update Trace view                    | Not there. [`erb trace`](#example-what-an-update-did) in the console is                                       |
 | The stop at a fault, with its reason     | It stops on the line, and the reason is in the console. `erb faults off` ends it                              |
 | Disconnect leaves the board running      | The same, for **Terminate** too                                                                               |
 | The simulator in a split                 | The console has the page's address, to open in a browser                                                      |
@@ -860,7 +868,7 @@ locals and not the app's state.
   "program": "${workspaceFolder}/../firmware/build/firmware.elf",
   "debugFile": "${workspaceFolder}/dist/app.erdbg",
   "cwd": "${workspaceFolder}",
-  "gdb": "gdb",
+  "gdb": "gdb-multiarch",
   "server": [
     "openocd",
     "-f",

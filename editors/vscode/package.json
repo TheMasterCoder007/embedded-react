@@ -418,7 +418,7 @@
             "name": "Debug the app on the board",
             "program": "${workspaceFolder}/build/firmware.elf",
             "debugFile": "${workspaceFolder}/dist/app.erdbg",
-            "gdb": "arm-none-eabi-gdb",
+            "gdb": "gdb-multiarch",
             "server": [
               "openocd",
               "-f",
@@ -464,7 +464,7 @@
               "name": "Debug the app on the STM32",
               "program": "^\"\\${workspaceFolder}/${1:build/firmware.elf}\"",
               "debugFile": "^\"\\${workspaceFolder}/dist/app.erdbg\"",
-              "gdb": "${2:arm-none-eabi-gdb}",
+              "gdb": "${2|gdb-multiarch,gdb,arm-none-eabi-gdb-py|}",
               "server": [
                 "openocd",
                 "-f",
@@ -488,7 +488,7 @@
               "name": "Debug the app on the STM32H7",
               "program": "^\"\\${workspaceFolder}/${1:build/firmware.elf}\"",
               "debugFile": "^\"\\${workspaceFolder}/dist/app.erdbg\"",
-              "gdb": "${2:arm-none-eabi-gdb}",
+              "gdb": "${2|gdb-multiarch,gdb,arm-none-eabi-gdb-py|}",
               "server": [
                 "openocd",
                 "-f",
@@ -538,7 +538,7 @@
               "name": "Debug the app on the RP2040",
               "program": "^\"\\${workspaceFolder}/${1:build/firmware.elf}\"",
               "debugFile": "^\"\\${workspaceFolder}/dist/app.erdbg\"",
-              "gdb": "${2:arm-none-eabi-gdb}",
+              "gdb": "${2|gdb-multiarch,gdb,arm-none-eabi-gdb-py|}",
               "server": [
                 "openocd",
                 "-f",
