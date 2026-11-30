@@ -1551,6 +1551,54 @@ function mostBuilt(
   return total;
 }
 
+/**
+ * The props of a node an animated value drives. The engine binds a node and prop to a value once, however
+ * often it is asked.
+ *
+ * @param node  The node.
+ * @param slotName  The value's slot.
+ *
+ * @returns The props.
+ */
+function boundProps(node: IrNode, slotName: string): number {
+  const props = new Set<string>();
+  for (const wire of node.wiring) {
+    if (wire.kind === 'bind' && wire.bind.slotName === slotName) {
+      props.add(wire.bind.prop);
+    }
+  }
+  return props.size;
+}
+
+/**
+ * Refuses an animated value that drives more node props at once than the engine binds to one value, which
+ * would leave the rest still.
+ *
+ * @param app  The lowered app.
+ * @param max  The most the engine binds to one value.
+ *
+ * @returns The most any one value drives at once.
+ */
+function mostValueBindings(app: IrApp, max: number): number {
+  let most = 0;
+  for (const value of app.animations) {
+    const count = mostBuilt(app.root, node => boundProps(node, value.slotName));
+    if (count > max) {
+      const error = aotError(
+        `AOT: the animated value "${value.declared?.name ?? value.slotName}" drives ${count} node properties ` +
+          `at once, but the engine binds at most ${max} to one value`,
+        'put the nodes in one parent and animate that, or drive some of them from a second useAnimatedValue ' +
+          'started with the first (Animated.parallel). If your engine build raised ERUI_MAX_VALUE_BINDINGS, ' +
+          'set ER_AOT_MAX_VALUE_BINDINGS to match when running the AOT.',
+      );
+      error.aotLoc = value.declared?.location;
+      throw error;
+    }
+    most = Math.max(most, count);
+  }
+  return most;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -2993,6 +3041,7 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
   const vectorNodes = mostBuilt(app.root, node =>
     node.type === 'ER_NODE_VECTOR' ? 1 : 0,
   );
+  const valueBindings = mostValueBindings(app, options.caps.maxValueBindings);
   if (nodeCount > MAX_U16) {
     throw aotError(
       `AOT: the app needs ${nodeCount} nodes, but a package holds ${MAX_U16}`,
@@ -3156,6 +3205,9 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
             },
             {resource: Resource.animations, amount: animations.values.size},
           ]
+        : []),
+      ...(valueBindings
+        ? [{resource: Resource.valueBindings, amount: valueBindings}]
         : []),
       ...(app.images.length
         ? [{resource: Resource.images, amount: app.images.length}]

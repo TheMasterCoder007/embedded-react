@@ -100,7 +100,8 @@ Then, in order:
 - **Needs**, 8 bytes each: `resource u16`, `panel u16`, `amount u32`. `panel` (since minor 6) is the panel
   the need is for, or `0xFFFF` for every panel, since only the chosen layout's needs have to fit. Before
   minor 6 it was reserved. The engine pools the package uses besides nodes: vector nodes (1), animation values (2), concurrent animations (3), animation
-  groups (4), registered images (5) and fonts (6), each at most once.
+  groups (4), registered images (5), fonts (6) and the most node properties one animated value drives at
+  once (7), each at most once.
   A firmware that doesn't know a resource id rejects the package, so a later pool can be added
   without a format change.
 - **Table directory**, 12 bytes each: `id u16`, `panel u16`, `offset u32`, `length u32`. `panel`

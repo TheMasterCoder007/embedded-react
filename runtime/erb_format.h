@@ -147,7 +147,8 @@ enum
     ERB_RESOURCE_ANIMATION_GROUPS = 4,
     ERB_RESOURCE_IMAGES = 5,
     ERB_RESOURCE_FONTS = 6,
-    ERB_RESOURCE_COUNT_ = 7,
+    ERB_RESOURCE_VALUE_BINDINGS = 7, /**< The most node properties one animated value drives at once. */
+    ERB_RESOURCE_COUNT_ = 8,
 };
 
 /** @brief Table ids. */

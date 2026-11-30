@@ -73,6 +73,7 @@ RESOURCE_NAMES = {
     4: "animation groups",
     5: "images",
     6: "fonts",
+    7: "bindings on one animated value",
 }
 
 ERROR_TOO_BIG = 7

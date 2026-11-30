@@ -984,6 +984,45 @@ int main(void)
     }
 
     /* -----------------------------------------------------------------------
+     * FULL BINDINGS: a value binds ERUI_MAX_VALUE_BINDINGS node props. One
+     * past it is refused and its node stays still; a slot freed by a
+     * destroyed node takes the next binding.
+     * ---------------------------------------------------------------------- */
+    {
+        ERPoolLimits limits;
+        er_pool_limits(&limits);
+        ERAnimationValueHandle full_value = er_animation_value_create(0.0f);
+        if (full_value == ER_ANIMATION_VALUE_INVALID)
+            return fail("full_bindings: er_animation_value_create returned INVALID");
+
+        ERNode* bound_nodes[64];
+        const int bound_count = limits.value_bindings + 1;
+        if (bound_count > 64)
+            return fail("full_bindings: precondition — ERUI_MAX_VALUE_BINDINGS past the test's array");
+        for (int node_index = 0; node_index < bound_count; node_index++)
+        {
+            bound_nodes[node_index] = er_node_create(ER_NODE_VIEW);
+            er_animation_value_bind(full_value, bound_nodes[node_index], ER_PROP_TRANSLATE_X);
+        }
+        ERNode* refused = bound_nodes[bound_count - 1];
+        er_animation_value_set(full_value, 7.0f);
+        if (bound_nodes[0]->transform_translate_x < 6.9f)
+            return fail("full_bindings: a binding within the limit was not driven");
+        if (refused->transform_translate_x > 0.1f)
+            return fail("full_bindings: a binding past the limit was driven");
+
+        er_node_destroy(bound_nodes[0]);
+        er_animation_value_bind(full_value, refused, ER_PROP_TRANSLATE_X);
+        er_animation_value_set(full_value, 9.0f);
+        if (refused->transform_translate_x < 8.9f)
+            return fail("full_bindings: a slot freed by a destroyed node was not reused");
+
+        er_animation_value_destroy(full_value);
+        for (int node_index = 1; node_index < bound_count; node_index++)
+            er_node_destroy(bound_nodes[node_index]);
+    }
+
+    /* -----------------------------------------------------------------------
      * STALE ANIM: the other half of STALE_BIND above. er_animation_unbind_node()
      * covered ERAnimationValue bindings; animations started against a node tag
      * (er_animation_start) went uncancelled, so a destroyed node handed its

@@ -10,11 +10,16 @@ ESP-IDF Component Registry, PlatformIO) — a single version drives every artifa
 See [Releasing](https://embedded-react.dev/internals/releasing) for the release process.
 
 ## [Unreleased]
+
 ### Fixed
 
 - The GitHub Release's source tarball holds only the source files, without build output.
+- An animated value that drives more node properties than `ERUI_MAX_VALUE_BINDINGS` (4) is no longer dropped
+  silently: Flow B fails the build naming the value, a package needing more is refused at load, and the engine
+  warns once.
 
 ## [0.26.0] - 2026-11-30
+
 ### Added
 
 - Flow B: an editor's debug session works with a GDB built without threading, as Espressif's for Windows is. The

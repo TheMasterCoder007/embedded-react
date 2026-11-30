@@ -149,6 +149,7 @@ extern "C"
         uint16_t animation_values; /**< ERUI_MAX_ANIMATION_VALUES. */
         uint16_t animations;       /**< ERUI_MAX_ANIMATIONS. */
         uint16_t animation_groups; /**< ERUI_MAX_ANIMATION_GROUPS. */
+        uint16_t value_bindings;   /**< ERUI_MAX_VALUE_BINDINGS: node properties one animated value drives. */
         uint16_t group_entries;    /**< ERUI_MAX_GROUP_ENTRIES. */
         uint16_t images;           /**< ERUI_IMAGE_REGISTRY_MAX. */
         uint16_t font_families;    /**< Font families the registry holds. */
@@ -1694,7 +1695,8 @@ extern "C"
      * From this point on, whenever the value changes (via er_animation_value_animate() or
      * er_animation_value_set()), node->prop is updated automatically and the node is marked dirty.
      * Duplicate bindings for the same node+prop pair are silently ignored.  The binding
-     * capacity per value is fixed at compile time (ERUI_MAX_VALUE_BINDINGS, default 4).
+     * capacity per value is fixed at compile time (ERUI_MAX_VALUE_BINDINGS, default 4); a binding past it
+     * is refused, with a warning under ERUI_DIAGNOSTICS 2.
      * A color property is refused; bind one with er_animation_value_bind_color().
      *
      * @param[in] handle  Target animatable value.

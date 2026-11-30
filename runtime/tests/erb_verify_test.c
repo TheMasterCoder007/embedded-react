@@ -219,6 +219,22 @@ static void test_panel_and_needs(void)
     static ErAssetsStorage no_array = {NULL, 1, 0};
     s_config.fonts = &no_array;
     EXPECT(ERB_ERROR_TOO_BIG, "font storage with a count but no array");
+    ERPoolLimits limits;
+    er_pool_limits(&limits);
+    TPkg* bindings_package = base();
+    bindings_package->needs[2] = (TNeed){ERB_RESOURCE_VALUE_BINDINGS, limits.value_bindings};
+    bindings_package->need_count = 3;
+    EXPECT(ERB_OK, "as many bindings on one value as the engine holds");
+    bindings_package->needs[2].amount = limits.value_bindings + 1u;
+    {
+        const uint32_t binding_length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
+        bool binding_ok;
+        const ErbError binding_error = verify_bytes(s_package, binding_length, &binding_ok);
+        CHECK(!binding_ok && binding_error.status == ERB_ERROR_TOO_BIG
+                  && binding_error.resource == ERB_RESOURCE_VALUE_BINDINGS
+                  && binding_error.available == limits.value_bindings,
+              "more bindings on one value than the engine holds, with the amounts");
+    }
     base()->needs[1].resource = ERB_RESOURCE_ANIMATION_VALUES;
     EXPECT(ERB_ERROR_TABLE, "a resource needed twice");
     base()->needs[0].amount = 0u;

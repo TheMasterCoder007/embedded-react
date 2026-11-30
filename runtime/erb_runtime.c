@@ -283,6 +283,8 @@ static const char* resource_name(uint16_t resource)
             return "images";
         case ERB_RESOURCE_FONTS:
             return "fonts";
+        case ERB_RESOURCE_VALUE_BINDINGS:
+            return "bindings on one animated value";
         default:
             return "an unknown resource";
     }

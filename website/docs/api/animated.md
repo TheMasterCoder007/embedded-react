@@ -53,6 +53,12 @@ React Native parity: a plain `View` or `Pressable` binds an animated style the s
 **Flow B** binds `scale`, `scaleX`, `scaleY`, `translateX`, `translateY` and `rotate`/`rotateZ`, not
 `rotateX`/`rotateY`. `Dial` also accepts one in `value` and `valueStart`, and a shape in an `<Svg>` in
 [`strokeDashoffset`](./components.md#dashed-strokes).
+One value drives at most four node properties at once (`ERUI_MAX_VALUE_BINDINGS`). `scale` counts as two,
+and a node in a list row counts once for every row. Past the limit the extra property stays where it was laid out:
+Flow B fails the build naming the value, and Flow A warns once on a debug build. Animate a parent of the nodes
+instead, or start a second value alongside the first with `Animated.parallel`. A firmware that raises the flag
+needs `ER_AOT_MAX_VALUE_BINDINGS` set to match when a Flow B app is compiled.
+
 `Animated.createAnimatedComponent` wraps another component. A `TouchableOpacity` owns its own `opacity` for the press feedback, so animate opacity on
 a `Pressable` instead.
 

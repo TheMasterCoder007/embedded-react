@@ -266,6 +266,8 @@ export type RefRecord = ValueRef | NodeRef;
 export interface AnimRecord {
   slotName: string;
   initial: number;
+  /** The app's name for it and where it is declared; none for one the compiler adds. */
+  declared?: {name: string; location: SourcePosition | undefined};
 }
 
 /** The fixed-buffer caps, resolved per compile (see resolveOptions). */
@@ -275,6 +277,7 @@ export interface Caps {
   maxTextSpans: number;
   maxTimers: number;
   maxVectorTape: number;
+  maxValueBindings: number;
 }
 
 /**

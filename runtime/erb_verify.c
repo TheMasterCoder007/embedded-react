@@ -754,6 +754,9 @@ static bool check_header(const ErbConfig* config, ErbProgram* program, ErbError*
             case ERB_RESOURCE_FONTS:
                 available = fonts ? storage_room(fonts->fonts, fonts->font_count) : 0u;
                 break;
+            case ERB_RESOURCE_VALUE_BINDINGS:
+                available = limits.value_bindings;
+                break;
             default:
                 error->resource = resource;
                 error->needed = amount;

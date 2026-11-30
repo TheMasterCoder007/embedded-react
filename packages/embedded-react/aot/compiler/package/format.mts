@@ -83,6 +83,7 @@ export const Resource = {
   animationGroups: 4,
   images: 5,
   fonts: 6,
+  valueBindings: 7,
 } as const;
 
 /** Table ids. */
