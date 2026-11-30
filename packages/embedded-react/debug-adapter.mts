@@ -18,7 +18,8 @@
 //
 // It speaks the Debug Adapter Protocol on stdin and stdout, and sits between the editor and GDB, which it runs with
 // GDB's own adapter (`gdb -i dap`, GDB 14 or later with Python) and gdb/erb.py loaded. What is about C passes through
-// as it is. What is about the app is answered from the script's `erb dap` command:
+// as it is. A GDB built without threading can't run that adapter, so it runs with GDB/MI and gdb-mi.mts answers
+// what is about C from it. What is about the app is answered from the script's `erb dap` command:
 //
 //   - a breakpoint in the app's source file goes to the VM's hook, as `erb break` does, with its condition, hit count
 //     and log message
@@ -55,7 +56,8 @@ import {SimulatorLink} from './aot-sim/adapter-link.mts';
 import {startGuard, type Guard} from './debug-guard.mts';
 import {BoardLive, TclLink, type LiveAnswer} from './debug-live.mts';
 import {flashStampPath} from './flash.mts';
-import {checkGdb, type CheckedGdb} from './gdb-check.mts';
+import {checkGdb, type CheckedGdb, type Interpreter} from './gdb-check.mts';
+import {bridgeGdb, LOG_MARK} from './gdb-mi.mts';
 
 /** A protocol message: a request, a response or an event. */
 export interface Message {
@@ -78,6 +80,7 @@ type StartGdb = (
   command: string,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
+  interpreter: Interpreter,
 ) => GdbProcess;
 
 type CheckGdb = (
@@ -296,6 +299,7 @@ const OWN_FIELDS = [
   'debugFile',
   'environment',
   'gdb',
+  'gdbInterpreter',
   'source',
   'server',
   'serverReady',
@@ -426,11 +430,12 @@ export function mergeEnvironment(
 }
 
 /**
- * Starts GDB with its own debug adapter.
+ * Starts GDB with its own debug adapter, or with GDB/MI and the bridge that answers as that adapter does.
  *
  * @param command  The GDB to run.
  * @param cwd  The folder it runs in.
  * @param environment  Its environment.
+ * @param interpreter  Which of the two it runs with.
  *
  * @returns The process.
  */
@@ -438,11 +443,19 @@ function startGdbProcess(
   command: string,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
+  interpreter: Interpreter,
 ): GdbProcess {
-  const child = spawn(command, ['-q', '-i', 'dap'], {cwd, env: environment});
+  const child = spawn(
+    command,
+    interpreter === 'mi' ? ['-q', '-i=mi3'] : ['-q', '-i', 'dap'],
+    {cwd, env: environment},
+  );
+  const bridged =
+    interpreter === 'mi' ? bridgeGdb(child.stdin, child.stdout) : null;
   let errors = '';
   let listener: ((errors: string) => void) | null = null;
   const ended = (reason: string) => {
+    bridged?.bridge.end(`${command} ended.`);
     listener?.(`${errors}${reason}`.trim());
     listener = null;
   };
@@ -453,8 +466,8 @@ function startGdbProcess(
   child.on('exit', () => ended(''));
   child.stdin.on('error', () => {});
   return {
-    stdin: child.stdin,
-    stdout: child.stdout,
+    stdin: bridged?.stdin ?? child.stdin,
+    stdout: bridged?.stdout ?? child.stdout,
     onExit: onEnd => {
       listener = onEnd;
     },
@@ -1188,11 +1201,17 @@ export class DebugAdapter {
   private async prepare(config: Record<string, any>): Promise<void> {
     const gdbCommand = config.gdb ?? 'gdb';
     let environment = this.environment(config);
+    // A configuration can ask for GDB/MI with a GDB that has its own adapter.
+    let interpreter: Interpreter =
+      config.gdbInterpreter === 'mi' ? 'mi' : 'dap';
     // Before the server starts, so a GDB that can't run leaves none behind.
     if (this.checkGdb) {
       const checked = await this.checkGdb(gdbCommand, config.cwd, environment);
       environment = checked.environment;
       this.cleanUpGdb = checked.cleanUp;
+      if (checked.interpreter === 'mi') {
+        interpreter = 'mi';
+      }
       if (checked.note) {
         this.say(`embedded-react: ${checked.note}`);
       }
@@ -1214,7 +1233,7 @@ export class DebugAdapter {
     } else if (guard) {
       this.guard = guard();
     }
-    const gdb = this.startGdb(gdbCommand, config.cwd, environment);
+    const gdb = this.startGdb(gdbCommand, config.cwd, environment, interpreter);
     this.gdb = gdb;
     readMessages(gdb.stdout, message => this.onGdbMessage(message));
     gdb.onExit(errors => this.gdbEnded(gdbCommand, errors));
@@ -1244,7 +1263,10 @@ export class DebugAdapter {
     // `source` and `erb file` take the rest of the line as the path, spaces and all, so these aren't escaped.
     await this.console(`source ${this.script}`);
     await this.console(`erb file ${config.debugFile}`);
-    const info = await this.erb({do: 'info'});
+    // Over GDB/MI a logpoint's line comes with all GDB prints, so the script marks it.
+    const info = await this.erb(
+      interpreter === 'mi' ? {do: 'info', logMark: LOG_MARK} : {do: 'info'},
+    );
     this.appFiles = info.files ?? null;
     this.appSource = config.source ?? (info.source || null);
     this.hook = Boolean(info.hook);

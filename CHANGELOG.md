@@ -13,6 +13,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Added
 
+- Flow B: an editor's debug session works with a GDB built without threading, as Espressif's for Windows is. The
+  debug adapter runs it with GDB/MI.
 - Flow B: a debug build keeps a trace of what each event did: the handler, the states it set, the update passes,
   the nodes they changed and the effects, each with its line. `erb trace` prints it, and the VS Code extension's
   Update Trace view shows it.
@@ -49,8 +51,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B: the debug adapter checks its GDB before a session and says what to change when it is too old or has no
   Python. Espressif's GDB gets a Python it was built for, with no `PATH` in the configuration, and the Arm GNU
   Toolchain's `arm-none-eabi-gdb-py` on Windows gets an installed Python 3.8 that isn't on `PATH`, as does Espressif's
-  GDB a Python it has a build for. A GDB built without threading, as Espressif's for Windows is, is refused before
-  the GDB server starts, and one with no Python names xPack's `arm-none-eabi-gdb-py3` beside it.
+  GDB a Python it has a build for. A GDB with no Python names xPack's `arm-none-eabi-gdb-py3` beside it.
 - `embedded-react flash` tries each esptool command again while a board's own USB port comes back from a reset,
   which on Windows is every command after the first.
 - Flow B: a debugger stops when the app faults or a load is refused, with the reason and the handler that
@@ -69,6 +70,11 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B debugger: Break on Value Change on a state in an editor stops on the line that changes it.
 - Flow B debugger: lists, rows and objects open to their fields in an editor's Variables pane, and a row's
   field or a local can be set (`erb set rows[2].done true`).
+
+### Fixed
+
+- ESP32-S3 example: pausing in the debugger or writing flash no longer leaves lines on the screen until a reset. A
+  build whose `sdkconfig` still has the old panel setting stops with how to fix it.
 
 ## [0.25.0] - 2026-11-20
 

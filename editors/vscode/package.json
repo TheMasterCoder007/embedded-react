@@ -222,6 +222,13 @@
                 "description": "The GDB for the board: version 14 or later, built with Python.",
                 "default": "gdb"
               },
+              "gdbInterpreter": {
+                "type": "string",
+                "enum": [
+                  "mi"
+                ],
+                "description": "Run GDB with GDB/MI and not its own debug adapter. A GDB built without threading runs this way without it."
+              },
               "source": {
                 "type": "string",
                 "description": "The app's source file, when it isn't found beside the debug file."
@@ -339,6 +346,13 @@
                 "type": "string",
                 "description": "The GDB to run: version 14 or later, built with Python.",
                 "default": "gdb"
+              },
+              "gdbInterpreter": {
+                "type": "string",
+                "enum": [
+                  "mi"
+                ],
+                "description": "Run GDB with GDB/MI and not its own debug adapter. A GDB built without threading runs this way without it."
               },
               "source": {
                 "type": "string",

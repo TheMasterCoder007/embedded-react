@@ -966,12 +966,23 @@ version: it runs the build for the first Python on `PATH`, or a build with no Py
 version. For that GDB the adapter looks for a Python it has a build for, first the ones ESP-IDF's installer made
 and then `PATH`, and starts GDB with that one first on `PATH`.
 
+GDB's own adapter runs on a thread, so a GDB built without threading refuses to start it. The check starts it once
+to find out. For such a GDB the adapter runs `gdb -i=mi3`, and `gdb-mi.mts` stands where GDB's adapter does: it
+answers the same requests from MI commands and turns MI's records into the same events, so the rest of the adapter
+doesn't change. Requests about the app still go to the script, through MI's console command. It turns `mi-async`
+on, so GDB reads commands while the board runs and a pause is a command. It answers breakpoints on C lines and
+functions, the call stack, a frame's locals and registers, values that open and set, expressions, the step
+buttons, pause and threads. It has no disassembly, no memory read and no log message on a C line. GDB prints a
+logpoint's line of the app's among its own console output there, so the script starts it with a mark the adapter
+gives it.
+
 An editor starts the adapter with a configuration. `program` (the firmware's ELF) and `debugFile` (`app.erdbg`) are
 needed, and `target` to attach to a board, as GDB's `target remote` takes it. The rest are optional:
 
 | Field                                                       | What it does                                                                                                                                            |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `gdb`                                                       | The GDB to run. `gdb` when left out.                                                                                                                    |
+| `gdbInterpreter`                                            | `mi` runs GDB with GDB/MI, as a GDB built without threading is run without it.                                                                          |
 | `server`, `serverReady`, `serverTimeout`                    | A GDB server to start and end with the session (its program and arguments), the text it prints when GDB can connect, and how long to wait for it in ms. |
 | `setupCommands`, `postAttachCommands`, `disconnectCommands` | GDB commands to run before the ELF loads, once connected, and before the session ends.                                                                  |
 | `environment`                                               | Environment variables for GDB and the GDB server, over the editor's own.                                                                                |

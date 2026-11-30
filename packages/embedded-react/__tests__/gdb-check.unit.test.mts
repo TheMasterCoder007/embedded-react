@@ -35,8 +35,8 @@ interface Machine {
   files?: Record<string, string>;
   /** Each Windows registry key's default value. */
   registry?: Record<string, string>;
-  /** What each program prints, by its path. GDB's is given the first folder on its PATH. */
-  programs: Record<string, (firstOnPath: string) => Ran>;
+  /** What each program prints, by its path. GDB's is given the first folder on its PATH, and its arguments. */
+  programs: Record<string, (firstOnPath: string, args: string[]) => Ran>;
 }
 
 /** A machine with the folders and programs a test gives it. */
@@ -50,7 +50,7 @@ function machine(setup: Machine): Host & {made: string[]; removed: string[]} {
     home: windows ? 'C:\\Users\\dev' : '/home/dev',
     made,
     removed,
-    run: async (command, _args, cwd, environment) => {
+    run: async (command, args, cwd, environment) => {
       const pathFolders = (environment.PATH ?? environment.Path ?? '')
         .split(windows ? ';' : ':')
         .map(folder => folder || cwd || '.');
@@ -62,7 +62,7 @@ function machine(setup: Machine): Host & {made: string[]; removed: string[]} {
             .map(folder => `${folder}${separator}${command}`)[0];
       const program = setup.programs[path];
       return program
-        ? program(pathFolders[0])
+        ? program(pathFolders[0], args)
         : {failure: 'ENOENT', status: null, output: ''};
     },
     list: folder => folders[folder] ?? [],
@@ -119,6 +119,33 @@ describe('checkGdb', () => {
     );
     expect(checked.environment).toBe(environment);
     expect(checked.note).toBeNull();
+    expect(checked.interpreter).toBe('dap');
+  });
+
+  it('runs a GDB built without threading with GDB/MI, and says so', async () => {
+    const gdb = 'C:\\esp\\bin\\xtensa-esp32s3-elf-gdb.exe';
+    const checked = await checkGdb(
+      gdb,
+      undefined,
+      {Path: 'C:\\tools'},
+      machine({
+        platform: 'win32',
+        folders: {'C:\\esp\\bin': ['xtensa-esp32s3-elf-gdb.exe']},
+        programs: {
+          [gdb]: (_first, args) =>
+            args.includes('dap')
+              ? ran(
+                  'GDB was compiled without threading, which DAP requires\n',
+                  1,
+                )
+              : ran('GNU gdb (esp-gdb) 17.1_20260402\nerb-python 3.12\n'),
+        },
+      }),
+    );
+    expect(checked.interpreter).toBe('mi');
+    expect(checked.note).toMatch(
+      /was built without threading.*runs it with GDB\/MI/,
+    );
   });
 
   it('says when the GDB is not found', async () => {
@@ -151,70 +178,6 @@ describe('checkGdb', () => {
     ).rejects.toThrow(
       'gdb-multiarch is GDB 12.1. The debugger needs GDB 14 or later',
     );
-  });
-
-  describe('a GDB built without threading', () => {
-    const NO_THREADS =
-      'The number of worker threads GDB can use is 0.\nerb-python 3.13\n';
-
-    it("says Espressif's GDB for Windows can't debug, before Python", async () => {
-      const bin = 'C:\\Espressif\\tools\\xtensa-esp-elf-gdb\\bin';
-      const gdb = `${bin}\\xtensa-esp32s3-elf-gdb.exe`;
-      await expect(
-        checkGdb(
-          gdb,
-          undefined,
-          {Path: ''},
-          machine({
-            platform: 'win32',
-            folders: {[bin]: ['xtensa-esp32s3-elf-gdb.exe']},
-            programs: {
-              [gdb]: () =>
-                ran(`GNU gdb (esp-gdb) 17.1_20260402\n${NO_THREADS}`),
-            },
-          }),
-        ),
-      ).rejects.toThrow(
-        `${gdb} is GDB 17.1, built without threading, which GDB's debug adapter needs, so it can't run a session. Espressif's GDB for Windows is built this way`,
-      );
-    });
-
-    it('names another GDB for any other', async () => {
-      await expect(
-        checkGdb(
-          'arm-none-eabi-gdb',
-          undefined,
-          {PATH: '/opt/arm/bin'},
-          machine({
-            folders: {'/opt/arm/bin': ['arm-none-eabi-gdb']},
-            programs: {
-              '/opt/arm/bin/arm-none-eabi-gdb': () =>
-                ran(`GNU gdb (GNU Tools for STM32) 15.2.90\n${NO_THREADS}`),
-            },
-          }),
-        ),
-      ).rejects.toThrow(
-        "built without threading, which GDB's debug adapter needs, so it can't run a session. Give \"gdb\" another: your system's gdb-multiarch.",
-      );
-    });
-
-    it('passes a GDB that has worker threads', async () => {
-      const checked = await checkGdb(
-        'gdb',
-        undefined,
-        {PATH: '/usr/bin'},
-        machine({
-          folders: {'/usr/bin': ['gdb']},
-          programs: {
-            '/usr/bin/gdb': () =>
-              ran(
-                'GNU gdb (GDB) 18.1\nThe number of worker threads GDB can use is the default (currently 8).\nerb-python 3.14\n',
-              ),
-          },
-        }),
-      );
-      expect(checked.note).toBeNull();
-    });
   });
 
   it("names xPack's GDB with Python beside one built without", async () => {
@@ -484,17 +447,26 @@ describe('checkGdb', () => {
           'HKCU\\Software\\Python\\PythonCore\\3.8\\InstallPath': `${older}\\`,
         },
         programs: {
-          // ESP-IDF 6.0's GDB 16.3 has builds up to 3.13.
-          [gdb]: first =>
-            ran(
-              `GNU gdb (esp-gdb) 16.3_20250913\n${first === older ? 'erb-python 3.8\n' : NO_PYTHON}`,
-            ),
+          // ESP-IDF 6.0's GDB 16.3 has builds up to 3.13, and none of them has threading.
+          [gdb]: (first, args) =>
+            args.includes('dap')
+              ? ran(
+                  'GDB was compiled without threading, which DAP requires\n',
+                  1,
+                )
+              : ran(
+                  `GNU gdb (esp-gdb) 16.3_20250913\n${first === older ? 'erb-python 3.8\n' : NO_PYTHON}`,
+                ),
           [`${newest}\\python.exe`]: () => ran('3.14\n'),
         },
       }),
     );
+    // It gets both: the Python from the registry, and a session over GDB/MI.
     expect(checked.environment.Path).toBe(`${older};${newest}`);
-    expect(checked.note).toBe(`${gdb} runs with Python 3.8.`);
+    expect(checked.interpreter).toBe('mi');
+    expect(checked.note).toMatch(
+      /runs with Python 3\.8\. .*was built without threading.*runs it with GDB\/MI/,
+    );
   });
 
   it("links a versioned Python for Espressif's GDB, and removes the link", async () => {
