@@ -705,7 +705,7 @@ function otherGdb(platform: NodeJS.Platform): string {
     case 'darwin':
       return "Homebrew's gdb (brew install gdb)";
     case 'win32':
-      return "MSYS2's gdb-multiarch";
+      return "xPack's arm-none-eabi-gdb-py3";
     default:
       return "your system's gdb-multiarch";
   }
