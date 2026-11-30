@@ -49,7 +49,7 @@ browser instead, or leaves it closed. "Embedded React: attach to the simulator" 
 - GDB 14 or later for the board, built with Python. The session's error says when the GDB isn't, and what to use.
 - A GDB server for the probe, such as OpenOCD.
 
-The ESP32-S3 and RP2040 board examples have a `.vscode` folder that builds, flashes and attaches on F5, and
+The ESP32-S3 board example has a `.vscode` folder that builds, flashes and attaches on F5, and
 `npm create embedded-react@latest my-app -- --board <name>` writes one for a new project.
 
 To write one by hand, add a configuration to `.vscode/launch.json`, then start it. **Add Configuration** has a snippet
@@ -58,7 +58,6 @@ for each board family:
 - "Embedded React: STM32 with an ST-Link"
 - "Embedded React: STM32H7 with two flash banks"
 - "Embedded React: ESP32-S3 built-in JTAG"
-- "Embedded React: RP2040 with a debug probe"
 
 The STM32 one fills in this:
 

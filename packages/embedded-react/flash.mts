@@ -61,6 +61,15 @@ const ESP_SLOT_LABELS = ['erb_a', 'erb_b'];
 
 const ESP_CONNECT_TRIES = 3;
 const ESP_CONNECT_WAIT_MS = 1500;
+/** What esptool prints when it has no board to talk to: no port, a port that wouldn't open, or no answer on it. */
+const ESP_NO_BOARD =
+  /could not connect|failed to connect|could not open|no serial port|serial exception|ClearCommError/i;
+/**
+ * What esptool prints once it has a board, before it reads or writes. A link that drops after this prints what a
+ * missing board does, with a slot perhaps part written.
+ */
+const ESP_CONNECTED =
+  /Connected to |Chip is |Chip type|Uploading stub|Running stub|Stub (?:flasher )?running/i;
 const TOOL_NOT_FOUND = 'TOOL_NOT_FOUND';
 
 const PICO_REBOOT_TIMEOUT_MS = 10000;
@@ -114,6 +123,8 @@ interface ToolOptions {
   /** How to get the tool, for when it isn't found. */
   install: string;
   inherit?: boolean;
+  /** Prints what the tool printed once it has ended well. A failure's output is in the error. */
+  echo?: boolean;
   timeoutMs?: number;
 }
 
@@ -367,7 +378,7 @@ export function slotsFromPartitionTable(table: Buffer): Slot[] | null {
 function runTool(
   names: string[],
   args: string[],
-  {run, install, inherit = false, timeoutMs}: ToolOptions,
+  {run, install, inherit = false, echo = false, timeoutMs}: ToolOptions,
 ): void {
   for (const name of names) {
     const result = run(name, args, inherit, timeoutMs);
@@ -377,6 +388,9 @@ function runTool(
       throw new Error(
         `${name} ${args.join(' ')} failed:\n${result.stderr ?? ''}${result.stdout ?? ''}`.trimEnd(),
       );
+    }
+    if (echo) {
+      process.stdout.write(result.stdout ?? '');
     }
     return;
   }
@@ -414,30 +428,36 @@ const espAccess = ({
     run,
     install: 'Export ESP-IDF first (. $IDF_PATH/export.sh), or set ESPTOOL.',
   };
+  // esptool resets the board after each command. On a chip's own USB port the reset takes the port away for a
+  // moment, so the command after it, or the first after a firmware flash, can find no board yet. On Windows that is
+  // every command after the first. Only a command that never had the board is tried again: it has read and written
+  // nothing, where any other failure may have left a slot part written. Its output is read to tell them apart, so a
+  // write's shows when it ends, not as it goes: esptool 4 prints its errors on stdout and esptool 5 on stderr.
+  const esptool = (args: string[], echo = false) => {
+    for (let tries = 1; ; tries++) {
+      try {
+        return runTool(names, args, {...options, echo});
+      } catch (error: any) {
+        const printed = String(error.message);
+        if (
+          tries === ESP_CONNECT_TRIES ||
+          !ESP_NO_BOARD.test(printed) ||
+          ESP_CONNECTED.test(printed)
+        ) {
+          throw error;
+        }
+        sleep(ESP_CONNECT_WAIT_MS);
+      }
+    }
+  };
   // The underscored commands: esptool 4 takes only these, and esptool 5 still does.
   const read = (address: number, bytes: number, file: string) =>
-    runTool(
-      names,
-      [...common, 'read_flash', hex(address), hex(bytes), file],
-      options,
-    );
+    esptool([...common, 'read_flash', hex(address), hex(bytes), file]);
   return {
     read,
     slots: dir => {
       const file = join(dir, 'partitions.bin');
-      // The first command can find the board still coming back from a reset, as it is straight after a firmware
-      // flash: its USB port is gone for a moment.
-      for (let tries = 1; ; tries++) {
-        try {
-          read(ESP_PARTITION_TABLE_AT, ESP_PARTITION_TABLE_BYTES, file);
-          break;
-        } catch (error: any) {
-          if (tries === ESP_CONNECT_TRIES || error.code === TOOL_NOT_FOUND) {
-            throw error;
-          }
-          sleep(ESP_CONNECT_WAIT_MS);
-        }
-      }
+      read(ESP_PARTITION_TABLE_AT, ESP_PARTITION_TABLE_BYTES, file);
       const slots = slotsFromPartitionTable(readFileSync(file));
       if (!slots) {
         throw new Error(
@@ -447,10 +467,7 @@ const espAccess = ({
       return slots;
     },
     write: (address, file) =>
-      runTool(names, [...common, 'write_flash', hex(address), file], {
-        ...options,
-        inherit: true,
-      }),
+      esptool([...common, 'write_flash', hex(address), file], true),
     begin: () => {},
     finish: () => {}, // esptool resets the board itself after each command
   };

@@ -33,6 +33,8 @@ interface Machine {
   folders: Record<string, string[]>;
   /** Each file's bytes. */
   files?: Record<string, string>;
+  /** Each Windows registry key's default value. */
+  registry?: Record<string, string>;
   /** What each program prints, by its path. GDB's is given the first folder on its PATH, and its arguments. */
   programs: Record<string, (firstOnPath: string, args: string[]) => Ran>;
 }
@@ -66,6 +68,7 @@ function machine(setup: Machine): Host & {made: string[]; removed: string[]} {
     list: folder => folders[folder] ?? [],
     real: path => path,
     read: path => setup.files?.[path] ?? '',
+    registry: async key => setup.registry?.[key] ?? null,
     link: (name, target) => {
       const folder = `/tmp/link-${made.length}`;
       folders[folder] = [name];
@@ -177,6 +180,30 @@ describe('checkGdb', () => {
     );
   });
 
+  it("names xPack's GDB with Python beside one built without", async () => {
+    const bin = 'C:\\xpack\\bin';
+    const gdb = `${bin}\\arm-none-eabi-gdb.exe`;
+    await expect(
+      checkGdb(
+        gdb,
+        undefined,
+        {Path: ''},
+        machine({
+          platform: 'win32',
+          folders: {
+            [bin]: ['arm-none-eabi-gdb.exe', 'arm-none-eabi-gdb-py3.exe'],
+          },
+          programs: {
+            [gdb]: () =>
+              ran(
+                `GNU gdb (xPack GNU Arm Embedded GCC x86_64) 16.3.90.20250906-git\n${NO_PYTHON}`,
+              ),
+          },
+        }),
+      ),
+    ).rejects.toThrow(`Use ${bin}\\arm-none-eabi-gdb-py3.exe, beside it.`);
+  });
+
   it('names the GDB with Python beside one built without', async () => {
     const bin = '/opt/arm/bin';
     await expect(
@@ -264,6 +291,74 @@ describe('checkGdb', () => {
     ).rejects.toThrow('Windows could not find a DLL it needs');
   });
 
+  describe('a Windows GDB whose Python is installed but not on PATH', () => {
+    const gdb = 'C:\\arm\\bin\\arm-none-eabi-gdb-py.exe';
+    const USER_KEY = 'HKCU\\Software\\Python\\PythonCore\\3.8\\InstallPath';
+    const ALL_KEY = 'HKLM\\Software\\Python\\PythonCore\\3.8\\InstallPath';
+    const USER_PYTHON =
+      'C:\\Users\\dev\\AppData\\Local\\Programs\\Python\\Python38';
+    const ALL_PYTHON = 'C:\\Program Files\\Python38';
+    /** The GDB starts when the first folder on its PATH has Python's DLL. */
+    const windows = (
+      registry: Record<string, string>,
+      folders: Record<string, string[]>,
+    ) =>
+      machine({
+        platform: 'win32',
+        folders: {'C:\\arm\\bin': ['arm-none-eabi-gdb-py.exe'], ...folders},
+        files: {[gdb]: 'MZ...KERNEL32.dll\0python38.dll\0...'},
+        registry,
+        programs: {
+          [gdb]: first =>
+            folders[first]?.includes('python38.dll')
+              ? ran(
+                  'GNU gdb (Arm GNU Toolchain 15.3.Rel2) 16.3.90\nerb-python 3.8\n',
+                )
+              : ran('', 0xc0000135),
+        },
+      });
+
+    it('runs it with the Python the registry names', async () => {
+      const checked = await checkGdb(
+        gdb,
+        undefined,
+        {Path: 'C:\\Windows'},
+        windows(
+          {[USER_KEY]: `${USER_PYTHON}\\`},
+          {[USER_PYTHON]: ['python.exe', 'python38.dll']},
+        ),
+      );
+      expect(checked.environment.Path).toBe(`${USER_PYTHON};C:\\Windows`);
+      expect(checked.environment.PATH).toBeUndefined();
+      expect(checked.note).toBe(
+        `${gdb} runs with Python 3.8 from ${USER_PYTHON}.`,
+      );
+    });
+
+    it('finds a Python installed for all users', async () => {
+      const checked = await checkGdb(
+        gdb,
+        undefined,
+        {Path: 'C:\\Windows'},
+        windows({[ALL_KEY]: ALL_PYTHON}, {[ALL_PYTHON]: ['python38.dll']}),
+      );
+      expect(checked.environment.Path).toBe(`${ALL_PYTHON};C:\\Windows`);
+    });
+
+    it('says to install it when the registry names a folder without its DLL', async () => {
+      await expect(
+        checkGdb(
+          gdb,
+          undefined,
+          {Path: 'C:\\Windows'},
+          windows({[USER_KEY]: USER_PYTHON}, {[USER_PYTHON]: []}),
+        ),
+      ).rejects.toThrow(
+        "it is linked against Python 3.8, which isn't installed",
+      );
+    });
+  });
+
   it('does not blame Python for a missing DLL of a Windows GDB that needs none', async () => {
     const gdb = 'C:\\arm\\bin\\arm-none-eabi-gdb.exe';
     await expect(
@@ -323,6 +418,55 @@ describe('checkGdb', () => {
     );
     expect(checked.environment.PATH).toBe(`${idf}:/usr/bin:${ESP_BIN}`);
     expect(checked.note).toBe('xtensa-esp32s3-elf-gdb runs with Python 3.12.');
+  });
+
+  it("gives Espressif's GDB on Windows an installed Python that isn't on PATH", async () => {
+    const bin = 'C:\\Espressif\\tools\\xtensa-esp-elf-gdb\\bin';
+    const gdb = `${bin}\\xtensa-esp32s3-elf-gdb.exe`;
+    const newest =
+      'C:\\Users\\dev\\AppData\\Local\\Programs\\Python\\Python314';
+    const older = 'C:\\Users\\dev\\AppData\\Local\\Programs\\Python\\Python38';
+    const checked = await checkGdb(
+      gdb,
+      undefined,
+      {Path: newest},
+      machine({
+        platform: 'win32',
+        folders: {
+          [bin]: [
+            'xtensa-esp32s3-elf-gdb.exe',
+            'xtensa-esp-elf-gdb-3.8.exe',
+            'xtensa-esp-elf-gdb-3.13.exe',
+            'xtensa-esp-elf-gdb-no-python.exe',
+          ],
+          [newest]: ['python.exe', 'python314.dll'],
+          [older]: ['python.exe', 'python38.dll'],
+        },
+        registry: {
+          'HKCU\\Software\\Python\\PythonCore\\3.14\\InstallPath': `${newest}\\`,
+          'HKCU\\Software\\Python\\PythonCore\\3.8\\InstallPath': `${older}\\`,
+        },
+        programs: {
+          // ESP-IDF 6.0's GDB 16.3 has builds up to 3.13, and none of them has threading.
+          [gdb]: (first, args) =>
+            args.includes('dap')
+              ? ran(
+                  'GDB was compiled without threading, which DAP requires\n',
+                  1,
+                )
+              : ran(
+                  `GNU gdb (esp-gdb) 16.3_20250913\n${first === older ? 'erb-python 3.8\n' : NO_PYTHON}`,
+                ),
+          [`${newest}\\python.exe`]: () => ran('3.14\n'),
+        },
+      }),
+    );
+    // It gets both: the Python from the registry, and a session over GDB/MI.
+    expect(checked.environment.Path).toBe(`${older};${newest}`);
+    expect(checked.interpreter).toBe('mi');
+    expect(checked.note).toMatch(
+      /runs with Python 3\.8\. .*was built without threading.*runs it with GDB\/MI/,
+    );
   });
 
   it("links a versioned Python for Espressif's GDB, and removes the link", async () => {

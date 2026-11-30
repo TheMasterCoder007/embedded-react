@@ -23,6 +23,10 @@
 // version and runs the build for it, or the build with no Python when it has none. For that GDB the check finds a
 // Python it has a build for, and returns an environment with it first on PATH.
 //
+// A Windows GDB linked against a Python DLL, as the Arm GNU Toolchain's `arm-none-eabi-gdb-py` is, finds it only
+// beside itself or on PATH, where Python's installer doesn't put it. For that GDB the check finds the Python's
+// folder in the registry, and returns an environment with it first on PATH.
+//
 // GDB's own debug adapter runs on a thread. A GDB built without threading, as Espressif's for Windows is, can't
 // start it, so the check says the session is to run it with GDB/MI.
 
@@ -63,6 +67,8 @@ export interface Host {
   real(path: string): string;
   /** A file's bytes as text, or none when it can't be read. */
   read(path: string): string;
+  /** A Windows registry key's default value, or null when it has none. */
+  registry(key: string): Promise<string | null>;
   /** Makes a folder that holds one link, and returns the folder. */
   link(name: string, target: string): string;
   remove(folder: string): void;
@@ -147,6 +153,20 @@ const hostMachine: Host = {
       return '';
     }
   },
+  registry: key =>
+    new Promise(done => {
+      execFile(
+        'reg',
+        ['query', key, '/ve'],
+        {timeout: RUN_TIMEOUT_MS, windowsHide: true},
+        (error, stdout) =>
+          done(
+            error
+              ? null
+              : (/\sREG_(?:EXPAND_)?SZ\s+(.*?)\s*$/m.exec(stdout)?.[1] ?? null),
+          ),
+      );
+    }),
   link: (name, target) => {
     const folder = mkdtempSync(join(tmpdir(), 'embedded-react-gdb-'));
     symlinkSync(target, join(folder, name));
@@ -172,12 +192,21 @@ export async function checkGdb(
   environment: NodeJS.ProcessEnv,
   host: Host = hostMachine,
 ): Promise<CheckedGdb> {
-  const probe = await host.run(command, PROBE, cwd, environment);
+  let probe = await host.run(command, PROBE, cwd, environment);
+  let note: string | null = null;
+  if (probe.status === DLL_NOT_FOUND) {
+    const installed = await registeredPython(command, cwd, environment, host);
+    if (installed) {
+      environment = withFirst(environment, installed.folder, host);
+      note = `${command} runs with Python ${installed.version} from ${installed.folder}.`;
+      probe = await host.run(command, PROBE, cwd, environment);
+    }
+  }
   const version = started(command, cwd, environment, probe, host);
   if (pythonOf(probe.output)) {
     return withInterpreter(command, cwd, host, {
       environment,
-      note: null,
+      note,
       cleanUp: () => {},
     });
   }
@@ -196,7 +225,9 @@ export async function checkGdb(
       await withPython(command, cwd, environment, path!, builds, host),
     );
   }
-  const withIt = path && sibling(path, '-py', host);
+  // The Arm GNU Toolchain names it `-py`, xPack's `-py3`.
+  const withIt =
+    path && (sibling(path, '-py', host) ?? sibling(path, '-py3', host));
   throw new Error(
     `${command} is GDB ${version.join('.')}, built without Python, which the debugger needs. ${
       withIt
@@ -338,6 +369,54 @@ function missingPythonDll(
 }
 
 /**
+ * An installed Python whose DLL a Windows program needs and can't find. Python's installer doesn't put its folder
+ * on PATH unless asked, so this reads the folder from the registry, the current user's install first.
+ *
+ * @param command  The program, as the configuration names it.
+ * @param cwd  The folder it runs in.
+ * @param environment  Its environment.
+ * @param host  The machine.
+ *
+ * @returns The Python's version and the folder that holds its DLL, or null when it isn't installed.
+ */
+async function registeredPython(
+  command: string,
+  cwd: string | undefined,
+  environment: NodeJS.ProcessEnv,
+  host: Host,
+): Promise<{version: string; folder: string} | null> {
+  const version = missingPythonDll(command, cwd, environment, host);
+  const folder = version && (await registeredFolder(version, host));
+  return folder ? {version: version!, folder} : null;
+}
+
+/**
+ * The folder of a Python version installed on Windows, from the registry, the current user's install first.
+ * Python's installer doesn't put its folder on PATH unless asked.
+ *
+ * @param version  The version, as `3.8`.
+ * @param host  The machine.
+ *
+ * @returns The folder that holds its DLL, or null when it isn't installed.
+ */
+async function registeredFolder(
+  version: string,
+  host: Host,
+): Promise<string | null> {
+  const dll = `python${version.replace('.', '')}.dll`;
+  for (const hive of ['HKCU', 'HKLM']) {
+    const value = await host.registry(
+      `${hive}\\Software\\Python\\PythonCore\\${version}\\InstallPath`,
+    );
+    const folder = value?.replace(/[\\/]+$/, '');
+    if (folder && host.list(folder).some(name => name.toLowerCase() === dll)) {
+      return folder;
+    }
+  }
+  return null;
+}
+
+/**
  * The Python version the probe printed.
  *
  * @param output  What GDB printed.
@@ -423,8 +502,17 @@ async function withPython(
       return found;
     }
   }
-  // A `python3.12` beside a `python3` of another version is run through a link named `python3`.
-  if (!windows) {
+  // On Windows, an installed Python of a version it has a build for, whose folder isn't on PATH.
+  if (windows) {
+    for (const build of builds) {
+      const folder = await registeredFolder(build.join('.'), host);
+      const found = folder && (await attempt(folder, false));
+      if (found) {
+        return found;
+      }
+    }
+  } else {
+    // A `python3.12` beside a `python3` of another version is run through a link named `python3`.
     for (const build of builds) {
       const name = `python${build.join('.')}`;
       const folder = pathFolders(environment, cwd, host).find(candidate =>
@@ -647,7 +735,7 @@ function otherGdb(platform: NodeJS.Platform): string {
     case 'darwin':
       return "Homebrew's gdb (brew install gdb)";
     case 'win32':
-      return "MSYS2's gdb-multiarch";
+      return "xPack's arm-none-eabi-gdb-py3";
     default:
       return "your system's gdb-multiarch";
   }

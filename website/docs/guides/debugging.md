@@ -16,8 +16,8 @@ With no board at hand, the same editor session runs against the simulator:
 
 ## What it needs
 
-- **A probe and a GDB server for it.** An ST-Link on an STM32, the built-in JTAG on an ESP32-S3, a CMSIS-DAP debug
-  probe on an RP2040. OpenOCD drives all three.
+- **A probe and a GDB server for it.** An ST-Link on an STM32, or the built-in JTAG on an ESP32-S3. OpenOCD drives
+  both.
 - **A GDB for the board, built with Python** (3.8 or later). `gdb -batch -ex "python print(1)"` prints `1` when it
   has one. Debugging from an editor needs GDB 14 or later. [A GDB for the board](#a-gdb-for-the-board) says which
   toolchain's GDB does.
@@ -27,36 +27,32 @@ With no board at hand, the same editor session runs against the simulator:
 - **For breakpoints, stepping and the stop at a fault, firmware built with `ERB_DEBUG_HOOK=1`.** Reading the app
   needs no option.
 
-`ERB_DEBUG_HOOK` is a CMake option of `runtime/`, off by default. Each board example has a preset that builds its
-firmware with it: `idf.py --preset flow-b-debug` on the ESP32-S3, and `cmake --preset debug` on the RP2040. A
-firmware that compiles the runtime's sources itself adds `ERB_DEBUG_HOOK=1` to their compile definitions. With it
-the VM tests one flag before each instruction, so leave it out of a release build:
-[What the hook costs](#what-the-hook-costs).
+`ERB_DEBUG_HOOK` is a CMake option of `runtime/`, off by default. The ESP32-S3 example has a preset that builds its
+firmware with it: `idf.py --preset flow-b-debug`. A firmware that compiles the runtime's sources itself adds
+`ERB_DEBUG_HOOK=1` to their compile definitions. With it the VM tests one flag before each instruction, so leave it
+out of a release build: [What the hook costs](#what-the-hook-costs).
 
 The hook holds 16 places, which `ERB_DEBUG_STOPS` changes, at 8 bytes each. A place is one spot in the app's code.
 A breakpoint takes one for each statement that starts on its line, so a line can take more than one, and
-`erb break` says when the breakpoints need more places than the hook has. The RP2040 example has too little RAM
-left beside its framebuffer for 16, and holds 8.
+`erb break` says when the breakpoints need more places than the hook has.
 
 A firmware with the hook also keeps the last lines the app logged, for a debug session to show
 [while the app runs](#while-the-app-runs): 1 KiB of RAM, which `ERB_DEBUG_LOG_BYTES` changes, and 0 keeps none.
-A firmware without the hook keeps them when it gives `ERB_DEBUG_LOG_BYTES` a size. The RP2040 example keeps
-none: its RAM is full beside the framebuffer, so its session shows the state and not the log.
+A firmware without the hook keeps them when it gives `ERB_DEBUG_LOG_BYTES` a size.
 
 It keeps a trace of what the last events did too, for [`erb trace`](#example-what-an-update-did) and the editor's
 [Update Trace view](#the-update-trace): 64 entries of 32 bytes, 2 KiB of RAM, which `ERB_DEBUG_TRACE_ENTRIES`
 changes, and 0 keeps none. A press that sets two states and redraws three nodes takes about seven entries. A
 firmware without the hook keeps it when it gives `ERB_DEBUG_TRACE_ENTRIES` a size, and a release build has none of
-it. The RP2040 example keeps no trace either.
+it.
 
 ### What the hook costs
 
-Measured in November 2026 on the board examples, against the same firmware without the hook:
+Measured in November 2026 on the ESP32-S3 example, against the same firmware without the hook:
 
-| Board    | Flash   | RAM   | A handler, no breakpoint set | A handler, a breakpoint set |
-| -------- | ------- | ----- | ---------------------------- | --------------------------- |
-| ESP32-S3 | 320 B   | 144 B | 8% longer                    | 70% longer                  |
-| RP2040   | 1,144 B | 84 B  | not measured                 | not measured                |
+| Board    | Flash | RAM   | A handler, no breakpoint set | A handler, a breakpoint set |
+| -------- | ----- | ----- | ---------------------------- | --------------------------- |
+| ESP32-S3 | 320 B | 144 B | 8% longer                    | 70% longer                  |
 
 The handler was a loop of 8,000 passes on a timer, 36.5 ms without the hook, 39.3 ms with it and 62.2 ms with a
 breakpoint set on another line. With no breakpoint the VM tests one flag before each instruction. With one, or
@@ -68,31 +64,51 @@ the same until a breakpoint sits in code that runs every frame. The RAM is the h
 
 Not every toolchain's GDB has Python, and some are older than 14. As of November 2026:
 
-| Toolchain                              | Its GDB                                                                                                                                                                                       |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Arm GNU Toolchain                      | `arm-none-eabi-gdb` has no Python. `arm-none-eabi-gdb-py` beside it has: on Linux from 13.3.Rel1, on Windows and macOS from 14.3.Rel1. Releases before 13.3.Rel1 have a GDB older than 14     |
-| STM32CubeIDE and STM32CubeCLT          | No Python, in any release on any system. Use another GDB from this table                                                                                                                      |
-| ESP-IDF                                | Works from ESP-IDF 5.2.2. ESP-IDF 5.1 and 5.2 to 5.2.1 have GDB 12. On Windows it is built without threading, which an editor's session works around: see below                               |
-| Pico SDK, from the VS Code extension   | On Windows and macOS it is the Arm GNU Toolchain's, in `~/.pico-sdk/toolchain`: use `arm-none-eabi-gdb-py` there, which SDK 2.3.0 and later have. On Linux it is the system's `gdb-multiarch` |
-| `gdb-multiarch` on Debian and Ubuntu   | Works on Debian 13 and Ubuntu 24.04. Debian 12 has GDB 13 and Ubuntu 22.04 GDB 12                                                                                                             |
-| `gdb` from Homebrew, on Apple silicon  | Works, for Arm boards too                                                                                                                                                                     |
-| `gdb-multiarch` from MSYS2, on Windows | Works, with MSYS2's `mingw64\bin` on `PATH`                                                                                                                                                   |
+| Toolchain                              | Its GDB                                                                                                                                                                                              |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arm GNU Toolchain                      | `arm-none-eabi-gdb` has no Python. `arm-none-eabi-gdb-py` beside it has: on Linux from 13.3.Rel1, on Windows and macOS from 14.3.Rel1. Releases before 13.3.Rel1 have a GDB older than 14            |
+| STM32CubeIDE and STM32CubeCLT          | No Python, in any release on any system. Use another GDB from this table                                                                                                                             |
+| ESP-IDF                                | Works from ESP-IDF 5.2.2. ESP-IDF 5.1 and 5.2 to 5.2.1 have GDB 12. On Windows it is built without threading, which an editor's session works around, but a session doesn't run there yet: see below |
+| Pico SDK, from the VS Code extension   | On Windows and macOS it is the Arm GNU Toolchain's, in `~/.pico-sdk/toolchain`: use `arm-none-eabi-gdb-py` there, which SDK 2.3.0 and later have. On Linux it is the system's `gdb-multiarch`        |
+| `gdb-multiarch` on Debian and Ubuntu   | Works on Debian 13 and Ubuntu 24.04. Debian 12 has GDB 13 and Ubuntu 22.04 GDB 12                                                                                                                    |
+| `gdb` from Homebrew, on Apple silicon  | Works, for Arm boards too                                                                                                                                                                            |
+| `gdb-multiarch` from MSYS2, on Windows | Works. Install it from the UCRT64 shell (`pacman -S mingw-w64-ucrt-x86_64-gdb-multiarch`) and give `"gdb"` its full path, `C:\msys64\ucrt64\bin\gdb-multiarch.exe`. Arm boards, not ESP32            |
+| xPack Arm toolchain, on Windows        | `arm-none-eabi-gdb-py3` carries its own Python (3.13 in 15.2.1-1.1), so it needs nothing else installed                                                                                              |
+
+**On Windows, use xPack's `arm-none-eabi-gdb-py3` for an Arm board.** It is in the
+[xPack GNU Arm Embedded GCC](https://xpack-dev-tools.github.io/arm-none-eabi-gcc-xpack/) toolchain, which installs with
+`xpm` or unpacks from a zip, and it is the only one of these that needs no Python, MSYS2 or IDE beside it. Give
+`"gdb"` its full path. A session with it passed on an STM32F746 with an ST-Link in November 2026, through MSYS2's
+OpenOCD. So did one with each of the Arm GNU Toolchain's `arm-none-eabi-gdb-py`, MSYS2's `gdb-multiarch` and the
+`gdb` that CLion carries (`bin\gdb\win\x64\bin\gdb.exe`), which also has its own Python and debugs Arm boards.
 
 `arm-none-eabi-gdb-py` doesn't carry its Python. It is linked against one version, which has to be installed:
-Python 3.8 on Linux (`libpython3.8`) and Windows, and a Homebrew Python on macOS. It doesn't start without it, and
-the loader's error names the version.
+Python 3.8 on Linux (`libpython3.8`) and Windows (`python38.dll`, still in 15.3.Rel2), and a Homebrew Python on
+macOS. It doesn't start without it, and the loader's error names the version. On Windows it finds `python38.dll`
+only beside itself or on `PATH`, and Python's installer leaves its folder off `PATH` unless asked. Python 3.8's last
+Windows installer is 3.8.10. The Arm GNU Toolchain for Windows is a zip, from the release's page at
+[gitlab.arm.com/tooling/gnu-toolchains-for-arm](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm): take the
+`mingw-w64-x86_64-arm-none-eabi` one.
 
 Espressif's GDB has a build for each Python from 3.8 up to the newest at its release (3.14 for GDB 17.1). It runs
 the one for the first `python3` on `PATH`, or `python` on Windows, and falls back to a build with no Python
 without saying so when that version is newer or older than its builds.
 
-From an editor the debug adapter checks all of this before a session starts, and its error says which of these is
-wrong and what to use. For Espressif's GDB it finds a Python the GDB has a build for by itself.
+From an editor the debug adapter checks all of this before the GDB server starts, and its error says which of these
+is wrong and what to use. For Espressif's GDB it finds a Python the GDB has a build for by itself. For
+`arm-none-eabi-gdb-py` on Windows it finds an installed Python 3.8 from the registry and puts it on the GDB's `PATH`,
+so the configuration needs no `environment`.
 
 An editor's session runs GDB with GDB's own debug adapter, which needs a GDB built with threading. Espressif's GDB
 for Windows is built without it, in GDB 16.3 and 17.1. The debug adapter runs such a GDB with GDB/MI, and the Debug
 Console says so. The app debugs the same way. In C, such a session has no disassembly, no memory view and no log
 message on a breakpoint. `"gdbInterpreter": "mi"` in the configuration runs any GDB this way.
+
+On Windows a session on the ESP32-S3 doesn't run yet. It attaches, and a breakpoint in the app's source is accepted.
+Once the board runs on from the server's reset, OpenOCD loses its USB link to the chip and can't open it again
+(`failed to revive USB device`), so no breakpoint is reached. This was with ESP-IDF 6.0 in November 2026:
+[issue 696](https://github.com/TheMasterCoder007/embedded-react/issues/696). Debug an ESP32 from Linux or macOS
+until then.
 
 ## Connect the probe
 
@@ -113,8 +129,9 @@ gdb-multiarch build/firmware.elf -ex "target extended-remote :3333"
 ```
 
 The Arm GNU toolchain's `arm-none-eabi-gdb` and STM32CubeIDE's have no Python. Use the Arm GNU toolchain's
-`arm-none-eabi-gdb-py`, `gdb-multiarch` on Linux, or Homebrew's `gdb` on macOS:
-[A GDB for the board](#a-gdb-for-the-board). Attaching halts the board where it was, without a reset.
+`arm-none-eabi-gdb-py`, `gdb-multiarch` on Linux, Homebrew's `gdb` on macOS, or xPack's `arm-none-eabi-gdb-py3` on
+Windows: [A GDB for the board](#a-gdb-for-the-board). On Windows the ST-Link driver that STM32CubeIDE installs is the
+one OpenOCD uses, with no other driver to pick. Attaching halts the board where it was, without a reset.
 
 ### ESP32-S3, over its built-in JTAG
 
@@ -136,20 +153,6 @@ starts, so the app isn't loaded yet when GDB connects. Set breakpoints, then `co
 On Windows the server can't open the port until it has Espressif's USB driver. Install it with
 `eim install-drivers` from an administrator's prompt. Windows may keep its own WinUSB driver on the JTAG interface:
 pick Espressif's for it in Device Manager.
-
-### RP2040, with a debug probe
-
-Wire a CMSIS-DAP probe, such as the Raspberry Pi Debug Probe, to the board's SWCLK, SWDIO and ground:
-
-```bash
-openocd -f interface/cmsis-dap.cfg -f target/rp2040.cfg -c "adapter speed 5000"
-```
-
-```bash
-gdb-multiarch build/embedded-react-watch.elf -ex "target extended-remote :3333"
-```
-
-On macOS, run Homebrew's `gdb` in place of `gdb-multiarch`, here and on an STM32.
 
 ### ESP32 CYD
 
@@ -187,8 +190,8 @@ A halted core runs nothing: no frames, no touch, no timers.
 
 - **The watchdog** has to stop too, or it resets the board in the middle of a session. On an STM32, freeze the
   independent watchdog while the core is halted: `__HAL_DBGMCU_FREEZE_IWDG()` at start-up
-  (`__HAL_DBGMCU_FREEZE_IWDG1()` on an H7). On an RP2040, pass `true` as `watchdog_enable()`'s second argument,
-  as the example does. On an ESP32-S3, Espressif's OpenOCD stops the chip's watchdogs at each halt.
+  (`__HAL_DBGMCU_FREEZE_IWDG1()` on an H7). On an ESP32-S3, Espressif's OpenOCD stops the chip's watchdogs at each
+  halt.
 - **The panel** keeps the last frame where it holds its own memory (an SPI panel) or the chip scans a framebuffer
   out by itself (an STM32's LTDC). An ESP32-S3's RGB panel is fed by the chip as it runs, so it goes black or shows
   glitches during a halt, and the picture comes back when the board runs again. A touch made while halted is lost.
@@ -475,22 +478,19 @@ the adapter ends the session with a message that says so: update it with `npm in
 
 ### The board examples
 
-The ESP32-S3 and RP2040 examples have their `.vscode` folder already. Open the example's folder in VS Code and
-press F5:
+The ESP32-S3 example has its `.vscode` folder already. Open the example's folder in VS Code and press F5:
 
 1. The firmware with the hook is built from its preset, and written to the board when it changed.
 2. The example's demo app is built, and its package written when it isn't the one the last flash wrote.
 3. The session attaches through the board's probe, and a breakpoint in the demo's source stops the board.
 
-| Example                                 | The app            | Firmware goes through | App goes through |
-| --------------------------------------- | ------------------ | --------------------- | ---------------- |
-| `examples/esp32/esp32-s3`               | `demos/thermostat` | the chip's USB port   | the same port    |
-| `examples/rp2040/rp2040-touch-lcd-1.69` | `demos/watch-face` | the debug probe       | the board's USB  |
+| Example                   | The app            | Firmware goes through | App goes through |
+| ------------------------- | ------------------ | --------------------- | ---------------- |
+| `examples/esp32/esp32-s3` | `demos/thermostat` | the chip's USB port   | the same port    |
 
 Once, before the first F5: run `npm install` in `packages/embedded-react` and in the repository's root, and
 install the extension. Start VS Code from a shell that has the board's tools, with `code .`: ESP-IDF exported for
-the ESP32-S3, and `PICO_SDK_PATH`, OpenOCD, a `picotool` with USB support and
-[a GDB with Python](#a-gdb-for-the-board) for the RP2040.
+the ESP32-S3.
 
 The tasks are in `.vscode/tasks.json`, and each runs by itself from **Tasks: Run Task**. The ESP32 CYD has no
 probe, so it has no configuration.
@@ -503,7 +503,7 @@ probe, so it has no configuration.
 npm create embedded-react@latest my-app -- --board esp32-s3 --firmware ../firmware/build-flow-b-debug/embedded-react-esp32.elf
 ```
 
-`--board` takes `esp32-s3`, `rp2040-touch-lcd-1.69`, `stm32f7`, `stm32h7` or `stm32h7-dual-bank` (and
+`--board` takes `esp32-s3`, `stm32f7`, `stm32h7` or `stm32h7-dual-bank` (and
 `esp32-2432s028r`, for its build and flash tasks alone). `--firmware` is the firmware's ELF, as a path
 from where you run the command. F5 then builds the app, flashes it when it changed, and attaches. The firmware is yours to build and
 flash: the project only reads its ELF. An STM32 gets no flash task, since how a package reaches it is the
@@ -551,7 +551,7 @@ An STM32 with an ST-Link:
 
 On a dual-bank STM32H7 the server's arguments gain `"-c", "set DUAL_BANK 1"` before the target file.
 
-On macOS, `"gdb-multiarch"` here and in the RP2040's configuration is `"gdb"`: Homebrew's `gdb` debugs Arm boards
+On macOS, `"gdb-multiarch"` here is `"gdb"`: Homebrew's `gdb` debugs Arm boards
 too, where a Linux system's `gdb` debugs only the host. The snippets ask which to run.
 
 An ESP32-S3 over its built-in JTAG:
@@ -580,31 +580,6 @@ An ESP32-S3 over its built-in JTAG:
 VS Code has to find Espressif's tools: start it from a shell with ESP-IDF's environment exported, or give the full
 paths. The adapter finds a Python for Espressif's GDB itself, the one ESP-IDF's installer made or another on
 `PATH`, and the Debug Console says which.
-
-An RP2040 with a debug probe:
-
-```json
-{
-  "type": "embedded-react",
-  "request": "attach",
-  "name": "Debug the app on the RP2040",
-  "program": "${workspaceFolder}/build/embedded-react-watch.elf",
-  "debugFile": "${workspaceFolder}/dist/app.erdbg",
-  "gdb": "gdb-multiarch",
-  "server": [
-    "openocd",
-    "-f",
-    "interface/cmsis-dap.cfg",
-    "-f",
-    "target/rp2040.cfg",
-    "-c",
-    "adapter speed 5000"
-  ],
-  "serverReady": "Listening on port 3333 for gdb connections",
-  "target": "localhost:3333",
-  "disconnectCommands": ["monitor resume"]
-}
-```
 
 Once attached, the board keeps running; `"stopOnAttach": true` leaves it halted.
 [While the app runs](#while-the-app-runs) has the fields that say how its log and state are read.
@@ -693,12 +668,11 @@ while the core runs is up to the chip's debug port:
 | Chip, through OpenOCD 0.12 or later                 | While the app runs                              |
 | --------------------------------------------------- | ----------------------------------------------- |
 | STM32, with an ST-Link                              | Read without a halt                             |
-| RP2040, with a CMSIS-DAP probe                      | Read without a halt                             |
 | ESP32-S3 and ESP32, built-in JTAG or a JTAG adapter | Not readable: the core has to halt for any read |
 | The simulator                                       | Read from its own memory                        |
 
-The ESP32-S3 and the simulator were run. The STM32 and RP2040 rows are from OpenOCD's source, which reads a
-running Cortex-M's memory without a check for a halt, and were not run on a board.
+The ESP32-S3, the simulator and an STM32F746 with an ST-Link were run: on the STM32 the state came as it changed,
+with no stop after the attach.
 
 Where the board can't be read as it runs, the lines and the state show **at each stop**, and the Debug Console
 says so once. `"liveHalt": true` in the configuration has the adapter halt the board for a moment about once a
