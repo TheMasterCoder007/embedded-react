@@ -3180,6 +3180,10 @@ def hit_counts(test, passes):
     return passes > number or (operator == ">=" and passes == number)
 
 
+# What the debug adapter has each logged line start with, when it drives GDB through GDB/MI.
+log_mark = [""]
+
+
 def log_line(text):
     """Prints a logpoint's message, to the editor in a debug adapter's session, as GDB's own logpoints do."""
     text = text.encode("utf-8", "replace").decode("utf-8")
@@ -3187,7 +3191,7 @@ def log_line(text):
     if server is not None and hasattr(server, "send_event"):
         server.send_event("output", {"category": "console", "output": text + "\n"})
     else:
-        print(text)
+        print("\n".join(log_mark[0] + line for line in text.split("\n")))
 
 
 def stops_at(entry, scope):
@@ -3578,6 +3582,7 @@ STEP_KINDS = {"into": STEP_INTO, "over": STEP_OVER, "out": STEP_OUT}
 
 
 def dap_info(request):
+    log_mark[0] = request.get("logMark", "")
     info = {"files": debug_file["files"] if debug_file else None, "source": source_path(), "hook": has_hook()}
     try:
         # Where the adapter reads the app's log and state from while the board runs.

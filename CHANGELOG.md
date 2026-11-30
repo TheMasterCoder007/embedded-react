@@ -13,6 +13,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Added
 
+- Flow B: an editor's debug session works with a GDB built without threading, as Espressif's for Windows is. The
+  debug adapter runs it with GDB/MI.
 - Flow B: a debug build keeps a trace of what each event did: the handler, the states it set, the update passes,
   the nodes they changed and the effects, each with its line. `erb trace` prints it, and the VS Code extension's
   Update Trace view shows it.

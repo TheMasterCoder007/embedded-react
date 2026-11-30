@@ -33,8 +33,8 @@ interface Machine {
   folders: Record<string, string[]>;
   /** Each file's bytes. */
   files?: Record<string, string>;
-  /** What each program prints, by its path. GDB's is given the first folder on its PATH. */
-  programs: Record<string, (firstOnPath: string) => Ran>;
+  /** What each program prints, by its path. GDB's is given the first folder on its PATH, and its arguments. */
+  programs: Record<string, (firstOnPath: string, args: string[]) => Ran>;
 }
 
 /** A machine with the folders and programs a test gives it. */
@@ -48,7 +48,7 @@ function machine(setup: Machine): Host & {made: string[]; removed: string[]} {
     home: windows ? 'C:\\Users\\dev' : '/home/dev',
     made,
     removed,
-    run: async (command, _args, cwd, environment) => {
+    run: async (command, args, cwd, environment) => {
       const pathFolders = (environment.PATH ?? environment.Path ?? '')
         .split(windows ? ';' : ':')
         .map(folder => folder || cwd || '.');
@@ -60,7 +60,7 @@ function machine(setup: Machine): Host & {made: string[]; removed: string[]} {
             .map(folder => `${folder}${separator}${command}`)[0];
       const program = setup.programs[path];
       return program
-        ? program(pathFolders[0])
+        ? program(pathFolders[0], args)
         : {failure: 'ENOENT', status: null, output: ''};
     },
     list: folder => folders[folder] ?? [],
@@ -116,6 +116,33 @@ describe('checkGdb', () => {
     );
     expect(checked.environment).toBe(environment);
     expect(checked.note).toBeNull();
+    expect(checked.interpreter).toBe('dap');
+  });
+
+  it('runs a GDB built without threading with GDB/MI, and says so', async () => {
+    const gdb = 'C:\\esp\\bin\\xtensa-esp32s3-elf-gdb.exe';
+    const checked = await checkGdb(
+      gdb,
+      undefined,
+      {Path: 'C:\\tools'},
+      machine({
+        platform: 'win32',
+        folders: {'C:\\esp\\bin': ['xtensa-esp32s3-elf-gdb.exe']},
+        programs: {
+          [gdb]: (_first, args) =>
+            args.includes('dap')
+              ? ran(
+                  'GDB was compiled without threading, which DAP requires\n',
+                  1,
+                )
+              : ran('GNU gdb (esp-gdb) 17.1_20260402\nerb-python 3.12\n'),
+        },
+      }),
+    );
+    expect(checked.interpreter).toBe('mi');
+    expect(checked.note).toMatch(
+      /was built without threading.*runs it with GDB\/MI/,
+    );
   });
 
   it('says when the GDB is not found', async () => {

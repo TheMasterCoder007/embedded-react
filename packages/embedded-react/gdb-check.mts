@@ -22,6 +22,9 @@
 // Espressif's GDB is a launcher beside one build per Python version. It asks the first Python on PATH for its
 // version and runs the build for it, or the build with no Python when it has none. For that GDB the check finds a
 // Python it has a build for, and returns an environment with it first on PATH.
+//
+// GDB's own debug adapter runs on a thread. A GDB built without threading, as Espressif's for Windows is, can't
+// start it, so the check says the session is to run it with GDB/MI.
 
 import {execFile} from 'node:child_process';
 import {
@@ -65,10 +68,14 @@ export interface Host {
   remove(folder: string): void;
 }
 
+/** What a session runs GDB with: its own debug adapter, or GDB/MI for one that can't start it. */
+export type Interpreter = 'dap' | 'mi';
+
 /** A GDB that passed. */
 export interface CheckedGdb {
   /** The environment to run it in. */
   environment: NodeJS.ProcessEnv;
+  interpreter: Interpreter;
   /** Something to tell the developer, or null. */
   note: string | null;
   /** Removes what the check made. */
@@ -91,6 +98,9 @@ const PROBE = [
   '-ex',
   `python import sys; print('${PYTHON_MARK}%d.%d' % sys.version_info[:2])`,
 ];
+/** Starts GDB's own debug adapter and ends. */
+const DAP_PROBE = ['-nx', '-batch', '-i', 'dap'];
+const NO_THREADING = /compiled without threading/;
 /** Windows's exit status for a program whose DLL is missing. */
 const DLL_NOT_FOUND = 0xc0000135;
 const GUIDE = 'https://embedded-react.dev/guides/debugging#a-gdb-for-the-board';
@@ -165,7 +175,11 @@ export async function checkGdb(
   const probe = await host.run(command, PROBE, cwd, environment);
   const version = started(command, cwd, environment, probe, host);
   if (pythonOf(probe.output)) {
-    return {environment, note: null, cleanUp: () => {}};
+    return withInterpreter(command, cwd, host, {
+      environment,
+      note: null,
+      cleanUp: () => {},
+    });
   }
   if (!/Python scripting is not supported/.test(probe.output)) {
     throw new Error(
@@ -175,7 +189,12 @@ export async function checkGdb(
   const path = findProgram(command, cwd, environment, host);
   const builds = path ? pythonBuilds(path, host) : [];
   if (builds.length) {
-    return withPython(command, cwd, environment, path!, builds, host);
+    return withInterpreter(
+      command,
+      cwd,
+      host,
+      await withPython(command, cwd, environment, path!, builds, host),
+    );
   }
   const withIt = path && sibling(path, '-py', host);
   throw new Error(
@@ -185,6 +204,34 @@ export async function checkGdb(
         : `Give "gdb" one that has it: ${otherGdb(host.platform)}.`
     } ${GUIDE}`,
   );
+}
+
+/**
+ * Finds whether a GDB with Python can start its own debug adapter.
+ *
+ * @param command  The GDB, as the configuration names it.
+ * @param cwd  The folder it runs in.
+ * @param host  The machine.
+ * @param checked  The GDB's environment, and what there is to say of it so far.
+ *
+ * @returns The same, with what the session runs it with.
+ */
+async function withInterpreter(
+  command: string,
+  cwd: string | undefined,
+  host: Host,
+  checked: Omit<CheckedGdb, 'interpreter'>,
+): Promise<CheckedGdb> {
+  const probe = await host.run(command, DAP_PROBE, cwd, checked.environment);
+  if (!NO_THREADING.test(probe.output)) {
+    return {...checked, interpreter: 'dap'};
+  }
+  const note = `${command} was built without threading, which GDB's own debug adapter needs, so this session runs it with GDB/MI. It has no disassembly, no memory view and no log message on a C line.`;
+  return {
+    ...checked,
+    interpreter: 'mi',
+    note: checked.note ? `${checked.note} ${note}` : note,
+  };
 }
 
 /**
@@ -355,6 +402,7 @@ async function withPython(
     }
     return {
       environment: changed,
+      interpreter: 'dap',
       note: `${command} runs with Python ${version}.`,
       cleanUp: () => {
         if (made) {
