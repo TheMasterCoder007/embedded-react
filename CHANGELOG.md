@@ -76,6 +76,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 - ESP32-S3 example: pausing in the debugger or writing flash no longer leaves lines on the screen until a reset. A
   build whose `sdkconfig` still has the old panel setting stops with how to fix it.
+- ESP32-S3 example: rendering uses both cores again, in both flows. The second core's render task never started.
 
 ## [0.25.0] - 2026-11-20
 
