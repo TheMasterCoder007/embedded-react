@@ -414,30 +414,29 @@ const espAccess = ({
     run,
     install: 'Export ESP-IDF first (. $IDF_PATH/export.sh), or set ESPTOOL.',
   };
+  // esptool resets the board after each command. On a chip's own USB port the reset takes the port away for a
+  // moment, so the command after it, or the first after a firmware flash, can find no board yet. On Windows that is
+  // every command after the first.
+  const esptool = (args: string[], inherit = false) => {
+    for (let tries = 1; ; tries++) {
+      try {
+        return runTool(names, args, {...options, inherit});
+      } catch (error: any) {
+        if (tries === ESP_CONNECT_TRIES || error.code === TOOL_NOT_FOUND) {
+          throw error;
+        }
+        sleep(ESP_CONNECT_WAIT_MS);
+      }
+    }
+  };
   // The underscored commands: esptool 4 takes only these, and esptool 5 still does.
   const read = (address: number, bytes: number, file: string) =>
-    runTool(
-      names,
-      [...common, 'read_flash', hex(address), hex(bytes), file],
-      options,
-    );
+    esptool([...common, 'read_flash', hex(address), hex(bytes), file]);
   return {
     read,
     slots: dir => {
       const file = join(dir, 'partitions.bin');
-      // The first command can find the board still coming back from a reset, as it is straight after a firmware
-      // flash: its USB port is gone for a moment.
-      for (let tries = 1; ; tries++) {
-        try {
-          read(ESP_PARTITION_TABLE_AT, ESP_PARTITION_TABLE_BYTES, file);
-          break;
-        } catch (error: any) {
-          if (tries === ESP_CONNECT_TRIES || error.code === TOOL_NOT_FOUND) {
-            throw error;
-          }
-          sleep(ESP_CONNECT_WAIT_MS);
-        }
-      }
+      read(ESP_PARTITION_TABLE_AT, ESP_PARTITION_TABLE_BYTES, file);
       const slots = slotsFromPartitionTable(readFileSync(file));
       if (!slots) {
         throw new Error(
@@ -447,10 +446,7 @@ const espAccess = ({
       return slots;
     },
     write: (address, file) =>
-      runTool(names, [...common, 'write_flash', hex(address), file], {
-        ...options,
-        inherit: true,
-      }),
+      esptool([...common, 'write_flash', hex(address), file], true),
     begin: () => {},
     finish: () => {}, // esptool resets the board itself after each command
   };

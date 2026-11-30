@@ -569,6 +569,30 @@ describe('flashing', () => {
     expect(written.slot).toBe('a');
     expect(waits).toHaveLength(1);
   });
+
+  it('tries again after each reset, as a native USB port on Windows needs', () => {
+    const board = fakeBoard({0x8000: partitionTable(espSlots)});
+    // Each command after one that worked finds the port gone once.
+    let reset = false;
+    let ran = 0;
+    const waits = [];
+    const written = flashSlot({
+      packageBytes: packageBytes(),
+      board: BOARDS['esp32-s3'],
+      run: (...args) => {
+        if (reset) {
+          reset = false;
+          return {status: 2, stderr: 'ClearCommError failed', stdout: ''};
+        }
+        reset = true;
+        ran++;
+        return board.run(...args);
+      },
+      sleep: ms => waits.push(ms),
+    });
+    expect(written.slot).toBe('a');
+    expect(waits).toHaveLength(ran - 1);
+  });
 });
 
 describe('packing', () => {

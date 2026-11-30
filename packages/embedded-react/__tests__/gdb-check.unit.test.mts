@@ -153,6 +153,94 @@ describe('checkGdb', () => {
     );
   });
 
+  describe('a GDB built without threading', () => {
+    const NO_THREADS =
+      'The number of worker threads GDB can use is 0.\nerb-python 3.13\n';
+
+    it("says Espressif's GDB for Windows can't debug, before Python", async () => {
+      const bin = 'C:\\Espressif\\tools\\xtensa-esp-elf-gdb\\bin';
+      const gdb = `${bin}\\xtensa-esp32s3-elf-gdb.exe`;
+      await expect(
+        checkGdb(
+          gdb,
+          undefined,
+          {Path: ''},
+          machine({
+            platform: 'win32',
+            folders: {[bin]: ['xtensa-esp32s3-elf-gdb.exe']},
+            programs: {
+              [gdb]: () =>
+                ran(`GNU gdb (esp-gdb) 17.1_20260402\n${NO_THREADS}`),
+            },
+          }),
+        ),
+      ).rejects.toThrow(
+        `${gdb} is GDB 17.1, built without threading, which GDB's debug adapter needs, so it can't run a session. Espressif's GDB for Windows is built this way`,
+      );
+    });
+
+    it('names another GDB for any other', async () => {
+      await expect(
+        checkGdb(
+          'arm-none-eabi-gdb',
+          undefined,
+          {PATH: '/opt/arm/bin'},
+          machine({
+            folders: {'/opt/arm/bin': ['arm-none-eabi-gdb']},
+            programs: {
+              '/opt/arm/bin/arm-none-eabi-gdb': () =>
+                ran(`GNU gdb (GNU Tools for STM32) 15.2.90\n${NO_THREADS}`),
+            },
+          }),
+        ),
+      ).rejects.toThrow(
+        "built without threading, which GDB's debug adapter needs, so it can't run a session. Give \"gdb\" another: your system's gdb-multiarch.",
+      );
+    });
+
+    it('passes a GDB that has worker threads', async () => {
+      const checked = await checkGdb(
+        'gdb',
+        undefined,
+        {PATH: '/usr/bin'},
+        machine({
+          folders: {'/usr/bin': ['gdb']},
+          programs: {
+            '/usr/bin/gdb': () =>
+              ran(
+                'GNU gdb (GDB) 18.1\nThe number of worker threads GDB can use is the default (currently 8).\nerb-python 3.14\n',
+              ),
+          },
+        }),
+      );
+      expect(checked.note).toBeNull();
+    });
+  });
+
+  it("names xPack's GDB with Python beside one built without", async () => {
+    const bin = 'C:\\xpack\\bin';
+    const gdb = `${bin}\\arm-none-eabi-gdb.exe`;
+    await expect(
+      checkGdb(
+        gdb,
+        undefined,
+        {Path: ''},
+        machine({
+          platform: 'win32',
+          folders: {
+            [bin]: ['arm-none-eabi-gdb.exe', 'arm-none-eabi-gdb-py3.exe'],
+          },
+          programs: {
+            [gdb]: () =>
+              ran(
+                `GNU gdb (xPack GNU Arm Embedded GCC x86_64) 16.3.90.20250906-git\n${NO_PYTHON}`,
+              ),
+          },
+        }),
+      ),
+    ).rejects.toThrow(`Use ${bin}\\arm-none-eabi-gdb-py3.exe, beside it.`);
+  });
+
   it('names the GDB with Python beside one built without', async () => {
     const bin = '/opt/arm/bin';
     await expect(
@@ -367,6 +455,46 @@ describe('checkGdb', () => {
     );
     expect(checked.environment.PATH).toBe(`${idf}:/usr/bin:${ESP_BIN}`);
     expect(checked.note).toBe('xtensa-esp32s3-elf-gdb runs with Python 3.12.');
+  });
+
+  it("gives Espressif's GDB on Windows an installed Python that isn't on PATH", async () => {
+    const bin = 'C:\\Espressif\\tools\\xtensa-esp-elf-gdb\\bin';
+    const gdb = `${bin}\\xtensa-esp32s3-elf-gdb.exe`;
+    const newest =
+      'C:\\Users\\dev\\AppData\\Local\\Programs\\Python\\Python314';
+    const older = 'C:\\Users\\dev\\AppData\\Local\\Programs\\Python\\Python38';
+    const checked = await checkGdb(
+      gdb,
+      undefined,
+      {Path: newest},
+      machine({
+        platform: 'win32',
+        folders: {
+          [bin]: [
+            'xtensa-esp32s3-elf-gdb.exe',
+            'xtensa-esp-elf-gdb-3.8.exe',
+            'xtensa-esp-elf-gdb-3.13.exe',
+            'xtensa-esp-elf-gdb-no-python.exe',
+          ],
+          [newest]: ['python.exe', 'python314.dll'],
+          [older]: ['python.exe', 'python38.dll'],
+        },
+        registry: {
+          'HKCU\\Software\\Python\\PythonCore\\3.14\\InstallPath': `${newest}\\`,
+          'HKCU\\Software\\Python\\PythonCore\\3.8\\InstallPath': `${older}\\`,
+        },
+        programs: {
+          // ESP-IDF 6.0's GDB 16.3 has builds up to 3.13.
+          [gdb]: first =>
+            ran(
+              `GNU gdb (esp-gdb) 16.3_20250913\n${first === older ? 'erb-python 3.8\n' : NO_PYTHON}`,
+            ),
+          [`${newest}\\python.exe`]: () => ran('3.14\n'),
+        },
+      }),
+    );
+    expect(checked.environment.Path).toBe(`${older};${newest}`);
+    expect(checked.note).toBe(`${gdb} runs with Python 3.8.`);
   });
 
   it("links a versioned Python for Espressif's GDB, and removes the link", async () => {

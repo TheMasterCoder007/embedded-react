@@ -48,7 +48,11 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   (`editors/vscode`) that registers it.
 - Flow B: the debug adapter checks its GDB before a session and says what to change when it is too old or has no
   Python. Espressif's GDB gets a Python it was built for, with no `PATH` in the configuration, and the Arm GNU
-  Toolchain's `arm-none-eabi-gdb-py` on Windows gets an installed Python 3.8 that isn't on `PATH`.
+  Toolchain's `arm-none-eabi-gdb-py` on Windows gets an installed Python 3.8 that isn't on `PATH`, as does Espressif's
+  GDB a Python it has a build for. A GDB built without threading, as Espressif's for Windows is, is refused before
+  the GDB server starts, and one with no Python names xPack's `arm-none-eabi-gdb-py3` beside it.
+- `embedded-react flash` tries each esptool command again while a board's own USB port comes back from a reset,
+  which on Windows is every command after the first.
 - Flow B: a debugger stops when the app faults or a load is refused, with the reason and the handler that
   faulted (`erb faults`, and "Stop on app faults" in an editor).
 - A hard fault's record holds the link register, the fault status registers, words of the stack, and where a

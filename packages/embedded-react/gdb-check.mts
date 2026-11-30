@@ -18,6 +18,7 @@
 //
 // The debug adapter needs GDB 14 or later, built with Python. A toolchain's GDB is often older, has no Python, or
 // is linked against a Python that isn't installed. Each of those gets its own message, with what to do about it.
+// So does a GDB built without threading, which GDB's own adapter needs: Espressif's for Windows is one.
 //
 // Espressif's GDB is a launcher beside one build per Python version. It asks the first Python on PATH for its
 // version and runs the build for it, or the build with no Python when it has none. For that GDB the check finds a
@@ -94,9 +95,13 @@ const PROBE = [
   '-batch',
   '-ex',
   'show version',
+  // A GDB built without threading has no worker threads, and can't have more.
+  '-ex',
+  'maint show worker-threads',
   '-ex',
   `python import sys; print('${PYTHON_MARK}%d.%d' % sys.version_info[:2])`,
 ];
+const NO_THREADS = /worker threads GDB can use is 0\./;
 /** Windows's exit status for a program whose DLL is missing. */
 const DLL_NOT_FOUND = 0xc0000135;
 const GUIDE = 'https://embedded-react.dev/guides/debugging#a-gdb-for-the-board';
@@ -193,6 +198,19 @@ export async function checkGdb(
     }
   }
   const version = started(command, cwd, environment, probe, host);
+  if (NO_THREADS.test(probe.output)) {
+    // Espressif's GDB for Windows is built this way, to 17.1 at least.
+    const espressif = /^xtensa-|^riscv32-esp-/i.test(
+      (command.split(/[\\/]/).pop() ?? '').toLowerCase(),
+    );
+    throw new Error(
+      `${command} is GDB ${version.join('.')}, built without threading, which GDB's debug adapter needs, so it can't run a session. ${
+        espressif && host.platform === 'win32'
+          ? "Espressif's GDB for Windows is built this way, so an ESP32 board can't be debugged from an editor on Windows yet. Debug it from Linux or macOS."
+          : `Give "gdb" another: ${otherGdb(host.platform)}.`
+      } ${GUIDE}`,
+    );
+  }
   if (pythonOf(probe.output)) {
     return {environment, note, cleanUp: () => {}};
   }
@@ -206,7 +224,9 @@ export async function checkGdb(
   if (builds.length) {
     return withPython(command, cwd, environment, path!, builds, host);
   }
-  const withIt = path && sibling(path, '-py', host);
+  // The Arm GNU Toolchain names it `-py`, xPack's `-py3`.
+  const withIt =
+    path && (sibling(path, '-py', host) ?? sibling(path, '-py3', host));
   throw new Error(
     `${command} is GDB ${version.join('.')}, built without Python, which the debugger needs. ${
       withIt
@@ -337,9 +357,23 @@ async function registeredPython(
   host: Host,
 ): Promise<{version: string; folder: string} | null> {
   const version = missingPythonDll(command, cwd, environment, host);
-  if (!version) {
-    return null;
-  }
+  const folder = version && (await registeredFolder(version, host));
+  return folder ? {version: version!, folder} : null;
+}
+
+/**
+ * The folder of a Python version installed on Windows, from the registry, the current user's install first.
+ * Python's installer doesn't put its folder on PATH unless asked.
+ *
+ * @param version  The version, as `3.8`.
+ * @param host  The machine.
+ *
+ * @returns The folder that holds its DLL, or null when it isn't installed.
+ */
+async function registeredFolder(
+  version: string,
+  host: Host,
+): Promise<string | null> {
   const dll = `python${version.replace('.', '')}.dll`;
   for (const hive of ['HKCU', 'HKLM']) {
     const value = await host.registry(
@@ -347,7 +381,7 @@ async function registeredPython(
     );
     const folder = value?.replace(/[\\/]+$/, '');
     if (folder && host.list(folder).some(name => name.toLowerCase() === dll)) {
-      return {version, folder};
+      return folder;
     }
   }
   return null;
@@ -438,8 +472,17 @@ async function withPython(
       return found;
     }
   }
-  // A `python3.12` beside a `python3` of another version is run through a link named `python3`.
-  if (!windows) {
+  // On Windows, an installed Python of a version it has a build for, whose folder isn't on PATH.
+  if (windows) {
+    for (const build of builds) {
+      const folder = await registeredFolder(build.join('.'), host);
+      const found = folder && (await attempt(folder, false));
+      if (found) {
+        return found;
+      }
+    }
+  } else {
+    // A `python3.12` beside a `python3` of another version is run through a link named `python3`.
     for (const build of builds) {
       const name = `python${build.join('.')}`;
       const folder = pathFolders(environment, cwd, host).find(candidate =>

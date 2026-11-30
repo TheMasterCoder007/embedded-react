@@ -72,11 +72,12 @@ Not every toolchain's GDB has Python, and some are older than 14. As of November
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Arm GNU Toolchain                      | `arm-none-eabi-gdb` has no Python. `arm-none-eabi-gdb-py` beside it has: on Linux from 13.3.Rel1, on Windows and macOS from 14.3.Rel1. Releases before 13.3.Rel1 have a GDB older than 14     |
 | STM32CubeIDE and STM32CubeCLT          | No Python, in any release on any system. Use another GDB from this table                                                                                                                      |
-| ESP-IDF                                | Works from ESP-IDF 5.2.2. ESP-IDF 5.1 and 5.2 to 5.2.1 have GDB 12                                                                                                                            |
+| ESP-IDF                                | Works from ESP-IDF 5.2.2 on Linux and macOS. ESP-IDF 5.1 and 5.2 to 5.2.1 have GDB 12. On Windows its GDB is built without threading, up to 17.1, so it can't run a session                   |
 | Pico SDK, from the VS Code extension   | On Windows and macOS it is the Arm GNU Toolchain's, in `~/.pico-sdk/toolchain`: use `arm-none-eabi-gdb-py` there, which SDK 2.3.0 and later have. On Linux it is the system's `gdb-multiarch` |
 | `gdb-multiarch` on Debian and Ubuntu   | Works on Debian 13 and Ubuntu 24.04. Debian 12 has GDB 13 and Ubuntu 22.04 GDB 12                                                                                                             |
 | `gdb` from Homebrew, on Apple silicon  | Works, for Arm boards too                                                                                                                                                                     |
-| `gdb-multiarch` from MSYS2, on Windows | Works, with MSYS2's `mingw64\bin` on `PATH`                                                                                                                                                   |
+| `gdb-multiarch` from MSYS2, on Windows | Works. Install it from the UCRT64 shell (`pacman -S mingw-w64-ucrt-x86_64-gdb-multiarch`) and give `"gdb"` its full path, `C:\msys64\ucrt64\bin\gdb-multiarch.exe`. Arm boards, not ESP32     |
+| xPack Arm toolchain, on Windows        | `arm-none-eabi-gdb-py3` carries its own Python (3.13 in 15.2.1-1.1), so it needs nothing else installed                                                                                       |
 
 `arm-none-eabi-gdb-py` doesn't carry its Python. It is linked against one version, which has to be installed:
 Python 3.8 on Linux (`libpython3.8`) and Windows (`python38.dll`, still in 15.3.Rel2), and a Homebrew Python on
@@ -90,8 +91,12 @@ Espressif's GDB has a build for each Python from 3.8 up to the newest at its rel
 the one for the first `python3` on `PATH`, or `python` on Windows, and falls back to a build with no Python
 without saying so when that version is newer or older than its builds.
 
-From an editor the debug adapter checks all of this before a session starts, and its error says which of these is
-wrong and what to use. For Espressif's GDB it finds a Python the GDB has a build for by itself. For
+GDB's debug adapter runs on a thread of its own, so a GDB built without threading can't run a session, whatever its
+Python. Espressif's GDB for Windows is one, in every release up to 17.1, and STM32CubeIDE's is another, so on Windows
+an ESP32 board can't be debugged from an editor yet.
+
+From an editor the debug adapter checks all of this before the GDB server starts, and its error says which of these
+is wrong and what to use. For Espressif's GDB it finds a Python the GDB has a build for by itself. For
 `arm-none-eabi-gdb-py` on Windows it finds an installed Python 3.8 from the registry and puts it on the GDB's `PATH`,
 so the configuration needs no `environment`.
 
