@@ -62,5 +62,7 @@ CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 
-# Recover panel sync drift at the next vsync instead of showing a persistent shifted frame.
-CONFIG_LCD_RGB_RESTART_IN_VSYNC=y
+# A flash write or a debugger halt stops the panel's interrupts. With this on, the driver never recounts its bounce
+# buffers, so it can stay one out of step and show lines until a reset. Off, it recounts each frame and restarts when it
+# falls behind.
+# CONFIG_LCD_RGB_RESTART_IN_VSYNC is not set
