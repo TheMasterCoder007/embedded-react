@@ -622,6 +622,34 @@ describe('flashing', () => {
     expect(waits).toHaveLength(0);
   });
 
+  it('does not write again when the link drops after esptool had the board', () => {
+    const board = fakeBoard({0x8000: partitionTable(espSlots)});
+    let writes = 0;
+    const waits = [];
+    expect(() =>
+      flashSlot({
+        packageBytes: packageBytes(),
+        board: BOARDS['esp32-s3'],
+        run: (command, args, ...rest) => {
+          if (args.includes('write_flash')) {
+            writes++;
+            return {
+              status: 1,
+              stdout:
+                'Connecting...\nConnected to ESP32-S3 on COM5:\nUploading stub flasher...\nWriting at 0x00711000 [====>   ] 20.0%\n',
+              stderr:
+                "A serial exception error occurred: ClearCommError failed (PermissionError(13, 'The device does not recognize the command.', None, 22))\n",
+            };
+          }
+          return board.run(command, args, ...rest);
+        },
+        sleep: ms => waits.push(ms),
+      }),
+    ).toThrow(/serial exception/);
+    expect(writes).toBe(1);
+    expect(waits).toHaveLength(0);
+  });
+
   it('tries a write again when esptool found no board, on stdout or stderr', () => {
     for (const where of ['stdout', 'stderr']) {
       const board = fakeBoard({0x8000: partitionTable(espSlots)});
