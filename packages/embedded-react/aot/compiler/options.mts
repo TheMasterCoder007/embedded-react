@@ -60,6 +60,8 @@ export interface CompileOptions {
   maxTimers?: number;
   /** Tape values one <Svg> holds. */
   maxVectorTape?: number;
+  /** Node properties one animated value drives at once. */
+  maxValueBindings?: number;
   /** Build the package for release: the debug flag clear, and the debug table left out of it. */
   release?: boolean;
 }
@@ -86,6 +88,7 @@ const MAX_LIST_STRING_CAPACITY = 32767;
 const MAX_TEXT_SPANS = 255;
 const MAX_TIMERS = 4096;
 const MAX_VECTOR_TAPE = 65535;
+const MAX_VALUE_BINDINGS = 255;
 
 // What each size or cap is when neither the options nor a variable set it.
 const DEFAULT_SCREEN_WIDTH = 800;
@@ -95,6 +98,7 @@ const DEFAULT_LIST_STRING_CAPACITY = 48;
 const DEFAULT_TEXT_SPANS = 4;
 const DEFAULT_TIMERS = 8;
 const DEFAULT_VECTOR_TAPE = 1024;
+const DEFAULT_VALUE_BINDINGS = 4;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
@@ -147,9 +151,11 @@ function wholeInRange(
  *                                                  table.
  *   maxVectorTape ER_AOT_VECTOR_TAPE_MAX  1024     Tape values one <Svg> holds. Must match the engine's
  *                                                  ERUI_VECTOR_TAPE_MAX.
+ *   maxValueBindings ER_AOT_MAX_VALUE_BINDINGS 4   Node properties one animated value drives at once. Must
+ *                                                  match the engine's ERUI_MAX_VALUE_BINDINGS.
  *
  * Each value must be a whole number from 1 up: to 32767 for the screen and the list caps, to 255 for
- * maxTextSpans, to 4096 for maxTimers, to 65535 for maxVectorTape. One that isn't, from the options or a variable, is an `AOT:` error
+ * maxTextSpans and maxValueBindings, to 4096 for maxTimers, to 65535 for maxVectorTape. One that isn't, from the options or a variable, is an `AOT:` error
  * that names it.
  *
  * @param options  The options the caller passed.
@@ -227,6 +233,13 @@ export function resolveOptions(options: CompileOptions): ResolvedOptions {
         'ER_AOT_VECTOR_TAPE_MAX',
         DEFAULT_VECTOR_TAPE,
         MAX_VECTOR_TAPE,
+      ),
+      maxValueBindings: fromOption(
+        options.maxValueBindings,
+        'maxValueBindings',
+        'ER_AOT_MAX_VALUE_BINDINGS',
+        DEFAULT_VALUE_BINDINGS,
+        MAX_VALUE_BINDINGS,
       ),
     },
   };

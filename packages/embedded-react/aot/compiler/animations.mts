@@ -235,6 +235,10 @@ export function collectAnims(
         animations.set(declarator.id.name, {
           slotName: `anim_${prefix}${declarator.id.name}`,
           initial: initialValue,
+          declared: {
+            name: declarator.id.name,
+            location: declarator.loc?.start,
+          },
         });
       }
     }

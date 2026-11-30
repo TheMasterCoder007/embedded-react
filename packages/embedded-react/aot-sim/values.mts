@@ -54,6 +54,7 @@ const RESOURCE_NAMES: Record<number, string> = {
   4: 'animation groups',
   5: 'images',
   6: 'fonts',
+  7: 'bindings on one animated value',
 };
 
 const STRING_ARENA = 0x80000000;

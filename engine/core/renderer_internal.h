@@ -484,7 +484,7 @@ void er_animation_reset(void);
 /**
  * @brief Reports the animation pools' sizes (part of er_pool_limits()).
  *
- * @param[out] limits  Receives animations, animation_groups, group_entries and animation_values.
+ * @param[out] limits  Receives animations, animation_groups, group_entries, animation_values and value_bindings.
  */
 void er_animation_pool_limits(ERPoolLimits* limits);
 

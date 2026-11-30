@@ -18,7 +18,7 @@
  * A package's bytes. Whether the runtime loads and draws them right is test/erb-frames' job; this checks the layout the spec gives.
  */
 
-import {describe, it, expect} from 'vitest';
+import {describe, it, expect, vi} from 'vitest';
 import {crc32} from '../../assets/emit-container.mts';
 import {
   bakePackage,
@@ -2168,7 +2168,7 @@ export function App() {
     }));
   }
 
-  it('keeps each animated value in a slot, and declares the values and their animations as needs', () => {
+  it('keeps each animated value in a slot, and declares the values, their animations and their bindings as needs', () => {
     const {program} = compilePackage(ANIM_APP, 'app', SCREEN);
     const values = slotsOf(program).filter(
       slot => slot.type === ValueType.animatedValue,
@@ -2187,9 +2187,11 @@ export function App() {
         HEADER_BYTES + PANEL_RECORD_BYTES + index * NEED_RECORD_BYTES + 4,
       ),
     }));
+    // slide drives a translate and a colour.
     expect(needs).toEqual([
       {resource: Resource.animationValues, amount: 2},
       {resource: Resource.animations, amount: 2},
+      {resource: Resource.valueBindings, amount: 2},
     ]);
     // A value's animation, and one more while a start cancels it.
     expect(
@@ -2597,6 +2599,106 @@ export function App() {
     );
     expect(names(pressOut)).toEqual(['ASTART', 'RET']);
     expect(anims[pressOut.ops[0].bx]).toMatchObject({to: floatBits(1)});
+  });
+
+  describe('bindings on one value', () => {
+    const needsOf = bytes => {
+      const {u16, u32} = readProgram(bytes);
+      return Array.from({length: u16(NEED_COUNT_AT)}, (_, index) => ({
+        resource: u16(
+          HEADER_BYTES + PANEL_RECORD_BYTES + index * NEED_RECORD_BYTES,
+        ),
+        amount: u32(
+          HEADER_BYTES + PANEL_RECORD_BYTES + index * NEED_RECORD_BYTES + 4,
+        ),
+      }));
+    };
+    const bindingNeed = bytes =>
+      needsOf(bytes).find(need => need.resource === Resource.valueBindings)
+        ?.amount;
+    // A card that grows (a scale binds x and y), and four letters that each slide and fade with it: ten props.
+    const COMPASS = `
+import {View, Text, useAnimatedValue} from 'embedded-react';
+export function App() {
+  const heading = useAnimatedValue(0);
+  return (
+    <View style={{transform: [{scale: heading.interpolate({inputRange: [0, 1], outputRange: [1, 2]})}]}}>
+      <Text style={{opacity: heading, transform: [{translateX: heading}]}}>N</Text>
+      <Text style={{opacity: heading, transform: [{translateX: heading}]}}>E</Text>
+      <Text style={{opacity: heading, transform: [{translateX: heading}]}}>S</Text>
+      <Text style={{opacity: heading, transform: [{translateX: heading}]}}>W</Text>
+    </View>
+  );
+}`;
+
+    it('refuses a value that drives more props than the engine binds, at its declaration', () => {
+      let error;
+      try {
+        compilePackage(COMPASS, 'app', SCREEN);
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error.message).toContain(
+        'the animated value "heading" drives 10 node properties at once, but the engine binds at most 4 to one value',
+      );
+      expect(error.aotHint).toContain('ER_AOT_MAX_VALUE_BINDINGS');
+      expect(error.aotLoc).toMatchObject({line: 4, column: 8});
+    });
+
+    it('takes the limit from maxValueBindings or ER_AOT_MAX_VALUE_BINDINGS, and declares the most as a need', () => {
+      const {program} = compilePackage(COMPASS, 'app', {
+        ...SCREEN,
+        maxValueBindings: 10,
+      });
+      expect(bindingNeed(program)).toBe(10);
+      vi.stubEnv('ER_AOT_MAX_VALUE_BINDINGS', '10');
+      try {
+        expect(
+          bindingNeed(compilePackage(COMPASS, 'app', SCREEN).program),
+        ).toBe(10);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("counts a conditional's largest branch, and every list row", () => {
+      const source = `
+import {useState} from 'react';
+import {View, useAnimatedValue} from 'embedded-react';
+export function App() {
+  const [wide, setWide] = useState(false);
+  const [items] = useState([{n: 1}]);
+  const fade = useAnimatedValue(1);
+  const slide = useAnimatedValue(0);
+  return (
+    <View>
+      {wide
+        ? <View><View style={{opacity: fade}} /><View style={{opacity: fade}} /><View style={{opacity: fade}} /></View>
+        : <View style={{opacity: fade}} />}
+      {items.map((item, index) => <View key={index} style={{transform: [{translateX: slide}]}} />)}
+    </View>
+  );
+}`;
+      expect(
+        bindingNeed(
+          compilePackage(source, 'app', {...SCREEN, listCap: 3}).program,
+        ),
+      ).toBe(3);
+      expect(() =>
+        compilePackage(source, 'app', {...SCREEN, listCap: 5}),
+      ).toThrow('the animated value "slide" drives 5 node properties');
+    });
+
+    it('declares no binding need for an app without animated values', () => {
+      const source = `
+import {View} from 'embedded-react';
+export function App() {
+  return <View />;
+}`;
+      expect(
+        bindingNeed(compilePackage(source, 'app', SCREEN).program),
+      ).toBeUndefined();
+    });
   });
 });
 

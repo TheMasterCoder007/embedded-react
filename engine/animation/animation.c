@@ -16,6 +16,7 @@
 
 #include "arc_widget.h"
 #include "er_debug.h"
+#include "er_diagnostics.h"
 #include "er_node_internal.h"
 #include "renderer_internal.h"
 #include "spring.h"
@@ -237,6 +238,7 @@ void er_animation_pool_limits(ERPoolLimits* limits)
     limits->animation_groups = (uint16_t)ERUI_MAX_ANIMATION_GROUPS;
     limits->group_entries = (uint16_t)ERUI_MAX_GROUP_ENTRIES;
     limits->animation_values = (uint16_t)ERUI_MAX_ANIMATION_VALUES;
+    limits->value_bindings = (uint16_t)ERUI_MAX_VALUE_BINDINGS;
 }
 
 void er_animation_reset(void)
@@ -1634,7 +1636,7 @@ void er_animation_value_destroy(ERAnimationValueHandle handle)
  *
  * @return The claimed binding, its mapping left for the caller to fill; NULL when there is no value,
  *         the pair is already bound (the reconciler may re-bind on every render, which would otherwise
- *         exhaust the pool), or every slot is taken.
+ *         exhaust the pool), or every slot is taken, which warns once.
  */
 static ERValueBinding* claim_binding(ERAnimationValue* anim_value, const ERNode* node, ERAnimationProp prop)
 {
@@ -1659,6 +1661,9 @@ static ERValueBinding* claim_binding(ERAnimationValue* anim_value, const ERNode*
             anim_value->binding_count = (uint8_t)(binding_index + 1);
         return binding;
     }
+    ERUI_WARN_ONCE("embedded-react animation: ERUI_MAX_VALUE_BINDINGS (%d) exhausted - a node property one value "
+                   "drives stays still; raise it.\n",
+                   (int)ERUI_MAX_VALUE_BINDINGS);
     return NULL;
 }
 
