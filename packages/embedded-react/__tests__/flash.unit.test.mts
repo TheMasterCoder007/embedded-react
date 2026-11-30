@@ -593,6 +593,62 @@ describe('flashing', () => {
     expect(written.slot).toBe('a');
     expect(waits).toHaveLength(ran - 1);
   });
+
+  it('does not write again after a failure that is not a missing board', () => {
+    const board = fakeBoard({0x8000: partitionTable(espSlots)});
+    let writes = 0;
+    const waits = [];
+    expect(() =>
+      flashSlot({
+        packageBytes: packageBytes(),
+        board: BOARDS['esp32-s3'],
+        run: (command, args, ...rest) => {
+          if (args.includes('write_flash')) {
+            writes++;
+            // esptool 4 prints its errors on stdout.
+            return {
+              status: 2,
+              stderr: '',
+              stdout:
+                'Writing at 0x00711000... (50 %)\nA fatal error occurred: Failed to write compressed data to flash after seq 3\n',
+            };
+          }
+          return board.run(command, args, ...rest);
+        },
+        sleep: ms => waits.push(ms),
+      }),
+    ).toThrow(/Failed to write compressed data/);
+    expect(writes).toBe(1);
+    expect(waits).toHaveLength(0);
+  });
+
+  it('tries a write again when esptool found no board, on stdout or stderr', () => {
+    for (const where of ['stdout', 'stderr']) {
+      const board = fakeBoard({0x8000: partitionTable(espSlots)});
+      let failed = false;
+      const waits = [];
+      const written = flashSlot({
+        packageBytes: packageBytes(),
+        board: BOARDS['esp32-s3'],
+        run: (command, args, ...rest) => {
+          if (args.includes('write_flash') && !failed) {
+            failed = true;
+            return {
+              status: 2,
+              stdout: '',
+              stderr: '',
+              [where]:
+                'A fatal error occurred: Could not connect to an Espressif device on any of the 1 available serial ports.\n',
+            };
+          }
+          return board.run(command, args, ...rest);
+        },
+        sleep: ms => waits.push(ms),
+      });
+      expect(written.slot).toBe('a');
+      expect(waits).toHaveLength(1);
+    }
+  });
 });
 
 describe('packing', () => {

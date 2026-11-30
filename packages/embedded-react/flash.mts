@@ -61,6 +61,12 @@ const ESP_SLOT_LABELS = ['erb_a', 'erb_b'];
 
 const ESP_CONNECT_TRIES = 3;
 const ESP_CONNECT_WAIT_MS = 1500;
+/**
+ * What esptool prints when it found no board to talk to: no port, a port that wouldn't open, or no answer on it.
+ * It says so before it reads or writes anything.
+ */
+const ESP_NO_BOARD =
+  /could not connect|failed to connect|could not open|no serial port|serial exception|ClearCommError/i;
 const TOOL_NOT_FOUND = 'TOOL_NOT_FOUND';
 
 const PICO_REBOOT_TIMEOUT_MS = 10000;
@@ -114,6 +120,8 @@ interface ToolOptions {
   /** How to get the tool, for when it isn't found. */
   install: string;
   inherit?: boolean;
+  /** Prints what the tool printed once it has ended well. A failure's output is in the error. */
+  echo?: boolean;
   timeoutMs?: number;
 }
 
@@ -367,7 +375,7 @@ export function slotsFromPartitionTable(table: Buffer): Slot[] | null {
 function runTool(
   names: string[],
   args: string[],
-  {run, install, inherit = false, timeoutMs}: ToolOptions,
+  {run, install, inherit = false, echo = false, timeoutMs}: ToolOptions,
 ): void {
   for (const name of names) {
     const result = run(name, args, inherit, timeoutMs);
@@ -377,6 +385,9 @@ function runTool(
       throw new Error(
         `${name} ${args.join(' ')} failed:\n${result.stderr ?? ''}${result.stdout ?? ''}`.trimEnd(),
       );
+    }
+    if (echo) {
+      process.stdout.write(result.stdout ?? '');
     }
     return;
   }
@@ -416,13 +427,18 @@ const espAccess = ({
   };
   // esptool resets the board after each command. On a chip's own USB port the reset takes the port away for a
   // moment, so the command after it, or the first after a firmware flash, can find no board yet. On Windows that is
-  // every command after the first.
-  const esptool = (args: string[], inherit = false) => {
+  // every command after the first. Only that failure is tried again: it comes before esptool reads or writes, where
+  // any other may have left a slot part written. Its output is read to tell them apart, so a write's shows when it
+  // ends, not as it goes: esptool 4 prints its errors on stdout and esptool 5 on stderr.
+  const esptool = (args: string[], echo = false) => {
     for (let tries = 1; ; tries++) {
       try {
-        return runTool(names, args, {...options, inherit});
+        return runTool(names, args, {...options, echo});
       } catch (error: any) {
-        if (tries === ESP_CONNECT_TRIES || error.code === TOOL_NOT_FOUND) {
+        if (
+          tries === ESP_CONNECT_TRIES ||
+          !ESP_NO_BOARD.test(String(error.message))
+        ) {
           throw error;
         }
         sleep(ESP_CONNECT_WAIT_MS);
