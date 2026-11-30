@@ -99,13 +99,15 @@ static SemaphoreHandle_t s_render_worker_done;
 #define RENDER_WORKER_STACK_BYTES 24576
 #define RENDER_WORKER_PRIORITY 5
 
-/* Where the worker's stack lives. A WiFi build puts it in PSRAM, which frees the 24 KB of internal RAM WiFi
-   is otherwise short of; the worker never touches flash, so a PSRAM stack is safe for it. */
-#if CONFIG_ER_WIFI
-#define ER_WORKER_STACK_CAPS MALLOC_CAP_SPIRAM
-#else
-#define ER_WORKER_STACK_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
-#endif
+/* The worker's stack lives in PSRAM. After boot the internal RAM left is too little and too broken up for it (a
+   Flow B build had about 23 KB free, the largest block about 9 KB), and WiFi needs what there is. The worker is
+   blocked whenever the main task writes flash, so a PSRAM stack is safe for it. */
+#define RENDER_WORKER_STACK_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+
+/* Whether the worker started, and the largest PSRAM block when it didn't, for report_render_workers(). */
+static bool s_render_worker_reported;
+static bool s_render_worker_started;
+static size_t s_render_worker_largest_block;
 
 static void render_worker_main(void* parameter)
 {
@@ -157,7 +159,7 @@ void install_render_workers(void)
                                            RENDER_WORKER_PRIORITY,
                                            &s_render_worker,
                                            RENDER_WORKER_ID,
-                                           ER_WORKER_STACK_CAPS)
+                                           RENDER_WORKER_STACK_CAPS)
                != pdPASS)
     {
         if (s_render_worker_done)
@@ -165,10 +167,29 @@ void install_render_workers(void)
             vSemaphoreDelete(s_render_worker_done);
             s_render_worker_done = NULL;
         }
-        ESP_LOGW(TAG, "render worker creation failed — rendering stays single-core");
+        s_render_worker_largest_block = heap_caps_get_largest_free_block(RENDER_WORKER_STACK_CAPS);
         return;
     }
     embedded_renderer_set_workers(&workers);
-    ESP_LOGI(TAG, "multi-core rendering: worker 1 pinned to core 1");
+    s_render_worker_started = true;
+}
+
+void report_render_workers(void)
+{
+    if (s_render_worker_reported)
+    {
+        return;
+    }
+    s_render_worker_reported = true;
+    if (s_render_worker_started)
+    {
+        ESP_LOGI(TAG, "multi-core rendering: worker 1 pinned to core 1");
+    }
+    else
+    {
+        ESP_LOGW(TAG,
+                 "render worker creation failed (largest PSRAM block %u B) — rendering stays single-core",
+                 (unsigned)s_render_worker_largest_block);
+    }
 }
 #endif /* ERUI_RENDER_WORKERS > 1 */

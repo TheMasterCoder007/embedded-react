@@ -57,6 +57,9 @@ void show_reset_fault(bool touch);
 #if ERUI_RENDER_WORKERS > 1
 /** @brief Spawns the core-1 render worker and hands it to the engine. */
 void install_render_workers(void);
+
+/** @brief Logs, once, whether the render worker started. Call from the frame loop: at boot the console isn't back. */
+void report_render_workers(void);
 #endif
 
 #endif

@@ -333,10 +333,16 @@ static void run_app(void)
         reload_poll();
 #endif
 
-        if (s_boot_report[0] && now - boot_ms >= BOOT_REPORT_AFTER_MS)
+        if (now - boot_ms >= BOOT_REPORT_AFTER_MS)
         {
-            ESP_LOGI(TAG, "%s", s_boot_report);
-            s_boot_report[0] = '\0';
+            if (s_boot_report[0])
+            {
+                ESP_LOGI(TAG, "%s", s_boot_report);
+                s_boot_report[0] = '\0';
+            }
+#if ERUI_RENDER_WORKERS > 1
+            report_render_workers();
+#endif
         }
 
 #ifdef ER_BOARD_CRASH_TEST

@@ -656,6 +656,9 @@ static void run_app(void)
                 ESP_LOGI(TAG, "display: %s", s_display_report);
                 s_display_report = NULL; /* once is enough */
             }
+#if ERUI_RENDER_WORKERS > 1
+            report_render_workers();
+#endif
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
             static int s_pie_diag_logged = 0;
             if (!s_pie_diag_logged && !er_esp32_lcd_pie_enabled())
