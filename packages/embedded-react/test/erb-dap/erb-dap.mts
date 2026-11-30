@@ -25,6 +25,8 @@
 // have, to the stop at the fault, and a fourth gives the host that package cut short, to the stop at the refused load.
 // A fifth sets data breakpoints on the counter's number and string states, and runs to each change.
 //
+// With `--mi` the sessions run GDB with GDB/MI, as the adapter does for a GDB built without threading.
+//
 // Needs CMake, a C compiler and GDB 14 or later with Python, so it runs on Linux.
 
 import {spawn, spawnSync} from 'node:child_process';
@@ -63,6 +65,9 @@ const WAIT_MS = Number(process.env.ERB_DAP_WAIT_MS) || 60000;
 const VM_FUNCTION = 'erb_vm_run';
 /** What is left of a package cut short, so its load is refused. */
 const CUT_BYTES = 200;
+
+/** What makes a session run GDB with GDB/MI, for a GDB that has its own adapter too. */
+const INTERPRETER = process.argv.includes('--mi') ? {gdbInterpreter: 'mi'} : {};
 
 let failed = 0;
 
@@ -255,6 +260,7 @@ async function session(
     ],
     debugFile: debugPath,
     setupCommands: ['set debuginfod enabled off'],
+    ...INTERPRETER,
   });
   await editor.event('initialized');
 
@@ -494,6 +500,7 @@ async function conditionSession(
     ],
     debugFile: debugPath,
     setupCommands: ['set debuginfod enabled off'],
+    ...INTERPRETER,
   });
   await editor.event('initialized');
   const set = await editor.request('setBreakpoints', {
@@ -588,6 +595,7 @@ async function splitSession(
     ],
     debugFile: debugPath,
     setupCommands: ['set debuginfod enabled off'],
+    ...INTERPRETER,
   });
   await editor.event('initialized');
   const set = await editor.request('setBreakpoints', {
@@ -664,6 +672,7 @@ async function dataSession(
     ],
     debugFile: debugPath,
     setupCommands: ['set debuginfod enabled off'],
+    ...INTERPRETER,
   });
   await editor.event('initialized');
   await editor.request('setBreakpoints', {
@@ -804,6 +813,7 @@ async function faultSession(
     // No breakpoint names the source here, and it isn't beside the debug file.
     source: FAULT_FIXTURE,
     setupCommands: ['set debuginfod enabled off'],
+    ...INTERPRETER,
   });
   await editor.event('initialized');
   const set = await editor.request('setExceptionBreakpoints', {
@@ -932,6 +942,7 @@ async function refusedSession(
     debugFile: debugPath,
     source: FAULT_FIXTURE,
     setupCommands: ['set debuginfod enabled off'],
+    ...INTERPRETER,
   });
   await editor.event('initialized');
   await editor.request('setExceptionBreakpoints', {filters: ['erb-faults']});

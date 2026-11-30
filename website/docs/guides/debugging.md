@@ -72,7 +72,7 @@ Not every toolchain's GDB has Python, and some are older than 14. As of November
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Arm GNU Toolchain                      | `arm-none-eabi-gdb` has no Python. `arm-none-eabi-gdb-py` beside it has: on Linux from 13.3.Rel1, on Windows and macOS from 14.3.Rel1. Releases before 13.3.Rel1 have a GDB older than 14     |
 | STM32CubeIDE and STM32CubeCLT          | No Python, in any release on any system. Use another GDB from this table                                                                                                                      |
-| ESP-IDF                                | Works from ESP-IDF 5.2.2. ESP-IDF 5.1 and 5.2 to 5.2.1 have GDB 12                                                                                                                            |
+| ESP-IDF                                | Works from ESP-IDF 5.2.2. ESP-IDF 5.1 and 5.2 to 5.2.1 have GDB 12. On Windows it is built without threading, which an editor's session works around: see below                               |
 | Pico SDK, from the VS Code extension   | On Windows and macOS it is the Arm GNU Toolchain's, in `~/.pico-sdk/toolchain`: use `arm-none-eabi-gdb-py` there, which SDK 2.3.0 and later have. On Linux it is the system's `gdb-multiarch` |
 | `gdb-multiarch` on Debian and Ubuntu   | Works on Debian 13 and Ubuntu 24.04. Debian 12 has GDB 13 and Ubuntu 22.04 GDB 12                                                                                                             |
 | `gdb` from Homebrew, on Apple silicon  | Works, for Arm boards too                                                                                                                                                                     |
@@ -88,6 +88,11 @@ without saying so when that version is newer or older than its builds.
 
 From an editor the debug adapter checks all of this before a session starts, and its error says which of these is
 wrong and what to use. For Espressif's GDB it finds a Python the GDB has a build for by itself.
+
+An editor's session runs GDB with GDB's own debug adapter, which needs a GDB built with threading. Espressif's GDB
+for Windows is built without it, in GDB 16.3 and 17.1. The debug adapter runs such a GDB with GDB/MI, and the Debug
+Console says so. The app debugs the same way. In C, such a session has no disassembly, no memory view and no log
+message on a breakpoint. `"gdbInterpreter": "mi"` in the configuration runs any GDB this way.
 
 ## Connect the probe
 
@@ -127,6 +132,10 @@ xtensa-esp32s3-elf-gdb build-flow-b/embedded-react-esp32.elf -ex "target extende
 Use Espressif's GDB: a stock GDB can't read this chip's registers. When it says it has no Python, the first
 `python3` on `PATH` is a version it has no build for: put one it has first. The server resets the chip as it
 starts, so the app isn't loaded yet when GDB connects. Set breakpoints, then `continue`.
+
+On Windows the server can't open the port until it has Espressif's USB driver. Install it with
+`eim install-drivers` from an administrator's prompt. Windows may keep its own WinUSB driver on the JTAG interface:
+pick Espressif's for it in Device Manager.
 
 ### RP2040, with a debug probe
 

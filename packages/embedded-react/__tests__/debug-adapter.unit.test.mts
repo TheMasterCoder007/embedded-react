@@ -367,6 +367,8 @@ class Editor {
   private seq = 1;
   /** The environment GDB was started in. */
   gdbEnvironment: NodeJS.ProcessEnv | null = null;
+  /** What GDB was started with: its own adapter, or GDB/MI. */
+  gdbInterpreter: string | null = null;
 
   constructor(checkGdb?: AdapterOptions['checkGdb']) {
     new DebugAdapter({
@@ -374,8 +376,9 @@ class Editor {
       output: this.output,
       script: '/pkg/gdb/erb.py',
       checkGdb,
-      startGdb: (_command, _cwd, environment) => {
+      startGdb: (_command, _cwd, environment, interpreter) => {
         this.gdbEnvironment = environment;
+        this.gdbInterpreter = interpreter;
         return {
           stdin: this.gdb.stdin,
           stdout: this.gdb.stdout,
@@ -533,10 +536,39 @@ describe('debug adapter', () => {
     expect(editor.gdbEnvironment).toBeNull();
   });
 
+  it('runs GDB with GDB/MI when its check or the configuration says so, and has the script mark its log', async () => {
+    const checked = new Editor(async (_command, _cwd, environment) => ({
+      environment,
+      interpreter: 'mi',
+      note: null,
+      cleanUp: () => {},
+    }));
+    await checked.start('launch');
+    expect(checked.gdbInterpreter).toBe('mi');
+    expect(
+      checked.gdb.erbRequests.find(request => request.do === 'info')?.logMark,
+    ).toBe('@erb-log ');
+
+    const asked = new Editor();
+    await asked.start('launch', {gdbInterpreter: 'mi'});
+    expect(asked.gdbInterpreter).toBe('mi');
+    expect(asked.gdb.lastArguments.get('launch')).not.toHaveProperty(
+      'gdbInterpreter',
+    );
+
+    const plain = new Editor();
+    await plain.start('launch');
+    expect(plain.gdbInterpreter).toBe('dap');
+    expect(
+      plain.gdb.erbRequests.find(request => request.do === 'info'),
+    ).not.toHaveProperty('logMark');
+  });
+
   it('runs GDB in the environment its check returns, and says what the check notes', async () => {
     let cleaned = false;
     const editor = new Editor(async (_command, _cwd, environment) => ({
       environment: {...environment, PATH: '/python/3.12/bin'},
+      interpreter: 'dap',
       note: 'gdb runs with Python 3.12.',
       cleanUp: () => {
         cleaned = true;
