@@ -11,6 +11,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-11-30
 ### Added
 
 - Flow B: an editor's debug session works with a GDB built without threading, as Espressif's for Windows is. The
@@ -1920,7 +1921,8 @@ Initial public release.
 - Versioning foundation with a single source of truth propagated to every artifact.
 - The first publish to npm as embedded-react.
 
-[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.23.0...v0.24.0

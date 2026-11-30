@@ -2,7 +2,7 @@
   "name": "embedded-react-debug",
   "displayName": "Embedded React",
   "description": "Debug an embedded-react app in its own source: breakpoints, stepping and state, on a board through a debug probe or in the simulator with no board.",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "publisher": "embedded-react",
   "license": "Apache-2.0",
   "icon": "icon.png",
