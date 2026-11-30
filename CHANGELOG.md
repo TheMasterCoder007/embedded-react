@@ -10,6 +10,9 @@ ESP-IDF Component Registry, PlatformIO) — a single version drives every artifa
 See [Releasing](https://embedded-react.dev/internals/releasing) for the release process.
 
 ## [Unreleased]
+### Fixed
+
+- The GitHub Release's source tarball holds only the source files, without build output.
 
 ## [0.26.0] - 2026-11-30
 ### Added

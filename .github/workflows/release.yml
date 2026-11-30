@@ -27,6 +27,7 @@ permissions:
 
 env:
   IDF_COMPONENT_NAMESPACE: TheMasterCoder007 # your ESP Component Registry namespace (your GitHub handle)
+  PLATFORMIO_OWNER: themastercoder007 # your PlatformIO account name
 
 jobs:
   release:
@@ -158,8 +159,15 @@ jobs:
       - name: Publish to PlatformIO
         if: ${{ env.PLATFORMIO_AUTH_TOKEN != '' }}
         run: |
-          python -m pip install --upgrade platformio
-          pio pkg publish --no-interactive
+          # Skip a version the registry already has, so a re-run is safe.
+          ver=$(node -p "require('./library.json').version")
+          if curl -fsS "https://api.registry.platformio.org/v3/packages/$PLATFORMIO_OWNER/library/embedded-react" \
+              | jq -e --arg ver "$ver" '.versions[] | select(.name == $ver)' >/dev/null; then
+            echo "embedded-react@$ver already on PlatformIO — skipping"
+          else
+            python -m pip install --upgrade platformio
+            pio pkg publish --no-interactive
+          fi
 
       # --- Channel 4: the VS Code extension (editors/vscode), at the same version ---
       # Packed once, so both registries and the GitHub Release get the same file. A version a registry already
@@ -180,8 +188,11 @@ jobs:
         run: npx ovsx publish --skip-duplicate embedded-react-debug-*.vsix
 
       # --- Channel 5: GitHub Release + source bundle (the CMake / FetchContent channel) ---
+      # Tracked files only: the steps above leave build and publish output in engine/ and runtime/.
       - name: Build source bundle
-        run: tar -czf embedded-react-${GITHUB_REF_NAME}-src.tar.gz engine runtime backends LICENSE NOTICE README.md
+        run: |
+          git archive --format=tar.gz -o "embedded-react-${GITHUB_REF_NAME}-src.tar.gz" HEAD \
+            engine runtime backends LICENSE NOTICE README.md
       - name: GitHub Release
         uses: softprops/action-gh-release@v2
         with:
