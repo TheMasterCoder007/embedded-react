@@ -35,8 +35,8 @@ npm create embedded-react@latest my-app -- --board esp32-s3 --firmware ../firmwa
 ```
 
 `--board` adds a `.vscode` folder: F5 builds the app, flashes it when it changed, and attaches through the
-board's probe, or runs it in the simulator. It takes `esp32-s3`, `rp2040-touch-lcd-1.69`, `stm32f7`, `stm32h7`,
-`stm32h7-dual-bank` and `esp32-2432s028r` (tasks only: it has no probe). `--firmware` is the firmware's ELF. See
+board's probe, or runs it in the simulator. It takes `esp32-s3`, `stm32f7`, `stm32h7`, `stm32h7-dual-bank`, and
+`esp32-2432s028r` and `rp2040-touch-lcd-1.69` (tasks only: they have no probe). `--firmware` is the firmware's ELF. See
 [Debugging on a board](https://embedded-react.dev/guides/debugging#a-new-project).
 
 Every template scaffolds the same way: `npm run dev` for the simulator, `npm run dev:device` for hot

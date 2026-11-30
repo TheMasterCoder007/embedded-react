@@ -17,8 +17,7 @@
     "debugger",
     "gdb",
     "esp32",
-    "stm32",
-    "rp2040"
+    "stm32"
   ],
   "private": true,
   "repository": {
@@ -535,32 +534,6 @@
                 "board/esp32s3-builtin.cfg",
                 "-c",
                 "init; reset halt"
-              ],
-              "serverReady": "Listening on port 3333 for gdb connections",
-              "target": "localhost:3333",
-              "disconnectCommands": [
-                "monitor resume"
-              ]
-            }
-          },
-          {
-            "label": "Embedded React: RP2040 with a debug probe",
-            "description": "Debug a Flow B app on an RP2040 through a CMSIS-DAP probe.",
-            "body": {
-              "type": "embedded-react",
-              "request": "attach",
-              "name": "Debug the app on the RP2040",
-              "program": "^\"\\${workspaceFolder}/${1:build/firmware.elf}\"",
-              "debugFile": "^\"\\${workspaceFolder}/dist/app.erdbg\"",
-              "gdb": "${2|gdb-multiarch,gdb,arm-none-eabi-gdb-py|}",
-              "server": [
-                "openocd",
-                "-f",
-                "interface/cmsis-dap.cfg",
-                "-f",
-                "target/rp2040.cfg",
-                "-c",
-                "adapter speed 5000"
               ],
               "serverReady": "Listening on port 3333 for gdb connections",
               "target": "localhost:3333",

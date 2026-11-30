@@ -107,23 +107,10 @@ const BOARDS = {
     debug: null,
   },
   'rp2040-touch-lcd-1.69': {
-    description: 'RP2040, debugged through a CMSIS-DAP probe',
+    description:
+      'RP2040 Touch LCD 1.69: build and flash only, its debug pins are not brought out',
     flash: 'rp2040-touch-lcd-1.69',
-    debug: {
-      name: 'RP2040',
-      gdb: 'gdb-multiarch',
-      gdbOnMac: 'gdb',
-      server: [
-        'openocd',
-        '-f',
-        'interface/cmsis-dap.cfg',
-        '-f',
-        'target/rp2040.cfg',
-        '-c',
-        'adapter speed 5000',
-      ],
-      elf: 'build-debug/embedded-react-watch.elf',
-    },
+    debug: null,
   },
   stm32f7: {
     description: 'STM32F7, debugged through an ST-Link',
