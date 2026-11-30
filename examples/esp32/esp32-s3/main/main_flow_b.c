@@ -48,12 +48,6 @@
 #include <stdint.h>
 #include <stdio.h>
 
-/* sdkconfig.defaults.flow-b turns this off, but an sdkconfig.flow-b made before that keeps it on. With it on, a
- * debugger halt leaves lines on the panel until a reset. */
-#if CONFIG_LCD_RGB_RESTART_IN_VSYNC
-#error "Flow B needs CONFIG_LCD_RGB_RESTART_IN_VSYNC off: delete sdkconfig.flow-b and build again"
-#endif
-
 static const char* TAG = "embedded-react";
 
 /** @brief The app's mutable state, in fast internal RAM since the VM's registers live here. */

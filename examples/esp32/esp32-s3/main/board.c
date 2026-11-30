@@ -43,6 +43,12 @@
 #include <stdio.h>
 #include <string.h>
 
+/* sdkconfig.defaults turns this off, but a generated sdkconfig made before that keeps it on. With it on, a flash write
+ * or a debugger halt can leave lines on the panel until a reset. */
+#if CONFIG_LCD_RGB_RESTART_IN_VSYNC
+#error "CONFIG_LCD_RGB_RESTART_IN_VSYNC must be off: delete this build's sdkconfig file and build again"
+#endif
+
 static const char* TAG = "board";
 
 /* --- I2C (shared bus for the CH422G + GT911 touch) --- */
