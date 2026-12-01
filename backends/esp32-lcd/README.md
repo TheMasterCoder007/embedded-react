@@ -4,7 +4,8 @@ ESP32-S3 backend for `esp_lcd` RGB panels: CPU-side fill / copy / blend (with th
 for the blend inner loops), the LCD peripheral DMAs the framebuffer out. The host calls
 `er_esp32_lcd_present()` after each `er_commit()`. It picks direct mode (compositing straight into the
 panel's rotating framebuffers, copying what each one missed from the one shown last) or canonical mode (a
-separate framebuffer, copied and optionally rotated on present) at init.
+separate framebuffer, copied and optionally rotated on present, page flipping when the panel has 2-3
+framebuffers) at init.
 
 **Docs:** [ESP32-S3 guide, the backend](https://embedded-react.dev/guides/boards/esp32-s3#the-backend).
 

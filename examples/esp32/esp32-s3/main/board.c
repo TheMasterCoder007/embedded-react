@@ -59,13 +59,8 @@ static const char* TAG = "board";
 #define I2C_GLITCH_IGNORE_COUNT 7
 
 /* Panel framebuffers. With three, the backend draws into one that isn't on screen and flips at vsync,
-   so a moving node is never shown half drawn. That needs rotation 0; a turned panel takes the copy
-   path and keeps one. */
-#if ER_DISPLAY_ROTATION == 0
+   so a moving node is never shown half drawn, at any rotation. */
 #define BOARD_LCD_FRAMEBUFFERS 3
-#else
-#define BOARD_LCD_FRAMEBUFFERS 1
-#endif
 
 /* --- CH422G (7-bit I2C addresses of its command registers) --- */
 #define CH422G_ADDRESS_WR_SET 0x24 /* system setting: IO mode */
