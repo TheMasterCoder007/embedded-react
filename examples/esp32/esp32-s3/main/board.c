@@ -58,6 +58,15 @@ static const char* TAG = "board";
 #define I2C_TIMEOUT_MS 100
 #define I2C_GLITCH_IGNORE_COUNT 7
 
+/* Panel framebuffers. With three, the backend draws into one that isn't on screen and flips at vsync,
+   so a moving node is never shown half drawn. That needs rotation 0; a turned panel takes the copy
+   path and keeps one. */
+#if ER_DISPLAY_ROTATION == 0
+#define BOARD_LCD_FRAMEBUFFERS 3
+#else
+#define BOARD_LCD_FRAMEBUFFERS 1
+#endif
+
 /* --- CH422G (7-bit I2C addresses of its command registers) --- */
 #define CH422G_ADDRESS_WR_SET 0x24 /* system setting: IO mode */
 #define CH422G_ADDRESS_WR_IO 0x38  /* latch for output bits IO0..IO7 (= EXIO0..EXIO7) */
@@ -210,7 +219,7 @@ bool board_display_init(esp_lcd_panel_handle_t* out_panel)
     esp_lcd_rgb_panel_config_t panel_config = {
         .clk_src = LCD_CLK_SRC_DEFAULT,
         .data_width = 16, /* RGB565 */
-        .num_fbs = 1,     /* Single framebuffer, drawn incrementally. */
+        .num_fbs = BOARD_LCD_FRAMEBUFFERS,
         /* .bounce_buffer_size_px is chosen by the sizing ladder below. */
         .dma_burst_size = 64,
         .hsync_gpio_num = 46,

@@ -13,6 +13,10 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Fixed
 
+- ESP32-S3 example: a sliding node moves smoothly. The panel has three framebuffers again, so each frame is drawn
+  off screen and shown at vsync.
+- ESP32-S3: with more than one panel framebuffer, the backend copies what a framebuffer missed from the one shown
+  last instead of having the engine redraw it. Dragging the thermostat dial runs at about 47 fps, up from 42.
 - The GitHub Release's source tarball holds only the source files, without build output.
 - An animated value that drives more node properties than `ERUI_MAX_VALUE_BINDINGS` (4) is no longer dropped
   silently: Flow B fails the build naming the value, a package needing more is refused at load, and the engine

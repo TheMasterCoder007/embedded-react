@@ -72,8 +72,8 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_DETAIL=${ER_PERF_DET
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_HOTRELOAD=$<BOOL:${ER_HOTRELOAD}>)
 
 # Whole-screen rotation (clockwise): 0 / 90 / 180 / 270. Change this for a differently-mounted panel;
-# 0 (the default) is the fast path (a plain framebuffer copy at present). 90/270 give a portrait UI on
-# the landscape panel; the thermostat demo stacks its layout for the narrower width.
+# 0 (the default) is the fast path (the engine draws straight into the panel framebuffers). 90/270 give
+# a portrait UI on the landscape panel; the thermostat demo stacks its layout for the narrower width.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_DISPLAY_ROTATION=0)
 
 # A forced failure, to check the error screen on hardware (see main_flow_b.c): 1 = a panic, 2 = a hang, and

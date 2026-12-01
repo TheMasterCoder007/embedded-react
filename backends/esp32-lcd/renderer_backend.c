@@ -37,11 +37,12 @@
  * DIRECT MODE (ER_LCD_DIRECT, default 1): when the canonical format is RGB565, the display rotation
  * is 0, and the panel exposes 2–3 rotating framebuffers, the engine composites STRAIGHT into the panel
  * framebuffers — no canonical framebuffer and no present copy. The engine's multi-buffer damage
- * replay (er_set_display_buffer_count / er_display_present) repaints whatever each buffer missed
- * while the others were displayed. Present is then just a cache writeback of the dirty window plus
- * a buffer flip; with three framebuffers (num_fbs=3) there is always a swapped-out buffer ready to
- * draw into, so the flip never blocks. The canonical-framebuffer path below remains for rotated configs,
- * ARGB8888 canonical builds, and single-framebuffer panels.
+ * replay (er_set_display_buffer_count / er_display_present) brings each buffer up to date: the
+ * backend's buffer_sync copies what it missed from the buffer flipped last (ER_LCD_BUFFER_SYNC), so
+ * the engine draws only each commit's own changes. Present is then just a cache writeback of the
+ * dirty window plus a buffer flip; with three framebuffers (num_fbs=3) there is always a swapped-out
+ * buffer ready to draw into, so the flip never blocks. The canonical-framebuffer path below remains
+ * for rotated configs, ARGB8888 canonical builds, and single-framebuffer panels.
  *
  * ROTATION is the engine's (er_set_display_rotation): the canonical framebuffer has the logical shape,
  * and present turns each region into the panel framebuffer with er_rotate_copy().
@@ -76,6 +77,14 @@
  */
 #ifndef ER_LCD_DIRECT
 #define ER_LCD_DIRECT 1
+#endif
+
+/**
+ * @brief 1 = in direct mode, copy what the back framebuffer missed from the one flipped last
+ *         (buffer_sync) instead of having the engine redraw it. 0 = the engine redraws it.
+ */
+#ifndef ER_LCD_BUFFER_SYNC
+#define ER_LCD_BUFFER_SYNC 1
 #endif
 
 /** @brief 1 = use the ESP32-S3 PIE 128-bit SIMD blend routines (8 px/iteration) for the hot
@@ -217,6 +226,8 @@ typedef struct
                                       no present copy. Requires RGB565 canonical format, rotation 0, and 2+ panel framebuffers. */
     SemaphoreHandle_t flip_done; /**< Given at each frame boundary: all earlier flips have taken effect. */
     int pending_flips;           /**< Flips requested since the last confirmed frame boundary. */
+    ERRect synced; /**< Direct mode: what buffer_sync copied into the back framebuffer, written back from the cache at
+                        its flip. Width 0 = nothing. */
     /* Current dirty box, logical: inclusive min corner, EXCLUSIVE max corner (matches ERRect).
      * dirty_x_end <= dirty_x0 means "empty". */
     int dirty_x0, dirty_y0, dirty_x_end, dirty_y_end;
@@ -354,6 +365,40 @@ static void union_rect(ERRect* into, const ERRect* rect)
     into->y = into->y < rect->y ? into->y : rect->y;
     into->width = right - into->x;
     into->height = bottom - into->y;
+}
+
+/**
+ * @brief Copies rects from the framebuffer flipped last into the back one (direct mode).
+ *
+ * The copy is not app damage, so it leaves the dirty box alone and causes no flip. It goes out with
+ * the next flip, which writes it back from the cache.
+ */
+static void buffer_sync_cb(const ERRect* rects, int count, void* ctx)
+{
+    (void)ctx;
+    const int previous = (s_lcd.back + s_lcd.panel_framebuffer_count - 1) % s_lcd.panel_framebuffer_count;
+    const uint16_t* source_buffer = s_lcd.panel_framebuffers[previous];
+    uint16_t* destination_buffer = s_lcd.panel_framebuffers[s_lcd.back];
+    flip_gate(); /* the back buffer may still be on screen */
+    for (int rect_index = 0; rect_index < count; rect_index++)
+    {
+        int x = rects[rect_index].x;
+        int y = rects[rect_index].y;
+        int width = rects[rect_index].width;
+        int height = rects[rect_index].height;
+        if (!clip_rect(&x, &y, &width, &height))
+        {
+            continue;
+        }
+        const size_t row_bytes = (size_t)width * sizeof(uint16_t);
+        for (int row = y; row < y + height; row++)
+        {
+            const size_t offset = (size_t)row * s_lcd.width + x;
+            memcpy(destination_buffer + offset, source_buffer + offset, row_bytes);
+        }
+        const ERRect copied = {x, y, width, height};
+        union_rect(&s_lcd.synced, &copied);
+    }
 }
 
 /** @brief The overlay's rect, logical. */
@@ -772,17 +817,19 @@ void er_esp32_lcd_present(void)
 
     if (s_lcd.direct)
     {
-        /* Direct mode: the engine composited straight into the back panel framebuffer, and its
-         * multi-buffer damage replay already repainted everything this buffer missed while it was
-         * off-screen — the dirty box therefore covers every pixel written since this buffer was
-         * last flipped, and is exactly the cache-writeback window draw_bitmap needs. Rotation is 0,
-         * so logical and panel coordinates agree. */
+        /* Direct mode: the engine composited straight into the back panel framebuffer, after its
+         * multi-buffer damage replay brought this buffer up to date (copied by buffer_sync, or
+         * redrawn). The dirty box plus the synced box therefore cover every pixel written since this
+         * buffer was last flipped: the cache-writeback window draw_bitmap needs. Rotation is 0, so
+         * logical and panel coordinates agree. */
         const bool overlay_due = s_lcd.overlay_active && s_lcd.overlay_presents_due > 0;
         if (!has_damage && !overlay_due)
         {
             return; /* nothing changed: no flip, and the engine's buffer ring must not advance */
         }
         ERRect flush = has_damage ? damage : (ERRect){0, 0, 0, 0};
+        union_rect(&flush, &s_lcd.synced);
+        s_lcd.synced = (ERRect){0, 0, 0, 0};
         if (overlay_due || (has_damage && region_covers_overlay(&damage)))
         {
             flip_gate(); /* the stamp writes the back buffer too */
@@ -1132,6 +1179,8 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
     backend.blend_rect = blend_cb;
     backend.wait = NULL;
     backend.frame_ready = NULL; /* engine doesn't auto-present; the host calls er_esp32_lcd_present() */
+    backend.buffer_sync = (s_lcd.direct && ER_LCD_BUFFER_SYNC) ? buffer_sync_cb : NULL;
+    s_lcd.synced = (ERRect){0, 0, 0, 0};
     backend.context = NULL;
     embedded_renderer_set_backend(&backend);
     /* Direct mode rotates the panel framebuffers; tell the engine so each commit repaints the
