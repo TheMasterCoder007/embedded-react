@@ -45,6 +45,14 @@ typedef struct
     uint32_t crc;
 } SlotHeader;
 
+/** @brief What comes before a rejected package's reason. */
+typedef struct
+{
+    uint32_t magic;
+    uint32_t text_bytes;
+    uint32_t crc;
+} RejectionHeader;
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -78,6 +86,53 @@ bool erb_package_slot_read(const ErbPackageSlot* slot,
         *sequence = header.sequence;
     }
     return true;
+}
+
+const char* erb_package_slot_rejection(const ErbPackageSlot* slot)
+{
+    if (!slot->base || ((uintptr_t)slot->base & 3u) != 0u || slot->bytes <= ERB_PACKAGE_SLOT_HEADER_BYTES)
+    {
+        return NULL;
+    }
+    const uint8_t* page = (const uint8_t*)slot->base + ERB_PACKAGE_SLOT_REJECTION_AT;
+    RejectionHeader header;
+    memcpy(&header, page, sizeof(header));
+    const char* text = (const char*)(page + sizeof(header));
+    if (header.magic != ERB_PACKAGE_SLOT_REJECTION_MAGIC || header.text_bytes == 0u
+        || header.text_bytes > ERB_PACKAGE_SLOT_REJECTION_TEXT_BYTES || text[header.text_bytes - 1u] != '\0'
+        || header.crc != er_crc32((const uint8_t*)text, header.text_bytes))
+    {
+        return NULL;
+    }
+    return text;
+}
+
+/**
+ * @brief Keeps why a slot's package was given up on, in its header sector's second page, when that is erased.
+ *
+ * @param[in] slots   The board's slots.
+ * @param[in] slot    The slot.
+ * @param[in] reason  Why.
+ */
+static void keep_rejection(const ErbPackageSlots* slots, unsigned slot, const char* reason)
+{
+    /* Programming only clears bits, so a page an older writer left as anything but erased can't hold it. */
+    const uint8_t* in_flash = (const uint8_t*)slots->slots[slot].base + ERB_PACKAGE_SLOT_REJECTION_AT;
+    for (uint32_t index = 0; index < ERB_PACKAGE_SLOT_PAGE_BYTES; index++)
+    {
+        if (in_flash[index] != 0xFFu)
+        {
+            return;
+        }
+    }
+    uint8_t page[ERB_PACKAGE_SLOT_PAGE_BYTES]; /* in RAM: flash can't be read while it is programmed */
+    memset(page, 0xFF, sizeof(page));
+    RejectionHeader header = {ERB_PACKAGE_SLOT_REJECTION_MAGIC, (uint32_t)strlen(reason) + 1u, 0u};
+    char* text = (char*)(page + sizeof(header));
+    memcpy(text, reason, header.text_bytes);
+    header.crc = er_crc32((const uint8_t*)text, header.text_bytes);
+    memcpy(page, &header, sizeof(header));
+    slots->program(slot, ERB_PACKAGE_SLOT_REJECTION_AT, page, sizeof(page), slots->context);
 }
 
 bool erb_package_slot_commit(const ErbPackageSlots* slots, unsigned slot, uint32_t package_bytes, uint32_t sequence)
@@ -126,6 +181,10 @@ bool erb_package_slots_boot(const ErbPackageSlots* slots, const ErbConfig* confi
     if (erb_load(packages[newest], lengths[newest], config, &boot->error))
     {
         boot->active = newest;
+        if (!valid[older])
+        {
+            boot->rejected_before = erb_package_slot_rejection(&slots->slots[older]);
+        }
         return true;
     }
 
@@ -134,6 +193,9 @@ bool erb_package_slots_boot(const ErbPackageSlots* slots, const ErbConfig* confi
     {
         return false;
     }
+    /* Before the other loads: the reason may name the failed package's source file. */
+    char reason[ERB_PACKAGE_SLOT_REJECTION_TEXT_BYTES];
+    erb_error_message(&boot->error, reason, sizeof(reason));
     ErbError older_error;
     if (!erb_load(packages[older], lengths[older], config, &older_error))
     {
@@ -147,6 +209,10 @@ bool erb_package_slots_boot(const ErbPackageSlots* slots, const ErbConfig* confi
     }
     /* Read it back, as the next boot and the host will. */
     boot->clear_failed = erb_package_slot_read(&slots->slots[newest], NULL, NULL, NULL);
+    if (slots->program)
+    {
+        keep_rejection(slots, (unsigned)newest, reason);
+    }
     return true;
 }
 

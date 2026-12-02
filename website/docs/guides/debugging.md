@@ -369,7 +369,8 @@ Other refusals read the same way. `no layout for this screen` prints the screen'
 ABI` the ABI the package wants, and a verifier rule the check that failed.
 
 A firmware with two package slots falls back to the last good package when it refuses a new one, and clears the
-refused slot at that boot. After the next reset the old app loads cleanly and `erb error` has nothing to show. The
+refused slot at that boot. After the next reset the old app loads cleanly and `erb error` has nothing to show, but
+the boot log still says why the refused package didn't load, at every boot, and the next `flash` prints it. The
 ESP32-S3's debug server resets the chip as it starts, so on that board a refusal with a good package behind it is
 read from the error screen or the log, not the probe.
 

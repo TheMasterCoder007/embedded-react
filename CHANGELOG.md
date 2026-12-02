@@ -13,6 +13,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Fixed
 
+- Flow B: two `.map` lists with nothing between them no longer fault at start-up with a stale node handle.
+- Flow B boards: a package that didn't load at boot says why in the boot log at every later boot, not just the
+  first, and the next `flash` prints it.
 - ESP32-S3 example: a sliding node moves smoothly, at any rotation. The panel has three framebuffers again, so each
   frame is drawn off screen and shown at vsync.
 - ESP32-S3: a rotated panel with more than one framebuffer no longer tears. Present waits for the last flip and

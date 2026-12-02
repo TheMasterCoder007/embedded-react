@@ -1132,7 +1132,9 @@ sector of its own, then the package, read in place:
 | 4      | `u32` | `sequence`      | One more than the newest slot's  |
 | 8      | `u32` | `package_bytes` | The package's length             |
 | 12     | `u32` | `crc`           | CRC-32 of the 12 bytes before it |
-| 16     |       |                 | `0xFF` to the end of the sector  |
+| 16     |       |                 | `0xFF` to the end of the page    |
+| 256    |       |                 | The rejection record, or `0xFF`  |
+| 512    |       |                 | `0xFF` to the end of the sector  |
 
 There is no separate record of which slot is which. The valid slot with the newest sequence is **active**, and
 the other is **staging**. A new package goes in staging with the next sequence, so writing one never touches the
@@ -1145,16 +1147,29 @@ with its older sequence or none, and it is still the one to write over.
 - It fails, for any reason `erb_load()` gives, and the other loads: the other is running, and the failed slot's
   header is programmed to zeros, which takes no erase. The last good package is the newest again, so the next
   package is written over the failed one. The firmware shows the reason on the error screen for a few seconds
-  first, saying the last good package is running.
+  first, saying the last good package is running. The reason is also kept in the failed slot, in a rejection
+  record, so every later boot logs it too, until a package is written there.
 - Neither loads: the error screen shows the newest one's reason. Both are kept, since a later firmware may run
   them.
 - Neither slot has a valid header: the error screen says no package is installed, and how to install one.
 
-The firmware gives it the mapped slots and a function that clears a header. `runtime/port/erb_package_slots_esp32.c`
+The rejection record is the header sector's second page. `flash` and `pack` write the whole header sector, erased
+past the header, so the page is erased when the header is cleared, and the firmware writes the record only then:
+
+| Offset | Type  | Field        | Meaning                                  |
+| ------ | ----- | ------------ | ---------------------------------------- |
+| 0      | `u32` | `magic`      | `ERBR`                                   |
+| 4      | `u32` | `text_bytes` | The reason's length with its NUL, to 244 |
+| 8      | `u32` | `crc`        | CRC-32 of the reason                     |
+| 12     |       | `text`       | The reason, as the error screen words it |
+
+The firmware gives it the mapped slots, a function that clears a header, and one that programs pages, which
+writes the record. Without that one, the record isn't kept. `runtime/port/erb_package_slots_esp32.c`
 does this on ESP-IDF, and the RP2040 example does it in `main.c`.
 
 `embedded-react flash` reads both headers from the board and writes staging, through `esptool` or `picotool`, then
-resets it. That boot clears a package that fails, so the next `flash` doesn't take it for the last good one. If the
+resets it. That boot clears a package that fails, so the next `flash` doesn't take it for the last good one. That
+`flash` prints the slot's rejection record, if it has one, before it writes over it. If the
 header won't clear, the error screen says so. `flash` also checks the newest slot's package before it writes the
 other, and a partial one, as a `pack` image cut short can leave, is written over first. On an
 ESP32 it finds the slots in the board's partition table, as the partitions labelled `erb_a` and `erb_b`.
