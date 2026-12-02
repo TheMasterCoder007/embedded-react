@@ -694,9 +694,8 @@ export function flashSlot({
         lastGood = headers[other] ? other : null;
       }
     }
-    const rejection = headers[slot]
-      ? null
-      : readSlotRejection(headerPages[slot]);
+    // With a header that wouldn't clear too: writing a new package erases it, so it is about this one.
+    const rejection = readSlotRejection(headerPages[slot]);
     if (rejection) {
       log(
         `The package last written to slot ${SLOT_NAMES[slot]} didn't load at boot: ${rejection}`,

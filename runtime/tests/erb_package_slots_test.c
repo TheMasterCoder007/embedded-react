@@ -358,6 +358,17 @@ static void test_rejection_record(void)
     reset();
     install(0, 5u, GOOD);
     install(1, 6u, BOOT_TRAP);
+    s_slots.invalidate = invalidate_fails;
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &s_boot) && s_boot.clear_failed, "a header that won't clear");
+    reason = erb_package_slot_rejection(&s_slots.slots[1]);
+    CHECK(reason != NULL, "still gets the reason kept");
+    install(0, 7u, GOOD);
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &next) && next.active == 0 && next.rejected_before == reason,
+          "and a later boot gives it while the header still reads");
+
+    reset();
+    install(0, 5u, GOOD);
+    install(1, 6u, BOOT_TRAP);
     memset((uint8_t*)s_flash[1] + ERB_PACKAGE_SLOT_REJECTION_AT, 0, ERB_PACKAGE_SLOT_PAGE_BYTES);
     CHECK(erb_package_slots_boot(&s_slots, &s_config, &s_boot) && s_boot.active == 0,
           "a writer that left the record's page programmed");

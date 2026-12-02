@@ -408,6 +408,28 @@ describe('flashing', () => {
     );
   });
 
+  it('says why when the header of the package it writes over would not clear', () => {
+    const logged = [];
+    const kept = rejectedPages('the app stopped: boom');
+    slotHeader(packageBytes().length, 8).copy(kept);
+    const board = fakeBoard({
+      0x8000: partitionTable(espSlots),
+      ...installed(0x180000, 9),
+      0x2c0000: kept,
+      [0x2c0000 + SLOT_HEADER_BYTES]: packageBytes(),
+    });
+    const written = flashSlot({
+      packageBytes: packageBytes(),
+      board: BOARDS['esp32-2432s028r'],
+      run: board.run,
+      log: line => logged.push(line),
+    });
+    expect(written.slot).toBe('b');
+    expect(logged).toContain(
+      "The package last written to slot b didn't load at boot: the app stopped: boom",
+    );
+  });
+
   it('writes over a newest slot left with part of a package', () => {
     const truncated = packageBytes().subarray(0, 40);
     const logged = [];

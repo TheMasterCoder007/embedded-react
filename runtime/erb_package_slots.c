@@ -181,10 +181,8 @@ bool erb_package_slots_boot(const ErbPackageSlots* slots, const ErbConfig* confi
     if (erb_load(packages[newest], lengths[newest], config, &boot->error))
     {
         boot->active = newest;
-        if (!valid[older])
-        {
-            boot->rejected_before = erb_package_slot_rejection(&slots->slots[older]);
-        }
+        /* Kept with a header that wouldn't clear too: any write of a new package erases it. */
+        boot->rejected_before = erb_package_slot_rejection(&slots->slots[older]);
         return true;
     }
 
