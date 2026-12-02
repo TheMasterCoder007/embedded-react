@@ -11,6 +11,11 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ## [Unreleased]
 
+### Changed
+
+- Update the firmware and the CLI together. 0.26 firmware refuses a Flow B package from this release whose app
+  animates, and this firmware shows "No app registered" for a Flow A package built by 0.26 until it's rebuilt.
+
 ### Fixed
 
 - ESP32-S3 example: a debug session over the built-in JTAG runs on Windows. The firmware no longer switches the
