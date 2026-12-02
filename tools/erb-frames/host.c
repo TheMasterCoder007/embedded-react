@@ -528,6 +528,11 @@ run_flow_a(const uint32_t* bundle, size_t bundle_bytes, int width, int height, c
         fprintf(stderr, "the bundle didn't load: %s\n", er_runtime_last_error());
         return EXIT_APP_FAILED;
     }
+    if (!er_runtime_check_app_registered())
+    {
+        fprintf(stderr, "the bundle registered no app\n");
+        return EXIT_APP_FAILED;
+    }
 
     er_commit();
     run_taps(taps);

@@ -17,7 +17,8 @@
 // Desktop round-trip for the vendor/app split + soft reload. Builds a SPLIT boot container (vendor +
 // boot-app) and an app-only frame (reloaded-app) with pack-split, then runs the C harness
 // (er-bridge-quickjs-splittest) which loads them through er_runtime in real QuickJS and asserts the
-// resident vendor is reused + usePersistentState survives. Needs the prebuilt sim wasm and the harness
+// resident vendor is reused + usePersistentState survives. An app that never registers (unregistered-app)
+// goes in a frame and a boot container, for the harness to check the error screen says so. Needs the prebuilt sim wasm and the harness
 // binary, so it's a local/integration check — NOT part of the CI vitest job.
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -62,7 +63,7 @@ if (!existsSync(executable)) {
 
 mkdirSync(outputDirectory, {recursive: true});
 
-console.log('building vendor + boot-app + reloaded-app …');
+console.log('building vendor + boot-app + reloaded-app + unregistered-app …');
 const vendor = await packVendor({
   libSrc: librarySource,
   nodePaths,
@@ -83,6 +84,14 @@ const reloadedApp = await packApp({
   simDir: simDirectory,
 });
 
+const unregisteredApp = await packApp({
+  entry: resolve(fixtures, 'unregistered-app.tsx'),
+  projectRoot: fixtures,
+  libSrc: librarySource,
+  nodePaths,
+  simDir: simDirectory,
+});
+
 const boot = await emitBootContainer({
   vendorBytecode: vendor.bytecode,
   appBytecode: bootApp.bytecode,
@@ -93,10 +102,30 @@ const frame = await emitAppFrame({
   assetPack: reloadedApp.assetPack,
 });
 
+const unregisteredFrame = await emitAppFrame({
+  appBytecode: unregisteredApp.bytecode,
+  assetPack: unregisteredApp.assetPack,
+});
+const unregisteredBoot = await emitBootContainer({
+  vendorBytecode: vendor.bytecode,
+  appBytecode: unregisteredApp.bytecode,
+  assetPack: unregisteredApp.assetPack,
+});
+
 const bootPath = resolve(outputDirectory, 'split-boot.erpkg');
 const framePath = resolve(outputDirectory, 'split-reloaded.erpkg');
+const unregisteredFramePath = resolve(
+  outputDirectory,
+  'split-unregistered-frame.erpkg',
+);
+const unregisteredBootPath = resolve(
+  outputDirectory,
+  'split-unregistered-boot.erpkg',
+);
 writeFileSync(bootPath, boot);
 writeFileSync(framePath, frame);
+writeFileSync(unregisteredFramePath, unregisteredFrame);
+writeFileSync(unregisteredBootPath, unregisteredBoot);
 const BYTES_PER_KILOBYTE = 1024;
 const kb = (bytes: number) => `${(bytes / BYTES_PER_KILOBYTE).toFixed(1)} KB`;
 console.log(
@@ -106,7 +135,11 @@ console.log(
 
 try {
   process.stdout.write(
-    execFileSync(executable, [bootPath, framePath], {encoding: 'utf8'}),
+    execFileSync(
+      executable,
+      [bootPath, framePath, unregisteredFramePath, unregisteredBootPath],
+      {encoding: 'utf8'},
+    ),
   );
   console.log('\nsplit round-trip: PASS');
   process.exit(0);

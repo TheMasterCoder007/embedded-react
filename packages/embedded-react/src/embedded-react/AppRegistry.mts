@@ -27,6 +27,11 @@ import {createRoot} from '../renderer.mts';
 import {AlertHost} from './Alert.mts';
 import {onScreenSize} from './Dimensions.mts';
 
+declare global {
+  /** Set when an app registers, so the host can say when an entry never does. */
+  var __erAppRegistered: boolean | undefined;
+}
+
 let registered: {appKey: string; Component: ComponentType} | null = null;
 // The mounted root is created ONCE and reused on every subsequent registration. On a full reload, the
 // whole context is torn down and recreated, so this is recreated too (a fresh boot). But on an
@@ -46,6 +51,7 @@ export const AppRegistry = {
     componentProvider: () => ComponentType,
   ): string {
     registered = {appKey, Component: componentProvider()};
+    globalThis.__erAppRegistered = true;
     AppRegistry.runApplication(appKey);
     return appKey;
   },

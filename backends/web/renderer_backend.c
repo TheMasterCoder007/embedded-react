@@ -194,6 +194,8 @@ void er_web_load_source(const char* source, int length)
         er_runtime_reset();
     if (!er_runtime_load_source(s_source, (size_t)length, "<app>"))
         er_runtime_show_error();
+    else
+        er_runtime_check_app_registered();
     s_app_loaded = true;
 }
 
@@ -406,6 +408,8 @@ void er_web_reset(void)
         er_runtime_reset();
         if (s_source && !er_runtime_load_source(s_source, (size_t)s_source_length, "<app>"))
             er_runtime_show_error();
+        else if (s_source)
+            er_runtime_check_app_registered();
     }
     else
     {

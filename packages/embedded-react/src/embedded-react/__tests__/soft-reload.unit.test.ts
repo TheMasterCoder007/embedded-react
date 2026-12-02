@@ -77,6 +77,15 @@ describe('AppRegistry soft reload (resident root + persisted state)', () => {
     delete globalThis.NativeUI;
     delete globalThis.screen;
     delete globalThis.__erPersist;
+    delete globalThis.__erAppRegistered;
+  });
+
+  it('marks the registration for the host to check', async () => {
+    const {createElement} = (await import('react')).default;
+    const {AppRegistry} = await import('../AppRegistry.mts');
+    expect(globalThis.__erAppRegistered).toBeUndefined();
+    AppRegistry.registerComponent('demo', () => () => createElement('View'));
+    expect(globalThis.__erAppRegistered).toBe(true);
   });
 
   it('reuses the root and preserves usePersistentState across an app-chunk reload', async () => {
