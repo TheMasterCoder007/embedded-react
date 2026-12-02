@@ -24,10 +24,13 @@
  *   1. the boot container runs the vendor first (installs the require() registry) then the app;
  *   2. the app-only frame mounts against the STILL-RESIDENT vendor (require() resolves with no re-eval);
  *   3. usePersistentState survives the soft reload (the seeded value is read back by the new app).
+ *   4. an app that never registers, as a soft reload and as a full boot, puts the error screen up.
  *
- * Usage: er-bridge-quickjs-splittest <boot.erpkg> <reloaded.erpkg>  (containers built by split-roundtrip.mts)
+ * Usage: er-bridge-quickjs-splittest <boot.erpkg> <reloaded.erpkg> <unregistered-frame.erpkg>
+ *        <unregistered-boot.erpkg>  (containers built by split-roundtrip.mts)
  */
 
+#include "er_error_screen.h"
 #include "er_hotreload.h"
 #include "er_runtime.h"
 #include "host_harness.h"
@@ -83,16 +86,20 @@ static int read_probe(char* build_out, size_t build_capacity, int32_t* persisted
 
 int main(int argc, char** argv)
 {
-    if (argc < 3)
+    if (argc < 5)
     {
-        fprintf(stderr, "usage: %s <boot.erpkg> <reloaded.erpkg>\n", argv[0]);
+        fprintf(stderr,
+                "usage: %s <boot.erpkg> <reloaded.erpkg> <unregistered-frame.erpkg> <unregistered-boot.erpkg>\n",
+                argv[0]);
         return 2;
     }
 
-    size_t boot_length = 0, frame_length = 0;
+    size_t boot_length = 0, frame_length = 0, unregistered_frame_length = 0, unregistered_boot_length = 0;
     uint8_t* boot = er_host_read_file(argv[1], &boot_length);
     uint8_t* frame = er_host_read_file(argv[2], &frame_length);
-    if (!boot || !frame)
+    uint8_t* unregistered_frame = er_host_read_file(argv[3], &unregistered_frame_length);
+    uint8_t* unregistered_boot = er_host_read_file(argv[4], &unregistered_boot_length);
+    if (!boot || !frame || !unregistered_frame || !unregistered_boot)
     {
         fprintf(stderr, "could not read container(s)\n");
         return 2;
@@ -163,14 +170,40 @@ int main(int argc, char** argv)
         printf("FAIL: persisted state lost across soft reload (n=%d, expected %d)\n", persisted, ST_PERSISTED_VALUE);
         failed = 1;
     }
+    if (er_error_screen_active())
+    {
+        printf("FAIL: the error screen is up for apps that register\n");
+        failed = 1;
+    }
+
+    /* 3) An app that never registers: the load succeeds and the error screen says why, whether it comes as a
+     *    soft reload (the last app's registration mustn't count) or as a full boot. */
+    if (er_hotreload_apply(unregistered_frame, unregistered_frame_length) != ER_CONTAINER_OK
+        || !er_error_screen_active())
+    {
+        printf("FAIL: a soft reload of an app that never registers doesn't show the error screen\n");
+        failed = 1;
+    }
+    if (er_hotreload_apply(boot, boot_length) != ER_CONTAINER_OK || er_error_screen_active())
+    {
+        printf("FAIL: a registering app doesn't take the error screen down\n");
+        failed = 1;
+    }
+    if (er_hotreload_apply(unregistered_boot, unregistered_boot_length) != ER_CONTAINER_OK || !er_error_screen_active())
+    {
+        printf("FAIL: a boot of an app that never registers doesn't show the error screen\n");
+        failed = 1;
+    }
 
     if (!failed)
     {
-        printf("PASS: split boot + app-only soft reload (vendor resident, persist survived)\n");
+        printf("PASS: split boot + app-only soft reload (vendor resident, persist survived), unregistered app shown\n");
     }
 
     er_runtime_shutdown();
     free(boot);
     free(frame);
+    free(unregistered_frame);
+    free(unregistered_boot);
     return failed;
 }

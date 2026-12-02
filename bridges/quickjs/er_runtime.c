@@ -80,6 +80,15 @@ static int64_t s_wall_offset_ms = 0;
 /** @brief Separates the message from the stack in s_last_error. */
 #define STACK_SEPARATOR "\n\n"
 
+/** @brief The global AppRegistry.registerComponent sets, so a load can tell whether the app registered. */
+#define APP_REGISTERED_GLOBAL "__erAppRegistered"
+
+/** @brief The error screen and log line for an app that registered nothing. */
+#define NO_APP_TITLE "No app registered"
+#define NO_APP_REASON "The entry never calls AppRegistry.registerComponent."
+#define NO_APP_HINT "Register the root component in the entry, such as index.tsx."
+#define NO_APP_LOG_LINE "No app registered: the entry never calls AppRegistry.registerComponent"
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Console / logging
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -699,6 +708,18 @@ static void rt_uncaught(JSContext* ctx, JSValueConst exception, const char* wher
     er_runtime_show_error();
 }
 
+/** @brief Sets the global AppRegistry marks a registration with. */
+static void set_app_registered(bool registered)
+{
+    if (!s_ctx)
+    {
+        return;
+    }
+    JSValue global = JS_GetGlobalObject(s_ctx);
+    JS_SetPropertyStr(s_ctx, global, APP_REGISTERED_GLOBAL, JS_NewBool(s_ctx, registered));
+    JS_FreeValue(s_ctx, global);
+}
+
 /** @brief Reports an uncaught exception to the log sink + captures it; frees the eval result. */
 static bool rt_report(JSValue result)
 {
@@ -1032,7 +1053,14 @@ static ErContainerStatus load_checked_container(const ErContainer* container, bo
     {
         return ER_CONTAINER_LOAD_FAILED;
     }
-    return er_runtime_load_bytecode(bytecode->data, bytecode->length) ? ER_CONTAINER_OK : ER_CONTAINER_LOAD_FAILED;
+    /* A soft reload keeps the context, so the last app's registration is forgotten first. */
+    set_app_registered(false);
+    if (!er_runtime_load_bytecode(bytecode->data, bytecode->length))
+    {
+        return ER_CONTAINER_LOAD_FAILED;
+    }
+    er_runtime_check_app_registered();
+    return ER_CONTAINER_OK;
 }
 
 ErContainerStatus er_runtime_load_container_ex(const void* buffer, size_t length, bool copy_assets)
@@ -1249,6 +1277,25 @@ void er_runtime_show_error(void)
         .detail = stack ? stack + strlen(STACK_SEPARATOR) : NULL,
     };
     er_error_screen_show(s_config.screen_width, s_config.screen_height, &screen);
+}
+
+bool er_runtime_check_app_registered(void)
+{
+    if (!s_ctx)
+    {
+        return false;
+    }
+    JSValue global = JS_GetGlobalObject(s_ctx);
+    JSValue registered = JS_GetPropertyStr(s_ctx, global, APP_REGISTERED_GLOBAL);
+    const bool app_registered = JS_ToBool(s_ctx, registered) > 0;
+    JS_FreeValue(s_ctx, registered);
+    JS_FreeValue(s_ctx, global);
+    if (!app_registered)
+    {
+        emit_line(NO_APP_LOG_LINE);
+        er_runtime_show_message(NO_APP_TITLE, NO_APP_REASON, NO_APP_HINT);
+    }
+    return app_registered;
 }
 
 void er_runtime_clear_persist(void)

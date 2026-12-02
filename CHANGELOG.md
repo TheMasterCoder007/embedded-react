@@ -13,6 +13,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Fixed
 
+- Flow A: an entry that never calls `AppRegistry.registerComponent` no longer shows a black screen. The screen and
+  the log say so, on boards and in the simulator.
 - Flow B: two `.map` lists with nothing between them no longer fault at start-up with a stale node handle.
 - Flow B boards: a package that didn't load at boot says why in the boot log at every later boot, not just the
   first, and the next `flash` prints it.

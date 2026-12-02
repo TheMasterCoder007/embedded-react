@@ -227,6 +227,9 @@ void er_runtime_set_wall_clock(int64_t epoch_ms);
  * of memory for a pack also returns ER_CONTAINER_BAD_ASSETS, but packs before it stay registered, as they do
  * when the app throws.
  *
+ * An app that loads but never calls AppRegistry.registerComponent still returns ER_CONTAINER_OK, and the error
+ * screen says so (see er_runtime_check_app_registered).
+ *
  * @p length may be an UPPER BOUND, not the exact byte count: the loader walks the container's
  * self-describing sections (bounds-checked against @p length) to find its true end, then verifies the CRC
  * over exactly that payload. So you can pass the full size of a memory-mapped flash/config partition
@@ -492,6 +495,17 @@ void er_runtime_show_message(const char* title, const char* body, const char* hi
  * shows it by itself. Call it after a failed load or reload.
  */
 void er_runtime_show_error(void);
+
+/**
+ * @brief Checks that the app just loaded registered a root component with AppRegistry.registerComponent.
+ *
+ * When it didn't, nothing would mount and the panel would stay black, so this logs a line and puts the error
+ * screen up, both naming AppRegistry.registerComponent. Container loads check by themselves. A host that loads
+ * an app's source or bytecode calls it after a load into a fresh context succeeds.
+ *
+ * @return true when the app registered one.
+ */
+bool er_runtime_check_app_registered(void);
 
 /**
  * @brief Clears the persisted-state store backing usePersistentState (no-op if persistence is off).

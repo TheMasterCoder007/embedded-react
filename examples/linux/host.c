@@ -300,6 +300,10 @@ bool er_host_load_app(ErHost* host, const char* explicit_path)
     {
         er_runtime_show_error(); /* JS error → error screen; the caller need not show one */
     }
+    else
+    {
+        er_runtime_check_app_registered();
+    }
     return ok;
 }
 

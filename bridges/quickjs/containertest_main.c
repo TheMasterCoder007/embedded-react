@@ -16,10 +16,11 @@
 
 /*
  * Container load test: an asset pack that fails to load fails the whole container, before anything is
- * registered or run.
+ * registered or run. An app that registers nothing loads, and the error screen says so.
  */
 
 #include "er_container.h"
+#include "er_error_screen.h"
 #include "er_runtime.h"
 #include "er_scene.h"
 #include "erpk_pack.h"
@@ -111,6 +112,33 @@ static void container_seal(void)
 }
 
 static const uint8_t s_bytecode[] = {0u};
+
+/** @brief Room for the last line the runtime logged. */
+#define LOG_LINE_BYTES 256
+
+static char s_last_log[LOG_LINE_BYTES];
+
+static void log_line(const char* line)
+{
+    snprintf(s_last_log, sizeof(s_last_log), "%s", line);
+    printf("%s\n", line);
+}
+
+/** @brief A container with the bytecode of @p source; false when this build can't compile it. */
+static bool build_with_source(const char* source)
+{
+    size_t bytecode_length = 0;
+    uint8_t* bytecode = er_runtime_compile_bytecode(source, strlen(source), &bytecode_length);
+    if (!bytecode)
+    {
+        return false;
+    }
+    container_begin(1u);
+    container_section(ER_SECTION_BYTECODE, bytecode, bytecode_length);
+    container_seal();
+    er_runtime_free(bytecode);
+    return true;
+}
 
 /** @brief A container with one asset pack, then bytecode that fails to load. */
 static void build_with_pack(const TestPack* pack)
@@ -289,6 +317,32 @@ static void test_odd_rgb565_pixels_fail_the_load(void)
     CHECK(er_image_exists("rgb565"), "the copy's image is registered");
 }
 
+static void test_app_that_registers_nothing_says_so(void)
+{
+    if (!build_with_source("globalThis.loaded = true;"))
+    {
+        printf("skip: this build can't compile JS\n");
+        return;
+    }
+    s_last_log[0] = '\0';
+    CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_OK,
+          "an app that registers nothing loads");
+    CHECK(er_error_screen_active(), "the error screen is up");
+    CHECK(strstr(s_last_log, "AppRegistry.registerComponent") != NULL, "the log names registerComponent");
+
+    /* The flag AppRegistry.registerComponent sets. */
+    CHECK(build_with_source("globalThis.__erAppRegistered = true;"), "a registering app compiles");
+    CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_OK,
+          "an app that registers loads");
+    CHECK(!er_error_screen_active(), "the error screen is down");
+
+    /* The context is kept, so the last app's registration doesn't count for the next. */
+    CHECK(build_with_source("globalThis.loaded = true;"), "the unregistered app compiles again");
+    CHECK(er_hotreload_apply(s_container, s_container_length) == ER_CONTAINER_OK, "a soft reload of it loads");
+    CHECK(er_error_screen_active(), "the error screen is up again");
+    er_runtime_reset();
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Main
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -302,6 +356,7 @@ int main(void)
     config.screen_width = TEST_SCREEN_WIDTH;
     config.screen_height = TEST_SCREEN_HEIGHT;
     config.screen_scale = 1.0f;
+    config.log = log_line;
     if (!er_runtime_init(&config))
     {
         printf("FAIL: er_runtime_init\n");
@@ -314,6 +369,7 @@ int main(void)
     test_odd_rgb565_pixels_fail_the_load();
     test_empty_images_take_no_slot();
     test_failed_full_reload_keeps_the_context();
+    test_app_that_registers_nothing_says_so();
 
     if (s_failed)
     {
