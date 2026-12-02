@@ -323,6 +323,29 @@ static bool program_slot(unsigned slot, uint32_t offset, const void* data, uint3
     return true;
 }
 
+/** @brief The staging slot, when its package didn't load at an earlier boot; else ERB_PACKAGE_SLOT_NONE. */
+static int s_rejected_slot = ERB_PACKAGE_SLOT_NONE;
+
+/**
+ * @brief Says why the staging slot's package didn't load at an earlier boot. The reason is read again from flash
+ *        rather than kept in the boot report, which has no room for a long one; a slot written since says nothing.
+ */
+static void report_rejection(void)
+{
+    if (s_rejected_slot == ERB_PACKAGE_SLOT_NONE)
+    {
+        return;
+    }
+    const ErbPackageSlot slot = {(const void*)(XIP_BASE + slot_offset((unsigned)s_rejected_slot)),
+                                 ER_PACKAGE_SLOT_BYTES};
+    const char* reason = erb_package_slot_rejection(&slot);
+    if (reason)
+    {
+        printf("the package in slot %c didn't load at an earlier boot: %s\n", 'a' + s_rejected_slot, reason);
+    }
+    s_rejected_slot = ERB_PACKAGE_SLOT_NONE;
+}
+
 /**
  * @brief Programs a slot's header page to zeros, which takes no erase, so it no longer reads as valid.
  *
@@ -445,9 +468,7 @@ static void load_package(bool touch)
         boot_report("package running from slot %c; slot %c is staging\n", 'a' + boot.active, 'a' + boot.staging);
         if (boot.rejected_before)
         {
-            boot_report("the package in slot %c didn't load at an earlier boot: %s\n",
-                        'a' + boot.staging,
-                        boot.rejected_before);
+            s_rejected_slot = boot.staging;
         }
         if (boot.clear_failed)
         {
@@ -582,6 +603,7 @@ int main(void)
         {
             printf("%s", s_boot_report);
             s_boot_report[0] = '\0';
+            report_rejection();
             fault_report(&shown_fault);
         }
 
