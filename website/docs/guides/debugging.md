@@ -106,9 +106,10 @@ message on a breakpoint. `"gdbInterpreter": "mi"` in the configuration runs any 
 
 On the ESP32-S3 example's board, the firmware once switched the chip's USB pins away from USB for a moment at
 every boot, and OpenOCD lost its link to the chip when the board ran on from the server's reset. On Windows it
-couldn't open it again (`failed to revive USB device`). The firmware now keeps them on USB from the first boot:
-[issue 696](https://github.com/TheMasterCoder007/embedded-react/issues/696). A board of your own that switches those
-pins (GPIO19 and GPIO20) loses the debugger the same way.
+couldn't open it again (`failed to revive USB device`). The firmware now keeps them on USB across a reset:
+[issue 696](https://github.com/TheMasterCoder007/embedded-react/issues/696). At the first boot after power-up they
+may reach USB only once the firmware sets up the IO expander, which a session started after that boot doesn't see. A
+board of your own that switches those pins (GPIO19 and GPIO20) loses the debugger the same way.
 
 ## Connect the probe
 
