@@ -13,6 +13,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Fixed
 
+- ESP32-S3 example: a debug session over the built-in JTAG runs on Windows. The firmware no longer switches the
+  native USB pins to CAN while it sets up the board at boot, which took OpenOCD's USB link to the chip with it.
 - Flow A: an entry that never calls `AppRegistry.registerComponent` no longer shows a black screen. The screen and
   the log say so, on boards and in the simulator.
 - Flow B: two `.map` lists with nothing between them no longer fault at start-up with a stale node handle.

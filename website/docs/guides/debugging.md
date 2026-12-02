@@ -64,16 +64,16 @@ the same until a breakpoint sits in code that runs every frame. The RAM is the h
 
 Not every toolchain's GDB has Python, and some are older than 14. As of November 2026:
 
-| Toolchain                              | Its GDB                                                                                                                                                                                              |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Arm GNU Toolchain                      | `arm-none-eabi-gdb` has no Python. `arm-none-eabi-gdb-py` beside it has: on Linux from 13.3.Rel1, on Windows and macOS from 14.3.Rel1. Releases before 13.3.Rel1 have a GDB older than 14            |
-| STM32CubeIDE and STM32CubeCLT          | No Python, in any release on any system. Use another GDB from this table                                                                                                                             |
-| ESP-IDF                                | Works from ESP-IDF 5.2.2. ESP-IDF 5.1 and 5.2 to 5.2.1 have GDB 12. On Windows it is built without threading, which an editor's session works around, but a session doesn't run there yet: see below |
-| Pico SDK, from the VS Code extension   | On Windows and macOS it is the Arm GNU Toolchain's, in `~/.pico-sdk/toolchain`: use `arm-none-eabi-gdb-py` there, which SDK 2.3.0 and later have. On Linux it is the system's `gdb-multiarch`        |
-| `gdb-multiarch` on Debian and Ubuntu   | Works on Debian 13 and Ubuntu 24.04. Debian 12 has GDB 13 and Ubuntu 22.04 GDB 12                                                                                                                    |
-| `gdb` from Homebrew, on Apple silicon  | Works, for Arm boards too                                                                                                                                                                            |
-| `gdb-multiarch` from MSYS2, on Windows | Works. Install it from the UCRT64 shell (`pacman -S mingw-w64-ucrt-x86_64-gdb-multiarch`) and give `"gdb"` its full path, `C:\msys64\ucrt64\bin\gdb-multiarch.exe`. Arm boards, not ESP32            |
-| xPack Arm toolchain, on Windows        | `arm-none-eabi-gdb-py3` carries its own Python (3.13 in 15.2.1-1.1), so it needs nothing else installed                                                                                              |
+| Toolchain                              | Its GDB                                                                                                                                                                                       |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arm GNU Toolchain                      | `arm-none-eabi-gdb` has no Python. `arm-none-eabi-gdb-py` beside it has: on Linux from 13.3.Rel1, on Windows and macOS from 14.3.Rel1. Releases before 13.3.Rel1 have a GDB older than 14     |
+| STM32CubeIDE and STM32CubeCLT          | No Python, in any release on any system. Use another GDB from this table                                                                                                                      |
+| ESP-IDF                                | Works from ESP-IDF 5.2.2. ESP-IDF 5.1 and 5.2 to 5.2.1 have GDB 12. On Windows it is built without threading, which an editor's session works around: see below                               |
+| Pico SDK, from the VS Code extension   | On Windows and macOS it is the Arm GNU Toolchain's, in `~/.pico-sdk/toolchain`: use `arm-none-eabi-gdb-py` there, which SDK 2.3.0 and later have. On Linux it is the system's `gdb-multiarch` |
+| `gdb-multiarch` on Debian and Ubuntu   | Works on Debian 13 and Ubuntu 24.04. Debian 12 has GDB 13 and Ubuntu 22.04 GDB 12                                                                                                             |
+| `gdb` from Homebrew, on Apple silicon  | Works, for Arm boards too                                                                                                                                                                     |
+| `gdb-multiarch` from MSYS2, on Windows | Works. Install it from the UCRT64 shell (`pacman -S mingw-w64-ucrt-x86_64-gdb-multiarch`) and give `"gdb"` its full path, `C:\msys64\ucrt64\bin\gdb-multiarch.exe`. Arm boards, not ESP32     |
+| xPack Arm toolchain, on Windows        | `arm-none-eabi-gdb-py3` carries its own Python (3.13 in 15.2.1-1.1), so it needs nothing else installed                                                                                       |
 
 **On Windows, use xPack's `arm-none-eabi-gdb-py3` for an Arm board.** It is in the
 [xPack GNU Arm Embedded GCC](https://xpack-dev-tools.github.io/arm-none-eabi-gcc-xpack/) toolchain, which installs with
@@ -104,11 +104,12 @@ for Windows is built without it, in GDB 16.3 and 17.1. The debug adapter runs su
 Console says so. The app debugs the same way. In C, such a session has no disassembly, no memory view and no log
 message on a breakpoint. `"gdbInterpreter": "mi"` in the configuration runs any GDB this way.
 
-On Windows a session on the ESP32-S3 doesn't run yet. It attaches, and a breakpoint in the app's source is accepted.
-Once the board runs on from the server's reset, OpenOCD loses its USB link to the chip and can't open it again
-(`failed to revive USB device`), so no breakpoint is reached. This was with ESP-IDF 6.0 in November 2026:
-[issue 696](https://github.com/TheMasterCoder007/embedded-react/issues/696). Debug an ESP32 from Linux or macOS
-until then.
+On the ESP32-S3 example's board, the firmware once switched the chip's USB pins away from USB for a moment at
+every boot, and OpenOCD lost its link to the chip when the board ran on from the server's reset. On Windows it
+couldn't open it again (`failed to revive USB device`). The firmware now keeps them on USB across a reset:
+[issue 696](https://github.com/TheMasterCoder007/embedded-react/issues/696). At the first boot after power-up they
+may reach USB only once the firmware sets up the IO expander, which a session started after that boot doesn't see. A
+board of your own that switches those pins (GPIO19 and GPIO20) loses the debugger the same way.
 
 ## Connect the probe
 

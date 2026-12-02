@@ -100,7 +100,10 @@ static const char* TAG = "board";
 static i2c_master_bus_handle_t s_i2c_bus;    /* shared bus (CH422G + GT911 touch) */
 static i2c_master_dev_handle_t s_ch422g_io;  /* device at WR_IO  (0x38) */
 static i2c_master_dev_handle_t s_ch422g_set; /* device at WR_SET (0x24) */
-static uint8_t s_ch422g_latch = 0xFF;        /* tracked output state; default all-high (de-asserts resets) */
+/* Tracked output state. High de-asserts the resets. USB_SEL starts low: high would switch GPIO19/20 from the native
+   USB to CAN, and the USB-Serial-JTAG would leave the bus at every boot while the CH422G is set up, taking a debugger's
+   link with it (#696). */
+static uint8_t s_ch422g_latch = (uint8_t)~EXIO_USB_SEL_BIT;
 
 /** @brief Writes the tracked CH422G output latch to the chip. */
 static esp_err_t ch422g_flush(void)
@@ -142,7 +145,10 @@ static esp_err_t board_io_init(void)
     ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(s_i2c_bus, &set_config, &s_ch422g_set), TAG, "ch422g set");
     ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(s_i2c_bus, &io_config, &s_ch422g_io), TAG, "ch422g io");
 
-    /* Put the IO pins in push-pull output mode, then drive the default latch (all high). */
+    /* Put the IO pins in push-pull output mode, then drive the default latch. Its USB_SEL is low, which routes
+       GPIO19/20 to the chip's native USB on the main USB-C port through the on-board FSUSB42UMX mux (high selects
+       CAN). The CH422G keeps its latch across a chip reset, so after the first boot the native USB stays connected
+       the whole way through: hot reload and the built-in JTAG both use it. */
     const uint8_t mode = CH422G_MODE_OUTPUT;
     ESP_RETURN_ON_ERROR(i2c_master_transmit(s_ch422g_set, &mode, 1, I2C_TIMEOUT_MS), TAG, "ch422g mode");
     ESP_RETURN_ON_ERROR(ch422g_flush(), TAG, "ch422g latch");
@@ -153,11 +159,6 @@ static esp_err_t board_io_init(void)
     ESP_RETURN_ON_ERROR(ch422g_set(EXIO_LCD_RST_BIT, true), TAG, "lcd rst high");
     vTaskDelay(pdMS_TO_TICKS(LCD_RESET_RECOVERY_MS));
     ESP_RETURN_ON_ERROR(ch422g_set(EXIO_DISP_BACKLIGHT_BIT | EXIO_TOUCH_RST_BIT, true), TAG, "backlight");
-
-    /* Route GPIO19/20 to the chip's native USB on the main USB-C port (the latch defaults all-high, which
-       selects CAN via the on-board FSUSB42UMX mux and leaves the native USB disconnected). Driving
-       USB_SEL low connects the native USB — required for on-device hot reload over it. */
-    ESP_RETURN_ON_ERROR(ch422g_set(EXIO_USB_SEL_BIT, false), TAG, "usb sel");
     return ESP_OK;
 }
 
