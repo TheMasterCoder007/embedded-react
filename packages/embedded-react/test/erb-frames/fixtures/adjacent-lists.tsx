@@ -1,6 +1,7 @@
 // Adjacent lists: lists one after another with nothing between them, each row a bare Text, so each list's rows go
-// before the next list's first row. The first list holds objects, the next two plain numbers; a fourth pair sits in
-// a branch. The buttons add a row to the first list, the second, and toggle the branch.
+// before the next list's first row. The first list holds objects, the next two plain numbers, with a conditional
+// between those two; a fourth pair sits in a branch. The buttons add a row to the first list, the second, and toggle
+// the conditional and the branch.
 import {useState} from 'react';
 import {View, Text, Pressable, StyleSheet} from 'embedded-react';
 
@@ -38,6 +39,7 @@ export function App() {
             size {size}
           </Text>
         ))}
+        {shown && <Text style={styles.between}>between</Text>}
         {more.map(size => (
           <Text key={size} style={styles.more}>
             more {size}
@@ -78,4 +80,5 @@ const styles = StyleSheet.create({
   task: {fontSize: 12, color: '#f0d070'},
   size: {fontSize: 12, color: '#70d0f0'},
   more: {fontSize: 12, color: '#d080f0'},
+  between: {fontSize: 12, color: '#f0f0f0'},
 });
