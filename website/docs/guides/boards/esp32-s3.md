@@ -122,9 +122,22 @@ selects USB. If you adapt the example to a board with the same expander, keep th
 blend loops) and lets the LCD peripheral DMA the framebuffer out; the host calls
 `er_esp32_lcd_present()` after each `er_commit()`. With an unrotated RGB565 panel that exposes two or
 three framebuffers it can composite straight into them (`ER_LCD_DIRECT`); three framebuffers means
-a frame never waits on the display. This example asks the panel for one framebuffer, so it takes the
-copy path: the engine draws into a separate canonical framebuffer that is copied to the panel on
-present. A rotated panel or an ARGB8888 build always takes the copy path.
+a frame never waits on the display. Before a frame is drawn, the backend copies whatever that
+framebuffer missed while the others were shown from the one shown last (`ER_LCD_BUFFER_SYNC`), so the
+engine draws only the frame's own changes. A rotated panel or an ARGB8888 build always takes the copy
+path: the engine draws into a separate canonical framebuffer that is copied to the panel on present.
+With two or three panel framebuffers the copy path page flips too: present waits for the last flip,
+copies what the back framebuffer missed from the one shown last, turns the frame's changes into it and
+flips at vsync.
+
+This example asks the panel for three framebuffers at every rotation (`BOARD_LCD_FRAMEBUFFERS` in
+`board.c`). Each frame goes into one that isn't on screen and the panel switches to it at vsync, so a
+node that slides is never shown half drawn. With one framebuffer each frame lands in the one being
+scanned out, and a moving node jerks and tears. An 800×480 RGB565 framebuffer is 750 KB of PSRAM. At
+rotation 0 the example uses three, 750 KB more than one framebuffer and the canonical one. A rotated
+panel keeps the canonical framebuffer as well, four in all, 1.5 MB more. Three framebuffers cost no
+frame rate at rotation 0: dragging the thermostat dial in Flow A runs at about 47 fps with three or with
+one.
 
 To mount the panel turned, set `ER_DISPLAY_ROTATION` (0, 90, 180 or 270) in `main/CMakeLists.txt`. The
 host hands it to `er_set_display_rotation()` before the backend comes up; the backend reads it from the
