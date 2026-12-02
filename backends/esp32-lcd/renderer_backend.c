@@ -218,13 +218,14 @@ typedef struct
     uint16_t* shadow; /**< Logical-shape RGB565 copy of the canonical framebuffer, what er_rotate_copy() reads. */
 #endif
     uint16_t* panel_framebuffers[TRIPLE_BUFFER_COUNT]; /**< The panel's RGB565 framebuffers. */
-    int panel_framebuffer_count; /**< Number of panel framebuffers (1 to 3); 1 = present draws the live one. */
-    int back;                    /**< Index of the off-screen framebuffer to draw next. */
-    bool direct;                 /**< Direct mode: the engine composites straight into the panel framebuffers and the
-                                      engine's multi-buffer damage replay keeps them all current — no canonical framebuffer,
-                                      no present copy. Requires RGB565 canonical format, rotation 0, and 2+ panel framebuffers. */
-    SemaphoreHandle_t flip_done; /**< Given at each frame boundary: all earlier flips have taken effect. */
-    int pending_flips;           /**< Flips requested since the last confirmed frame boundary. */
+    int panel_framebuffer_count;   /**< Number of panel framebuffers (1 to 3); 1 = present draws the live one. */
+    int back;                      /**< Index of the off-screen framebuffer to draw next. */
+    bool direct;                   /**< Direct mode: the engine composites straight into the panel framebuffers and the
+                                        engine's multi-buffer damage replay keeps them all current — no canonical framebuffer,
+                                        no present copy. Requires RGB565 canonical format, rotation 0, and 2+ panel framebuffers. */
+    SemaphoreHandle_t flip_done;   /**< Given at each frame boundary, to wake a waiting flip_gate(). */
+    volatile uint32_t frame_count; /**< Frame boundaries so far, counted by the ISR. */
+    uint32_t flip_frame[TRIPLE_BUFFER_COUNT]; /**< frame_count read after each framebuffer's last flip. */
     ERRect synced; /**< Direct mode: what buffer_sync copied into the back framebuffer, written back from the cache at
                         its flip. Width 0 = nothing. */
     /* Current dirty box, logical: inclusive min corner, EXCLUSIVE max corner (matches ERRect).
@@ -255,18 +256,17 @@ static ERLcdBackend s_lcd;
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * @brief Blocks until the current back framebuffer is safe to draw into (direct mode).
+ * @brief Blocks until the back framebuffer is safe to draw into.
  *
- * A flip requested by draw_bitmap only takes effect at the next frame boundary; until then the
- * swapped-out buffer is still being scanned. The on_frame_buf_complete callback fires at every
- * frame boundary and confirms ALL flips requested before it, so with N framebuffers the back
- * buffer is unsafe only while (N-1) flips are still unconfirmed. With triple buffering this
- * effectively never blocks; with double buffering it waits up to one refresh — overlapped with
- * the frame's non-drawing work, since it runs lazily at the first write after a flip.
+ * A flip requested by draw_bitmap only takes effect at the next frame boundary, which switches
+ * scan-out to the framebuffer flipped last. So the back framebuffer is free once a boundary has
+ * passed since the flip that followed its own. The frame count proves that; the semaphore only
+ * wakes the wait, so a leftover give can never let a draw through early. With three framebuffers
+ * this effectively never blocks; with two it waits up to one refresh.
  */
 /* Multi-core rendering: render workers on both cores call the blit callbacks concurrently, so
- * the tiny shared read-modify-writes (the flip gate, the dirty bounding box) sit inside this
- * spinlock. Uncontended cost is a few cycles per blit — noise next to the pixel work. */
+ * the dirty bounding box updates sit inside this spinlock. Uncontended cost is a few cycles per
+ * blit — noise next to the pixel work. */
 static portMUX_TYPE s_blit_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static inline void flip_gate(void)
@@ -275,22 +275,25 @@ static inline void flip_gate(void)
     {
         return;
     }
-    taskENTER_CRITICAL(&s_blit_mux);
-    const bool must_wait = (s_lcd.pending_flips >= s_lcd.panel_framebuffer_count - 1);
-    taskEXIT_CRITICAL(&s_blit_mux);
-    if (!must_wait)
+    const uint32_t next_flip_frame = s_lcd.flip_frame[(s_lcd.back + 1) % s_lcd.panel_framebuffer_count];
+    if (s_lcd.frame_count != next_flip_frame)
     {
         return;
     }
-    if (s_lcd.flip_done)
+    while (s_lcd.frame_count == next_flip_frame)
     {
-        if (xSemaphoreTake(s_lcd.flip_done, portMAX_DELAY) == pdTRUE)
-        {
-            taskENTER_CRITICAL(&s_blit_mux);
-            s_lcd.pending_flips = 0; /* a frame boundary passed: earlier flips are live */
-            taskEXIT_CRITICAL(&s_blit_mux);
-        }
+        xSemaphoreTake(s_lcd.flip_done, portMAX_DELAY);
     }
+    xSemaphoreGive(s_lcd.flip_done); /* another worker may be waiting on the same boundary */
+}
+
+/** @brief Flips to the back framebuffer at the next frame boundary and moves on to the next one. */
+static void flip_back(int x_start, int y_start, int x_end, int y_end)
+{
+    esp_lcd_panel_draw_bitmap(s_lcd.panel, x_start, y_start, x_end, y_end, s_lcd.panel_framebuffers[s_lcd.back]);
+    /* Read after the flip is queued: a boundary during draw_bitmap only makes the wait longer. */
+    s_lcd.flip_frame[s_lcd.back] = s_lcd.frame_count;
+    s_lcd.back = (s_lcd.back + 1) % s_lcd.panel_framebuffer_count;
 }
 
 /** @brief Clamps a rect to the framebuffer and returns false if fully off-screen. */
@@ -866,21 +869,10 @@ void er_esp32_lcd_present(void)
             s_lcd.overlay_presents_due--;
         }
 
-        /* A frame boundary confirms every earlier flip: drain the grant (if any) BEFORE queuing
-         * this flip so the pending count only tracks flips the panel hasn't absorbed yet. */
-        if (s_lcd.flip_done && xSemaphoreTake(s_lcd.flip_done, 0) == pdTRUE)
-        {
-            s_lcd.pending_flips = 0;
-        }
-
         /* Flip: draw_bitmap with a panel-owned buffer writes back the cache over the given window
          * and switches the scan-out buffer at the next frame boundary. The next frame's first
-         * write into the new back buffer gates on flip_gate() — with three framebuffers that
-         * effectively never blocks; with two it waits up to one refresh. */
-        esp_lcd_panel_draw_bitmap(
-            s_lcd.panel, flush.x, flush.y, flush.x + flush.width, flush.y + flush.height, s_lcd.framebuffer);
-        s_lcd.pending_flips++;
-        s_lcd.back = (s_lcd.back + 1) % s_lcd.panel_framebuffer_count;
+         * write into the new back buffer gates on flip_gate(). */
+        flip_back(flush.x, flush.y, flush.x + flush.width, flush.y + flush.height);
         s_lcd.framebuffer = (fbpx_t*)s_lcd.panel_framebuffers[s_lcd.back];
         er_display_present(); /* the next commit targets the new back buffer's damage debt */
         return;
@@ -954,17 +946,9 @@ void er_esp32_lcd_present(void)
             union_rect(&s_lcd.stale[index], &fresh);
         }
     }
-    /* A frame boundary confirms every earlier flip: drain the grant before queuing this one. */
-    if (xSemaphoreTake(s_lcd.flip_done, 0) == pdTRUE)
-    {
-        s_lcd.pending_flips = 0;
-    }
     /* draw_bitmap with a panel-owned buffer copies nothing: it writes the cache back over the window
      * and switches the scan-out buffer at the next frame boundary. */
-    esp_lcd_panel_draw_bitmap(
-        s_lcd.panel, bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height, destination);
-    s_lcd.pending_flips++;
-    s_lcd.back = (s_lcd.back + 1) % s_lcd.panel_framebuffer_count;
+    flip_back(bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height);
 }
 
 /** @brief Saves the current dirty box before an overlay is drawn into the framebuffer (see capture). */
@@ -1031,7 +1015,7 @@ void er_esp32_lcd_overlay_capture(int x, int y, int width, int height)
  - Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-/** @brief ISR callback: the previously displayed framebuffer is now safe to draw into. */
+/** @brief ISR callback at each frame boundary: scan-out has moved to the framebuffer flipped last. */
 static bool
 frame_buf_complete_cb(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t* event_data, void* user_ctx)
 {
@@ -1039,6 +1023,7 @@ frame_buf_complete_cb(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_even
     (void)event_data;
     (void)user_ctx;
     BaseType_t higher_priority_woken = pdFALSE;
+    s_lcd.frame_count++;
     if (s_lcd.flip_done)
     {
         xSemaphoreGiveFromISR(s_lcd.flip_done, &higher_priority_woken);
@@ -1137,6 +1122,10 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
     s_lcd.panel_framebuffers[1] = (uint16_t*)framebuffer1;
     s_lcd.panel_framebuffers[2] = (uint16_t*)framebuffer2;
     s_lcd.back = s_lcd.panel_framebuffer_count > 1 ? 1 : 0; /* with page flips fb0 shows first; draw into fb1 */
+    for (int index = 0; index < TRIPLE_BUFFER_COUNT; index++)
+    {
+        s_lcd.flip_frame[index] = s_lcd.frame_count - 1; /* any value but the count: no flip to wait for */
+    }
 
     /* Page flips must be sequenced: after draw_bitmap queues a buffer switch, the swapped-out buffer
      * only becomes safe to draw into at the next frame boundary. Without that signal a frame could
@@ -1161,7 +1150,6 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
             s_lcd.back = 0;
         }
     }
-    s_lcd.pending_flips = 0;
 
     /* Direct mode: composite straight into the panel framebuffers. Needs the canonical format to BE
      * the panel format (RGB565), an identity rotation (blits land at panel coordinates), and two or
@@ -1181,7 +1169,6 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
          * fb0 the displayed buffer, so the panel shows black instead of allocation garbage. */
         esp_lcd_panel_draw_bitmap(panel, 0, 0, width, height, s_lcd.panel_framebuffers[0]);
         s_lcd.framebuffer = (fbpx_t*)s_lcd.panel_framebuffers[s_lcd.back];
-        s_lcd.pending_flips = 0;
     }
     else
     {
