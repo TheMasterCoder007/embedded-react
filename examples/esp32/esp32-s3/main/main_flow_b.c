@@ -76,7 +76,7 @@ static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ERB_FON
 /* Bring-up flips the CH422G's USB_SEL mux, and the native-USB console re-enumerates for about a second: the window
  * the package loads in, so what happened is said again from the frame loop, once the console is back. */
 #define BOOT_REPORT_AFTER_MS 3000U
-#define BOOT_REPORT_BYTES (ERROR_MESSAGE_BYTES + 64)
+#define BOOT_REPORT_BYTES (ERB_PACKAGE_SLOT_REJECTION_TEXT_BYTES + 96)
 #define DISPLAY_FAILED_REPEAT_MS 2000U
 
 #define US_PER_MS 1000
@@ -218,12 +218,14 @@ static void load_package(bool touch)
     {
         snprintf(s_boot_report,
                  sizeof(s_boot_report),
-                 "package running from slot %c; slot %c is staging%s%s%s",
+                 "package running from slot %c; slot %c is staging%s%s%s%s%s",
                  'a' + boot.active,
                  'a' + boot.staging,
                  message[0] ? "; rejected the newest: " : "",
                  message,
-                 boot.clear_failed ? "; couldn't clear its header" : "");
+                 boot.clear_failed ? "; couldn't clear its header" : "",
+                 boot.rejected_before ? "; its package didn't load at an earlier boot: " : "",
+                 boot.rejected_before ? boot.rejected_before : "");
         if (boot.error.status != ERB_OK)
         {
             hold_error_screen(touch);

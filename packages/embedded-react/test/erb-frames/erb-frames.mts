@@ -278,6 +278,21 @@ const SCENARIOS: Scenario[] = [
     screen: PORTRAIT,
     taps: '20,92 20,76 160,20 204,20 20,60 28,20 28,20 72,20',
   },
+  {name: 'adjacent-lists', file: fixture('adjacent-lists'), screen: PORTRAIT},
+  // A task, a size, then the branch off and on again.
+  {
+    name: 'adjacent-lists-taps',
+    file: fixture('adjacent-lists'),
+    screen: PORTRAIT,
+    taps: '28,20 72,20 116,20 116,20',
+  },
+  // The conditional and the branch off.
+  {
+    name: 'adjacent-lists-hidden',
+    file: fixture('adjacent-lists'),
+    screen: PORTRAIT,
+    taps: '116,20',
+  },
   {name: 'list-items', file: fixture('list-items'), screen: PORTRAIT},
   // Copy, next, add, more, next twice (past the end), copy.
   {

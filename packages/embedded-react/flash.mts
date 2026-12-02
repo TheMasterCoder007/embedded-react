@@ -31,6 +31,13 @@ import {crc32} from './assets/emit-container.mts';
 
 export const SLOT_HEADER_BYTES = 4096; // bytes before the package: one erase sector
 const SLOT_HEADER_PAGE_BYTES = 256; // the part of it that is written
+// Why boot gave up on a slot's package, in its header sector's second page: magic "ERBR", the text's length with
+// its NUL, a CRC-32 of the text, then the text. The next package written there erases it.
+const REJECTION_AT = SLOT_HEADER_PAGE_BYTES;
+const REJECTION_MAGIC = 0x52425245;
+const REJECTION_LENGTH_AT = 4;
+const REJECTION_CRC_AT = 8;
+const REJECTION_TEXT_AT = 12;
 const SEQUENCE_MAX = 0xffffffff;
 const ERASED_BYTE = 0xff;
 const SLOT_MAGIC = 0x53425245; // "ERBS", little-endian
@@ -251,11 +258,25 @@ export function slotHeader(packageLength: number, sequence: number): Buffer {
   return header;
 }
 
+/**
+ * A slot's header sector: the header page, then erased flash. picotool keeps what a sector held past a shorter
+ * write, so the whole sector is written, and no rejection record outlives the package it was about.
+ */
+export function slotHeaderSector(
+  packageLength: number,
+  sequence: number,
+): Buffer {
+  const sector = Buffer.alloc(SLOT_HEADER_BYTES, ERASED_BYTE);
+  slotHeader(packageLength, sequence).copy(sector);
+  return sector;
+}
+
 /** A slot's whole image: the header in its sector, then the package. */
 export function slotImage(packageBytes: Buffer, sequence: number): Buffer {
-  const headerSector = Buffer.alloc(SLOT_HEADER_BYTES, ERASED_BYTE);
-  slotHeader(packageBytes.length, sequence).copy(headerSector);
-  return Buffer.concat([headerSector, packageBytes]);
+  return Buffer.concat([
+    slotHeaderSector(packageBytes.length, sequence),
+    packageBytes,
+  ]);
 }
 
 /** What a slot's first bytes say: its sequence and package length, or null when it has no valid header. */
@@ -276,6 +297,31 @@ export function readSlotHeader(
     return null;
   }
   return {sequence: bytes.readUInt32LE(SLOT_SEQUENCE_AT), packageBytes};
+}
+
+/** Why boot gave up on a slot's package, from its header sector's first two pages, or null when it keeps none. */
+export function readSlotRejection(bytes: Buffer): string | null {
+  const page = bytes.subarray(
+    REJECTION_AT,
+    REJECTION_AT + SLOT_HEADER_PAGE_BYTES,
+  );
+  if (
+    page.length < REJECTION_TEXT_AT ||
+    page.readUInt32LE(0) !== REJECTION_MAGIC
+  ) {
+    return null;
+  }
+  const textBytes = page.readUInt32LE(REJECTION_LENGTH_AT);
+  const text = page.subarray(REJECTION_TEXT_AT, REJECTION_TEXT_AT + textBytes);
+  if (
+    textBytes === 0 ||
+    text.length !== textBytes ||
+    text[textBytes - 1] !== 0 ||
+    page.readUInt32LE(REJECTION_CRC_AT) !== crc32(text)
+  ) {
+    return null;
+  }
+  return text.subarray(0, textBytes - 1).toString('utf8');
 }
 
 /** A slot's sequence from its first bytes, or null when it has no valid header. */
@@ -574,6 +620,14 @@ export function packSlot({
     isUf2
       ? uf2([
           {address: address + SLOT_HEADER_BYTES, bytes: packageBytes},
+          // The rest of the header sector erased, then the header page last.
+          {
+            address: address + SLOT_HEADER_PAGE_BYTES,
+            bytes: Buffer.alloc(
+              SLOT_HEADER_BYTES - SLOT_HEADER_PAGE_BYTES,
+              ERASED_BYTE,
+            ),
+          },
           {address, bytes: slotHeader(packageBytes.length, sequence)},
         ])
       : image,
@@ -610,11 +664,15 @@ export function flashSlot({
     access.begin();
     begun = true;
     const slots = access.slots(scratchDir);
-    const headers = slots.map((slot, index) => {
+    // The header page, and the page after it that says why boot gave up on the slot's package, if it did.
+    const headerPages = slots.map((slot, index) => {
       const file = join(scratchDir, `header-${index}.bin`);
-      access.read(slot.address, SLOT_HEADER_PAGE_BYTES, file);
-      return readSlotHeader(readFileSync(file), slot.bytes);
+      access.read(slot.address, REJECTION_AT + SLOT_HEADER_PAGE_BYTES, file);
+      return readFileSync(file);
     });
+    const headers = headerPages.map((bytes, index) =>
+      readSlotHeader(bytes, slots[index].bytes),
+    );
     let {slot, sequence, lastGood} = pickSlot(
       headers.map(header => header?.sequence ?? null),
     );
@@ -636,6 +694,13 @@ export function flashSlot({
         lastGood = headers[other] ? other : null;
       }
     }
+    // With a header that wouldn't clear too: writing a new package erases it, so it is about this one.
+    const rejection = readSlotRejection(headerPages[slot]);
+    if (rejection) {
+      log(
+        `The package last written to slot ${SLOT_NAMES[slot]} didn't load at boot: ${rejection}`,
+      );
+    }
     const {address, bytes} = slots[slot];
     const slotBytesUsed = SLOT_HEADER_BYTES + packageBytes.length;
     if (slotBytesUsed > bytes) {
@@ -646,7 +711,7 @@ export function flashSlot({
     const packageFile = join(scratchDir, 'package.bin');
     const headerFile = join(scratchDir, 'header.bin');
     writeFileSync(packageFile, packageBytes);
-    writeFileSync(headerFile, slotHeader(packageBytes.length, sequence));
+    writeFileSync(headerFile, slotHeaderSector(packageBytes.length, sequence));
     log(
       `Writing slot ${SLOT_NAMES[slot]} at ${hex(address)}, sequence ${sequence} (${slotBytesUsed} B)`,
     );

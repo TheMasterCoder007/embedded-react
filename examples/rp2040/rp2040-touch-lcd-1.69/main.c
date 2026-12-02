@@ -308,6 +308,44 @@ static void show_recorded_fault(bool touch, ERFaultRecord* shown)
     hold_error_screen(touch);
 }
 
+static uint32_t slot_offset(unsigned slot)
+{
+    return slot == 0u ? ER_PACKAGE_SLOT_A_OFFSET : ER_PACKAGE_SLOT_B_OFFSET;
+}
+
+/** @brief Programs whole pages of a slot: hot reload's writes, and why a package was rejected at boot. */
+static bool program_slot(unsigned slot, uint32_t offset, const void* data, uint32_t bytes, void* context)
+{
+    (void)context;
+    const uint32_t interrupts = save_and_disable_interrupts();
+    flash_range_program(slot_offset(slot) + offset, data, bytes);
+    restore_interrupts(interrupts);
+    return true;
+}
+
+/** @brief The staging slot, when its package didn't load at an earlier boot; else ERB_PACKAGE_SLOT_NONE. */
+static int s_rejected_slot = ERB_PACKAGE_SLOT_NONE;
+
+/**
+ * @brief Says why the staging slot's package didn't load at an earlier boot. The reason is read again from flash
+ *        rather than kept in the boot report, which has no room for a long one; a slot written since says nothing.
+ */
+static void report_rejection(void)
+{
+    if (s_rejected_slot == ERB_PACKAGE_SLOT_NONE)
+    {
+        return;
+    }
+    const ErbPackageSlot slot = {(const void*)(XIP_BASE + slot_offset((unsigned)s_rejected_slot)),
+                                 ER_PACKAGE_SLOT_BYTES};
+    const char* reason = erb_package_slot_rejection(&slot);
+    if (reason)
+    {
+        printf("the package in slot %c didn't load at an earlier boot: %s\n", 'a' + s_rejected_slot, reason);
+    }
+    s_rejected_slot = ERB_PACKAGE_SLOT_NONE;
+}
+
 /**
  * @brief Programs a slot's header page to zeros, which takes no erase, so it no longer reads as valid.
  *
@@ -319,9 +357,8 @@ static void invalidate_slot(unsigned slot, void* context)
     (void)context;
     uint8_t zeros[FLASH_PAGE_SIZE]; /* in RAM: flash can't be read while it is programmed */
     memset(zeros, 0, sizeof(zeros));
-    const uint32_t offset = slot == 0u ? ER_PACKAGE_SLOT_A_OFFSET : ER_PACKAGE_SLOT_B_OFFSET;
     const uint32_t interrupts = save_and_disable_interrupts();
-    flash_range_program(offset, zeros, sizeof(zeros));
+    flash_range_program(slot_offset(slot), zeros, sizeof(zeros));
     restore_interrupts(interrupts);
 }
 
@@ -346,25 +383,11 @@ static void host_log(const char* line, void* context)
 static ErbPackageReload s_reload;
 static uint32_t s_reload_buffer[ERB_PACKAGE_RELOAD_BUFFER_BYTES(RELOAD_CHUNK_BYTES) / sizeof(uint32_t)];
 
-static uint32_t slot_offset(unsigned slot)
-{
-    return slot == 0u ? ER_PACKAGE_SLOT_A_OFFSET : ER_PACKAGE_SLOT_B_OFFSET;
-}
-
 static bool erase_slot(unsigned slot, uint32_t offset, uint32_t bytes, void* context)
 {
     (void)context;
     const uint32_t interrupts = save_and_disable_interrupts();
     flash_range_erase(slot_offset(slot) + offset, bytes);
-    restore_interrupts(interrupts);
-    return true;
-}
-
-static bool program_slot(unsigned slot, uint32_t offset, const void* data, uint32_t bytes, void* context)
-{
-    (void)context;
-    const uint32_t interrupts = save_and_disable_interrupts();
-    flash_range_program(slot_offset(slot) + offset, data, bytes);
     restore_interrupts(interrupts);
     return true;
 }
@@ -414,9 +437,9 @@ static void load_package(bool touch)
                 {(const void*)(XIP_BASE + ER_PACKAGE_SLOT_B_OFFSET), ER_PACKAGE_SLOT_BYTES},
             },
         .invalidate = invalidate_slot,
+        .program = program_slot,
 #if ER_HOTRELOAD
         .erase = erase_slot,
-        .program = program_slot,
 #endif
     };
     const ErbConfig config = {
@@ -443,6 +466,10 @@ static void load_package(bool touch)
     if (running)
     {
         boot_report("package running from slot %c; slot %c is staging\n", 'a' + boot.active, 'a' + boot.staging);
+        if (boot.rejected_before)
+        {
+            s_rejected_slot = boot.staging;
+        }
         if (boot.clear_failed)
         {
             boot_report("couldn't clear the rejected package's header: the next flash may replace the last good one\n");
@@ -576,6 +603,7 @@ int main(void)
         {
             printf("%s", s_boot_report);
             s_boot_report[0] = '\0';
+            report_rejection();
             fault_report(&shown_fault);
         }
 

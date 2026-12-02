@@ -103,7 +103,8 @@ npx embedded-react flash --board esp32-2432s028r --port PORT
 ```
 
 The board restarts into your app. After an edit, repeat steps 2 and 3. A package that fails verification doesn't
-replace the one before it: the board shows the reason, then runs the last good package.
+replace the one before it: the board shows the reason, then runs the last good package. Its boot log says why
+at every boot, and the next `flash` prints it too.
 
 The board guides cover each example's wiring and flash layout.
 

@@ -20,6 +20,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {
+  crc32,
   emitContainer,
   emitPackageContainer,
 } from '../assets/emit-container.mts';
@@ -32,6 +33,7 @@ import {
   flashStamp,
   packSlot,
   pickSlot,
+  readSlotRejection,
   readSlotSequence,
   slotHeader,
   slotImage,
@@ -61,6 +63,21 @@ const installed = (address, sequence) => ({
   [address]: slotHeader(packageBytes().length, sequence),
   [address + SLOT_HEADER_BYTES]: packageBytes(),
 });
+
+/**
+ * A slot's first two pages after boot gave up on its package, as runtime/erb_package_slots.c leaves them: the header
+ * page programmed to zeros, then magic "ERBR", the reason's length with its NUL, its CRC-32, and the reason.
+ */
+function rejectedPages(reason) {
+  const pages = Buffer.alloc(0x200, ERASED_BYTE);
+  pages.fill(0, 0, 0x100);
+  const text = Buffer.from(`${reason}\0`, 'utf8');
+  pages.writeUInt32LE(0x52425245, 0x100);
+  pages.writeUInt32LE(text.length, 0x104);
+  pages.writeUInt32LE(crc32(text), 0x108);
+  text.copy(pages, 0x10c);
+  return pages;
+}
 
 /** The bytes `pack` writes for slot a of the RP2040 example. */
 function packSlotToTemp() {
@@ -166,6 +183,22 @@ describe('slot images', () => {
   });
 });
 
+describe('a rejected slot', () => {
+  it('reads why boot gave up on its package', () => {
+    expect(readSlotRejection(rejectedPages('the app stopped: boom'))).toBe(
+      'the app stopped: boom',
+    );
+  });
+
+  it('reads nothing from erased flash, a header alone, or a damaged reason', () => {
+    expect(readSlotRejection(Buffer.alloc(0x200, ERASED_BYTE))).toBeNull();
+    expect(readSlotRejection(slotHeader(0x1234, 7))).toBeNull();
+    const damaged = rejectedPages('the app stopped: boom');
+    damaged[0x10c] ^= 1;
+    expect(readSlotRejection(damaged)).toBeNull();
+  });
+});
+
 describe('picking a slot', () => {
   it('starts in the first slot', () => {
     expect(pickSlot([null, null])).toEqual({
@@ -246,6 +279,14 @@ describe('the UF2 of a slot', () => {
     expect(
       readSlotSequence(packed.subarray(last + 32, last + 288), 0x80000),
     ).toBe(1);
+    // The rest of the header sector is erased by a block of its own, before the header's.
+    const addresses = Array.from({length: blocks}, (_, block) =>
+      packed.readUInt32LE(block * 512 + 12),
+    );
+    for (let at = 0x100; at < SLOT_HEADER_BYTES; at += 0x100) {
+      expect(addresses.indexOf(0x10100000 + at)).toBeGreaterThan(0);
+      expect(addresses.indexOf(0x10100000 + at)).toBeLessThan(blocks - 1);
+    }
   });
 });
 
@@ -294,6 +335,11 @@ describe('flashing', () => {
     expect(board.writes[0].image).toEqual(packageBytes());
     expect(board.writes[1].address).toBe(0x180000);
     expect(readSlotSequence(board.writes[1].image, 0x140000)).toBe(1);
+    // The whole header sector, erased past the header, so no rejection record is left behind.
+    expect(board.writes[1].image).toHaveLength(SLOT_HEADER_BYTES);
+    expect(
+      board.writes[1].image.subarray(0x100).every(byte => byte === 0xff),
+    ).toBe(true);
     expect(board.calls[0]).toEqual(
       expect.arrayContaining(['--chip', 'esp32', '--port', '/dev/cu.test']),
     );
@@ -336,6 +382,52 @@ describe('flashing', () => {
       slot: 'b',
       lastGood: 'a',
     });
+  });
+
+  it('says why the package it writes over did not load', () => {
+    const logged = [];
+    const board = fakeBoard({
+      0x8000: partitionTable(espSlots),
+      ...installed(0x180000, 9),
+      0x2c0000: rejectedPages('stale node handle in function 1 at 7'),
+    });
+    const written = flashSlot({
+      packageBytes: packageBytes(),
+      board: BOARDS['esp32-2432s028r'],
+      run: board.run,
+      log: line => logged.push(line),
+    });
+    expect(written).toEqual({
+      address: 0x2c0000,
+      sequence: 10,
+      slot: 'b',
+      lastGood: 'a',
+    });
+    expect(logged).toContain(
+      "The package last written to slot b didn't load at boot: stale node handle in function 1 at 7",
+    );
+  });
+
+  it('says why when the header of the package it writes over would not clear', () => {
+    const logged = [];
+    const kept = rejectedPages('the app stopped: boom');
+    slotHeader(packageBytes().length, 8).copy(kept);
+    const board = fakeBoard({
+      0x8000: partitionTable(espSlots),
+      ...installed(0x180000, 9),
+      0x2c0000: kept,
+      [0x2c0000 + SLOT_HEADER_BYTES]: packageBytes(),
+    });
+    const written = flashSlot({
+      packageBytes: packageBytes(),
+      board: BOARDS['esp32-2432s028r'],
+      run: board.run,
+      log: line => logged.push(line),
+    });
+    expect(written.slot).toBe('b');
+    expect(logged).toContain(
+      "The package last written to slot b didn't load at boot: the app stopped: boom",
+    );
   });
 
   it('writes over a newest slot left with part of a package', () => {

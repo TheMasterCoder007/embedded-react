@@ -25,6 +25,9 @@
  * The header is written after the package, so a valid header means the whole package was written. The valid slot with
  * the newest sequence is the active one, and the other is staging, where the next package goes. A package that fails to
  * load is given up on and the other slot runs, so the last good package stays until a new one passes verification.
+ * Why it was given up on is kept in the header sector's second page, so every boot can say so until a package is
+ * written over it:
+ *   magic "ERBR" | text_bytes u32 (with its NUL) | crc32 u32 (over the text) | text
  *
  * The writers are packages/embedded-react/flash.mts and, on the board, erb_package_reload.h. The board maps the slots
  * and gives the functions that change them.
@@ -50,6 +53,13 @@
 
 #define ERB_PACKAGE_SLOT_MAGIC 0x53425245u
 
+/** @brief Why a slot's package was given up on: the header sector's second page. */
+#define ERB_PACKAGE_SLOT_REJECTION_AT ERB_PACKAGE_SLOT_PAGE_BYTES
+#define ERB_PACKAGE_SLOT_REJECTION_MAGIC 0x52425245u
+
+/** @brief The longest reason a slot keeps, with its NUL. */
+#define ERB_PACKAGE_SLOT_REJECTION_TEXT_BYTES (ERB_PACKAGE_SLOT_PAGE_BYTES - 12u)
+
 /** @brief No slot. */
 #define ERB_PACKAGE_SLOT_NONE (-1)
 
@@ -71,7 +81,8 @@ typedef struct
     void (*invalidate)(unsigned slot, void* context); /**< Clears a slot's header in flash. */
     /** Erases whole sectors of a slot. Only hot reload needs it. */
     bool (*erase)(unsigned slot, uint32_t offset, uint32_t bytes, void* context);
-    /** Programs whole pages of a slot, from RAM. Only hot reload needs it. */
+    /** Programs whole pages of a slot, from RAM. Hot reload needs it, and boot keeps a rejected package's reason
+        with it. */
     bool (*program)(unsigned slot, uint32_t offset, const void* data, uint32_t bytes, void* context);
     void* context; /**< Passed to the functions above. */
 } ErbPackageSlots;
@@ -85,6 +96,8 @@ typedef struct
     ErbError error;    /**< Why it failed, or ERB_ERROR_NO_PACKAGE. Status ERB_OK when neither happened. */
     bool clear_failed; /**< The rejected slot's header still reads as valid, so the next package could replace the
                             last good one. */
+    /** Why the staging slot's package didn't load at an earlier boot, read in place from flash; else NULL. */
+    const char* rejected_before;
 } ErbPackageSlotBoot;
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -107,6 +120,15 @@ bool erb_package_slot_read(const ErbPackageSlot* slot,
                            uint32_t* sequence);
 
 /**
+ * @brief Reads why a slot's package was given up on at boot, kept until a package is written over it.
+ *
+ * @param[in] slot  The slot.
+ *
+ * @return The reason, in place in flash, or NULL when the slot keeps none.
+ */
+const char* erb_package_slot_rejection(const ErbPackageSlot* slot);
+
+/**
  * @brief Programs a slot's header, once its package is whole. Its header sector must be erased.
  *
  * @param[in] slots          The board's slots.
@@ -123,8 +145,9 @@ bool erb_package_slot_commit(const ErbPackageSlots* slots, unsigned slot, uint32
  *
  * When the newest package fails and the other runs, the failed slot's header is cleared, so the last good
  * package is the newest again and the next one is written over the failed one. If the header still reads as
- * valid afterwards, boot says so in clear_failed. When neither loads, both are kept, and each boot shows the same
- * reason.
+ * valid afterwards, boot says so in clear_failed. With slots->program, the reason is kept in the failed slot, and
+ * each later boot gives it in rejected_before until a package is written there. When neither loads, both are kept,
+ * and each boot shows the same reason.
  *
  * @param[in]  slots   The board's slots.
  * @param[in]  config  As for erb_load().

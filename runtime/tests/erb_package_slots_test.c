@@ -90,12 +90,28 @@ static void null_fill(uint32_t argb, int x, int y, int width, int height, void* 
     (void)ctx;
 }
 
-/** @brief Clears a header as a board does: programming zeros over it, with no erase. */
+/** @brief Clears a header as a board does: programming zeros over its first page, with no erase. */
 static void invalidate(unsigned slot, void* context)
 {
     (void)context;
     s_invalidated = slot;
-    memset(s_flash[slot], 0, ERB_PACKAGE_SLOT_HEADER_BYTES);
+    memset(s_flash[slot], 0, ERB_PACKAGE_SLOT_PAGE_BYTES);
+}
+
+/** @brief Programs as flash does: whole pages, clearing bits only. */
+static bool program(unsigned slot, uint32_t offset, const void* data, uint32_t bytes, void* context)
+{
+    (void)context;
+    CHECK(offset % ERB_PACKAGE_SLOT_PAGE_BYTES == 0u && bytes % ERB_PACKAGE_SLOT_PAGE_BYTES == 0u,
+          "programs are whole pages");
+    uint8_t* flash = (uint8_t*)s_flash[slot] + offset;
+    const uint8_t* source = (const uint8_t*)data;
+    for (uint32_t index = 0; index < bytes; index++)
+    {
+        CHECK((source[index] & flash[index]) == source[index], "programming only clears bits, so it was erased first");
+        flash[index] &= source[index];
+    }
+    return true;
 }
 
 /** @brief Empty flash and a config the baseline package fits. */
@@ -118,6 +134,7 @@ static void reset(void)
         s_slots.slots[slot].bytes = SLOT_BYTES;
     }
     s_slots.invalidate = invalidate;
+    s_slots.program = program;
     s_slots.context = NULL;
 }
 
@@ -136,6 +153,7 @@ static void install(unsigned slot, uint32_t sequence, int kind)
         s_package_spec.panels[0].arena_bytes = sizeof(s_arena) * 2u;
     }
     uint8_t* image = (uint8_t*)s_flash[slot];
+    memset(image, 0xFF, ERB_PACKAGE_SLOT_HEADER_BYTES); /* writing the header erases its sector */
     const uint32_t length = tpkg_build(&s_package_spec, image + ERB_PACKAGE_SLOT_HEADER_BYTES);
     if (kind == BAD_CRC)
     {
@@ -261,7 +279,10 @@ static void test_rollback(void)
         ErbPackageSlotBoot next;
         CHECK(erb_package_slots_boot(&s_slots, &s_config, &next) && next.active == 0,
               "the next boot runs the last good");
-        CHECK(next.error.status == ERB_OK && next.rejected == ERB_PACKAGE_SLOT_NONE, "with nothing to report");
+        CHECK(next.error.status == ERB_OK && next.rejected == ERB_PACKAGE_SLOT_NONE, "with nothing failing now");
+        char reason[ERB_PACKAGE_SLOT_REJECTION_TEXT_BYTES];
+        erb_error_message(&s_boot.error, reason, sizeof(reason));
+        CHECK(next.rejected_before && strcmp(next.rejected_before, reason) == 0, "but why the other didn't load");
     }
 
     reset();
@@ -307,6 +328,60 @@ static void test_clear_fails(void)
     CHECK(erb_package_slots_boot(&s_slots, &s_config, &s_boot) && s_boot.clear_failed, "as when nothing can clear it");
 }
 
+static void test_rejection_record(void)
+{
+    reset();
+    install(0, 5u, GOOD);
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &s_boot) && !s_boot.rejected_before,
+          "a slot never written keeps no reason");
+
+    install(1, 6u, BOOT_TRAP);
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &s_boot) && s_boot.rejected == 1, "a package faults at boot");
+    CHECK(!s_boot.rejected_before, "the boot that rejects it gives the reason in its error instead");
+    const char* reason = erb_package_slot_rejection(&s_slots.slots[1]);
+    CHECK(reason && strstr(reason, erb_status_name(ERB_ERROR_TRAP)) != NULL, "and keeps it in the slot");
+
+    ErbPackageSlotBoot next;
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &next) && next.rejected_before == reason,
+          "every later boot gives it");
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &next) && next.rejected_before == reason, "not just the next");
+
+    ((uint8_t*)reason)[0] ^= 1u;
+    CHECK(!erb_package_slot_rejection(&s_slots.slots[1]), "a damaged reason doesn't read");
+    ((uint8_t*)reason)[0] ^= 1u;
+
+    install(1, 6u, GOOD);
+    CHECK(!erb_package_slot_rejection(&s_slots.slots[1]), "a package written over it takes it away");
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &next) && next.active == 1 && !next.rejected_before,
+          "and the new one runs with nothing to say");
+
+    reset();
+    install(0, 5u, GOOD);
+    install(1, 6u, BOOT_TRAP);
+    s_slots.invalidate = invalidate_fails;
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &s_boot) && s_boot.clear_failed, "a header that won't clear");
+    reason = erb_package_slot_rejection(&s_slots.slots[1]);
+    CHECK(reason != NULL, "still gets the reason kept");
+    install(0, 7u, GOOD);
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &next) && next.active == 0 && next.rejected_before == reason,
+          "and a later boot gives it while the header still reads");
+
+    reset();
+    install(0, 5u, GOOD);
+    install(1, 6u, BOOT_TRAP);
+    memset((uint8_t*)s_flash[1] + ERB_PACKAGE_SLOT_REJECTION_AT, 0, ERB_PACKAGE_SLOT_PAGE_BYTES);
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &s_boot) && s_boot.active == 0,
+          "a writer that left the record's page programmed");
+    CHECK(!erb_package_slot_rejection(&s_slots.slots[1]), "gets no record, rather than a damaged one");
+
+    reset();
+    install(0, 5u, GOOD);
+    install(1, 6u, BOOT_TRAP);
+    s_slots.program = NULL;
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &s_boot) && s_boot.active == 0, "with nothing to program");
+    CHECK(!erb_package_slot_rejection(&s_slots.slots[1]), "no reason is kept");
+}
+
 static void test_nothing_loads(void)
 {
     reset();
@@ -340,6 +415,7 @@ int main(void)
     test_newest_wins();
     test_rollback();
     test_clear_fails();
+    test_rejection_record();
     test_nothing_loads();
 
     if (s_failed)

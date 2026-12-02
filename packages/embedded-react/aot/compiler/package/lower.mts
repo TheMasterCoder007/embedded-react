@@ -1785,6 +1785,17 @@ function buildPool(codegen: Codegen, pool: Pool, lowering: Lowering): void {
 }
 
 /**
+ * Builds lists last first, so a list just before another goes before that one's first row, already built.
+ *
+ * @param codegen  The update function's codegen.
+ * @param pools  The lists, in source order.
+ * @param lowering  The program being lowered.
+ */
+function buildPools(codegen: Codegen, pools: Pool[], lowering: Lowering): void {
+  [...pools].reverse().forEach(pool => buildPool(codegen, pool, lowering));
+}
+
+/**
  * Runs `body` only while a branch is built; at the root, always.
  *
  * @param codegen  The update function's codegen.
@@ -2069,7 +2080,7 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
       const pending = builder.register('bool');
       builder.abx('GET32', pending.index, rowsPending.index);
       builder.branch('JF', skip, pending);
-      rootPools.forEach(pool => buildPool(codegen, pool, lowering));
+      buildPools(codegen, rootPools, lowering);
       setConstant(codegen, rowsPending, 0);
       builder.place(skip);
     });
@@ -2163,9 +2174,11 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
             const inside = (within: Within | null | undefined): boolean =>
               within?.branching === branching &&
               within.alternative === alternative;
-            lowering.pools
-              .filter(pool => inside(pool.within))
-              .forEach(pool => buildPool(codegen, pool, lowering));
+            buildPools(
+              codegen,
+              lowering.pools.filter(pool => inside(pool.within)),
+              lowering,
+            );
             nodes
               .filter(
                 node =>

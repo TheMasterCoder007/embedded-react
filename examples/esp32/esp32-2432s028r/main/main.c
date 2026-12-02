@@ -220,6 +220,13 @@ static void load_package(bool touch)
     if (running)
     {
         ESP_LOGI(TAG, "package running from slot %c; slot %c is staging", 'a' + boot.active, 'a' + boot.staging);
+        if (boot.rejected_before)
+        {
+            ESP_LOGW(TAG,
+                     "the package in slot %c didn't load at an earlier boot: %s",
+                     'a' + boot.staging,
+                     boot.rejected_before);
+        }
         if (boot.clear_failed)
         {
             ESP_LOGE(TAG, "couldn't clear the rejected package's header: the next flash may replace the last good one");
