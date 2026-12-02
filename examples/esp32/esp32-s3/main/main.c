@@ -394,7 +394,7 @@ static void run_app(void)
         }
     }
     /* What is above this point may not reach the console: the host may not have the native-USB CDC
-       open again after the reset yet, and at the first boot after power-up bring-up connects it.
+       open again after the reset yet, and at the first boot after power-up bring-up may connect it.
        Repeat the verdict from the frame loop, where the console is back. */
     if (display)
     {

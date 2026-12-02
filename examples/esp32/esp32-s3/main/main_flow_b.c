@@ -74,7 +74,7 @@ static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ERB_FON
 #define ERROR_MESSAGE_BYTES 160
 
 /* The host may not have the native-USB console open again after a reset while the package loads, and at the first
- * boot after power-up bring-up connects it, so what happened is said again from the frame loop, once it is back. */
+ * boot after power-up bring-up may connect it, so what happened is said again from the frame loop, once it is back. */
 #define BOOT_REPORT_AFTER_MS 3000U
 #define BOOT_REPORT_BYTES (ERB_PACKAGE_SLOT_REJECTION_TEXT_BYTES + 96)
 #define DISPLAY_FAILED_REPEAT_MS 2000U

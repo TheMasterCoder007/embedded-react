@@ -47,8 +47,9 @@ extern "C"
      * @brief Why the last board_display_init() failed, or "" if it succeeded / has not run.
      *
      * After a reset the host may not have the native-USB console open again yet while the panel
-     * errors are logged, and at the first boot after power-up the CH422G's USB_SEL mux connects it
-     * only during bring-up, so those ESP_LOGEs can reach nobody. The reason is latched here as well so the host can print it once the console is back.
+     * errors are logged, and at the first boot after power-up the CH422G's USB_SEL mux may connect it
+     * only during bring-up, so those ESP_LOGEs can reach nobody. The reason is latched here as well
+     * so the host can print it once the console is back.
      *
      * @return Static NUL-terminated string owned by the board layer.
      */
