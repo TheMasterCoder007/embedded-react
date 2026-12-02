@@ -393,9 +393,9 @@ static void run_app(void)
             panel = NULL;
         }
     }
-    /* Nothing above this point reaches the console: bring-up flips the CH422G's USB_SEL mux and the
-       native-USB CDC is re-enumerating for about a second. Repeat the verdict from the frame loop,
-       where the console is back. */
+    /* What is above this point may not reach the console: the host may not have the native-USB CDC
+       open again after the reset yet, and at the first boot after power-up bring-up connects it.
+       Repeat the verdict from the frame loop, where the console is back. */
     if (display)
     {
         snprintf(s_display_report_text,
