@@ -107,8 +107,8 @@ const MAX_NUMBER_OF_LINES = 255;
 /** The longest long press, in ms: the engine keeps it in 16 bits. */
 const MAX_LONG_PRESS_MS = 65535;
 
-/** The widest interval a ScrollView snaps to, in pixels: the engine keeps it in 16 bits. */
-const MAX_SNAP_INTERVAL = 65535;
+/** The widest interval a ScrollView snaps to, in pixels: as far as content can scroll. */
+const MAX_SNAP_INTERVAL = 32767;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation

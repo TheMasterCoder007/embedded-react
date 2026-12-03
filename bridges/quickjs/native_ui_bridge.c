@@ -2311,11 +2311,12 @@ static void apply_props(JSContext* ctx, ERNode* node, JSValueConst object)
         JSValueConst value = s_prop_slots[PROP_SNAP_TO_INTERVAL];
         if (!JS_IsUndefined(value))
         {
-            /* Rounded, as the AOT compiler does. */
+            /* Rounded and capped as the AOT compiler does; a value that isn't finite is no interval. */
             double interval = 0.0;
-            if (JS_ToFloat64(ctx, &interval, value) == 0 && interval > 0.0)
+            if (JS_ToFloat64(ctx, &interval, value) == 0 && isfinite(interval) && interval > 0.0)
             {
-                props.snap_to_interval = interval >= (double)UINT16_MAX ? UINT16_MAX : (uint16_t)(interval + 0.5);
+                props.snap_to_interval =
+                    interval >= (double)INT16_MAX ? (uint16_t)INT16_MAX : (uint16_t)(interval + 0.5);
             }
         }
     }

@@ -132,6 +132,15 @@ describe('a paging ScrollView in a package', () => {
     });
   });
 
+  it('caps a constant interval and drops one that is not finite', () => {
+    expect(
+      pagerOf('<ScrollView snapToInterval={100000} />').constantProps,
+    ).toContainEqual({field: 'snap_to_interval', value: 32767});
+    expect(
+      pagerOf('<ScrollView snapToInterval={1 / 0} />').constantProps,
+    ).toContainEqual({field: 'snap_to_interval', value: 0});
+  });
+
   it('drives either from state', () => {
     const {stateProps} = pagerOf(
       '<ScrollView pagingEnabled={snaps} snapToInterval={page * 40} />',
