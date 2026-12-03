@@ -138,7 +138,7 @@ handler small. `onMomentumScrollEnd` fires once after a released drag stops movi
 `scrollTo` arrives. A scroll with neither handler runs no app code.
 
 **Flow B:** a scroll handler reads `e.scrollX` and `e.scrollY` only, and a `useCallback` works as one.
-`horizontal` and `pagingEnabled` must be literals, and `snapToInterval` a constant.
+`horizontal` must be a literal or a constant. `pagingEnabled` and `snapToInterval` can come from state.
 
 ### Paging
 
