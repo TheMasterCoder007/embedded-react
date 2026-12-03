@@ -976,6 +976,7 @@ static void test_animated_scroll_to(void)
     er_scroll_view_scroll_to(pager, 200.0f, NAN, false);
     run_frames(400U);
     ASSERT_FLOAT_NEAR(offset_x(pager), 200.0f, 0.001f);
+    ASSERT_EQ(ended.count, 1);
 }
 
 /**

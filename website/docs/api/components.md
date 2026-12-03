@@ -156,8 +156,7 @@ handler small. `onMomentumScrollEnd` fires once after a released drag stops movi
 With `pagingEnabled` or `snapToInterval` set, a release eases the content to a snap point instead of
 coasting: back where the drag began after a short drag, on to the neighbour after a long drag or a flick.
 It moves at most one page or interval per gesture, and the end of the content is always a snap point.
-The engine runs the settle, so it costs no app code and no layout pass. `snapToOffsets`,
-`snapToAlignment` and `decelerationRate` aren't supported.
+The engine runs the settle, so it costs no app code and no layout pass. Four ScrollViews can ease at once, and a fifth jumps to its target. `snapToOffsets`, `snapToAlignment` and `decelerationRate` aren't supported.
 
 To scroll from code, pass a ref's handle to [`scrollTo`](#imperative-updates):
 

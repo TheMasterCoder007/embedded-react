@@ -1467,7 +1467,9 @@ void er_scroll_view_scroll_to(ERNode* node, float x, float y, bool animated)
         return;
     }
 
+    /* A jump is not a rest: it cancels the motion and the event it owed. */
     scroll_settle_stop(node);
+    node->scroll_flags &= (uint8_t)~ER_SCROLL_FLAG_END_PENDING;
     node->scroll_velocity_x = 0.0f;
     node->scroll_velocity_y = 0.0f;
     er_scroll_view_set_offset(node, x, y);
