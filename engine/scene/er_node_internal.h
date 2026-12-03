@@ -31,6 +31,11 @@
 /** @brief Duration of a Switch thumb sliding to its new side, in milliseconds. */
 #define ER_SWITCH_THUMB_MS 200U
 
+/* ERNode.scroll_flags bits. */
+#define ER_SCROLL_FLAG_PAGING 0x01U      /**< A released drag snaps to a multiple of the viewport size. */
+#define ER_SCROLL_FLAG_SETTLING 0x02U    /**< The engine is easing the offset to a target (see hit_test.c). */
+#define ER_SCROLL_FLAG_END_PENDING 0x04U /**< ER_EVENT_MOMENTUM_SCROLL_END is owed once the content rests. */
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Types: Private
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -425,6 +430,8 @@ struct ERNode
     uint32_t layout_props_hash;    /**< Hash of the layout (Yoga) block of the last applied ERProps. */
     uint32_t visual_props_hash;    /**< Hash of everything after it — appearance, text, image, transform. */
     bool has_props_hash;           /**< Whether the two hashes above hold a previous update yet. */
+    uint8_t scroll_flags;          /**< ER_SCROLL_FLAG_* bits (ScrollView only). */
+    uint16_t scroll_snap_interval; /**< Pixels a released drag snaps to a multiple of; 0 = none. */
     float scroll_offset_x;         /**< Horizontal scroll position in pixels (ScrollView only). */
     float scroll_offset_y;         /**< Vertical scroll position in pixels (ScrollView only). */
     float scroll_velocity_x;       /**< Momentum velocity X in px/ms (positive = content moving right). */

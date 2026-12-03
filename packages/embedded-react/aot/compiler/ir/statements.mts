@@ -329,6 +329,8 @@ export interface IrScrollTo {
   /** The offset on each axis, or null for one that stays where it is. */
   x: IrExpr | null;
   y: IrExpr | null;
+  /** The content eases to the offset instead of jumping. */
+  animated: boolean;
   /** The locals its position is kept in: x, y, and the largest offset on each axis. */
   results?: string[];
 }

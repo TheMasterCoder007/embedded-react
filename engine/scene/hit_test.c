@@ -33,7 +33,10 @@
 #define ER_SCROLL_FRICTION 0.002f      /**< Velocity decay per millisecond (≈ React Native deceleration:0.998/frame). */
 #define ER_SCROLL_VELOCITY_STOP 0.001f /**< Velocity magnitude below which momentum scrolling stops. */
 #define ER_SCROLL_VELOCITY_WINDOW_MS                                                                                   \
-    200U /**< Maximum age in ms of the last recorded move used for velocity estimation. */
+    200U                              /**< Maximum age in ms of the last recorded move used for velocity estimation. */
+#define ER_SCROLL_SETTLE_MS 300U      /**< Time a snap or an animated scroll takes to ease to its target. */
+#define ER_SCROLL_FLICK_VELOCITY 0.3f /**< Release speed in px/ms above which a snapping drag is a flick. */
+#define ER_SCROLL_MAX_SETTLES 4U      /**< ScrollViews that ease at once; one more jumps to its target. */
 #define ER_ARC_HIT_GATE_MARGIN                                                                                         \
     16 /**< Pixels past an Arc's box and knob reach that still enter its precise hit test.                             \
         */
@@ -117,11 +120,28 @@ typedef struct ERChainWalk
     struct ERChainWalk* outer; /**< The walk a handler interrupted by dispatching again, or NULL. */
 } ERChainWalk;
 
+/**
+ * @brief One ScrollView easing to an offset: a snap after a drag, or an animated scroll.
+ */
+typedef struct
+{
+    bool active;         /**< The slot is in use. */
+    ERNodeRef scroller;  /**< The ScrollView being moved. */
+    float from_x;        /**< Offset X the ease began at. */
+    float from_y;        /**< Offset Y the ease began at. */
+    float to_x;          /**< Offset X it ends at. */
+    float to_y;          /**< Offset Y it ends at. */
+    uint32_t elapsed_ms; /**< Time run so far, out of ER_SCROLL_SETTLE_MS. */
+} ERScrollSettle;
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static ERTouchState s_touches[ER_MAX_TOUCHES];
+
+/** @brief The eases in progress. */
+static ERScrollSettle s_settles[ER_SCROLL_MAX_SETTLES];
 
 /** @brief Per-finger move coalescing buffer, drained by er_input_flush_moves(). */
 static ERPendingMove s_pending_moves[ER_MAX_TOUCHES];
@@ -845,6 +865,165 @@ static ERNode* negotiate_responder(uint16_t* chain,
     return claimant;
 }
 
+/** @brief Whether a ScrollView's content is larger than its viewport, so a drag can move it. */
+static bool scroll_view_can_scroll(const ERNode* scroll_view)
+{
+    return scroll_view->scroll_content_height > scroll_view->computed.height
+           || scroll_view->scroll_content_width > scroll_view->computed.width;
+}
+
+/** @brief Whether a node is a ScrollView or a FlatList. */
+static bool node_scrolls(const ERNode* node)
+{
+    return node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_FLAT_LIST;
+}
+
+/** @brief Whether a ScrollView settles a released drag on a snap point instead of coasting. */
+static bool scroll_view_snaps(const ERNode* scroll_view)
+{
+    return (scroll_view->scroll_flags & ER_SCROLL_FLAG_PAGING) != 0U || scroll_view->scroll_snap_interval > 0U;
+}
+
+/**
+ * @brief Stops the ease a ScrollView is running and leaves the content where it is.
+ *
+ * @param[in,out] scroll_view  ScrollView to stop.
+ */
+static void scroll_settle_stop(ERNode* scroll_view)
+{
+    if ((scroll_view->scroll_flags & ER_SCROLL_FLAG_SETTLING) == 0U)
+        return;
+
+    scroll_view->scroll_flags &= (uint8_t)~ER_SCROLL_FLAG_SETTLING;
+    for (uint8_t settle_index = 0U; settle_index < (uint8_t)ER_SCROLL_MAX_SETTLES; settle_index++)
+    {
+        ERScrollSettle* settle = &s_settles[settle_index];
+        if (settle->active && er_node_deref(settle->scroller) == scroll_view)
+            settle->active = false;
+    }
+}
+
+/**
+ * @brief Eases a ScrollView to an offset, and owes its ER_EVENT_MOMENTUM_SCROLL_END once it rests there.
+ *
+ * With every slot taken the content jumps, which runs onScroll: the caller must look the node up again.
+ *
+ * @param[in,out] scroll_view  ScrollView to move.
+ * @param[in]     target_x     Offset X to end at; clamped to the scroll range.
+ * @param[in]     target_y     Offset Y to end at; clamped to the scroll range.
+ */
+static void scroll_settle_start(ERNode* scroll_view, float target_x, float target_y)
+{
+    scroll_settle_stop(scroll_view);
+    scroll_view->scroll_velocity_x = 0.0f;
+    scroll_view->scroll_velocity_y = 0.0f;
+    scroll_view->scroll_flags |= ER_SCROLL_FLAG_END_PENDING;
+
+    ERScrollOffset offset;
+    er_scroll_view_get_offset(scroll_view, &offset);
+    target_x = target_x < 0.0f ? 0.0f : (target_x > offset.max_x ? offset.max_x : target_x);
+    target_y = target_y < 0.0f ? 0.0f : (target_y > offset.max_y ? offset.max_y : target_y);
+    if (target_x == offset.x && target_y == offset.y)
+        return;
+
+    for (uint8_t settle_index = 0U; settle_index < (uint8_t)ER_SCROLL_MAX_SETTLES; settle_index++)
+    {
+        ERScrollSettle* settle = &s_settles[settle_index];
+        if (settle->active && er_node_deref(settle->scroller))
+            continue;
+
+        settle->active = true;
+        settle->scroller = er_node_ref(scroll_view);
+        settle->from_x = offset.x;
+        settle->from_y = offset.y;
+        settle->to_x = target_x;
+        settle->to_y = target_y;
+        settle->elapsed_ms = 0U;
+        scroll_view->scroll_flags |= ER_SCROLL_FLAG_SETTLING;
+        return;
+    }
+
+    er_scroll_view_set_offset(scroll_view, target_x, target_y);
+}
+
+/**
+ * @brief Picks the snap point one axis of a released drag settles on.
+ *
+ * The snap points are the multiples of the interval and the end of the content. The drag goes back to the
+ * one it began on unless it was flicked toward a neighbour or carried more than half way to it.
+ *
+ * @param[in] start       Offset when the drag began.
+ * @param[in] offset      Offset at release.
+ * @param[in] velocity    Content velocity at release, in px/ms.
+ * @param[in] interval    Distance between snap points.
+ * @param[in] max_offset  Largest offset the axis accepts.
+ *
+ * @return The offset to settle on.
+ */
+static float scroll_snap_point(float start, float offset, float velocity, float interval, float max_offset)
+{
+    if (interval <= 0.0f || max_offset <= 0.0f)
+        return offset;
+
+    float rest = floorf(start / interval + 0.5f) * interval;
+    if (rest > max_offset)
+        rest = max_offset;
+
+    const float travelled = offset - rest;
+    const bool flicked = fabsf(velocity) >= ER_SCROLL_FLICK_VELOCITY;
+    const bool forward = flicked ? velocity > 0.0f : travelled > 0.0f;
+
+    float neighbour;
+    if (forward)
+    {
+        neighbour = (floorf(rest / interval) + 1.0f) * interval;
+        if (neighbour > max_offset)
+            neighbour = max_offset;
+    }
+    else
+    {
+        neighbour = (ceilf(rest / interval) - 1.0f) * interval;
+        if (neighbour < 0.0f)
+            neighbour = 0.0f;
+    }
+
+    /* A flick against the way the content was dragged only takes it back. */
+    if (flicked)
+        return (forward ? travelled > 0.0f : travelled < 0.0f) ? neighbour : rest;
+
+    return fabsf(travelled) > fabsf(neighbour - rest) * 0.5f ? neighbour : rest;
+}
+
+/**
+ * @brief Ends a ScrollView's part in a gesture: a snapping one eases to its snap point, and either owes
+ *        ER_EVENT_MOMENTUM_SCROLL_END once the content rests.
+ *
+ * Can run onScroll, so the caller must look the node up again.
+ *
+ * @param[in,out] scroll_view  ScrollView the gesture was moving.
+ * @param[in]     touch        Touch slot of the gesture.
+ * @param[in]     velocity_x   Content velocity X at release, in px/ms.
+ * @param[in]     velocity_y   Content velocity Y at release, in px/ms.
+ */
+static void scroll_view_release(ERNode* scroll_view, const ERTouchState* touch, float velocity_x, float velocity_y)
+{
+    if (!scroll_view_can_scroll(scroll_view))
+        return;
+
+    scroll_view->scroll_flags |= ER_SCROLL_FLAG_END_PENDING;
+    if (!scroll_view_snaps(scroll_view))
+        return;
+
+    ERScrollOffset offset;
+    er_scroll_view_get_offset(scroll_view, &offset);
+    const bool has_interval = scroll_view->scroll_snap_interval > 0U;
+    const float interval_x = (float)(has_interval ? scroll_view->scroll_snap_interval : scroll_view->computed.width);
+    const float interval_y = (float)(has_interval ? scroll_view->scroll_snap_interval : scroll_view->computed.height);
+    scroll_settle_start(scroll_view,
+                        scroll_snap_point(touch->initial_scroll_x, offset.x, velocity_x, interval_x, offset.max_x),
+                        scroll_snap_point(touch->initial_scroll_y, offset.y, velocity_y, interval_y, offset.max_y));
+}
+
 /**
  * @brief Fires ER_EVENT_RESPONDER_TERMINATE on the current responder and clears the slot.
  *
@@ -885,6 +1064,9 @@ static ERNode* grant_responder(ERTouchState* touch, ERNode* node, const EREventD
     node = er_node_deref(ref);
     if (node && (node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_FLAT_LIST))
     {
+        /* The finger takes the content from an ease still under way. */
+        scroll_settle_stop(node);
+        node->scroll_flags &= (uint8_t)~ER_SCROLL_FLAG_END_PENDING;
         touch->initial_scroll_x = node->scroll_offset_x;
         touch->initial_scroll_y = node->scroll_offset_y;
     }
@@ -924,6 +1106,9 @@ static void cancel_touch(ERTouchState* touch, uint8_t finger_id, int x, int y, u
         dispatch_to_node(press_target, ER_EVENT_PRESS_OUT, x, y);
 
     arc_drag_end(touch, finger_id);
+    ERNode* responder = er_node_deref(touch->responder);
+    if (responder && node_scrolls(responder))
+        scroll_view_release(responder, touch, 0.0f, 0.0f);
     terminate_responder_if_active(touch, &gesture);
 
     reset_touch(touch);
@@ -944,13 +1129,6 @@ static void cancel_press(ERTouchState* touch, int x, int y)
     touch->press_target = er_node_ref(NULL);
     touch->inside = false;
     touch->long_press_cancelled = true;
-}
-
-/** @brief Whether a ScrollView's content is larger than its viewport, so a drag can move it. */
-static bool scroll_view_can_scroll(const ERNode* scroll_view)
-{
-    return scroll_view->scroll_content_height > scroll_view->computed.height
-           || scroll_view->scroll_content_width > scroll_view->computed.width;
 }
 
 /**
@@ -1145,8 +1323,11 @@ void er_input_reset(void)
         {
             node->scroll_velocity_x = 0.0f;
             node->scroll_velocity_y = 0.0f;
+            node->scroll_flags &= (uint8_t)~ER_SCROLL_FLAG_SETTLING;
+            node->scroll_flags &= (uint8_t)~ER_SCROLL_FLAG_END_PENDING;
         }
     }
+    memset(s_settles, 0, sizeof(s_settles));
 }
 
 void er_input_forget_node(uint16_t tag)
@@ -1189,6 +1370,34 @@ void er_input_tick(uint32_t delta_ms)
         }
     }
 
+    /* Ease each settling ScrollView toward its target. Moving the content runs onScroll, which is app code. */
+    for (uint8_t settle_index = 0U; settle_index < (uint8_t)ER_SCROLL_MAX_SETTLES; settle_index++)
+    {
+        ERScrollSettle* settle = &s_settles[settle_index];
+        if (!settle->active)
+            continue;
+
+        ERNode* scroll_view = er_node_deref(settle->scroller);
+        if (!scroll_view)
+        {
+            settle->active = false;
+            continue;
+        }
+
+        settle->elapsed_ms =
+            delta_ms >= ER_SCROLL_SETTLE_MS - settle->elapsed_ms ? ER_SCROLL_SETTLE_MS : settle->elapsed_ms + delta_ms;
+        const float remaining = 1.0f - (float)settle->elapsed_ms / (float)ER_SCROLL_SETTLE_MS;
+        const float eased = 1.0f - remaining * remaining * remaining;
+        const float offset_x = settle->from_x + (settle->to_x - settle->from_x) * eased;
+        const float offset_y = settle->from_y + (settle->to_y - settle->from_y) * eased;
+        if (settle->elapsed_ms >= ER_SCROLL_SETTLE_MS)
+        {
+            settle->active = false;
+            scroll_view->scroll_flags &= (uint8_t)~ER_SCROLL_FLAG_SETTLING;
+        }
+        er_scroll_view_set_offset(scroll_view, offset_x, offset_y);
+    }
+
     /* Momentum scrolling: decay velocity on all ScrollView nodes and update offsets.
      * Velocity decay approximates React Native's deceleration:0.998 per 16.67ms frame. */
     const float decay_factor = 1.0f - ER_SCROLL_FRICTION * (float)delta_ms;
@@ -1199,21 +1408,69 @@ void er_input_tick(uint32_t delta_ms)
         ERNode* scroll_view = er_get_node(tag);
         if (!scroll_view || (scroll_view->type != ER_NODE_SCROLL_VIEW && scroll_view->type != ER_NODE_FLAT_LIST))
             continue;
-        if (scroll_view->scroll_velocity_x == 0.0f && scroll_view->scroll_velocity_y == 0.0f)
-            continue;
 
-        scroll_view->scroll_velocity_x *= factor;
-        scroll_view->scroll_velocity_y *= factor;
+        if (scroll_view->scroll_velocity_x != 0.0f || scroll_view->scroll_velocity_y != 0.0f)
+        {
+            scroll_view->scroll_velocity_x *= factor;
+            scroll_view->scroll_velocity_y *= factor;
 
-        if (fabsf(scroll_view->scroll_velocity_x) < ER_SCROLL_VELOCITY_STOP)
-            scroll_view->scroll_velocity_x = 0.0f;
-        if (fabsf(scroll_view->scroll_velocity_y) < ER_SCROLL_VELOCITY_STOP)
-            scroll_view->scroll_velocity_y = 0.0f;
+            if (fabsf(scroll_view->scroll_velocity_x) < ER_SCROLL_VELOCITY_STOP)
+                scroll_view->scroll_velocity_x = 0.0f;
+            if (fabsf(scroll_view->scroll_velocity_y) < ER_SCROLL_VELOCITY_STOP)
+                scroll_view->scroll_velocity_y = 0.0f;
 
-        er_scroll_view_set_offset(scroll_view,
-                                  scroll_view->scroll_offset_x + scroll_view->scroll_velocity_x * (float)delta_ms,
-                                  scroll_view->scroll_offset_y + scroll_view->scroll_velocity_y * (float)delta_ms);
+            const ERNodeRef scroll_view_ref = er_node_ref(scroll_view);
+            er_scroll_view_set_offset(scroll_view,
+                                      scroll_view->scroll_offset_x + scroll_view->scroll_velocity_x * (float)delta_ms,
+                                      scroll_view->scroll_offset_y + scroll_view->scroll_velocity_y * (float)delta_ms);
+
+            /* onScroll is app code and may have destroyed the node. */
+            scroll_view = er_node_deref(scroll_view_ref);
+            ERScrollOffset offset;
+            if (!scroll_view || !er_scroll_view_get_offset(scroll_view, &offset))
+                continue;
+
+            /* Content held at an end of its range has nowhere left to coast. */
+            if ((scroll_view->scroll_velocity_x < 0.0f && offset.x <= 0.0f)
+                || (scroll_view->scroll_velocity_x > 0.0f && offset.x >= offset.max_x))
+                scroll_view->scroll_velocity_x = 0.0f;
+            if ((scroll_view->scroll_velocity_y < 0.0f && offset.y <= 0.0f)
+                || (scroll_view->scroll_velocity_y > 0.0f && offset.y >= offset.max_y))
+                scroll_view->scroll_velocity_y = 0.0f;
+        }
+
+        if ((scroll_view->scroll_flags & ER_SCROLL_FLAG_END_PENDING) != 0U
+            && (scroll_view->scroll_flags & ER_SCROLL_FLAG_SETTLING) == 0U && scroll_view->scroll_velocity_x == 0.0f
+            && scroll_view->scroll_velocity_y == 0.0f)
+        {
+            scroll_view->scroll_flags &= (uint8_t)~ER_SCROLL_FLAG_END_PENDING;
+            const EREventHandler* handler = &scroll_view->events[ER_EVENT_MOMENTUM_SCROLL_END];
+            if (handler->callback)
+            {
+                EREventData data = {0};
+                data.scroll_x = scroll_view->scroll_offset_x;
+                data.scroll_y = scroll_view->scroll_offset_y;
+                handler->callback(scroll_view, &data, handler->user_data);
+            }
+        }
     }
+}
+
+void er_scroll_view_scroll_to(ERNode* node, float x, float y, bool animated)
+{
+    if (!node || !node_scrolls(node))
+        return;
+
+    if (animated)
+    {
+        scroll_settle_start(node, er_nan_or(x, node->scroll_offset_x), er_nan_or(y, node->scroll_offset_y));
+        return;
+    }
+
+    scroll_settle_stop(node);
+    node->scroll_velocity_x = 0.0f;
+    node->scroll_velocity_y = 0.0f;
+    er_scroll_view_set_offset(node, x, y);
 }
 
 void er_input_queue_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
@@ -1493,6 +1750,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                         {
                             responder->scroll_velocity_x = 0.0f;
                             responder->scroll_velocity_y = 0.0f;
+                            scroll_view_release(responder, touch, 0.0f, 0.0f);
                         }
                         terminate_responder_if_active(touch, &gesture);
                         claimant = er_node_deref(claimant_ref);
@@ -1539,7 +1797,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                      * speed, even when UP follows MOVE in the same tick. The content moves OPPOSITE the
                      * finger, hence the sign flip on the shared sample. It goes first because moving the
                      * content fires onScroll, which is app code. */
-                    if (velocity_sampled)
+                    if (velocity_sampled && !scroll_view_snaps(active))
                     {
                         active->scroll_velocity_x = -touch->velocity_x;
                         active->scroll_velocity_y = -touch->velocity_y;
@@ -1636,10 +1894,32 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                 {
                     const uint32_t now_ms = er_now_ms();
                     const uint32_t elapsed = now_ms - touch->previous_move_time_ms;
-                    if (elapsed > 0U && elapsed <= ER_SCROLL_VELOCITY_WINDOW_MS)
+                    if (scroll_view_snaps(responder))
                     {
-                        responder->scroll_velocity_x = -(float)(x - touch->previous_move_x) / (float)elapsed;
-                        responder->scroll_velocity_y = -(float)(y - touch->previous_move_y) / (float)elapsed;
+                        /* A snap reads the flick the handlers were told about: the finger resting for a
+                         * frame before it lifts must not lose the page turn. A longer rest is no flick. */
+                        float velocity_x = -touch->velocity_x;
+                        float velocity_y = -touch->velocity_y;
+                        if (elapsed > ER_SCROLL_VELOCITY_WINDOW_MS)
+                        {
+                            velocity_x = 0.0f;
+                            velocity_y = 0.0f;
+                        }
+                        else if (elapsed > 0U && (x != touch->previous_move_x || y != touch->previous_move_y))
+                        {
+                            velocity_x = -(float)(x - touch->previous_move_x) / (float)elapsed;
+                            velocity_y = -(float)(y - touch->previous_move_y) / (float)elapsed;
+                        }
+                        scroll_view_release(responder, touch, velocity_x, velocity_y);
+                    }
+                    else
+                    {
+                        if (elapsed > 0U && elapsed <= ER_SCROLL_VELOCITY_WINDOW_MS)
+                        {
+                            responder->scroll_velocity_x = -(float)(x - touch->previous_move_x) / (float)elapsed;
+                            responder->scroll_velocity_y = -(float)(y - touch->previous_move_y) / (float)elapsed;
+                        }
+                        scroll_view_release(responder, touch, 0.0f, 0.0f);
                     }
                 }
             }

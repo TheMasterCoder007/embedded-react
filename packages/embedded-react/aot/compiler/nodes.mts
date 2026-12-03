@@ -107,6 +107,9 @@ const MAX_NUMBER_OF_LINES = 255;
 /** The longest long press, in ms: the engine keeps it in 16 bits. */
 const MAX_LONG_PRESS_MS = 65535;
 
+/** The widest interval a ScrollView snaps to, in pixels: the engine keeps it in 16 bits. */
+const MAX_SNAP_INTERVAL = 65535;
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -192,6 +195,103 @@ function namedAttr(
       attribute.name &&
       attribute.name.name === name,
   );
+}
+
+/**
+ * Lowers a `<ScrollView>`'s own props: `horizontal` lays its content out in a row, and `pagingEnabled` and
+ * `snapToInterval` settle a released drag on a snap point.
+ *
+ * @param openingElement  The ScrollView's opening tag.
+ * @param staticAssigns  The node's constant props, added to.
+ * @param dynamicAssigns  The node's state-driven props, added to.
+ * @param scope  Compile-time constants in reach.
+ * @param environment  The expression environment.
+ */
+function lowerScrollProps(
+  openingElement: t.JSXOpeningElement,
+  staticAssigns: StaticAssign[],
+  dynamicAssigns: DynAssign[],
+  scope: Scope,
+  environment: Env,
+): void {
+  const horizontal = namedAttr(openingElement, 'horizontal');
+  if (horizontal) {
+    let isHorizontal = true; // bare `horizontal` === true
+    if (horizontal.value != null) {
+      try {
+        isHorizontal = Boolean(evalStatic(attrExpr(horizontal), scope));
+      } catch {
+        throw aotError(
+          'AOT: <ScrollView horizontal> must fold to a boolean',
+          'write `horizontal` or `horizontal={false}`, or a module-level constant: the layout is fixed at build time.',
+        );
+      }
+    }
+    if (isHorizontal) {
+      // The row replaces whatever direction the style gave.
+      for (const assigns of [staticAssigns, dynamicAssigns]) {
+        for (let index = assigns.length - 1; index >= 0; index--) {
+          if (assigns[index].field === 'flex_direction') {
+            assigns.splice(index, 1);
+          }
+        }
+      }
+      staticAssigns.push({field: 'flex_direction', value: 'ER_FLEX_ROW'});
+    }
+  }
+
+  const paging = namedAttr(openingElement, 'pagingEnabled');
+  if (paging) {
+    const expression = paging.value == null ? null : attrExpr(paging);
+    if (expression == null) {
+      staticAssigns.push({field: 'paging_enabled', value: 1});
+    } else {
+      try {
+        staticAssigns.push({
+          field: 'paging_enabled',
+          value: evalStatic(expression, scope) ? 1 : 0,
+        });
+      } catch {
+        dynamicAssigns.push({
+          field: 'paging_enabled',
+          value: {
+            kind: 'flag',
+            test: lowerExpr(expression, environment),
+            truthiness: 'value',
+            negate: false,
+            whenTrue: 1,
+          },
+        });
+      }
+    }
+  }
+
+  const interval = namedAttr(openingElement, 'snapToInterval');
+  if (interval) {
+    if (interval.value == null) {
+      throw aotError(
+        'AOT: <ScrollView snapToInterval> takes a number of pixels',
+        'e.g. snapToInterval={160}.',
+      );
+    }
+    const expression = attrExpr(interval);
+    let pixels;
+    try {
+      pixels = Number(evalStatic(expression, scope));
+    } catch {
+      dynamicAssigns.push({
+        field: 'snap_to_interval',
+        value: {kind: 'dimension', value: lowerExpr(expression, environment)},
+      });
+      return;
+    }
+    staticAssigns.push({
+      field: 'snap_to_interval',
+      value: Number.isFinite(pixels)
+        ? Math.min(MAX_SNAP_INTERVAL, Math.max(0, Math.round(pixels)))
+        : 0,
+    });
+  }
 }
 
 /**
@@ -496,8 +596,13 @@ export function lowerEventHandler(
       ? 'layout'
       : eventName === 'onScroll'
         ? 'scroll'
-        : null;
-  const carried = {layout: carries === 'layout', scroll: carries === 'scroll'};
+        : eventName === 'onMomentumScrollEnd'
+          ? 'rest'
+          : null;
+  const carried = {
+    layout: carries === 'layout',
+    scroll: carries === 'scroll' || carries === 'rest',
+  };
   if (
     handlerExpression.type === 'Identifier' &&
     environment.callbacks?.has(handlerExpression.name)
@@ -811,6 +916,16 @@ function emitNodeImpl(
       field: 'long_press_ms',
       value: Math.min(MAX_LONG_PRESS_MS, Math.max(1, Math.round(delayMs))),
     });
+  }
+
+  if (tag === 'ScrollView') {
+    lowerScrollProps(
+      element.openingElement,
+      staticAssigns,
+      dynamicAssigns,
+      scope,
+      environment,
+    );
   }
 
   // A state-driven conditional flips `display` in the update; pushed last to beat the element's visible/display.

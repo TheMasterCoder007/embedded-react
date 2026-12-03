@@ -111,7 +111,7 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 3
+#define ER_ABI 4
 #define ER_ABI_MIN 1
 
     /*----------------------------------------------------------------------------------------------------------------------
@@ -710,6 +710,7 @@ extern "C"
         ER_EVENT_FOCUS,               /**< TextInput gained keyboard focus. */
         ER_EVENT_BLUR,                /**< TextInput lost keyboard focus. */
         ER_EVENT_VALUE_CHANGE,        /**< Arc value changed by a native drag; data->value holds the new value. */
+        ER_EVENT_MOMENTUM_SCROLL_END, /**< A released or animated scroll came to rest (ScrollView). */
         ER_EVENT_TYPE_COUNT_,         /**< Sentinel — not a real event; used for array sizing. */
     } EREventType;
 
@@ -829,6 +830,11 @@ extern "C"
         int16_t hit_slop_right;  /**< Extend hit area beyond right edge in pixels. */
         int16_t hit_slop_bottom; /**< Extend hit area beyond bottom edge in pixels. */
         uint16_t long_press_ms;  /**< Hold time before ER_EVENT_LONG_PRESS fires; 0 = the 500 ms default. */
+
+        /* --- ScrollView --- */
+        uint8_t paging_enabled;    /**< 1 = a released drag settles on a multiple of the viewport size. */
+        uint16_t snap_to_interval; /**< A released drag settles on a multiple of this many pixels; 0 = none.
+                                        Wins over paging_enabled. */
 
         /* --- Text --- */
         char text[ER_TEXT_MAX + 1];               /**< Null-terminated UTF-8 string. */
@@ -1027,8 +1033,8 @@ extern "C"
         int dy;                   /**< Y displacement from touch-down origin (touch + responder events). */
         float vx;                 /**< X velocity in px/ms at the last sampled move (touch + responder events). */
         float vy;                 /**< Y velocity in px/ms at the last sampled move (touch + responder events). */
-        float scroll_x;           /**< Scroll offset X (ER_EVENT_SCROLL). */
-        float scroll_y;           /**< Scroll offset Y (ER_EVENT_SCROLL). */
+        float scroll_x;           /**< Scroll offset X (ER_EVENT_SCROLL, ER_EVENT_MOMENTUM_SCROLL_END). */
+        float scroll_y;           /**< Scroll offset Y (ER_EVENT_SCROLL, ER_EVENT_MOMENTUM_SCROLL_END). */
         ERRect layout_rect;       /**< New computed rectangle, x/y relative to the parent (ER_EVENT_LAYOUT). */
         const char* changed_text; /**< Points into node's text buffer (ER_EVENT_CHANGE_TEXT). */
         float value;              /**< New widget value (ER_EVENT_VALUE_CHANGE). */
@@ -1946,6 +1952,20 @@ extern "C"
      * @param[in] y     Desired vertical scroll offset in pixels.
      */
     void er_scroll_view_set_offset(ERNode* node, float x, float y);
+
+    /**
+     * @brief Scrolls a ScrollView to an offset, at once or with an ease-out the engine runs.
+     *
+     * Stops a fling or settle already under way. The offset is clamped as in er_scroll_view_set_offset(),
+     * and a NaN coordinate leaves that axis unchanged. An animated scroll fires
+     * ER_EVENT_MOMENTUM_SCROLL_END when it comes to rest.
+     *
+     * @param[in] node      ScrollView node to scroll.
+     * @param[in] x         Desired horizontal scroll offset in pixels.
+     * @param[in] y         Desired vertical scroll offset in pixels.
+     * @param[in] animated  true to ease to the offset, false to jump.
+     */
+    void er_scroll_view_scroll_to(ERNode* node, float x, float y, bool animated);
 
     /**
      * @brief Where a ScrollView is scrolled to, and how far it can go.

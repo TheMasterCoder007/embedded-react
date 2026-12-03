@@ -125,14 +125,39 @@ screen.
 </ScrollView>
 ```
 
-| Prop       | Type          | Notes                              |
-| ---------- | ------------- | ---------------------------------- |
-| `onScroll` | `(e) => void` | `e.scrollX`, `e.scrollY` in pixels |
+| Prop                  | Type          | Notes                                                               |
+| --------------------- | ------------- | ------------------------------------------------------------------- |
+| `horizontal`          | `boolean`     | Lays the children out in a row                                      |
+| `pagingEnabled`       | `boolean`     | A released drag settles on a multiple of the viewport               |
+| `snapToInterval`      | `number`      | A released drag settles on a multiple of this many pixels           |
+| `onScroll`            | `(e) => void` | `e.scrollX`, `e.scrollY` in pixels                                  |
+| `onMomentumScrollEnd` | `(e) => void` | Fires once when the content comes to rest, with the same two fields |
 
-`onScroll` fires on every step of a drag or fling, and when `scrollTo` moves the content, so keep its handler
-small.
+`onScroll` fires on every step of a drag, fling or settle, and when `scrollTo` moves the content, so keep its
+handler small. `onMomentumScrollEnd` fires once after a released drag stops moving and after an animated
+`scrollTo` arrives. A scroll with neither handler runs no app code.
 
-**Flow B:** an `onScroll` handler reads `e.scrollX` and `e.scrollY` only, and a `useCallback` works as one.
+**Flow B:** a scroll handler reads `e.scrollX` and `e.scrollY` only, and a `useCallback` works as one.
+`horizontal` and `pagingEnabled` must be literals, and `snapToInterval` a constant.
+
+### Paging
+
+```jsx
+<ScrollView
+  horizontal
+  pagingEnabled
+  style={{width: 240, height: 280}}
+  onMomentumScrollEnd={e => setPage(Math.round(e.scrollX / 240))}>
+  <Clock />
+  <Level />
+</ScrollView>
+```
+
+With `pagingEnabled` or `snapToInterval` set, a release eases the content to a snap point instead of
+coasting: back where the drag began after a short drag, on to the neighbour after a long drag or a flick.
+It moves at most one page or interval per gesture, and the end of the content is always a snap point.
+The engine runs the settle, so it costs no app code and no layout pass. `snapToOffsets`,
+`snapToAlignment` and `decelerationRate` aren't supported.
 
 To scroll from code, pass a ref's handle to [`scrollTo`](#imperative-updates):
 
@@ -152,8 +177,8 @@ const showRow = index => {
 </ScrollView>;
 ```
 
-It scrolls whichever axis overflows: lay the content out with `flexDirection: 'row'` for a
-horizontal scroller. There is no `horizontal` prop. Scrolling has momentum, and a granted gesture
+It scrolls whichever axis overflows, so `horizontal` only sets the row layout. Scrolling has momentum
+unless it snaps, and a granted gesture
 responder inside it (a `PanResponder`, a `Dial adjustable`) takes the touch away from the scroller.
 
 ## FlatList
@@ -192,7 +217,7 @@ headers, footers, or separators use a `ScrollView` with `.map` directly.
 | Engine default         | 512              |
 | ESP32-S3 (800×480)     | 512              |
 | ESP32 CYD              | 44               |
-| RP2040-Touch-LCD 1.69" | 48               |
+| RP2040-Touch-LCD 1.69" | 46               |
 | Simulator              | 4096             |
 
 Overflow is silent: rows past the cap never appear. A 40-row list of 3-node rows needs 120 slots
@@ -841,11 +866,13 @@ updateVector(
   `[x, y, w, h]`, in node-local pixels, limits the repaint to that region.
 - **`updateText(handle, text)`** sets a `<Text>` node's content without touching its style. A later
   React render reverts it cleanly.
-- **`scrollTo(handle, {x, y}?)`** scrolls a `<ScrollView>` and returns `{x, y, maxX, maxY}`: where it
+- **`scrollTo(handle, {x, y, animated}?)`** scrolls a `<ScrollView>` and returns `{x, y, maxX, maxY}`: where it
   landed after clamping, and the largest offset on each axis. An axis left out stays where it is, so
-  `scrollTo(handle)` only reads. It fires `onScroll` when the offset changes.
-  **Flow B:** pass the ref's `.current` and an object literal, and keep the position in a `const` before reading
-  it.
+  `scrollTo(handle)` only reads. It fires `onScroll` when the offset changes. With `animated: true` the content
+  eases there with the paging settle, the call returns where it started, and `onMomentumScrollEnd` fires when
+  it arrives.
+  **Flow B:** pass the ref's `.current` and an object literal, with `animated` a literal `true` or `false`, and
+  keep the position in a `const` before reading it.
 - **`setKeyboardConfig(config?)`** replaces the on-screen keyboard's layout and colours
   (`panelColor`, `keyColor`, `keyActiveColor`, `labelColor`, `fontSize`, `rowHeight`, `keyGap`,
   `keyRadius`, `gridColumns`, and `layers` as rows of keys with `char`, `label`, `layer`, `backspace`,

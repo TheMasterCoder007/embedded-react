@@ -120,16 +120,16 @@ describe('onScroll in a package', () => {
   it('refuses a scroll offset outside an onScroll handler', () => {
     expect(
       failure(appOf('<Pressable onPress={event => setAt(event.scrollY)} />')),
-    ).toMatch(/only an onScroll event carries a scroll offset/);
+    ).toMatch(/only a scroll event carries a scroll offset/);
   });
 
   it('refuses a touch field, which a scroll event does not carry', () => {
     expect(
       failure(appOf('<ScrollView onScroll={event => setAt(event.y)} />')),
-    ).toMatch(/an onScroll event carries no touch, so it has no "y"/);
+    ).toMatch(/a scroll event carries no touch, so it has no "y"/);
     expect(
       failure(appOf('<ScrollView onScroll={event => setAt(event.vy)} />')),
-    ).toMatch(/an onScroll event carries no touch, so it has no "vy"/);
+    ).toMatch(/a scroll event carries no touch, so it has no "vy"/);
   });
 
   it('refuses onScroll on a node that does not scroll', () => {

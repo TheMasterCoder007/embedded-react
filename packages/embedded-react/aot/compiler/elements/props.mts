@@ -64,6 +64,7 @@ export const EVENT_TYPES: Record<string, string> = {
   onTouchEnd: 'ER_EVENT_TOUCH_END',
   onLayout: 'ER_EVENT_LAYOUT',
   onScroll: 'ER_EVENT_SCROLL',
+  onMomentumScrollEnd: 'ER_EVENT_MOMENTUM_SCROLL_END',
 };
 
 /** Style keys every node lays out by, and the transform every node draws through. */
@@ -204,10 +205,17 @@ const SVG_PAINT = [
 /** What a shape is clipped or masked by, and how it counts as a clip's shape. */
 const SVG_MASKED = ['clipPath', 'mask', 'clipRule'];
 
-/** The events every host node takes; only a ScrollView scrolls. */
+/** The events only a ScrollView fires. */
+const SCROLL_EVENTS = ['onScroll', 'onMomentumScrollEnd'];
+
+/** The events every host node takes. */
 const HOST_EVENTS = Object.keys(EVENT_TYPES).filter(
-  name => name !== 'onScroll',
+  name => !SCROLL_EVENTS.includes(name),
 );
+
+/** Why the engine's ScrollView refuses a snap prop it has no setting for. */
+const NO_SNAP_SETTING =
+  'the engine snaps with pagingEnabled or snapToInterval only. Remove it.';
 
 /** The attributes every host node lowers: style, visibility, a node ref, and its events. */
 const HOST_PROPS = [
@@ -238,12 +246,19 @@ const ELEMENTS: Record<string, ElementSpec> = {
   ),
   ScrollView: element(
     'ScrollView',
-    [...HOST_PROPS, 'onScroll'],
+    [
+      ...HOST_PROPS,
+      ...SCROLL_EVENTS,
+      'horizontal',
+      'pagingEnabled',
+      'snapToInterval',
+    ],
     [...LAYOUT_STYLE, ...VIEW_STYLE],
     'nodes',
     {
-      horizontal:
-        "the engine's ScrollView scrolls vertically; lay a horizontal strip out with flexDirection: 'row'.",
+      snapToOffsets: NO_SNAP_SETTING,
+      snapToAlignment: NO_SNAP_SETTING,
+      decelerationRate: NO_SNAP_SETTING,
     },
     VIEW_ANIMATED,
   ),

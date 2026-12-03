@@ -22,7 +22,8 @@
  *   erb-frames <out.raw> <width> <height> <package.erpkg | app.js> [taps [settle_ms]]
  *
  * taps is "x,y x,y ...": each is a press and release, with a 16 ms tick after each half. "x,y>x2,y2" is a drag
- * instead: a press at x,y, DRAG_STEPS moves to x2,y2 with a tick after each, and a release there. "@WxH" gives the
+ * instead: a press at x,y, DRAG_STEPS moves to x2,y2 with a tick after each, and a release there. "x,y>x2,y2/N"
+ * takes N moves, for a drag slower or faster than that. "@WxH" gives the
  * running app a new screen size, and the frame is then that size. The frame is written as width * height ARGB8888
  * words, little-endian, after the taps and a settle of settle_ms (SETTLE_MS when it is left out), so a scenario can
  * take its frame in the middle of an animation. Both flows get the same probe
@@ -445,16 +446,25 @@ static void run_taps(const char* taps)
         int end_x = x;
         int end_y = y;
         const bool drag = sscanf(cursor, ">%d,%d%n", &end_x, &end_y, &characters_read) == 2;
+        int steps = DRAG_STEPS;
         if (drag)
         {
             cursor += characters_read;
+            if (sscanf(cursor, "/%d%n", &steps, &characters_read) == 1)
+            {
+                cursor += characters_read;
+            }
+            if (steps < 1)
+            {
+                steps = 1;
+            }
         }
         embedded_renderer_touch(TOUCH_FINGER, ER_TOUCH_DOWN, x, y);
         frame();
-        for (int step = 1; drag && step <= DRAG_STEPS; step++)
+        for (int step = 1; drag && step <= steps; step++)
         {
             embedded_renderer_touch(
-                TOUCH_FINGER, ER_TOUCH_MOVE, x + (end_x - x) * step / DRAG_STEPS, y + (end_y - y) * step / DRAG_STEPS);
+                TOUCH_FINGER, ER_TOUCH_MOVE, x + (end_x - x) * step / steps, y + (end_y - y) * step / steps);
             frame();
         }
         embedded_renderer_touch(TOUCH_FINGER, ER_TOUCH_UP, end_x, end_y);

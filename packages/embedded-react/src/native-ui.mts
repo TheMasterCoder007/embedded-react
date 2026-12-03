@@ -57,7 +57,12 @@ export interface NativeUIBridge {
   now(): number;
   // Advances the engine clock and pumps timers, jobs and a frame.
   tick(milliseconds: number): void;
-  scrollTo(node: number, x?: number, y?: number): ScrollPosition | undefined;
+  scrollTo(
+    node: number,
+    x?: number,
+    y?: number,
+    animated?: boolean,
+  ): ScrollPosition | undefined;
 
   animValueCreate(initial: number): number;
   animValueDestroy(value: number): void;

@@ -26,10 +26,10 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 export const FORMAT_MAJOR = 1;
-export const FORMAT_MINOR = 21;
+export const FORMAT_MINOR = 22;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
-export const ENGINE_ABI = 3;
+export const ENGINE_ABI = 4;
 
 export const PACKAGE_TAG = 'erb';
 
@@ -509,6 +509,7 @@ export const OPCODES: readonly OpcodeInfo[] = [
   ['CALLNS', 'abx', 2],
   ['FMTLOG', 'abc', 1],
   ['SCROLLAT', 'abc', 1],
+  ['SCROLLE', 'abc', 1],
 ];
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -523,7 +524,7 @@ export interface AbiProp {
   max?: number;
 }
 
-/** The props with ids 1 to 151, in id order, as erb_props.c lists them, with each enum's largest value. */
+/** The props with ids 1 to 154, in id order, as erb_props.c lists them, with each enum's largest value. */
 const PROPS_IN_ORDER: [field: string, kind: PropKindName, max?: number][] = [
   ['left', 'i16'],
   ['top', 'i16'],
@@ -677,6 +678,8 @@ const PROPS_IN_ORDER: [field: string, kind: PropKindName, max?: number][] = [
   ['gradient_stops[3].position', 'float'],
   ['gradient_corner', 'enum', 4],
   ['vector_dash_offset', 'float'],
+  ['paging_enabled', 'bool'],
+  ['snap_to_interval', 'u16'],
 ];
 
 /** Span props start at this id, SPAN_STRIDE ids per span. */
@@ -815,6 +818,7 @@ export const ENGINE_VALUES: ReadonlyMap<string, number> = new Map([
   ['ER_EVENT_FOCUS', 17],
   ['ER_EVENT_BLUR', 18],
   ['ER_EVENT_VALUE_CHANGE', 19],
+  ['ER_EVENT_MOMENTUM_SCROLL_END', 20],
   ['ER_QUERY_START_SHOULD_SET', 0],
   ['ER_QUERY_START_SHOULD_SET_CAPTURE', 1],
   ['ER_QUERY_MOVE_SHOULD_SET', 2],

@@ -80,22 +80,17 @@ event each second drives the clock (with no RTC, it shows the time since boot fr
 shows `--` in its place. In the simulator they run on the package's mocks. A project started from the template has
 the package in its `device/` folder.
 
-**The swipe** is a `PanResponder` on a transparent overlay, driving a dynamic `marginLeft` on a
-two-page track, with a ~30 fps interval easing to the settled page on release. It works in both
-flows: the AOT lowers `PanResponder.create` and the `{...pan.panHandlers}` spread onto the engine's
-C gesture responder, so the RP2040 gets it with no JavaScript. Release commits on a long enough drag
-(58 px) or a fast enough throw (`gestureState.vx` ≥ 0.4 px/ms); `onPanResponderTerminate` clears the drag flag
-if the panel driver abandons the touch; and `gestureState.dx` is travel since the grant, so nothing records a
-touch-down position by hand. `PanResponder.create` runs once, in a ref, so its callbacks close over
-the first render's state, hence the `pageRef` mirror.
+**The swipe** is a `<ScrollView horizontal pagingEnabled>` around the two pages. The engine follows the
+drag and eases to a page on release, a long enough drag or a flick turning it, so no app code runs during a
+swipe in either flow.
 
 **The AOT house rules** the demo is written to:
 
 - The compiler inlines the app's components, from `App.tsx` or a file it imports, and reads the native
   modules it imports from the device package.
 - Pure `View` and `Text`, no `<Svg>`, so the RP2040 build trims the vector pools to the floor.
-- `left` and `top` cannot be state-driven, while margins can, which is why the level dot and the
-  swipe track move with `marginLeft`/`marginTop`.
+- `left` and `top` cannot be state-driven, while margins can, which is why the level dot moves with
+  `marginLeft`/`marginTop`.
 - Module-scope constants fold to literals; `Math.*` is only available inside dynamic expressions,
   so the clock digits are computed inline from the `seconds` state.
 - An optional module's `available` is read where it is used, not kept in a const.

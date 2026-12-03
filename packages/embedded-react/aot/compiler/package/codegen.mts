@@ -1884,7 +1884,12 @@ export class Codegen {
         const axis = (value: IrExpr | null): Register =>
           value ? this.valueAs(value, 'float') : this.load('float', NaN);
         const x = axis(statement.x);
-        builder.abc('SCROLL', node.index, x.index, axis(statement.y).index);
+        builder.abc(
+          statement.animated ? 'SCROLLE' : 'SCROLL',
+          node.index,
+          x.index,
+          axis(statement.y).index,
+        );
       }
       if (kept) {
         const position = builder.consecutive(kept.map(() => 'float'));

@@ -4336,6 +4336,11 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     node->hit_slop_right = props->hit_slop_right;
     node->hit_slop_bottom = props->hit_slop_bottom;
     node->long_press_ms = props->long_press_ms;
+    if (props->paging_enabled != 0U)
+        node->scroll_flags |= ER_SCROLL_FLAG_PAGING;
+    else
+        node->scroll_flags &= (uint8_t)~ER_SCROLL_FLAG_PAGING;
+    node->scroll_snap_interval = props->snap_to_interval;
 
     /* Copy transform props. A NaN component is unset (a NaN origin is the centre), where it would reach the
      * integer casts that place and bound the node. */

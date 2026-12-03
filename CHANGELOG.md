@@ -11,6 +11,19 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ## [Unreleased]
 
+### Added
+
+- `ScrollView` snap paging in both flows: `pagingEnabled` and `snapToInterval` settle a released drag on a page,
+  run by the engine with no app code.
+- `ScrollView` takes `horizontal`, and `onMomentumScrollEnd` fires once when the content comes to rest.
+- `scrollTo(handle, {x, y, animated: true})` eases to the offset.
+
+### Changed
+
+- Flow B packages are now format minor 22 and engine ABI 4. Firmware built before this version does not load
+  them.
+- The watch-face demo's pager is a `pagingEnabled` ScrollView.
+
 ## [0.27.0] - 2026-12-02
 ### Changed
 

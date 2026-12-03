@@ -2105,6 +2105,7 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 break;
             }
             case ERB_OP_SCROLL:
+            case ERB_OP_SCROLLE:
             case ERB_OP_FOCUS:
             case ERB_OP_INPUT:
             case ERB_OP_VCOMMIT:
@@ -2117,9 +2118,12 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                     status = stale();
                     break;
                 }
-                if (ERB_OP(word) == ERB_OP_SCROLL)
+                if (ERB_OP(word) == ERB_OP_SCROLL || ERB_OP(word) == ERB_OP_SCROLLE)
                 {
-                    er_scroll_view_set_offset(node, get_float(&registers[operand_b]), get_float(&registers[operand_c]));
+                    er_scroll_view_scroll_to(node,
+                                             get_float(&registers[operand_b]),
+                                             get_float(&registers[operand_c]),
+                                             ERB_OP(word) == ERB_OP_SCROLLE);
                 }
                 else if (ERB_OP(word) == ERB_OP_FOCUS)
                 {

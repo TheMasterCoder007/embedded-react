@@ -170,7 +170,16 @@ const DEFINITION_SAMPLES = {
  */
 const SAMPLES = {
   View: {props: HOST},
-  ScrollView: {props: {...HOST, onScroll: `onScroll=${HANDLER}`}},
+  ScrollView: {
+    props: {
+      ...HOST,
+      onScroll: `onScroll=${HANDLER}`,
+      onMomentumScrollEnd: `onMomentumScrollEnd=${HANDLER}`,
+      horizontal: 'horizontal',
+      pagingEnabled: 'pagingEnabled',
+      snapToInterval: 'snapToInterval={80}',
+    },
+  },
   Pressable: {
     props: {
       ...HOST,

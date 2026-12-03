@@ -69,7 +69,7 @@ interface Scenario {
   /** Build with no sizes named. */
   everySize?: boolean;
   listCap?: number;
-  /** Taps and drags (`x,y`, `x,y>x2,y2`), resizes (`@WxH`) and wall clock sets (`!clock`), in order. */
+  /** Taps and drags (`x,y`, `x,y>x2,y2`, `x,y>x2,y2/steps`), resizes (`@WxH`) and wall clock sets (`!clock`), in order. */
   taps?: string;
   /** The size the taps leave the app at, when they resize it. */
   resized?: Size;
@@ -113,7 +113,7 @@ const everySize = (name: string, file: string, sizes: Size[]): Scenario[] =>
     everySize: true,
   }));
 
-// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag, and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
+// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag (of 8 moves, or of N with "/N" after it), and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
 // takes the frame (500 when it is left out), so a scenario can sample an animation as it runs. `release` builds the
 // package for release, without its debug table.
 const SCENARIOS: Scenario[] = [
@@ -1374,6 +1374,62 @@ const SCENARIOS: Scenario[] = [
     screen: PORTRAIT,
     taps: '168,255>168,0',
     settle: 1000,
+    flowA: true,
+  },
+  {
+    name: 'scroll-paging',
+    file: fixture('scroll-paging'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // A slow drag of under half a page goes back, and the rest is reported once.
+  {
+    name: 'scroll-paging-short',
+    file: fixture('scroll-paging'),
+    screen: PORTRAIT,
+    taps: '200,100>150,100/30',
+    flowA: true,
+  },
+  // A slow drag past half a page settles on the next one.
+  {
+    name: 'scroll-paging-long',
+    file: fixture('scroll-paging'),
+    screen: PORTRAIT,
+    taps: '200,100>60,100/40',
+    flowA: true,
+  },
+  // A flick as short as the short drag turns the page too.
+  {
+    name: 'scroll-paging-flick',
+    file: fixture('scroll-paging'),
+    screen: PORTRAIT,
+    taps: '200,100>150,100',
+    sameAs: 'scroll-paging-long',
+    flowA: true,
+  },
+  // Part way through the settle: both flows ease alike.
+  {
+    name: 'scroll-paging-easing',
+    file: fixture('scroll-paging'),
+    screen: PORTRAIT,
+    taps: '200,100>150,100',
+    settle: 96,
+    flowA: true,
+  },
+  // The last dot: an animated scrollTo eases two pages and reports its rest.
+  {
+    name: 'scroll-paging-dot',
+    file: fixture('scroll-paging'),
+    screen: PORTRAIT,
+    taps: '156,176',
+    flowA: true,
+  },
+  // The strip snaps to its interval: a flick stops on the next card.
+  {
+    name: 'scroll-paging-strip',
+    file: fixture('scroll-paging'),
+    screen: PORTRAIT,
+    taps: '200,236>160,236',
     flowA: true,
   },
   {name: 'flat-list', file: fixture('flat-list'), screen: PORTRAIT},
