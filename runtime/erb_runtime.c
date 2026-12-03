@@ -842,6 +842,10 @@ void erb_rt_pset_float(uint16_t prop, float value)
                   : value >= 1.0f ? ERB_OPACITY_OPAQUE
                                   : (uint32_t)(value * ERB_OPACITY_OPAQUE + 0.5f));
             break;
+        case ERB_PROP_KIND_U16:
+            /* A count or an interval that isn't finite is none, as the bridge and the compiler read it. */
+            erb_rt_pset_int(prop, (value - value == 0.0f) ? round_dim(value) : 0);
+            break;
         default:
             erb_rt_pset_int(prop, round_dim(value));
             break;

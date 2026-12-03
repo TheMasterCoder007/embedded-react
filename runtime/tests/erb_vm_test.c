@@ -1258,6 +1258,12 @@ static void test_props(void)
     CHECK(g_erb_props.width == 0, "a NaN dimension is 0");
     erb_rt_pset_float(PROP_WIDTH, 1e9f);
     CHECK(g_erb_props.width == INT16_MAX, "a dimension clamps to int16");
+    erb_rt_pset_float(154u, 80.6f);
+    CHECK(g_erb_props.snap_to_interval == 81u, "a snap interval rounds");
+    erb_rt_pset_float(154u, 1e9f);
+    CHECK(g_erb_props.snap_to_interval == (uint16_t)INT16_MAX, "and caps where a constant one does");
+    erb_rt_pset_float(154u, INFINITY);
+    CHECK(g_erb_props.snap_to_interval == 0u, "and one that isn't finite is none");
     erb_rt_pset_float(PROP_OPACITY, 0.5f);
     CHECK(g_erb_props.opacity == 128, "an opacity becomes the engine's byte");
     erb_rt_pset_float(PROP_OPACITY, 1.5f);
