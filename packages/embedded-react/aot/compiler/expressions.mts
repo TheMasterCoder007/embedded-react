@@ -1680,7 +1680,7 @@ export const binarySource = (
 });
 
 /**
- * An onScroll handler read a touch field, which a scroll event doesn't carry.
+ * A scroll handler read a touch field, which a scroll event doesn't carry.
  *
  * @param field  The field read.
  *
@@ -1688,7 +1688,7 @@ export const binarySource = (
  */
 function scrollTouchError(field: string): Error {
   return aotError(
-    `AOT: an onScroll event carries no touch, so it has no "${field}"`,
+    `AOT: a scroll event carries no touch, so it has no "${field}"`,
     'read e.scrollX / e.scrollY — the offset is all a scroll event has.',
   );
 }
@@ -2559,8 +2559,8 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       ) {
         if (!environment.scroll) {
           throw aotError(
-            'AOT: only an onScroll event carries a scroll offset',
-            'read e.scrollX / e.scrollY inside an onScroll handler, or ask with scrollTo(ref.current).',
+            'AOT: only a scroll event carries a scroll offset',
+            'read e.scrollX / e.scrollY inside an onScroll or onMomentumScrollEnd handler, or ask with scrollTo(ref.current).',
           );
         }
         return fixed({kind: 'event', field: prop, type: FLOAT});

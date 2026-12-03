@@ -164,7 +164,7 @@ An event handler body may contain `const` and `let` locals holding a number, a b
 built with `+`, a template literal or the string helpers above; `if` and
 `else`; `switch`; `for` and `for…of` loops with `break` and `continue`; `return`, early or not; state setter calls;
 `ref.current` writes, including `+=` and `++`; `setInterval`, `setTimeout` and their clears; `updateVector` calls;
-`scrollTo(ref.current, {x, y})`, whose position a `const` keeps (`const {y, maxY} = scrollTo(list.current)`);
+`scrollTo(ref.current, {x, y, animated})`, whose position a `const` keeps (`const {y, maxY} = scrollTo(list.current)`);
 [native module](../api/hooks.md#nativemodule) calls; `Alert.alert`; `Keyboard.dismiss()`; `console.log`, `warn` and `error`; and `.start()` or `.stop()`
 on any `Animated` animation or composition. `while` and `try` are not lowered, and a
 `break` in a `switch` must end its case.

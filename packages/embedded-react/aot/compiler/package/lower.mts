@@ -3161,7 +3161,7 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
   ) {
     let scrolls = 0;
     for (const programFunction of functions) {
-      scrolls += countOps(programFunction, ['SCROLL']);
+      scrolls += countOps(programFunction, ['SCROLL', 'SCROLLE']);
     }
     lowering.slots.arena.eventQueue(scrolls);
   }

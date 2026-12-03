@@ -1179,6 +1179,9 @@ typedef enum
     PROP_OVERFLOW,
     PROP_POINTER_EVENTS,
     PROP_DELAY_LONG_PRESS,
+    PROP_HORIZONTAL,
+    PROP_PAGING_ENABLED,
+    PROP_SNAP_TO_INTERVAL,
     PROP_ASPECT_RATIO,
     PROP_BACKGROUND_COLOR,
     PROP_OPACITY,
@@ -1303,6 +1306,9 @@ static const char* const k_prop_names[PROP_COUNT_] = {
     [PROP_OVERFLOW] = "overflow",
     [PROP_POINTER_EVENTS] = "pointerEvents",
     [PROP_DELAY_LONG_PRESS] = "delayLongPress",
+    [PROP_HORIZONTAL] = "horizontal",
+    [PROP_PAGING_ENABLED] = "pagingEnabled",
+    [PROP_SNAP_TO_INTERVAL] = "snapToInterval",
     [PROP_ASPECT_RATIO] = "aspectRatio",
     [PROP_BACKGROUND_COLOR] = "backgroundColor",
     [PROP_OPACITY] = "opacity",
@@ -2295,6 +2301,26 @@ static void apply_props(JSContext* ctx, ERNode* node, JSValueConst object)
         }
     }
 
+    /* ScrollView: `horizontal` lays the content out in a row, and the two snap props settle a released drag. */
+    if (JS_ToBool(ctx, s_prop_slots[PROP_HORIZONTAL]) > 0)
+    {
+        props.flex_direction = ER_FLEX_ROW;
+    }
+    props.paging_enabled = JS_ToBool(ctx, s_prop_slots[PROP_PAGING_ENABLED]) > 0 ? 1U : 0U;
+    {
+        JSValueConst value = s_prop_slots[PROP_SNAP_TO_INTERVAL];
+        if (!JS_IsUndefined(value))
+        {
+            /* Rounded and capped as the AOT compiler does; a value that isn't finite is no interval. */
+            double interval = 0.0;
+            if (JS_ToFloat64(ctx, &interval, value) == 0 && isfinite(interval) && interval > 0.0)
+            {
+                props.snap_to_interval =
+                    interval >= (double)INT16_MAX ? (uint16_t)INT16_MAX : (uint16_t)(interval + 0.5);
+            }
+        }
+    }
+
     {
         JSValueConst value = s_prop_slots[PROP_ASPECT_RATIO];
         if (!JS_IsUndefined(value))
@@ -2457,6 +2483,7 @@ static const char* const k_event_names[ER_EVENT_TYPE_COUNT_] = {
     "focus",
     "blur",
     "valueChange",
+    "momentumScrollEnd",
 };
 
 /**
@@ -2488,6 +2515,7 @@ static bool event_type_from_name(const char* name, EREventType* out)
         {"onResponderRelease", ER_EVENT_RESPONDER_RELEASE},
         {"onResponderTerminate", ER_EVENT_RESPONDER_TERMINATE},
         {"onScroll", ER_EVENT_SCROLL},
+        {"onMomentumScrollEnd", ER_EVENT_MOMENTUM_SCROLL_END},
         {"onChangeText", ER_EVENT_CHANGE_TEXT},
         {"onSubmitEditing", ER_EVENT_SUBMIT_EDITING},
         {"onFocus", ER_EVENT_FOCUS},
@@ -2566,7 +2594,7 @@ static JSValue build_event_object(JSContext* ctx, EREventType type, const EREven
     JS_SetPropertyStr(ctx, event, "vx", JS_NewFloat64(ctx, (double)data->vx));
     JS_SetPropertyStr(ctx, event, "vy", JS_NewFloat64(ctx, (double)data->vy));
 
-    if (type == ER_EVENT_SCROLL)
+    if (type == ER_EVENT_SCROLL || type == ER_EVENT_MOMENTUM_SCROLL_END)
     {
         JS_SetPropertyStr(ctx, event, "scrollX", JS_NewFloat64(ctx, (double)data->scroll_x));
         JS_SetPropertyStr(ctx, event, "scrollY", JS_NewFloat64(ctx, (double)data->scroll_y));
@@ -4665,14 +4693,15 @@ static JSValue js_has_pending_layout_animation(JSContext* ctx, JSValueConst this
 }
 
 /**
- * @brief NativeUI.scrollTo(handle, x, y) — scrolls a ScrollView and reports where it landed.
+ * @brief NativeUI.scrollTo(handle, x, y, animated) — scrolls a ScrollView and reports where it is.
  *
- * An axis left out (or NaN) stays where it is, so scrollTo(handle) only reads.
+ * An axis left out (or NaN) stays where it is, so scrollTo(handle) only reads. An animated scroll eases to
+ * the offset over the next frames, so the position reported is the one it starts from.
  *
  * @param[in] ctx   QuickJS context.
  * @param[in] this  JS this (unused).
  * @param[in] argc  Argument count.
- * @param[in] argv  argv[0] = node handle, argv[1] = x, argv[2] = y.
+ * @param[in] argv  argv[0] = node handle, argv[1] = x, argv[2] = y, argv[3] = animated.
  *
  * @return {x, y, maxX, maxY} after clamping, or JS_UNDEFINED if the handle is not a ScrollView.
  */
@@ -4695,7 +4724,11 @@ static JSValue js_scroll_to(JSContext* ctx, JSValueConst this_val, int argc, JSV
         return JS_EXCEPTION;
     }
 
-    er_scroll_view_set_offset(node, (float)x, (float)y);
+    /* With no axis named the call only reads, and leaves a fling or an ease running. */
+    if (!isnan(x) || !isnan(y))
+    {
+        er_scroll_view_scroll_to(node, (float)x, (float)y, argc > 3 && JS_ToBool(ctx, argv[3]) > 0);
+    }
 
     /* The scroll runs onScroll, which may have destroyed the node. */
     ERScrollOffset offset;
@@ -5292,7 +5325,7 @@ void er_bridge_install(JSContext* ctx)
     JS_SetPropertyStr(ctx, native_ui, "maxVectorPaints", JS_NewInt32(ctx, VEC_BRIDGE_MAX_PAINTS));
     JS_SetPropertyStr(ctx, native_ui, "maxVectorGrads", JS_NewInt32(ctx, VEC_BRIDGE_MAX_GRADS));
     JS_SetPropertyStr(ctx, native_ui, "setEvent", JS_NewCFunction(ctx, js_set_event, "setEvent", 3));
-    JS_SetPropertyStr(ctx, native_ui, "scrollTo", JS_NewCFunction(ctx, js_scroll_to, "scrollTo", 3));
+    JS_SetPropertyStr(ctx, native_ui, "scrollTo", JS_NewCFunction(ctx, js_scroll_to, "scrollTo", 4));
     JS_SetPropertyStr(ctx, native_ui, "commit", JS_NewCFunction(ctx, js_commit, "commit", 0));
     JS_SetPropertyStr(ctx, native_ui, "setBatcher", JS_NewCFunction(ctx, js_set_batcher, "setBatcher", 1));
 #if ER_PERF_STATS

@@ -842,6 +842,10 @@ void erb_rt_pset_float(uint16_t prop, float value)
                   : value >= 1.0f ? ERB_OPACITY_OPAQUE
                                   : (uint32_t)(value * ERB_OPACITY_OPAQUE + 0.5f));
             break;
+        case ERB_PROP_KIND_U16:
+            /* A count or an interval that isn't finite is none, as the bridge and the compiler read it. */
+            erb_rt_pset_int(prop, (value - value == 0.0f) ? round_dim(value) : 0);
+            break;
         default:
             erb_rt_pset_int(prop, round_dim(value));
             break;
@@ -1102,8 +1106,9 @@ static void on_event(ERNode* node, const EREventData* data, void* user_data)
         event.delta_x = (int16_t)data->dx;
         event.delta_y = (int16_t)data->dy;
     }
-    event.motion_x = kind == ER_EVENT_SCROLL ? data->scroll_x : data->vx;
-    event.motion_y = kind == ER_EVENT_SCROLL ? data->scroll_y : data->vy;
+    const bool scrolled = kind == ER_EVENT_SCROLL || kind == ER_EVENT_MOMENTUM_SCROLL_END;
+    event.motion_x = scrolled ? data->scroll_x : data->vx;
+    event.motion_y = scrolled ? data->scroll_y : data->vy;
     event.value = data->value;
     event.value_start = data->value_start;
     event.touches = (uint16_t)er_touch_active_count();

@@ -36,7 +36,10 @@ export const SCROLL_POSITION_FIELDS = ['x', 'y', 'maxX', 'maxY'] as const;
 
 const HINT =
   'call it as scrollTo(list.current, {y: 120}), where list is a useRef() on a <ScrollView>; leave an axis out ' +
-  'to keep it, or the offset out to only read the position.';
+  'to keep it, or the offset out to only read the position. Add animated: true to ease there.';
+
+/** The keys of the offset scrollTo takes. */
+const OFFSET_KEYS = ['x', 'y', 'animated'];
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
@@ -84,7 +87,31 @@ function axisOf(
 }
 
 /**
- * Lowers a `scrollTo(ref.current, {x, y}?)` call.
+ * Whether the offset asks for an eased scroll. It decides which instruction the call becomes, so it is written out.
+ *
+ * @param offset  The offset's object literal.
+ *
+ * @returns True for `animated: true`.
+ */
+function animatedOf(offset: t.ObjectExpression): boolean {
+  const property = offset.properties.findLast(
+    candidate =>
+      candidate.type === 'ObjectProperty' &&
+      candidate.key.type === 'Identifier' &&
+      candidate.key.name === 'animated',
+  ) as t.ObjectProperty | undefined;
+  if (!property) return false;
+  if (property.value.type !== 'BooleanLiteral') {
+    throw aotError(
+      'AOT: scrollTo() takes animated as true or false, written out',
+      HINT,
+    );
+  }
+  return property.value.value;
+}
+
+/**
+ * Lowers a `scrollTo(ref.current, {x, y, animated}?)` call.
  *
  * @param call  The call.
  * @param environment  The expression environment.
@@ -121,11 +148,11 @@ export function lowerScrollTo(
         property.type === 'ObjectProperty' &&
         !property.computed &&
         property.key.type === 'Identifier' &&
-        (property.key.name === 'x' || property.key.name === 'y'),
+        OFFSET_KEYS.includes(property.key.name),
     );
   if (rest.length || (offset && !isOffset)) {
     throw aotError(
-      'AOT: scrollTo() takes its offset as an object literal of x and y',
+      'AOT: scrollTo() takes its offset as an object literal of x, y and animated',
       HINT,
     );
   }
@@ -134,6 +161,7 @@ export function lowerScrollTo(
     node: ref.slotName,
     x: offset ? axisOf(offset as t.ObjectExpression, 'x', environment) : null,
     y: offset ? axisOf(offset as t.ObjectExpression, 'y', environment) : null,
+    animated: offset ? animatedOf(offset as t.ObjectExpression) : false,
     results,
   };
 }

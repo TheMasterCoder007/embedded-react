@@ -314,7 +314,9 @@ export type GestureResponderEvent = NativeEvent<
 /** Any <TextInput> focus / blur / submit event. */
 export type TextInputEvent = NativeEvent<'focus' | 'blur' | 'submitEditing'>;
 
-export interface ScrollEvent extends NativeEvent<'scroll'> {
+export interface ScrollEvent extends NativeEvent<
+  'scroll' | 'momentumScrollEnd'
+> {
   scrollX: number;
   scrollY: number;
 }
@@ -443,11 +445,21 @@ export interface TouchableOpacityProps extends PressableProps {
 }
 
 /**
- * A scrolling container. It scrolls whichever axis overflows, so lay the content out with
- * `flexDirection: 'row'` for a horizontal scroller.
+ * A scrolling container. It scrolls whichever axis overflows.
  */
 export interface ScrollViewProps extends ViewProps {
+  /** Lays the content out in a row, for a scroller that moves sideways. */
+  horizontal?: boolean;
+  /**
+   * A released drag settles on a multiple of the viewport, at most one page from where it began: a short
+   * drag goes back, a long drag or a flick turns the page.
+   */
+  pagingEnabled?: boolean;
+  /** The same, on multiples of this many pixels. Wins over `pagingEnabled`. */
+  snapToInterval?: number;
   onScroll?: (event: ScrollEvent) => void;
+  /** Fires once when the content comes to rest after a drag or an animated `scrollTo`. */
+  onMomentumScrollEnd?: (event: ScrollEvent) => void;
 }
 
 /**
@@ -1494,10 +1506,13 @@ export interface ScrollPosition {
  * Scrolls a `<ScrollView>` and returns where it landed, or `undefined` when the handle is not a
  * ScrollView. The offset is clamped to the scroll range, and an axis left out stays where it is, so
  * `scrollTo(handle)` only reads the position. The range is as of the last render.
+ *
+ * With `animated: true` the content eases to the offset and `onMomentumScrollEnd` fires when it gets
+ * there. The position returned is then the one it starts from.
  */
 export function scrollTo(
   handle: NodeHandle | null | undefined,
-  offset?: {x?: number; y?: number},
+  offset?: {x?: number; y?: number; animated?: boolean},
 ): ScrollPosition | undefined;
 
 /** One key in a `setKeyboardConfig` layer. `char` types it; `layer` switches layer; `backspace`/`done` act. */

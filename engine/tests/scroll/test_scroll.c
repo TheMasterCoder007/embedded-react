@@ -254,6 +254,18 @@ static void on_scroll(ERNode* node, const EREventData* data, void* user)
 }
 
 /**
+ * @brief ER_EVENT_MOMENTUM_SCROLL_END callback that stores the resting offset in a ScrollRecord.
+ *
+ * @param[in] node  Scrolled node (unused).
+ * @param[in] data  Event payload.
+ * @param[in] user  Pointer to ScrollRecord.
+ */
+static void on_scroll_end(ERNode* node, const EREventData* data, void* user)
+{
+    on_scroll(node, data, user);
+}
+
+/**
  * @brief Returns 1 when any recorded fill intersects (pixel_x, pixel_y) with the given color.
  *
  * @param[in] test_context  Test context holding fill records.
@@ -675,6 +687,370 @@ static void test_momentum_decays(void)
     ASSERT(settled);
 }
 
+/**
+ * @brief Builds a pager: a 200×200 horizontal ScrollView over pages of one colour each.
+ *
+ * @param[in] page_count  Pages to build, each @p page_width wide.
+ * @param[in] page_width  Width of a page in pixels.
+ * @param[in] paging      Whether the ScrollView sets pagingEnabled.
+ * @param[in] interval    Its snapToInterval, or 0.
+ *
+ * @return The ScrollView.
+ */
+static ERNode* build_pager(int page_count, int16_t page_width, bool paging, uint16_t interval)
+{
+    er_reset();
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = make_props();
+    props.width = 200;
+    props.height = 400;
+    er_node_set_props(root, &props);
+
+    ERNode* pager = er_node_create(ER_NODE_SCROLL_VIEW);
+    props = make_props();
+    props.width = 200;
+    props.height = 200;
+    props.overflow = ER_OVERFLOW_SCROLL;
+    props.flex_direction = ER_FLEX_ROW;
+    props.paging_enabled = paging ? 1U : 0U;
+    props.snap_to_interval = interval;
+    er_node_set_props(pager, &props);
+    er_tree_append_child(root, pager);
+
+    for (int page_index = 0; page_index < page_count; page_index++)
+    {
+        ERNode* page = er_node_create(ER_NODE_VIEW);
+        props = make_props();
+        props.width = page_width;
+        props.height = 200;
+        props.background_color = 0xFF000000U | (uint32_t)(0x40 * (page_index + 1));
+        er_node_set_props(page, &props);
+        er_tree_append_child(pager, page);
+    }
+
+    er_tree_set_root(root);
+    er_commit();
+    return pager;
+}
+
+/**
+ * @brief Drags the pager's content left by @p distance pixels over @p frames frames, then lifts.
+ *
+ * @param[in] distance  Pixels the finger travels left; negative drags right.
+ * @param[in] frames    16 ms frames the drag is spread over.
+ */
+static void drag_pager(int distance, int frames)
+{
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 150, 100);
+    for (int frame_index = 1; frame_index <= frames; frame_index++)
+    {
+        embedded_renderer_tick(16U);
+        touch_move(150 - distance * frame_index / frames, 100);
+    }
+    embedded_renderer_touch(0, ER_TOUCH_UP, 150 - distance, 100);
+}
+
+/**
+ * @brief Runs 16 ms frames until the engine has had @p milliseconds to settle.
+ *
+ * @param[in] milliseconds  Time to run.
+ */
+static void run_frames(uint32_t milliseconds)
+{
+    for (uint32_t elapsed = 0U; elapsed < milliseconds; elapsed += 16U)
+        embedded_renderer_tick(16U);
+}
+
+/**
+ * @brief Reads a ScrollView's horizontal offset.
+ *
+ * @param[in] scroll_view  ScrollView to read.
+ *
+ * @return Its scroll offset X.
+ */
+static float offset_x(const ERNode* scroll_view)
+{
+    ERScrollOffset offset = {0};
+    er_scroll_view_get_offset(scroll_view, &offset);
+    return offset.x;
+}
+
+/**
+ * @brief A slow drag of less than half a page returns to the page it began on, and reports the rest once.
+ */
+static void test_paging_short_drag_returns(void)
+{
+    printf("test_paging_short_drag_returns\n");
+    TestCtx test_context;
+    EmbeddedRenderBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode* pager = build_pager(3, 200, true, 0U);
+    ScrollRecord ended = {0};
+    er_event_set(pager, ER_EVENT_MOMENTUM_SCROLL_END, on_scroll_end, &ended);
+
+    drag_pager(60, 30);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 60.0f, 0.5f);
+    ASSERT_EQ(ended.count, 0);
+
+    run_frames(160U);
+    ASSERT(offset_x(pager) > 0.0f && offset_x(pager) < 60.0f);
+    ASSERT_EQ(ended.count, 0);
+
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 0.0f, 0.001f);
+    ASSERT_EQ(ended.count, 1);
+    ASSERT_FLOAT_NEAR(ended.last_x, 0.0f, 0.001f);
+
+    run_frames(400U);
+    ASSERT_EQ(ended.count, 1);
+}
+
+/**
+ * @brief A slow drag past half a page settles on the next page.
+ */
+static void test_paging_long_drag_advances(void)
+{
+    printf("test_paging_long_drag_advances\n");
+    TestCtx test_context;
+    EmbeddedRenderBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode* pager = build_pager(3, 200, true, 0U);
+    ScrollRecord ended = {0};
+    er_event_set(pager, ER_EVENT_MOMENTUM_SCROLL_END, on_scroll_end, &ended);
+
+    drag_pager(130, 60);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 200.0f, 0.001f);
+    ASSERT_EQ(ended.count, 1);
+    ASSERT_FLOAT_NEAR(ended.last_x, 200.0f, 0.001f);
+}
+
+/**
+ * @brief A flick turns one page however short it was, and never more than one however fast.
+ */
+static void test_paging_flick_turns_one_page(void)
+{
+    printf("test_paging_flick_turns_one_page\n");
+    TestCtx test_context;
+    EmbeddedRenderBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode* pager = build_pager(4, 200, true, 0U);
+    ScrollRecord ended = {0};
+    er_event_set(pager, ER_EVENT_MOMENTUM_SCROLL_END, on_scroll_end, &ended);
+
+    drag_pager(40, 2); /* 1.25 px/ms */
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 200.0f, 0.001f);
+    ASSERT_EQ(ended.count, 1);
+
+    drag_pager(-40, 2); /* and back */
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 0.0f, 0.001f);
+    ASSERT_EQ(ended.count, 2);
+
+    /* The finger rests for a frame before it lifts: still a flick. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 150, 100);
+    embedded_renderer_tick(16U);
+    touch_move(130, 100);
+    embedded_renderer_tick(16U);
+    touch_move(110, 100);
+    embedded_renderer_tick(16U);
+    embedded_renderer_touch(0, ER_TOUCH_UP, 110, 100);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 200.0f, 0.001f);
+
+    /* A long rest is not. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 150, 100);
+    embedded_renderer_tick(16U);
+    touch_move(130, 100);
+    embedded_renderer_tick(16U);
+    touch_move(110, 100);
+    run_frames(320U);
+    embedded_renderer_touch(0, ER_TOUCH_UP, 110, 100);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 200.0f, 0.001f);
+}
+
+/**
+ * @brief snapToInterval settles on multiples of the interval, and on the end of the content.
+ */
+static void test_snap_to_interval(void)
+{
+    printf("test_snap_to_interval\n");
+    TestCtx test_context;
+    EmbeddedRenderBackend backend;
+    setup_backend(&test_context, &backend);
+
+    /* Five 90 px cards in a 200 px viewport: the range is 250, the snap points 0, 90, 180 and 250. */
+    ERNode* pager = build_pager(5, 90, false, 90U);
+
+    drag_pager(50, 30);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 90.0f, 0.001f);
+
+    drag_pager(30, 30);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 90.0f, 0.001f);
+
+    drag_pager(40, 2);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 180.0f, 0.001f);
+
+    drag_pager(60, 30);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 250.0f, 0.001f);
+
+    drag_pager(-20, 30);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 250.0f, 0.001f);
+
+    drag_pager(-50, 30);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 180.0f, 0.001f);
+}
+
+/**
+ * @brief A finger landing on a settling pager takes the content where it is.
+ */
+static void test_drag_takes_over_settle(void)
+{
+    printf("test_drag_takes_over_settle\n");
+    TestCtx test_context;
+    EmbeddedRenderBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode* pager = build_pager(3, 200, true, 0U);
+    ScrollRecord ended = {0};
+    er_event_set(pager, ER_EVENT_MOMENTUM_SCROLL_END, on_scroll_end, &ended);
+
+    drag_pager(130, 60);
+    run_frames(64U);
+    const float caught_at = offset_x(pager);
+    ASSERT(caught_at > 130.0f && caught_at < 200.0f);
+
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 150, 100);
+    embedded_renderer_tick(16U);
+    touch_move(140, 100);
+    const float held_at = offset_x(pager);
+    run_frames(160U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), held_at, 0.001f);
+    ASSERT_EQ(ended.count, 0);
+
+    embedded_renderer_touch(0, ER_TOUCH_UP, 140, 100);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 200.0f, 0.001f);
+    ASSERT_EQ(ended.count, 1);
+}
+
+/**
+ * @brief An animated scroll eases to its offset and reports the rest once; a plain one jumps and stops it.
+ */
+static void test_animated_scroll_to(void)
+{
+    printf("test_animated_scroll_to\n");
+    TestCtx test_context;
+    EmbeddedRenderBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode* pager = build_pager(3, 200, true, 0U);
+    ScrollRecord ended = {0};
+    er_event_set(pager, ER_EVENT_MOMENTUM_SCROLL_END, on_scroll_end, &ended);
+
+    er_scroll_view_scroll_to(pager, 400.0f, NAN, true);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 0.0f, 0.001f);
+    run_frames(144U);
+    ASSERT(offset_x(pager) > 200.0f && offset_x(pager) < 400.0f);
+    ASSERT_EQ(ended.count, 0);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 400.0f, 0.001f);
+    ASSERT_EQ(ended.count, 1);
+    ASSERT_FLOAT_NEAR(ended.last_x, 400.0f, 0.001f);
+
+    /* Past the end clamps, and a jump part way through takes over. */
+    er_scroll_view_scroll_to(pager, -50.0f, NAN, true);
+    run_frames(64U);
+    er_scroll_view_scroll_to(pager, 200.0f, NAN, false);
+    run_frames(400U);
+    ASSERT_FLOAT_NEAR(offset_x(pager), 200.0f, 0.001f);
+    ASSERT_EQ(ended.count, 1);
+}
+
+/**
+ * @brief A drag and its settle only repaint: no frame of either lays the scene out again.
+ */
+static void test_paging_runs_no_layout(void)
+{
+    printf("test_paging_runs_no_layout\n");
+    TestCtx test_context;
+    EmbeddedRenderBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode* pager = build_pager(3, 200, true, 0U);
+    const uint32_t passes = er_layout_pass_count();
+
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 150, 100);
+    for (int frame_index = 1; frame_index <= 10; frame_index++)
+    {
+        embedded_renderer_tick(16U);
+        embedded_renderer_touch(0, ER_TOUCH_MOVE, 150 - 13 * frame_index, 100);
+        er_commit();
+    }
+    embedded_renderer_touch(0, ER_TOUCH_UP, 20, 100);
+    for (int frame_index = 0; frame_index < 30; frame_index++)
+    {
+        embedded_renderer_tick(16U);
+        er_commit();
+    }
+
+    ASSERT_FLOAT_NEAR(offset_x(pager), 200.0f, 0.001f);
+    ASSERT_EQ(er_layout_pass_count(), passes);
+}
+
+/**
+ * @brief A ScrollView that coasts reports its rest once, when the fling has run out.
+ */
+static void test_momentum_end_fires_once(void)
+{
+    printf("test_momentum_end_fires_once\n");
+    TestCtx test_context;
+    EmbeddedRenderBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    ScrollRecord ended = {0};
+    er_event_set(scroll_view, ER_EVENT_MOMENTUM_SCROLL_END, on_scroll_end, &ended);
+
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 100, 100);
+    embedded_renderer_tick(16U);
+    touch_move(100, 95);
+    embedded_renderer_touch(0, ER_TOUCH_UP, 100, 95);
+    ASSERT_EQ(ended.count, 0);
+    embedded_renderer_tick(16U);
+    ASSERT_EQ(ended.count, 0);
+
+    run_frames(8000U);
+    ASSERT_EQ(ended.count, 1);
+
+    ERScrollOffset offset = {0};
+    er_scroll_view_get_offset(scroll_view, &offset);
+    ASSERT_FLOAT_NEAR(ended.last_y, offset.y, 0.001f);
+
+    /* A fling into the end of the content rests there at once. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 100, 150);
+    embedded_renderer_tick(16U);
+    touch_move(100, 50);
+    embedded_renderer_touch(0, ER_TOUCH_UP, 100, 50);
+    run_frames(64U);
+    ASSERT_EQ(ended.count, 2);
+    ASSERT_FLOAT_NEAR(ended.last_y, 100.0f, 0.001f);
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -755,6 +1131,14 @@ int main(void)
     test_gesture_claims_scroll_view();
     test_momentum_advances_offset();
     test_momentum_decays();
+    test_paging_short_drag_returns();
+    test_paging_long_drag_advances();
+    test_paging_flick_turns_one_page();
+    test_snap_to_interval();
+    test_drag_takes_over_settle();
+    test_animated_scroll_to();
+    test_paging_runs_no_layout();
+    test_momentum_end_fires_once();
 
     if (g_failures == 0)
         printf(PASS " all scroll tests passed\n");

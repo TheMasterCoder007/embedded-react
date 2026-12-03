@@ -36,6 +36,10 @@ interface TextSegment {
 // expected inside props.style. Event handlers (on*) are routed separately via setEvent.
 export const PASSTHROUGH = [
   'delayLongPress',
+  // <ScrollView>.
+  'horizontal',
+  'pagingEnabled',
+  'snapToInterval',
   'numberOfLines',
   'ellipsizeMode',
   'value',

@@ -73,16 +73,17 @@ export function updateText(handle: Handle, text: string | number): void {
 
 /**
  * Scrolls a <ScrollView> and returns where it landed. The offset is clamped to the scroll range, and an
- * axis left out stays where it is, so scrollTo(handle) only reads the position.
+ * axis left out stays where it is, so scrollTo(handle) only reads the position. With `animated` the
+ * content eases there over the next frames, and the position returned is where it starts from.
  * `handle` is the node handle from a ref on a <ScrollView/>, and `offset` is in pixels. Returns the offset
  * and the largest offset on each axis, or undefined when the handle is not a ScrollView.
  */
 export function scrollTo(
   handle: Handle,
-  offset?: {x?: number; y?: number},
+  offset?: {x?: number; y?: number; animated?: boolean},
 ): ScrollPosition | undefined {
   if (handle == null) return undefined;
-  return NativeUI.scrollTo(handle, offset?.x, offset?.y);
+  return NativeUI.scrollTo(handle, offset?.x, offset?.y, offset?.animated);
 }
 
 /**

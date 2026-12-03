@@ -911,7 +911,8 @@ static void test_debug_log(void)
         debug_log_read(at + ERB_DEBUG_LOG_HEADER, text, 7u);
         whole += (logged_by == function && length == 7u && offset == 4u && strcmp(text, "count 7") == 0) ? 1u : 0u;
     }
-    CHECK(whole == (log->written - log->first) / line_bytes, "each kept line has its function, its FMTLOG and its text");
+    CHECK(whole == (log->written - log->first) / line_bytes,
+          "each kept line has its function, its FMTLOG and its text");
 }
 #endif
 
@@ -1257,6 +1258,12 @@ static void test_props(void)
     CHECK(g_erb_props.width == 0, "a NaN dimension is 0");
     erb_rt_pset_float(PROP_WIDTH, 1e9f);
     CHECK(g_erb_props.width == INT16_MAX, "a dimension clamps to int16");
+    erb_rt_pset_float(154u, 80.6f);
+    CHECK(g_erb_props.snap_to_interval == 81u, "a snap interval rounds");
+    erb_rt_pset_float(154u, 1e9f);
+    CHECK(g_erb_props.snap_to_interval == (uint16_t)INT16_MAX, "and caps where a constant one does");
+    erb_rt_pset_float(154u, INFINITY);
+    CHECK(g_erb_props.snap_to_interval == 0u, "and one that isn't finite is none");
     erb_rt_pset_float(PROP_OPACITY, 0.5f);
     CHECK(g_erb_props.opacity == 128, "an opacity becomes the engine's byte");
     erb_rt_pset_float(PROP_OPACITY, 1.5f);
@@ -1403,6 +1410,34 @@ static void test_scroll(void)
     CHECK(as_float(call(fields[0], 0, 0)) == 0.0f, "an axis given NaN stays where it is");
     CHECK(as_float(call(fields[2], 0, 0)) == 0.0f && as_float(call(fields[3], 0, 0)) == 200.0f,
           "with the largest offset on each axis");
+
+    /* SCROLLE eases there over the frames that follow. */
+    er_scroll_view_scroll_to(root, 0.0f, 0.0f, false);
+    base();
+    const uint8_t types[] = {ERB_TYPE_NODE, ERB_TYPE_PAIR, ERB_TYPE_FLOAT, ERB_TYPE_FLOAT};
+    const uint32_t ease[] = {
+        OP_ABX(LOADK, 2, add_const(NAN)),
+        OP_ABX(LOADK, 3, add_const(150.0f)),
+        OP_ABX(GET64, 0, SLOT_ROOT),
+        OP_ABC(SCROLLE, 0, 2, 3),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    const uint16_t eased = helper(types, 4, 0, 0, ease, 5);
+    CHECK(load(), "loads");
+    root = slot_node(SLOT_ROOT, 0);
+    root->type = ER_NODE_SCROLL_VIEW;
+    root->scroll_content_width = root->computed.width;
+    root->scroll_content_height = (int16_t)(root->computed.height + 200);
+    call(eased, 0, 0);
+    ERScrollOffset offset = {0};
+    er_scroll_view_get_offset(root, &offset);
+    CHECK(s_status == ERB_OK && offset.y == 0.0f, "SCROLLE leaves the content where it is");
+    embedded_renderer_tick(100);
+    er_scroll_view_get_offset(root, &offset);
+    CHECK(offset.y > 0.0f && offset.y < 150.0f, "it eases toward the offset");
+    embedded_renderer_tick(400);
+    er_scroll_view_get_offset(root, &offset);
+    CHECK(offset.y == 150.0f, "and rests on it");
     root->type = ER_NODE_VIEW;
 }
 

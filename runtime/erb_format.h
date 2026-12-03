@@ -35,7 +35,7 @@
 #define ERB_FORMAT_MAJOR 1u
 
 /** @brief Additions within the major. A package's minor may be at most this. */
-#define ERB_FORMAT_MINOR 21u
+#define ERB_FORMAT_MINOR 22u
 
 /** @brief The minor whose table directory names each table's panel. Before it, every table is every panel's. */
 #define ERB_FORMAT_MINOR_PANELS 4u
@@ -72,6 +72,9 @@
 
 /** @brief The minor whose op-tapes can repeat a tile of their shapes (ER_VECTOR_OP_REPEAT). */
 #define ERB_FORMAT_MINOR_REPEAT 21u
+
+/** @brief The minor whose ScrollViews snap, ease to an offset (SCROLLE) and report coming to rest. */
+#define ERB_FORMAT_MINOR_SNAP 22u
 
 /** @brief The container tag of a Flow B package. */
 #define ERB_TAG "erb"
@@ -853,7 +856,9 @@ enum
     /* Logging, since minor 15 */                                                                                      \
     X(FMTLOG,   ERB_F_ABC, 1, 0, ERBO_X, ERBO_X, ERBO_X)  /* to the host's log, as one line */                         \
     /* Scrolling, since minor 16 */                                                                                    \
-    X(SCROLLAT, ERB_F_ABC, 1, 0, ERBO_N, ERBO_F, ERBO_X)  /* B .. B + 3 = node A's scroll x, y, max x, max y */
+    X(SCROLLAT, ERB_F_ABC, 1, 0, ERBO_N, ERBO_F, ERBO_X)  /* B .. B + 3 = node A's scroll x, y, max x, max y */ \
+    /* Scrolling, since minor 22 */                                                                                    \
+    X(SCROLLE,  ERB_F_ABC, 1, 0, ERBO_N, ERBO_F, ERBO_F)  /* ease node A's scroll to x B, y C */
 /* clang-format on */
 
 /** @brief Opcodes. 0 is never an instruction. */

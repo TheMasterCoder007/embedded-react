@@ -14,13 +14,13 @@
  * limitations under the License.
  */
 
-import {useState, useEffect, useRef} from 'react';
+import {useState, useEffect} from 'react';
 import type {JSX} from 'react';
 import {
   View,
   Text,
+  ScrollView,
   StyleSheet,
-  PanResponder,
   useNativeEvent,
 } from 'embedded-react';
 import {Chip, Thermometer, Motion} from 'example-device';
@@ -30,10 +30,8 @@ import {Chip, Thermometer, Motion} from 'example-device';
 //   • page 1: a bubble level (a dot that rolls with the board's tilt)
 // Swipe right-to-left to drag the level page over; release, and it eases to settle as the active page.
 //
-// It runs in both flows. The pager rides only AOT-supported primitives: a dynamic `marginLeft` on a two-page
-// track follows the finger during the drag and is eased toward the settled page by a ~30 fps interval; a
-// transparent full-screen overlay captures the swipe with a `PanResponder`, which the AOT lowers onto the engine's
-// own C gesture-responder system (so the gesture arrives with its travel and speed already worked out).
+// It runs in both flows. The pager is a `horizontal pagingEnabled` ScrollView: the engine follows the finger and
+// settles the release on a page, so a swipe runs no app code and lays nothing out again.
 //
 // What the board knows comes from native modules, imported from the boards' device package (examples/device). Each
 // board's firmware provides them in C, and the simulator runs on the package's mocks. Every board has the chip,
@@ -48,20 +46,12 @@ import {Chip, Thermometer, Motion} from 'example-device';
 const PAGE_WIDTH = screen.width;
 const PAGE_HEIGHT = screen.height;
 
-/** Past this much of a page dragged, release commits to the neighbor (directional, so both ways are easy). */
-const LATCH_PX = 58;
-/** …or past this speed, in px/ms, however short the drag was. A flick, rather than a haul. */
-const LATCH_VELOCITY = 0.4;
-
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
 const SECONDS_PER_HALF_DAY = 43200;
 const MS_PER_SECOND = 1000;
 const MEASURE_EVERY_SECONDS = 5;
 const BYTES_PER_KILOBYTE = 1024;
-const SETTLE_TICK_MS = 33; // ~30 fps
-const SETTLE_EASE = 0.35; // the share of the remaining distance each settle tick covers
-const SETTLE_SNAP_PX = 0.5;
 const LEVEL_PX = 8;
 
 // ----------------------------------------------------------------------------------------------------
@@ -227,10 +217,6 @@ export function App(): JSX.Element {
   const [dotX, setDotX] = useState(0); // the level dot's offset in px
   const [dotY, setDotY] = useState(0);
 
-  const [page, setPage] = useState(0); // settled page (0 = watch, 1 = level)
-  const [slide, setSlide] = useState(0.0); // px the track is shifted left (0..PAGE_WIDTH); float for smooth ease
-  const [dragging, setDragging] = useState(0); // 1 while a finger is down
-
   // A call is quick: the name and free memory come straight back. A reading takes a while, so measure() starts
   // one and the thermometer posts `reading` when it is done.
   useEffect(() => {
@@ -256,98 +242,22 @@ export function App(): JSX.Element {
     setDotY(y);
   });
 
-  // PanResponder.create runs ONCE (it owns the live gesture, so re-creating it per render would throw
-  // the drag away), so its callbacks close over the FIRST render's `page`. The standard RN discipline
-  // applies: mirror into a ref anything the handlers read. (Flow B reads state live and needs no ref,
-  // but one source has to be right in both flows.)
-  const pageRef = useRef(0);
-  useEffect(() => {
-    pageRef.current = page;
-  }, [page]);
-
-  // Where the track sat when the finger landed. Everything the gesture does is that plus gestureState.dx, so the
-  // handlers never need to read `slide` back out of state.
-  const slideAtGrant = useRef(0);
-
-  const pan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => {
-        slideAtGrant.current = pageRef.current * PAGE_WIDTH;
-        setDragging(1);
-      },
-      // Drag right-to-left (negative dx) to pull the next page over.
-      onPanResponderMove: (event, gestureState) =>
-        setSlide(
-          Math.max(
-            0,
-            Math.min(PAGE_WIDTH, slideAtGrant.current - gestureState.dx),
-          ),
-        ),
-      onPanResponderRelease: (event, gestureState) => {
-        setDragging(0);
-        const settled = Math.max(
-          0,
-          Math.min(PAGE_WIDTH, slideAtGrant.current - gestureState.dx),
-        );
-        // Commit on a long enough drag (directional, so it's easy both ways) OR on a fast enough flick, however
-        // short. Otherwise, the ease springs back to where you started.
-        if (pageRef.current === 0) {
-          if (settled > LATCH_PX || gestureState.vx <= -LATCH_VELOCITY)
-            setPage(1);
-        } else {
-          if (
-            settled < PAGE_WIDTH - LATCH_PX ||
-            gestureState.vx >= LATCH_VELOCITY
-          )
-            setPage(0);
-        }
-      },
-      // The engine can abandon the sequence (a canceled touch from the panel driver, or a fresh
-      // touch-down on a finger that never lifted). Without this the pager would stay stuck mid-drag,
-      // `dragging` latched at 1 and the settle interval frozen.
-      onPanResponderTerminate: () => setDragging(0),
-    }),
-  ).current;
-
-  // Settle animation: while not dragging, ease `slide` toward the settled page (snap when very close so
-  // it comes to rest exactly and stops nudging). The finger owns `slide` during a drag.
-  useEffect(() => {
-    const settleId = setInterval(() => {
-      setSlide(current =>
-        dragging
-          ? current
-          : Math.abs(page * PAGE_WIDTH - current) < SETTLE_SNAP_PX
-            ? page * PAGE_WIDTH
-            : current + (page * PAGE_WIDTH - current) * SETTLE_EASE,
-      );
-    }, SETTLE_TICK_MS);
-    return () => clearInterval(settleId);
-  }, [page, dragging]);
-
   return (
-    <View style={styles.root}>
-      {/* The track holds both pages side by side; marginLeft slides it (0 → page 0, −PAGE_WIDTH → page 1). */}
-      <View style={[styles.track, {marginLeft: -slide}]}>
-        <WatchFace
-          seconds={seconds}
-          chipName={chipName}
-          freeKilobytes={freeKilobytes}
-          temperature={temperature}
-          steps={steps}
-        />
-        <LevelPage dotX={dotX} dotY={dotY} />
-      </View>
-
-      {/* Transparent overlay captures the swipe (the pages have no handlers). */}
-      <View style={styles.overlay} {...pan.panHandlers} />
-    </View>
+    <ScrollView horizontal pagingEnabled style={styles.root}>
+      <WatchFace
+        seconds={seconds}
+        chipName={chipName}
+        freeKilobytes={freeKilobytes}
+        temperature={temperature}
+        steps={steps}
+      />
+      <LevelPage dotX={dotX} dotY={dotY} />
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: theme.background},
-  track: {flexDirection: 'row', width: 2 * PAGE_WIDTH, height: PAGE_HEIGHT},
   page: {
     width: PAGE_WIDTH,
     height: PAGE_HEIGHT,
@@ -355,7 +265,6 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     paddingBottom: 14,
   },
-  overlay: {position: 'absolute', left: 0, top: 0, right: 0, bottom: 0},
 
   // --- Watch face ---
   topBar: {

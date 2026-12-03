@@ -2179,7 +2179,8 @@ static uint8_t event_field_type(uint8_t kind, uint8_t field)
     {
         return ERB_TYPE_FLOAT;
     }
-    if (kind == ER_EVENT_SCROLL && (field == ERB_EVENT_FIELD_SCROLL_X || field == ERB_EVENT_FIELD_SCROLL_Y))
+    if ((kind == ER_EVENT_SCROLL || kind == ER_EVENT_MOMENTUM_SCROLL_END)
+        && (field == ERB_EVENT_FIELD_SCROLL_X || field == ERB_EVENT_FIELD_SCROLL_Y))
     {
         return ERB_TYPE_FLOAT;
     }

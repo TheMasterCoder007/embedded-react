@@ -1226,6 +1226,14 @@ static void test_bytecode(void)
         base();
         set_code_types(FUNCTION_TIMER, types, 6, short_code, 2);
         EXPECT(ERB_ERROR_BYTECODE, "a scroll position read past the frame");
+        const uint32_t eased[] = {OP_ABC(SCROLLE, 0, 2, 3), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 6, eased, 2);
+        EXPECT(ERB_OK, "an eased scroll to two floats");
+        const uint32_t eased_to_node[] = {OP_ABC(SCROLLE, 0, 0, 3), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 6, eased_to_node, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "an eased scroll to a node register");
     }
 }
 
