@@ -15,3 +15,4 @@ dependencies:
   #   # All dependencies of `main` are public by default.
   #   public: true
   espressif/esp_lcd_ek79007: '*'
+  espressif/esp_lcd_touch_gt911: '*'
