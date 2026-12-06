@@ -20,15 +20,33 @@
 #include "esp_lcd_touch_gt911.h"
 
 /*----------------------------------------------------------------------------------------------------------------------
- - Variables: Public
- ---------------------------------------------------------------------------------------------------------------------*/
-extern esp_lcd_touch_handle_t touch_handle;
-
-/*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
-esp_lcd_touch_handle_t touch_init();
 
-void touch_update(esp_lcd_panel_handle_t panel_handle, esp_lcd_touch_handle_t touch);
+/**
+ * Initialize the touch controller.
+ *
+ * @param out_touch - Receives the touch handle on success; set to nullptr on failure
+ * @return True if initialization was successful, false otherwise
+ */
+bool touch_init(esp_lcd_touch_handle_t* out_touch);
+
+/**
+ * Read touch data from the controller.
+ *
+ * @param touch - Handle to the touch controller
+ * @param out_x - Output parameter for the touch X coordinate which is only valid if out_pressed is true
+ * @param out_y - Output parameter for the touch Y coordinate which is only valid if out_pressed is true
+ * @param out_pressed - Output parameter for the touch pressed state
+ * @return True if touch data was successfully read, false otherwise
+ */
+bool touch_read(esp_lcd_touch_handle_t touch, int* out_x, int* out_y, bool* out_pressed);
+
+/**
+ * Get the last error message from the touch controller.
+ *
+ * @return Pointer to the last error message
+ */
+const char* touch_last_error();
 
 #endif // ESP32_P4_TOUCH_H

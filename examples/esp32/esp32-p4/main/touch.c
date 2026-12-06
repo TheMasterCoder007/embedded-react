@@ -18,31 +18,47 @@
 #include "driver/i2c_master.h"
 
 #include "touch.h"
-
-#include "esp_lcd_panel_ops.h"
-#include "main.h"
+#include "display.h"
 
 #include "esp_log.h"
 
 /*----------------------------------------------------------------------------------------------------------------------
+ - MACROS
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+#define TOUCH_TRY(call, reason)                                                 \
+    do                                                                          \
+    {                                                                           \
+        esp_err_t try_result = (call);                                          \
+        if (try_result != ESP_OK)                                               \
+        {                                                                       \
+            s_touch_error = (reason);                                           \
+            ESP_LOGE(LOG_TAG, "%s: %s", (reason), esp_err_to_name(try_result)); \
+            return false;                                                       \
+        }                                                                       \
+    } while (0)
+
+/*----------------------------------------------------------------------------------------------------------------------
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
+// touch
 #define BSP_I2C_SDA (GPIO_NUM_7)
 #define BSP_I2C_SCL (GPIO_NUM_8)
 
-// TEMPORARY
-#define DOT_SIZE 8
+// logging
+#define LOG_TAG "TOUCH"
 
-/*----------------------------------------------------------------------------------------------------------------------
- - Variables: Public
- ---------------------------------------------------------------------------------------------------------------------*/
-esp_lcd_touch_handle_t touch_handle = nullptr;
+// errors
+static const char* s_touch_error = "";
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
-esp_lcd_touch_handle_t touch_init()
+bool touch_init(esp_lcd_touch_handle_t* out_touch)
 {
+    *out_touch = nullptr;
+    esp_lcd_touch_handle_t touch = nullptr;
+
     // create I2C bus handle and bus config
     i2c_master_bus_handle_t i2c_bus = nullptr;
     i2c_master_bus_config_t bus_config = {
@@ -53,28 +69,26 @@ esp_lcd_touch_handle_t touch_init()
         .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = true,
     };
-    ESP_ERROR_CHECK(i2c_new_master_bus(&bus_config, &i2c_bus));
+    TOUCH_TRY(i2c_new_master_bus(&bus_config, &i2c_bus), "Failed to create I2C bus");
 
     // The GT911 picks its address at power-up, so ask both
     esp_lcd_panel_io_i2c_config_t io_config = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
     if (i2c_master_probe(i2c_bus, ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS, 100) != ESP_OK)
     {
-        if (i2c_master_probe(i2c_bus, ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP, 100) != ESP_OK)
-        {
-            ESP_LOGE(TAG, "GT911 not found at 0x5D or 0x14");
-            return nullptr;
-        }
+        TOUCH_TRY(i2c_master_probe(i2c_bus, ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP, 100),
+                  "GT911 not found at 0x5D or 0x14");
+
         io_config.dev_addr = ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP;
     }
-    ESP_LOGI(TAG, "GT911 found at 0x%02X", (unsigned)io_config.dev_addr);
+    ESP_LOGI(LOG_TAG, "GT911 found at 0x%02X", (unsigned)io_config.dev_addr);
 
     // create touch IO handle
     esp_lcd_panel_io_handle_t touch_io = nullptr;
-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(i2c_bus, &io_config, &touch_io));
+    TOUCH_TRY(esp_lcd_new_panel_io_i2c(i2c_bus, &io_config, &touch_io), "Failed to create touch IO handle");
 
     esp_lcd_touch_config_t touch_config = {
-        .x_max = LCD_H_RES,
-        .y_max = LCD_V_RES,
+        .x_max = DISPLAY_WIDTH,
+        .y_max = DISPLAY_HEIGHT,
         .rst_gpio_num = GPIO_NUM_NC,
         .int_gpio_num = GPIO_NUM_NC,
         .flags = {
@@ -82,32 +96,33 @@ esp_lcd_touch_handle_t touch_init()
             .mirror_y = 1,
         },
     };
-    ESP_ERROR_CHECK(esp_lcd_touch_new_i2c_gt911(touch_io, &touch_config, &touch_handle));
+    TOUCH_TRY(esp_lcd_touch_new_i2c_gt911(touch_io, &touch_config, &touch), "Failed to create touch handle");
 
-    return touch_handle;
+    *out_touch = touch;
+    return true;
 }
 
-void touch_update(esp_lcd_panel_handle_t panel, esp_lcd_touch_handle_t touch)
+bool touch_read(esp_lcd_touch_handle_t touch, int* out_x, int* out_y, bool* out_pressed)
 {
-    // create dot for touch test
-    uint16_t dot[DOT_SIZE * DOT_SIZE];
-    for (int pixel = 0; pixel < DOT_SIZE * DOT_SIZE; pixel++)
-    {
-        dot[pixel] = 0xFFFF; // white
-    }
-
     esp_lcd_touch_point_data_t point;
     uint8_t point_count = 0;
 
-    // read_data talks to the chip over I2C; get_data copies out what it read
-    if (esp_lcd_touch_read_data(touch) == ESP_OK
-        && esp_lcd_touch_get_data(touch, &point, &point_count, 1) == ESP_OK
-        && point_count > 0)
+    if (esp_lcd_touch_read_data(touch) != ESP_OK
+        || esp_lcd_touch_get_data(touch, &point, &point_count, 1) != ESP_OK)
     {
-        int x = point.x > LCD_H_RES - DOT_SIZE ? LCD_H_RES - DOT_SIZE : point.x;
-        int y = point.y > LCD_V_RES - DOT_SIZE ? LCD_V_RES - DOT_SIZE : point.y;
-        ESP_LOGI(TAG, "touch %d,%d", x, y);
-        esp_lcd_panel_draw_bitmap(panel, x, y, x + DOT_SIZE, y + DOT_SIZE, dot);
+        return false;
     }
-    vTaskDelay(pdMS_TO_TICKS(20)); // ~50 Hz, and lets the idle task run
+
+    *out_pressed = point_count > 0;
+    if (*out_pressed)
+    {
+        *out_x = point.x;
+        *out_y = point.y;
+    }
+    return true;
+}
+
+const char* touch_last_error()
+{
+    return s_touch_error;
 }
