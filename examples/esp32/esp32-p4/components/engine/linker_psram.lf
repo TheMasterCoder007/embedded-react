@@ -1,0 +1,10 @@
+[mapping:engine_psram_bss]
+archive: libengine.a
+entries:
+    vector (default)
+    arc (default)
+    scratch_pool (default)
+    native_renderer (default)
+    vector_store (extram_bss)
+    vector_cache (extram_bss)
+    * (extram_bss)
