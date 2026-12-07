@@ -27,27 +27,53 @@ extern "C"
 {
 #endif
 
+    /** @brief Pixel format of the panel's framebuffers, as the panel driver was configured. */
+    typedef enum
+    {
+        ER_LCD_PIXEL_RGB565, /**< 2 bytes a pixel. */
+        ER_LCD_PIXEL_RGB888, /**< 3 bytes a pixel: blue, green, red in memory (LCD_COLOR_FMT_RGB888). */
+    } ERLcdPixelFormat;
+
     /**
      * @brief Initialises the ESP32 LCD render backend and registers it with the engine.
      *
      * Board-agnostic: it keeps a persistent "canonical" framebuffer in PSRAM that the engine's
      * fill/copy/blend composite into, and on each frame flushes the changed (dirty) region to the
      * supplied esp_lcd panel via esp_lcd_panel_draw_bitmap. The canonical framebuffer's pixel format
-     * is selectable with ER_LCD_FB_RGB565 (default 1): RGB565 makes present a plain 565→565 copy (no
-     * per-frame ARGB→565 conversion, half the bandwidth/footprint); ARGB8888 (0) keeps a full-precision
-     * buffer and converts at present. The caller owns the panel (init it first — pins, timings, reset,
-     * backlight) and must keep it alive for the backend's lifetime.
+     * is selectable with ER_LCD_FB_RGB565 (default 1, 0 on the ESP32-P4): RGB565 makes present a plain
+     * 565→565 copy (no per-frame conversion, half the bandwidth/footprint) and needs an RGB565 panel;
+     * ARGB8888 (0) keeps a full-precision buffer and converts to the panel's format at present. The
+     * caller owns the panel (init it first — pins, timings, reset, backlight) and must keep it alive
+     * for the backend's lifetime.
      *
      * The size and rotation come from the engine: call er_set_display_rotation() with the panel's size
      * first. The canonical framebuffer has the logical shape, and present turns it onto the panel with
-     * er_rotate_copy(). Direct mode needs rotation 0.
+     * er_rotate_copy(). Direct mode needs rotation 0 and RGB565 for both the canonical format and the panel.
      *
-     * @param[in] panel  An initialised esp_lcd panel handle (e.g. an RGB panel).
+     * @param[in] panel         An initialised esp_lcd RGB panel handle (esp_lcd_new_rgb_panel).
+     * @param[in] panel_format  The pixel format the panel's framebuffers hold. The driver has no call that
+     *                          reports it, so a wrong value draws a scrambled screen.
      *
-     * @return true on success; false when no display size is set, the panel has no framebuffer, or an
-     *         allocation fails.
+     * @return true on success; false when no display size is set, the panel has no framebuffer, an
+     *         allocation fails, or an RGB888 panel meets an RGB565 canonical build.
      */
-    bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel);
+    bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel, ERLcdPixelFormat panel_format);
+
+    /**
+     * @brief Initialises the backend for a MIPI-DSI panel (ESP32-P4) and registers it with the engine.
+     *
+     * The same backend as er_esp32_lcd_backend_init(), for a DPI panel handle: esp_lcd_new_panel_dpi(), or a
+     * vendor driver built on it. Set num_fbs to 3 in the panel's esp_lcd_dpi_panel_config_t for direct mode
+     * with tear-free page flips; with 1 the backend draws into the live framebuffer and can tear.
+     *
+     * @param[in] panel         An initialised esp_lcd MIPI-DSI DPI panel handle.
+     * @param[in] panel_format  The panel's in_color_format: ER_LCD_PIXEL_RGB565 for LCD_COLOR_FMT_RGB565,
+     *                          ER_LCD_PIXEL_RGB888 for LCD_COLOR_FMT_RGB888.
+     *
+     * @return true on success; false when no display size is set, the chip has no MIPI-DSI, the panel has no
+     *         framebuffer, an allocation fails, or an RGB888 panel meets an RGB565 canonical build.
+     */
+    bool er_esp32_lcd_backend_init_dsi(esp_lcd_panel_handle_t panel, ERLcdPixelFormat panel_format);
 
     /**
      * @brief Takes a new rotation while the app runs, after er_set_display_rotation() with the same panel size.
@@ -75,6 +101,12 @@ extern "C"
      *        canonical format, and the init-time self-test passed).
      */
     bool er_esp32_lcd_pie_enabled(void);
+
+    /**
+     * @brief Returns true when any drawing goes through the ESP32-P4's PPA (built with ER_LCD_PPA=1, an
+     *        ARGB8888 canonical framebuffer, and at least one operation passed the init-time self-test).
+     */
+    bool er_esp32_lcd_ppa_enabled(void);
 
     /**
      * @brief Snapshots a rectangle of the framebuffer as the persistent "overlay" region.
