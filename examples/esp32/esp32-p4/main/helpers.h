@@ -22,7 +22,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * This helper function compares two values and returns the largest one.
+ * @brief This helper function compares two values and returns the largest one.
  *
  * @param min_value - The minimum allowed value
  * @param current_value - The current value to compare against min_value
@@ -39,7 +39,7 @@ static inline int get_max(int min_value, int current_value)
 }
 
 /**
- * This helper function compares two values and returns the smallest one.
+ * @brief This helper function compares two values and returns the smallest one.
  *
  * @param max_value - The maximum allowed value
  * @param current_value - The current value to compare against max_value

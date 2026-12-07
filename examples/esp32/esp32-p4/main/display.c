@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-#include <stdlib.h>
-
 #include "driver/gpio.h"
 #include "esp_lcd_ek79007.h"
 #include "esp_lcd_mipi_dsi.h"
@@ -52,7 +50,7 @@
 #define BSP_LCD_BACKLIGHT (GPIO_NUM_32)
 #define BSP_LCD_RST (GPIO_NUM_33)
 
-#define LCD_BIT_PER_PIXEL (16)
+#define LCD_BIT_PER_PIXEL (24)
 
 #define BACKLIGHT_LEDC_TIMER   LEDC_TIMER_1
 #define BACKLIGHT_LEDC_CHANNEL LEDC_CHANNEL_0
@@ -64,15 +62,12 @@
 // errors
 static const char* s_display_error = "";
 
-// TEMPORARY
-#define BAND_ROWS 50
-
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * Initialize the backlight LEDC channel.
+ * @brief Initialize the backlight LEDC channel.
  *
  * @return ESP_OK if initialization was successful, the LEDC error code otherwise
  */
@@ -131,7 +126,8 @@ bool display_init(esp_lcd_panel_handle_t* out_panel)
     DISPLAY_TRY(esp_lcd_new_panel_io_dbi(mipi_dsi_bus, &dbi_config, &mipi_dbi_io), "Panel IO init failed");
 
     ESP_LOGI(LOG_TAG, "Install EK79007S panel driver");
-    esp_lcd_dpi_panel_config_t dpi_config = EK79007_1024_600_PANEL_60HZ_CONFIG_CF(LCD_COLOR_FMT_RGB565);
+    esp_lcd_dpi_panel_config_t dpi_config = EK79007_1024_600_PANEL_60HZ_CONFIG_CF(LCD_COLOR_FMT_RGB888);
+    dpi_config.num_fbs = 3;
     ek79007_vendor_config_t vendor_config = {
         .mipi_config =
         {
@@ -171,51 +167,11 @@ uint8_t display_get_backlight_level()
     {
         return 0;
     }
-    
+
     return (duty * 100 + BACKLIGHT_DUTY_MAX / 2) / BACKLIGHT_DUTY_MAX;
 }
 
 const char* display_last_error()
 {
     return s_display_error;
-}
-
-bool display_bands(esp_lcd_panel_handle_t panel)
-{
-    uint16_t* band = malloc(DISPLAY_WIDTH * BAND_ROWS * sizeof(uint16_t));
-    if (band == nullptr)
-    {
-        s_display_error = "Colour bar buffer allocation failed";
-        ESP_LOGE(LOG_TAG, "%s", s_display_error);
-        return false;
-    }
-
-    bool drawn = true;
-    for (int y = 0; y < DISPLAY_HEIGHT; y += BAND_ROWS)
-    {
-        constexpr uint16_t colours[] = {0xF800, 0x07E0, 0x001F};
-        const uint16_t colour = colours[(y / BAND_ROWS) % 3];
-        for (int pixel = 0; pixel < DISPLAY_WIDTH * BAND_ROWS; pixel++)
-        {
-            band[pixel] = colour;
-        }
-
-        // x_end and y_end are exclusive
-        const esp_err_t draw_result = esp_lcd_panel_draw_bitmap(panel, 0, y, DISPLAY_WIDTH, y + BAND_ROWS, band);
-        if (draw_result != ESP_OK)
-        {
-            s_display_error = "Panel draw failed";
-            ESP_LOGE(LOG_TAG, "%s: %s", s_display_error, esp_err_to_name(draw_result));
-            drawn = false;
-            break;
-        }
-    }
-
-    free(band);
-    if (drawn)
-    {
-        ESP_LOGI(LOG_TAG, "Colour bars drawn");
-    }
-
-    return drawn;
 }
