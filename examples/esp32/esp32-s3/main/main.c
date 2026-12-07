@@ -375,7 +375,7 @@ static void run_app(void)
     set_display_rotation();
     esp_lcd_panel_handle_t panel = NULL;
     const bool panel_up = board_display_init(&panel);
-    const bool display = panel_up && er_esp32_lcd_backend_init(panel);
+    const bool display = panel_up && er_esp32_lcd_backend_init(panel, ER_LCD_PIXEL_RGB565);
     if (display)
     {
         ESP_LOGI(TAG, "display backend active");
