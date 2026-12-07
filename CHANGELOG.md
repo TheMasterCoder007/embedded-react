@@ -17,8 +17,13 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   run by the engine with no app code.
 - `ScrollView` takes `horizontal`, and `onMomentumScrollEnd` fires once when the content comes to rest.
 - `scrollTo(handle, {x, y, animated: true})` eases to the offset.
+- The ESP32 LCD backend drives MIPI-DSI panels on the ESP32-P4: `er_esp32_lcd_backend_init_dsi()`.
+- The ESP32 LCD backend drives RGB888 panels, with no 16-bit banding on gradients and shadows.
+- ESP32-P4: `ER_LCD_PPA=1` draws opaque fills and copies through the pixel processing accelerator.
 
 ### Changed
+
+- `er_esp32_lcd_backend_init()` takes the panel's pixel format: pass `ER_LCD_PIXEL_RGB565` to keep what you had.
 
 - Flow B packages are now format minor 22 and engine ABI 4. Firmware built before this version does not load
   them.

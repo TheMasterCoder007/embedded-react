@@ -15,24 +15,33 @@
  */
 
 /*
- * ESP32 LCD render backend — board-agnostic software framebuffer + RGB565 flush.
+ * ESP32 LCD render backend — board-agnostic software framebuffer + flush to the panel's format.
  *
  * The engine always hands this backend ARGB8888 sources (straight-alpha fills, premultiplied
  * copy/blend). The backend keeps a persistent "canonical" framebuffer in PSRAM that those
  * fill/copy/blend composite into (premultiplied over an opaque background), tracks the dirty
- * bounding box, and on present pushes just that region to the esp_lcd panel (which is always
- * RGB565).
+ * bounding box, and on present pushes just that region to the esp_lcd panel.
  *
- * PIXEL FORMAT OF THE CANONICAL FRAMEBUFFER is selectable via ER_LCD_FB_RGB565 (default 1):
- *   - 1 (RGB565): the canonical framebuffer is itself RGB565. Compositing unpacks the dst to 8-bit, blends
- *     in full precision, and packs back to 565. Present is then a plain 565→565 copy of the dirty
- *     region into the panel framebuffer — the per-frame ARGB→RGB565 CONVERSION PASS IS GONE, the
- *     canonical framebuffer is half the size (2 B/px), and per-pixel compositing bandwidth roughly halves.
- *     This is the device default (the panel is physically 565, so this only moves the 565 rounding
- *     a step earlier; quality is effectively unchanged for flat UI).
- *   - 0 (ARGB8888): the canonical framebuffer is ARGB8888 and present converts the dirty region to RGB565.
- *     Full-precision intermediate (no per-blend banding); useful as an A/B reference or on hosts
- *     that are not PSRAM-bandwidth-bound.
+ * PANEL PIXEL FORMAT is a parameter of init (ERLcdPixelFormat): RGB565 or RGB888. Everything that
+ * touches a panel framebuffer goes by its bytes per pixel.
+ *
+ * PIXEL FORMAT OF THE CANONICAL FRAMEBUFFER is selectable via ER_LCD_FB_RGB565 (default 1, 0 on the
+ * ESP32-P4):
+ *   - 1 (RGB565): the canonical framebuffer is itself RGB565, and so must the panel be. Compositing unpacks
+ *     the dst to 8-bit, blends in full precision, and packs back to 565. Present is then a plain 565→565
+ *     copy of the dirty region into the panel framebuffer: no conversion pass, a canonical framebuffer
+ *     half the size (2 B/px), and roughly half the per-pixel compositing bandwidth. The ESP32-S3 default.
+ *   - 0 (ARGB8888): the canonical framebuffer is ARGB8888 and present converts the dirty region to the
+ *     panel's format. With an RGB888 panel nothing is cut to 16 bits, so gradients and shadows show no
+ *     banding. The ESP32-P4 default.
+ *
+ * PPA (ER_LCD_PPA, default 0, ESP32-P4 with an ARGB8888 canonical framebuffer): opaque fills, opaque
+ * copies and present's conversion go through the pixel processing accelerator at ER_LCD_PPA_MIN_PIXELS
+ * and up. Blends stay on the CPU: the engine's sources are premultiplied and the PPA blends straight
+ * alpha only. Each call blocks until the PPA is done. The PPA driver invalidates the cache lines its
+ * output touches, so the PPA takes only the columns that cover whole cache lines and the CPU draws the
+ * few either side; nothing the CPU wrote is ever dropped, and no extra cache sync is needed. A self-test
+ * at init compares each operation with the CPU's result and turns off any that differ.
  *
  * DIRECT MODE (ER_LCD_DIRECT, default 1): when the canonical format is RGB565, the display rotation
  * is 0, and the panel exposes 2–3 rotating framebuffers, the engine composites STRAIGHT into the panel
@@ -42,15 +51,20 @@
  * the engine draws only each commit's own changes. Present is then just a cache writeback of the
  * dirty window plus a buffer flip; with three framebuffers (num_fbs=3) there is always a swapped-out
  * buffer ready to draw into, so the flip never blocks. The canonical-framebuffer path below remains
- * for rotated configs, ARGB8888 canonical builds, and single-framebuffer panels. With 2-3 panel
+ * for rotated configs, ARGB8888 canonical builds, RGB888 panels, and single-framebuffer panels. With 2-3 panel
  * framebuffers it page flips too: present waits for the last flip, copies what the back framebuffer
  * missed from the one flipped last, then turns the frame's changes into it.
  *
  * ROTATION is the engine's (er_set_display_rotation): the canonical framebuffer has the logical shape,
  * and present turns each region into the panel framebuffer with er_rotate_copy().
  *
- * Board specifics (RGB timings, pins, the CH422G expander for reset/backlight) live in the host that
- * creates the panel — this file only needs the panel handle.
+ * PANELS: RGB parallel panels (ESP32-S3, er_esp32_lcd_backend_init) and MIPI-DSI DPI panels (ESP32-P4,
+ * er_esp32_lcd_backend_init_dsi). Both keep their framebuffers in PSRAM, switch scan-out at the frame
+ * boundary after draw_bitmap of a panel-owned buffer, and report that boundary from their ISR, so only
+ * the calls that fetch the framebuffers and register that callback differ.
+ *
+ * Board specifics (timings, pins, reset/backlight) live in the host that creates the panel — this file
+ * only needs the panel handle.
  */
 
 #include "er_scene.h" /* er_set_display_buffer_count / er_display_present (direct mode) */
@@ -58,8 +72,14 @@
 #include "native_renderer.h"
 
 #include "esp_heap_caps.h"
-#include "esp_lcd_panel_rgb.h"
 #include "esp_log.h"
+#include "sdkconfig.h"
+#if CONFIG_SOC_LCDCAM_RGB_LCD_SUPPORTED
+#include "esp_lcd_panel_rgb.h"
+#endif
+#if CONFIG_SOC_MIPI_DSI_SUPPORTED
+#include "esp_lcd_mipi_dsi.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -68,7 +88,31 @@
 
 /** @brief 1 = canonical framebuffer is RGB565 (no convert pass); 0 = ARGB8888 (convert at present). */
 #ifndef ER_LCD_FB_RGB565
+#if CONFIG_IDF_TARGET_ESP32P4
+#define ER_LCD_FB_RGB565 0
+#else
 #define ER_LCD_FB_RGB565 1
+#endif
+#endif
+
+/** @brief 1 = opaque fills, opaque copies and present's conversion go through the ESP32-P4's PPA.
+ *         Needs the ARGB8888 canonical format; 0 = the CPU does everything. */
+#ifndef ER_LCD_PPA
+#define ER_LCD_PPA 0
+#endif
+#if ER_LCD_PPA && !ER_LCD_FB_RGB565 && CONFIG_SOC_PPA_SUPPORTED
+#define ER_LCD_PPA_ACTIVE 1
+#include "driver/ppa.h"
+#include "esp_cache.h"
+#include "esp_memory_utils.h"
+#include "esp_private/esp_cache_private.h"
+#else
+#define ER_LCD_PPA_ACTIVE 0
+#endif
+
+/** @brief The PPA takes an operation of this many pixels or more; the CPU is quicker below it. */
+#ifndef ER_LCD_PPA_MIN_PIXELS
+#define ER_LCD_PPA_MIN_PIXELS 4096
 #endif
 
 /**
@@ -132,6 +176,10 @@
 /** @brief Bytes in a kilobyte, for the log lines. */
 #define BYTES_PER_KB 1024
 
+/** @brief Bytes in a panel framebuffer pixel, by format. */
+#define RGB565_BYTES 2
+#define RGB888_BYTES 3
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Pixel-format abstraction (canonical framebuffer)
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -186,12 +234,49 @@ static inline uint16_t fb_to_565_px(fbpx_t pixel)
     return (uint16_t)(red | green | blue);
 }
 
-/** @brief Converts n ARGB8888 canonical pixels to an RGB565 output row. */
-static inline void fb_to_565_row(uint16_t* destination, const fbpx_t* source, int count)
+/** @brief Expands an RGB565 pixel to an opaque ARGB8888 canonical pixel (bit replication, matching the engine). */
+static inline fbpx_t fb_from_565_px(uint16_t pixel)
 {
-    for (int index = 0; index < count; index++)
+    const uint32_t red5 = (pixel >> 11) & 0x1FU;
+    const uint32_t green6 = (pixel >> 5) & 0x3FU;
+    const uint32_t blue5 = pixel & 0x1FU;
+    return ARGB_OPAQUE_ALPHA | (((red5 << 3) | (red5 >> 2)) << 16) | (((green6 << 2) | (green6 >> 4)) << 8)
+           | ((blue5 << 3) | (blue5 >> 2));
+}
+
+/**
+ * @brief Converts a row of ARGB8888 canonical pixels to the panel's format.
+ *
+ * @param[out] destination      The panel-format row.
+ * @param[in]  source           The canonical row.
+ * @param[in]  count            Pixels in the row.
+ * @param[in]  bytes_per_pixel  2 = RGB565, 3 = RGB888 (blue, green, red in memory), 4 = ARGB8888.
+ */
+static inline void fb_to_panel_row(uint8_t* destination, const fbpx_t* source, int count, int bytes_per_pixel)
+{
+    switch (bytes_per_pixel)
     {
-        destination[index] = fb_to_565_px(source[index]);
+        case RGB565_BYTES:
+        {
+            uint16_t* destination_565 = (uint16_t*)destination;
+            for (int index = 0; index < count; index++)
+            {
+                destination_565[index] = fb_to_565_px(source[index]);
+            }
+            break;
+        }
+        case RGB888_BYTES:
+            for (int index = 0; index < count; index++, destination += RGB888_BYTES)
+            {
+                const fbpx_t pixel = source[index];
+                destination[0] = (uint8_t)pixel;
+                destination[1] = (uint8_t)(pixel >> 8);
+                destination[2] = (uint8_t)(pixel >> 16);
+            }
+            break;
+        default:
+            memcpy(destination, source, (size_t)count * sizeof(fbpx_t));
+            break;
     }
 }
 
@@ -205,9 +290,17 @@ static inline void fb_to_565_row(uint16_t* destination, const fbpx_t* source, in
 
 static const char* TAG = "er-lcd";
 
+/** @brief The esp_lcd panel driver behind the handle: each has its own framebuffer and frame-boundary calls. */
+typedef enum
+{
+    PANEL_KIND_RGB, /**< RGB parallel panel (esp_lcd_new_rgb_panel), e.g. the ESP32-S3. */
+    PANEL_KIND_DSI, /**< MIPI-DSI DPI panel (esp_lcd_new_panel_dpi), e.g. the ESP32-P4. */
+} PanelKind;
+
 typedef struct
 {
     esp_lcd_panel_handle_t panel;
+    PanelKind panel_kind;
     int width;        /**< Logical (canonical framebuffer) width — what the engine composites into. */
     int height;       /**< Logical (canonical framebuffer) height. */
     int panel_width;  /**< Panel width as it scans (= width/height swapped for 90/270). */
@@ -215,14 +308,19 @@ typedef struct
     fbpx_t*
         framebuffer; /**< Composite target: the canonical framebuffer, or (direct mode) the back panel framebuffer. */
 #if !ER_LCD_FB_RGB565
-    uint16_t* shadow; /**< Logical-shape RGB565 copy of the canonical framebuffer, what er_rotate_copy() reads. */
+    uint8_t* shadow; /**< Rotated only: logical-shape copy of the canonical framebuffer in the panel's format, what
+                          er_rotate_copy() reads. */
 #endif
-    uint16_t* panel_framebuffers[TRIPLE_BUFFER_COUNT]; /**< The panel's RGB565 framebuffers. */
+    ERLcdPixelFormat panel_format;
+    int panel_bytes_per_pixel;                        /**< Bytes in a panel framebuffer pixel. */
+    bool rotated;                                     /**< The display rotation is not 0. */
+    uint8_t* panel_framebuffers[TRIPLE_BUFFER_COUNT]; /**< The panel's framebuffers, in its format. */
     int panel_framebuffer_count;   /**< Number of panel framebuffers (1 to 3); 1 = present draws the live one. */
     int back;                      /**< Index of the off-screen framebuffer to draw next. */
     bool direct;                   /**< Direct mode: the engine composites straight into the panel framebuffers and the
                                         engine's multi-buffer damage replay keeps them all current — no canonical framebuffer,
-                                        no present copy. Requires RGB565 canonical format, rotation 0, and 2+ panel framebuffers. */
+                                        no present copy. Requires RGB565 canonical format and panel, rotation 0, and 2+ panel
+                                      framebuffers. */
     SemaphoreHandle_t flip_done;   /**< Given at each frame boundary, to wake a waiting flip_gate(). */
     volatile uint32_t frame_count; /**< Frame boundaries so far, counted by the ISR. */
     uint32_t flip_frame[TRIPLE_BUFFER_COUNT]; /**< frame_count read after each framebuffer's last flip. */
@@ -379,8 +477,9 @@ static void buffer_sync_cb(const ERRect* rects, int count, void* ctx)
 {
     (void)ctx;
     const int previous = (s_lcd.back + s_lcd.panel_framebuffer_count - 1) % s_lcd.panel_framebuffer_count;
-    const uint16_t* source_buffer = s_lcd.panel_framebuffers[previous];
-    uint16_t* destination_buffer = s_lcd.panel_framebuffers[s_lcd.back];
+    const uint8_t* source_buffer = s_lcd.panel_framebuffers[previous];
+    uint8_t* destination_buffer = s_lcd.panel_framebuffers[s_lcd.back];
+    const size_t pixel_bytes = (size_t)s_lcd.panel_bytes_per_pixel;
     flip_gate(); /* the back buffer may still be on screen */
     for (int rect_index = 0; rect_index < count; rect_index++)
     {
@@ -392,10 +491,10 @@ static void buffer_sync_cb(const ERRect* rects, int count, void* ctx)
         {
             continue;
         }
-        const size_t row_bytes = (size_t)width * sizeof(uint16_t);
+        const size_t row_bytes = (size_t)width * pixel_bytes;
         for (int row = y; row < y + height; row++)
         {
-            const size_t offset = (size_t)row * s_lcd.width + x;
+            const size_t offset = ((size_t)row * s_lcd.width + x) * pixel_bytes;
             memcpy(destination_buffer + offset, source_buffer + offset, row_bytes);
         }
         const ERRect copied = {x, y, width, height};
@@ -429,6 +528,444 @@ static void stamp_overlay(void)
     }
 }
 
+/** @brief Allocates PSRAM for a framebuffer, on a cache line when the PPA may write to it. */
+static void* allocate_psram(size_t bytes);
+
+#if ER_LCD_PPA_ACTIVE
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - PPA (ESP32-P4)
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** @brief Transactions a PPA client can hold at once. Calls block, so a client only ever has one. */
+#define PPA_PENDING_TRANSACTIONS 1
+
+/** @brief Cores that can draw at once. */
+#define PPA_CORE_COUNT configNUMBER_OF_CORES
+
+/** @brief Self-test picture: wide enough that its middle block covers whole cache lines in every format. */
+#define PPA_TEST_WIDTH 128
+#define PPA_TEST_HEIGHT 48
+#define PPA_TEST_BLOCK_X 64
+#define PPA_TEST_BLOCK_Y 8
+#define PPA_TEST_BLOCK_WIDTH 64
+#define PPA_TEST_BLOCK_HEIGHT 32
+
+/** @brief A pixel buffer as the PPA sees it. */
+typedef struct
+{
+    void* pixels;
+    int width;  /**< Pixels from one row to the next. */
+    int height; /**< Rows. */
+    int bytes_per_pixel;
+} PpaPicture;
+
+typedef struct
+{
+    /* One pair per core: render workers are core-pinned, and the driver is only safe between separate clients. */
+    ppa_client_handle_t fill_clients[PPA_CORE_COUNT];
+    ppa_client_handle_t copy_clients[PPA_CORE_COUNT]; /**< Scale-rotate-mirror at 1:1: a copy that converts. */
+    size_t line_bytes;                                /**< Cache line size of PSRAM. */
+    /* One switch per operation, cleared when its self-test fails or the driver refuses a call. */
+    bool fill;
+    bool copy_argb;
+    bool copy_565;
+    bool convert;
+} ERLcdPpa;
+
+static ERLcdPpa s_ppa;
+
+/** @brief The PPA colour mode of a pixel size. */
+static ppa_srm_color_mode_t ppa_color_mode(int bytes_per_pixel)
+{
+    switch (bytes_per_pixel)
+    {
+        case RGB565_BYTES:
+            return PPA_SRM_COLOR_MODE_RGB565;
+        case RGB888_BYTES:
+            return PPA_SRM_COLOR_MODE_RGB888;
+        default:
+            return PPA_SRM_COLOR_MODE_ARGB8888;
+    }
+}
+
+/** @brief A picture's size in bytes, rounded up to whole cache lines as the driver wants it. */
+static uint32_t ppa_picture_bytes(const PpaPicture* picture)
+{
+    const size_t bytes = (size_t)picture->width * picture->height * picture->bytes_per_pixel;
+    return (uint32_t)((bytes + s_ppa.line_bytes - 1U) & ~(s_ppa.line_bytes - 1U));
+}
+
+/**
+ * @brief Reads a PPA call's result. A full queue only sends this call to the CPU; any other error turns the
+ *        operation off.
+ */
+static bool ppa_succeeded(esp_err_t result, bool* operation_enabled)
+{
+    if (result == ESP_OK)
+    {
+        return true;
+    }
+    if (result != ESP_FAIL && *operation_enabled)
+    {
+        *operation_enabled = false;
+        ESP_LOGW(TAG, "PPA call failed (%s); the CPU takes this operation from now on", esp_err_to_name(result));
+    }
+    return false;
+}
+
+/** @brief Fills a block of an ARGB8888 picture with one opaque pixel. */
+static esp_err_t ppa_fill_block(const PpaPicture* picture, uint32_t argb, int x, int y, int width, int height)
+{
+    const ppa_fill_oper_config_t config = {
+        .out =
+            {
+                .buffer = picture->pixels,
+                .buffer_size = ppa_picture_bytes(picture),
+                .pic_w = (uint32_t)picture->width,
+                .pic_h = (uint32_t)picture->height,
+                .block_offset_x = (uint32_t)x,
+                .block_offset_y = (uint32_t)y,
+                .fill_cm = PPA_FILL_COLOR_MODE_ARGB8888,
+            },
+        .fill_block_w = (uint32_t)width,
+        .fill_block_h = (uint32_t)height,
+        .fill_argb_color = {.val = argb},
+        .mode = PPA_TRANS_MODE_BLOCKING,
+    };
+    return ppa_do_fill(s_ppa.fill_clients[xPortGetCoreID()], &config);
+}
+
+/** @brief Copies a block from one picture to another, converting the format. The output is opaque. */
+static esp_err_t ppa_copy_block(const PpaPicture* source,
+                                int source_x,
+                                int source_y,
+                                const PpaPicture* destination,
+                                int x,
+                                int y,
+                                int width,
+                                int height)
+{
+    /* The driver drops the cache for the whole of every output row, so what the CPU drew there goes to memory first. */
+    const size_t row_bytes = (size_t)destination->width * (size_t)destination->bytes_per_pixel;
+    esp_cache_msync((uint8_t*)destination->pixels + (size_t)y * row_bytes,
+                    (size_t)height * row_bytes,
+                    ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    const ppa_srm_oper_config_t config = {
+        .in =
+            {
+                .buffer = source->pixels,
+                .pic_w = (uint32_t)source->width,
+                .pic_h = (uint32_t)source->height,
+                .block_w = (uint32_t)width,
+                .block_h = (uint32_t)height,
+                .block_offset_x = (uint32_t)source_x,
+                .block_offset_y = (uint32_t)source_y,
+                .srm_cm = ppa_color_mode(source->bytes_per_pixel),
+            },
+        .out =
+            {
+                .buffer = destination->pixels,
+                .buffer_size = ppa_picture_bytes(destination),
+                .pic_w = (uint32_t)destination->width,
+                .pic_h = (uint32_t)destination->height,
+                .block_offset_x = (uint32_t)x,
+                .block_offset_y = (uint32_t)y,
+                .srm_cm = ppa_color_mode(destination->bytes_per_pixel),
+            },
+        .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
+        .scale_x = 1.0F,
+        .scale_y = 1.0F,
+        .alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+        .alpha_fix_val = ALPHA_OPAQUE,
+        .mode = PPA_TRANS_MODE_BLOCKING,
+    };
+    return ppa_do_scale_rotate_mirror(s_ppa.copy_clients[xPortGetCoreID()], &config);
+}
+
+/**
+ * @brief Narrows a span of columns to the part the PPA can write: whole cache lines of a big enough block.
+ *
+ * A block that ends inside a cache line shares that line with pixels the CPU wrote. With whole lines only, the
+ * block shares none; the CPU draws the columns left over.
+ *
+ * @param[in]  picture       The picture the PPA would write to.
+ * @param[in]  x             First column.
+ * @param[in]  width         Columns.
+ * @param[in]  height        Rows, for the size check.
+ * @param[out] middle_x      First column for the PPA.
+ * @param[out] middle_width  Columns for the PPA.
+ *
+ * @return false when the PPA should not take any of it.
+ */
+static bool ppa_whole_lines(const PpaPicture* picture, int x, int width, int height, int* middle_x, int* middle_width)
+{
+    const int line_bytes = (int)s_ppa.line_bytes;
+    const int row_bytes = picture->width * picture->bytes_per_pixel;
+    /* Every row has to start on a cache line. */
+    if (width * height < ER_LCD_PPA_MIN_PIXELS || ((uintptr_t)picture->pixels % (uintptr_t)line_bytes) != 0U
+        || (row_bytes % line_bytes) != 0)
+    {
+        return false;
+    }
+    /* Pixels until a pixel starts on a cache line again: the line size over what it shares with the pixel size. */
+    int shared = line_bytes;
+    int remainder = picture->bytes_per_pixel;
+    while (remainder != 0)
+    {
+        const int next = shared % remainder;
+        shared = remainder;
+        remainder = next;
+    }
+    const int step = line_bytes / shared;
+    const int start = ((x + step - 1) / step) * step;
+    const int end = ((x + width) / step) * step;
+    if (end <= start || (end - start) * height < ER_LCD_PPA_MIN_PIXELS)
+    {
+        return false;
+    }
+    *middle_x = start;
+    *middle_width = end - start;
+    return true;
+}
+
+/** @brief The canonical framebuffer as a PPA picture. */
+static PpaPicture ppa_canonical_picture(void)
+{
+    const PpaPicture picture = {s_lcd.framebuffer, s_lcd.width, s_lcd.height, (int)sizeof(fbpx_t)};
+    return picture;
+}
+
+/** @brief A deterministic opaque test pixel. */
+static uint32_t ppa_test_pixel(int index)
+{
+    return ARGB_OPAQUE_ALPHA | (((uint32_t)index * 2654435761U) >> 8);
+}
+
+/** @brief Reports whether a test picture equals the expected one inside the test block and is untouched outside it. */
+static bool ppa_test_matches(const uint8_t* actual, const uint8_t* expected, const uint8_t* before, int bytes_per_pixel)
+{
+    for (int row = 0; row < PPA_TEST_HEIGHT; row++)
+    {
+        for (int column = 0; column < PPA_TEST_WIDTH; column++)
+        {
+            const bool inside = row >= PPA_TEST_BLOCK_Y && row < PPA_TEST_BLOCK_Y + PPA_TEST_BLOCK_HEIGHT
+                                && column >= PPA_TEST_BLOCK_X && column < PPA_TEST_BLOCK_X + PPA_TEST_BLOCK_WIDTH;
+            const size_t offset = ((size_t)row * PPA_TEST_WIDTH + column) * (size_t)bytes_per_pixel;
+            if (memcmp(actual + offset, (inside ? expected : before) + offset, (size_t)bytes_per_pixel) != 0)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Runs each PPA operation on a small picture and turns off any whose pixels differ from the CPU's.
+ *
+ * The CPU draws the columns beside every PPA block, so the two have to agree exactly or a seam would show.
+ */
+static void ppa_selftest(void)
+{
+    const int pixel_count = PPA_TEST_WIDTH * PPA_TEST_HEIGHT;
+    const int panel_bytes = s_lcd.panel_bytes_per_pixel;
+    uint32_t* source_argb = (uint32_t*)allocate_psram((size_t)pixel_count * sizeof(uint32_t));
+    uint16_t* source_565 = (uint16_t*)allocate_psram((size_t)pixel_count * sizeof(uint16_t));
+    uint32_t* actual = (uint32_t*)allocate_psram((size_t)pixel_count * sizeof(uint32_t));
+    uint32_t* expected = (uint32_t*)allocate_psram((size_t)pixel_count * sizeof(uint32_t));
+    uint32_t* before = (uint32_t*)allocate_psram((size_t)pixel_count * sizeof(uint32_t));
+    if (!source_argb || !source_565 || !actual || !expected || !before)
+    {
+        ESP_LOGW(TAG, "PPA self-test could not allocate; the CPU draws everything");
+        s_ppa.fill = s_ppa.copy_argb = s_ppa.copy_565 = s_ppa.convert = false;
+    }
+    else
+    {
+        for (int index = 0; index < pixel_count; index++)
+        {
+            source_argb[index] = ppa_test_pixel(index);
+            source_565[index] = fb_to_565_px(ppa_test_pixel(index + pixel_count));
+        }
+        const PpaPicture argb_picture = {source_argb, PPA_TEST_WIDTH, PPA_TEST_HEIGHT, (int)sizeof(uint32_t)};
+        const PpaPicture rgb565_picture = {source_565, PPA_TEST_WIDTH, PPA_TEST_HEIGHT, RGB565_BYTES};
+        const PpaPicture actual_argb = {actual, PPA_TEST_WIDTH, PPA_TEST_HEIGHT, (int)sizeof(uint32_t)};
+        const PpaPicture actual_panel = {actual, PPA_TEST_WIDTH, PPA_TEST_HEIGHT, panel_bytes};
+        const size_t argb_bytes = (size_t)pixel_count * sizeof(uint32_t);
+
+        /* Fill. */
+        const uint32_t fill_pixel = 0xFF3366C9U;
+        memset(before, 0x5A, argb_bytes);
+        memcpy(actual, before, argb_bytes);
+        for (int index = 0; index < pixel_count; index++)
+        {
+            expected[index] = fill_pixel;
+        }
+        s_ppa.fill =
+            ppa_fill_block(&actual_argb,
+                           fill_pixel,
+                           PPA_TEST_BLOCK_X,
+                           PPA_TEST_BLOCK_Y,
+                           PPA_TEST_BLOCK_WIDTH,
+                           PPA_TEST_BLOCK_HEIGHT)
+                == ESP_OK
+            && ppa_test_matches(
+                (const uint8_t*)actual, (const uint8_t*)expected, (const uint8_t*)before, (int)sizeof(uint32_t));
+
+        /* Opaque ARGB8888 copy. */
+        memcpy(actual, before, argb_bytes);
+        s_ppa.copy_argb =
+            ppa_copy_block(&argb_picture,
+                           PPA_TEST_BLOCK_X,
+                           PPA_TEST_BLOCK_Y,
+                           &actual_argb,
+                           PPA_TEST_BLOCK_X,
+                           PPA_TEST_BLOCK_Y,
+                           PPA_TEST_BLOCK_WIDTH,
+                           PPA_TEST_BLOCK_HEIGHT)
+                == ESP_OK
+            && ppa_test_matches(
+                (const uint8_t*)actual, (const uint8_t*)source_argb, (const uint8_t*)before, (int)sizeof(uint32_t));
+
+        /* RGB565 copy. */
+        memcpy(actual, before, argb_bytes);
+        for (int index = 0; index < pixel_count; index++)
+        {
+            expected[index] = fb_from_565_px(source_565[index]);
+        }
+        s_ppa.copy_565 =
+            ppa_copy_block(&rgb565_picture,
+                           PPA_TEST_BLOCK_X,
+                           PPA_TEST_BLOCK_Y,
+                           &actual_argb,
+                           PPA_TEST_BLOCK_X,
+                           PPA_TEST_BLOCK_Y,
+                           PPA_TEST_BLOCK_WIDTH,
+                           PPA_TEST_BLOCK_HEIGHT)
+                == ESP_OK
+            && ppa_test_matches(
+                (const uint8_t*)actual, (const uint8_t*)expected, (const uint8_t*)before, (int)sizeof(uint32_t));
+
+        /* Present's conversion to the panel's format. */
+        memcpy(actual, before, argb_bytes);
+        for (int row = 0; row < PPA_TEST_HEIGHT; row++)
+        {
+            fb_to_panel_row((uint8_t*)expected + (size_t)row * PPA_TEST_WIDTH * (size_t)panel_bytes,
+                            source_argb + (size_t)row * PPA_TEST_WIDTH,
+                            PPA_TEST_WIDTH,
+                            panel_bytes);
+        }
+        s_ppa.convert =
+            ppa_copy_block(&argb_picture,
+                           PPA_TEST_BLOCK_X,
+                           PPA_TEST_BLOCK_Y,
+                           &actual_panel,
+                           PPA_TEST_BLOCK_X,
+                           PPA_TEST_BLOCK_Y,
+                           PPA_TEST_BLOCK_WIDTH,
+                           PPA_TEST_BLOCK_HEIGHT)
+                == ESP_OK
+            && ppa_test_matches((const uint8_t*)actual, (const uint8_t*)expected, (const uint8_t*)before, panel_bytes);
+    }
+    heap_caps_free(source_argb);
+    heap_caps_free(source_565);
+    heap_caps_free(actual);
+    heap_caps_free(expected);
+    heap_caps_free(before);
+    ESP_LOGI(TAG,
+             "PPA self-test: fill %s, ARGB8888 copy %s, RGB565 copy %s, present conversion %s",
+             s_ppa.fill ? "on" : "OFF",
+             s_ppa.copy_argb ? "on" : "OFF",
+             s_ppa.copy_565 ? "on" : "OFF",
+             s_ppa.convert ? "on" : "OFF");
+}
+
+/** @brief Registers the PPA clients. On failure every operation stays with the CPU. */
+static void ppa_start(void)
+{
+    memset(&s_ppa, 0, sizeof(s_ppa));
+    if (esp_cache_get_alignment(MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA, &s_ppa.line_bytes) != ESP_OK
+        || s_ppa.line_bytes < sizeof(uint32_t))
+    {
+        s_ppa.line_bytes = sizeof(uint32_t);
+    }
+    const ppa_client_config_t fill_config = {
+        .oper_type = PPA_OPERATION_FILL,
+        .max_pending_trans_num = PPA_PENDING_TRANSACTIONS,
+    };
+    const ppa_client_config_t copy_config = {
+        .oper_type = PPA_OPERATION_SRM,
+        .max_pending_trans_num = PPA_PENDING_TRANSACTIONS,
+    };
+    for (int core = 0; core < PPA_CORE_COUNT; core++)
+    {
+        if (ppa_register_client(&fill_config, &s_ppa.fill_clients[core]) != ESP_OK
+            || ppa_register_client(&copy_config, &s_ppa.copy_clients[core]) != ESP_OK)
+        {
+            ESP_LOGW(TAG, "PPA unavailable; the CPU draws everything");
+            return;
+        }
+    }
+    s_ppa.fill = s_ppa.copy_argb = s_ppa.copy_565 = s_ppa.convert = true;
+}
+
+#endif /* ER_LCD_PPA_ACTIVE */
+
+static void* allocate_psram(size_t bytes)
+{
+#if ER_LCD_PPA_ACTIVE
+    const size_t line_bytes = s_ppa.line_bytes;
+    return heap_caps_aligned_alloc(line_bytes, (bytes + line_bytes - 1U) & ~(line_bytes - 1U), MALLOC_CAP_SPIRAM);
+#else
+    return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+#endif
+}
+
+#if !ER_LCD_FB_RGB565
+
+/** @brief Converts columns of the canonical framebuffer into a logical-shape buffer in the panel's format, on the CPU.
+ */
+static void convert_columns(uint8_t* destination, int x, int y, int width, int height)
+{
+    if (width <= 0)
+    {
+        return;
+    }
+    const size_t pixel_bytes = (size_t)s_lcd.panel_bytes_per_pixel;
+    for (int row = y; row < y + height; row++)
+    {
+        const size_t offset = (size_t)row * s_lcd.width + x;
+        fb_to_panel_row(destination + offset * pixel_bytes, s_lcd.framebuffer + offset, width, (int)pixel_bytes);
+    }
+}
+
+/** @brief Converts a region of the canonical framebuffer into a logical-shape buffer in the panel's format. */
+static void convert_region(uint8_t* destination, const ERRect* region)
+{
+#if ER_LCD_PPA_ACTIVE
+    const PpaPicture target = {destination, s_lcd.width, s_lcd.height, s_lcd.panel_bytes_per_pixel};
+    const PpaPicture canonical = ppa_canonical_picture();
+    int middle_x = 0;
+    int middle_width = 0;
+    if (s_ppa.convert && ppa_whole_lines(&target, region->x, region->width, region->height, &middle_x, &middle_width)
+        && ppa_succeeded(
+            ppa_copy_block(&canonical, middle_x, region->y, &target, middle_x, region->y, middle_width, region->height),
+            &s_ppa.convert))
+    {
+        convert_columns(destination, region->x, region->y, middle_x - region->x, region->height);
+        convert_columns(destination,
+                        middle_x + middle_width,
+                        region->y,
+                        region->x + region->width - (middle_x + middle_width),
+                        region->height);
+        return;
+    }
+#endif
+    convert_columns(destination, region->x, region->y, region->width, region->height);
+}
+
+#endif /* !ER_LCD_FB_RGB565 */
+
 /**
  * @brief Copies what a panel framebuffer missed from the one flipped last (copy path, page flips).
  *
@@ -443,12 +980,13 @@ static void catch_up(int target, ERRect* bounds)
         return;
     }
     const int previous = (target + s_lcd.panel_framebuffer_count - 1) % s_lcd.panel_framebuffer_count;
-    const uint16_t* source_buffer = s_lcd.panel_framebuffers[previous];
-    uint16_t* destination_buffer = s_lcd.panel_framebuffers[target];
-    const size_t row_bytes = (size_t)missed.width * sizeof(uint16_t);
+    const uint8_t* source_buffer = s_lcd.panel_framebuffers[previous];
+    uint8_t* destination_buffer = s_lcd.panel_framebuffers[target];
+    const size_t pixel_bytes = (size_t)s_lcd.panel_bytes_per_pixel;
+    const size_t row_bytes = (size_t)missed.width * pixel_bytes;
     for (int row = missed.y; row < missed.y + missed.height; row++)
     {
-        const size_t offset = (size_t)row * s_lcd.panel_width + missed.x;
+        const size_t offset = ((size_t)row * s_lcd.panel_width + missed.x) * pixel_bytes;
         memcpy(destination_buffer + offset, source_buffer + offset, row_bytes);
     }
     union_rect(bounds, &missed);
@@ -461,26 +999,26 @@ static void catch_up(int target, ERRect* bounds)
  * @param[in]     region       The region, logical.
  * @param[in,out] bounds       Grown to cover the region's panel rect.
  */
-static void present_region(uint16_t* destination, const ERRect* region, ERRect* bounds)
+static void present_region(uint8_t* destination, const ERRect* region, ERRect* bounds)
 {
-#if ER_LCD_FB_RGB565
-    const uint16_t* source = s_lcd.framebuffer;
-#else
-    for (int row = 0; row < region->height; row++)
-    {
-        const size_t offset = (size_t)(region->y + row) * s_lcd.width + region->x;
-        fb_to_565_row(s_lcd.shadow + offset, s_lcd.framebuffer + offset, region->width);
-    }
-    const uint16_t* source = s_lcd.shadow;
-#endif
+    const int pixel_bytes = s_lcd.panel_bytes_per_pixel;
     ERRect panel_rect = *region;
     er_display_rect_to_panel(&panel_rect);
-    er_rotate_copy(source,
-                   s_lcd.width * (int)sizeof(uint16_t),
-                   destination,
-                   s_lcd.panel_width * (int)sizeof(uint16_t),
-                   (int)sizeof(uint16_t),
-                   &panel_rect);
+#if ER_LCD_FB_RGB565
+    const uint8_t* source = (const uint8_t*)s_lcd.framebuffer;
+#else
+    if (!s_lcd.rotated)
+    {
+        /* Logical and panel coordinates agree: convert straight into the panel framebuffer. */
+        convert_region(destination, region);
+        union_rect(bounds, &panel_rect);
+        return;
+    }
+    convert_region(s_lcd.shadow, region);
+    const uint8_t* source = s_lcd.shadow;
+#endif
+    er_rotate_copy(
+        source, s_lcd.width * pixel_bytes, destination, s_lcd.panel_width * pixel_bytes, pixel_bytes, &panel_rect);
     union_rect(bounds, &panel_rect);
 }
 
@@ -588,6 +1126,41 @@ static inline uint32_t* pie_src_stage(void)
 static bool s_pie = false; /* PIE routines enabled (self-test passed at init) */
 #endif
 
+/** @brief Sets columns of the framebuffer to one opaque pixel, on the CPU. */
+static void fill_columns(fbpx_t pixel, int x, int y, int width, int height)
+{
+    if (width <= 0)
+    {
+        return;
+    }
+    for (int row = 0; row < height; row++)
+    {
+        fbpx_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
+        for (int column = 0; column < width; column++)
+        {
+            destination_row[column] = pixel;
+        }
+    }
+}
+
+/** @brief Sets an (already-clipped) rect of the framebuffer to one opaque pixel. */
+static void fill_opaque(fbpx_t pixel, int x, int y, int width, int height)
+{
+#if ER_LCD_PPA_ACTIVE
+    const PpaPicture canonical = ppa_canonical_picture();
+    int middle_x = 0;
+    int middle_width = 0;
+    if (s_ppa.fill && ppa_whole_lines(&canonical, x, width, height, &middle_x, &middle_width)
+        && ppa_succeeded(ppa_fill_block(&canonical, pixel, middle_x, y, middle_width, height), &s_ppa.fill))
+    {
+        fill_columns(pixel, x, y, middle_x - x, height);
+        fill_columns(pixel, middle_x + middle_width, y, x + width - (middle_x + middle_width), height);
+        return;
+    }
+#endif
+    fill_columns(pixel, x, y, width, height);
+}
+
 /** @brief Fills a rect with a straight-alpha ARGB8888 color, composited over the framebuffer. */
 static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ctx)
 {
@@ -606,44 +1179,40 @@ static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ct
         (alpha << 24) | (premultiplied_red << 16) | (premultiplied_green << 8) | premultiplied_blue;
     const fbpx_t opaque_pixel = fb_store(ARGB_OPAQUE_ALPHA | (argb & 0x00FFFFFFU));
 
+    if (alpha == ALPHA_OPAQUE)
+    {
+        fill_opaque(opaque_pixel, x, y, width, height);
+        mark_dirty(x, y, width, height);
+        return;
+    }
     for (int row = 0; row < height; row++)
     {
         fbpx_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
-        if (alpha == ALPHA_OPAQUE)
-        {
-            for (int column = 0; column < width; column++)
-            {
-                destination_row[column] = opaque_pixel;
-            }
-        }
-        else
-        {
-            /* Translucent fill: stage the row internally (see blend_cb). */
-            fbpx_t* stage = (width <= ER_ROW_STAGE_MAX) ? row_stage() : destination_row;
-            if (stage != destination_row)
-                memcpy(stage, destination_row, (size_t)width * sizeof(fbpx_t));
-            int first_scalar_column = 0;
+        /* Translucent fill: stage the row internally (see blend_cb). */
+        fbpx_t* stage = (width <= ER_ROW_STAGE_MAX) ? row_stage() : destination_row;
+        if (stage != destination_row)
+            memcpy(stage, destination_row, (size_t)width * sizeof(fbpx_t));
+        int first_scalar_column = 0;
 #if ER_LCD_PIE_ACTIVE
-            if (alpha != 0U && s_pie && stage == row_stage() && width >= ER_PIE_LANES)
-            {
-                const int group_count = width / ER_PIE_LANES;
-                er_pie_fill_row_565(stage, source_pixel, group_count);
+        if (alpha != 0U && s_pie && stage == row_stage() && width >= ER_PIE_LANES)
+        {
+            const int group_count = width / ER_PIE_LANES;
+            er_pie_fill_row_565(stage, source_pixel, group_count);
 
-                for (int column = group_count * ER_PIE_LANES; column < width; column++)
-                {
-                    stage[column] = er_pie_blend_pixel_565(
-                        stage[column], source_pixel, ER_PIE_ALPHA_OPAQUE, ER_PIE_FILL_MATH, column);
-                }
-                first_scalar_column = width;
-            }
-#endif
-            for (int column = first_scalar_column; column < width; column++)
+            for (int column = group_count * ER_PIE_LANES; column < width; column++)
             {
-                stage[column] = over_premul_fast(stage[column], source_pixel);
+                stage[column] =
+                    er_pie_blend_pixel_565(stage[column], source_pixel, ER_PIE_ALPHA_OPAQUE, ER_PIE_FILL_MATH, column);
             }
-            if (stage != destination_row)
-                memcpy(destination_row, stage, (size_t)width * sizeof(fbpx_t));
+            first_scalar_column = width;
         }
+#endif
+        for (int column = first_scalar_column; column < width; column++)
+        {
+            stage[column] = over_premul_fast(stage[column], source_pixel);
+        }
+        if (stage != destination_row)
+            memcpy(destination_row, stage, (size_t)width * sizeof(fbpx_t));
     }
     mark_dirty(x, y, width, height);
 }
@@ -682,6 +1251,63 @@ static void copy_cb(const void* source, int source_stride_bytes, int x, int y, i
     mark_dirty(x, y, width, height);
 }
 
+/**
+ * @brief Copies columns of an opaque source into the framebuffer, on the CPU.
+ *
+ * @param[in] source               The source buffer.
+ * @param[in] source_stride_bytes  Bytes from one source row to the next.
+ * @param[in] format               The source's pixel format.
+ * @param[in] skip_x               Source column of the first pixel.
+ * @param[in] skip_y               Source row of the first pixel.
+ * @param[in] x                    Framebuffer column of the first pixel.
+ * @param[in] y                    Framebuffer row of the first pixel.
+ * @param[in] width                Columns; none when 0 or less.
+ * @param[in] height               Rows.
+ */
+static void copy_fmt_columns(const void* source,
+                             int source_stride_bytes,
+                             ERImageFormat format,
+                             int skip_x,
+                             int skip_y,
+                             int x,
+                             int y,
+                             int width,
+                             int height)
+{
+    if (width <= 0)
+    {
+        return;
+    }
+    if (format == ER_IMAGE_RGB565)
+    {
+        for (int row = 0; row < height; row++)
+        {
+            const uint16_t* source_row =
+                (const uint16_t*)((const uint8_t*)source + (size_t)(skip_y + row) * source_stride_bytes) + skip_x;
+            fbpx_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
+#if ER_LCD_FB_RGB565
+            memcpy(destination_row, source_row, (size_t)width * sizeof(fbpx_t));
+#else
+            for (int column = 0; column < width; column++)
+            {
+                destination_row[column] = fb_from_565_px(source_row[column]);
+            }
+#endif
+        }
+        return;
+    }
+    for (int row = 0; row < height; row++)
+    {
+        const uint32_t* source_row =
+            (const uint32_t*)((const uint8_t*)source + (size_t)(skip_y + row) * source_stride_bytes) + skip_x;
+        fbpx_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
+        for (int column = 0; column < width; column++)
+        {
+            destination_row[column] = fb_store(source_row[column]); /* opaque contract: no alpha inspection */
+        }
+    }
+}
+
 /** @brief Copies a KNOWN-FULLY-OPAQUE source in its native format into the framebuffer (replace).
  *
  *  The engine only routes buffers its registration-time opacity scan proved opaque (RGB565 is
@@ -700,41 +1326,30 @@ static void copy_fmt_cb(
     }
     const int skip_x = x - original_x;
     const int skip_y = y - original_y;
-    if (format == ER_IMAGE_RGB565)
+#if ER_LCD_PPA_ACTIVE
+    /* The PPA reads RAM only, and a source row has to be a whole number of pixels. */
+    const int source_bytes = format == ER_IMAGE_RGB565 ? RGB565_BYTES : (int)sizeof(uint32_t);
+    bool* const operation_enabled = format == ER_IMAGE_RGB565 ? &s_ppa.copy_565 : &s_ppa.copy_argb;
+    const PpaPicture canonical = ppa_canonical_picture();
+    const PpaPicture picture = {(void*)source, source_stride_bytes / source_bytes, skip_y + height, source_bytes};
+    int middle_x = 0;
+    int middle_width = 0;
+    if (*operation_enabled && source_stride_bytes > 0 && (source_stride_bytes % source_bytes) == 0
+        && (esp_ptr_internal(source) || esp_ptr_external_ram(source))
+        && ppa_whole_lines(&canonical, x, width, height, &middle_x, &middle_width)
+        && ppa_succeeded(
+            ppa_copy_block(&picture, skip_x + middle_x - x, skip_y, &canonical, middle_x, y, middle_width, height),
+            operation_enabled))
     {
-        for (int row = 0; row < height; row++)
-        {
-            const uint16_t* source_row =
-                (const uint16_t*)((const uint8_t*)source + (size_t)(skip_y + row) * source_stride_bytes) + skip_x;
-            fbpx_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
-#if ER_LCD_FB_RGB565
-            memcpy(destination_row, source_row, (size_t)width * sizeof(fbpx_t));
-#else
-            for (int column = 0; column < width; column++)
-            {
-                /* Expand 565 → opaque ARGB canonical pixel (bit replication, matching the engine). */
-                const uint32_t red5 = (source_row[column] >> 11) & 0x1FU;
-                const uint32_t green6 = (source_row[column] >> 5) & 0x3FU;
-                const uint32_t blue5 = source_row[column] & 0x1FU;
-                destination_row[column] = ARGB_OPAQUE_ALPHA | (((red5 << 3) | (red5 >> 2)) << 16)
-                                          | (((green6 << 2) | (green6 >> 4)) << 8) | ((blue5 << 3) | (blue5 >> 2));
-            }
+        const int right_x = middle_x + middle_width;
+        copy_fmt_columns(source, source_stride_bytes, format, skip_x, skip_y, x, y, middle_x - x, height);
+        copy_fmt_columns(
+            source, source_stride_bytes, format, skip_x + right_x - x, skip_y, right_x, y, x + width - right_x, height);
+        mark_dirty(x, y, width, height);
+        return;
+    }
 #endif
-        }
-    }
-    else
-    {
-        for (int row = 0; row < height; row++)
-        {
-            const uint32_t* source_row =
-                (const uint32_t*)((const uint8_t*)source + (size_t)(skip_y + row) * source_stride_bytes) + skip_x;
-            fbpx_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
-            for (int column = 0; column < width; column++)
-            {
-                destination_row[column] = fb_store(source_row[column]); /* opaque contract: no alpha inspection */
-            }
-        }
-    }
+    copy_fmt_columns(source, source_stride_bytes, format, skip_x, skip_y, x, y, width, height);
     mark_dirty(x, y, width, height);
 }
 
@@ -836,6 +1451,15 @@ bool er_esp32_lcd_pie_enabled(void)
 #endif
 }
 
+bool er_esp32_lcd_ppa_enabled(void)
+{
+#if ER_LCD_PPA_ACTIVE
+    return s_ppa.fill || s_ppa.copy_argb || s_ppa.copy_565 || s_ppa.convert;
+#else
+    return false;
+#endif
+}
+
 /** @brief Pushes the painted (dirty) region to the panel, re-compositing the overlay. */
 void er_esp32_lcd_present(void)
 {
@@ -901,7 +1525,7 @@ void er_esp32_lcd_present(void)
     }
 
     const int target = page_flips ? s_lcd.back : 0;
-    uint16_t* destination = s_lcd.panel_framebuffers[target];
+    uint8_t* destination = s_lcd.panel_framebuffers[target];
     ERRect bounds = {0, 0, 0, 0}; /* panel coordinates: the cache-writeback window */
     ERRect fresh = {0, 0, 0, 0};  /* panel coordinates: what this present turns in from the canonical framebuffer */
     /* Where the app drew over the overlay, put it back before the region goes out. */
@@ -1015,13 +1639,9 @@ void er_esp32_lcd_overlay_capture(int x, int y, int width, int height)
  - Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-/** @brief ISR callback at each frame boundary: scan-out has moved to the framebuffer flipped last. */
-static bool
-frame_buf_complete_cb(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t* event_data, void* user_ctx)
+/** @brief Counts a frame boundary from the panel's ISR: scan-out has moved to the framebuffer flipped last. */
+static bool count_frame_boundary(void)
 {
-    (void)panel;
-    (void)event_data;
-    (void)user_ctx;
     BaseType_t higher_priority_woken = pdFALSE;
     s_lcd.frame_count++;
     if (s_lcd.flip_done)
@@ -1029,6 +1649,117 @@ frame_buf_complete_cb(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_even
         xSemaphoreGiveFromISR(s_lcd.flip_done, &higher_priority_woken);
     }
     return higher_priority_woken == pdTRUE;
+}
+
+#if CONFIG_SOC_LCDCAM_RGB_LCD_SUPPORTED
+static bool rgb_frame_buf_complete_cb(esp_lcd_panel_handle_t panel,
+                                      const esp_lcd_rgb_panel_event_data_t* event_data,
+                                      void* user_ctx)
+{
+    (void)panel;
+    (void)event_data;
+    (void)user_ctx;
+    return count_frame_boundary();
+}
+#endif
+
+#if CONFIG_SOC_MIPI_DSI_SUPPORTED
+static bool
+dsi_frame_buf_complete_cb(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t* event_data, void* user_ctx)
+{
+    (void)panel;
+    (void)event_data;
+    (void)user_ctx;
+    return count_frame_boundary();
+}
+#endif
+
+/**
+ * @brief Fetches the first @p count framebuffers the panel driver allocated.
+ *
+ * @return ESP_OK, or an error when the panel has fewer, or this chip lacks the panel's peripheral.
+ */
+static esp_err_t get_frame_buffers(int count, void** framebuffer0, void** framebuffer1, void** framebuffer2)
+{
+    if (s_lcd.panel_kind == PANEL_KIND_DSI)
+    {
+#if CONFIG_SOC_MIPI_DSI_SUPPORTED
+        switch (count)
+        {
+            case TRIPLE_BUFFER_COUNT:
+                return esp_lcd_dpi_panel_get_frame_buffer(s_lcd.panel, count, framebuffer0, framebuffer1, framebuffer2);
+            case DOUBLE_BUFFER_COUNT:
+                return esp_lcd_dpi_panel_get_frame_buffer(s_lcd.panel, count, framebuffer0, framebuffer1);
+            default:
+                return esp_lcd_dpi_panel_get_frame_buffer(s_lcd.panel, 1, framebuffer0);
+        }
+#else
+        return ESP_ERR_NOT_SUPPORTED;
+#endif
+    }
+#if CONFIG_SOC_LCDCAM_RGB_LCD_SUPPORTED
+    switch (count)
+    {
+        case TRIPLE_BUFFER_COUNT:
+            return esp_lcd_rgb_panel_get_frame_buffer(s_lcd.panel, count, framebuffer0, framebuffer1, framebuffer2);
+        case DOUBLE_BUFFER_COUNT:
+            return esp_lcd_rgb_panel_get_frame_buffer(s_lcd.panel, count, framebuffer0, framebuffer1);
+        default:
+            return esp_lcd_rgb_panel_get_frame_buffer(s_lcd.panel, 1, framebuffer0);
+    }
+#else
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
+/** @brief Registers the frame-boundary callback that page flips wait on. */
+static esp_err_t register_frame_callback(void)
+{
+    if (s_lcd.panel_kind == PANEL_KIND_DSI)
+    {
+#if CONFIG_SOC_MIPI_DSI_SUPPORTED
+        const esp_lcd_dpi_panel_event_callbacks_t callbacks = {
+            .on_frame_buf_complete = dsi_frame_buf_complete_cb,
+        };
+        return esp_lcd_dpi_panel_register_event_callbacks(s_lcd.panel, &callbacks, NULL);
+#else
+        return ESP_ERR_NOT_SUPPORTED;
+#endif
+    }
+#if CONFIG_SOC_LCDCAM_RGB_LCD_SUPPORTED
+    const esp_lcd_rgb_panel_event_callbacks_t callbacks = {
+        .on_frame_buf_complete = rgb_frame_buf_complete_cb,
+    };
+    return esp_lcd_rgb_panel_register_event_callbacks(s_lcd.panel, &callbacks, NULL);
+#else
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
+/**
+ * @brief Makes sure a rotated ARGB8888 build has its shadow buffer: the canonical framebuffer in the panel's format,
+ *        for er_rotate_copy() to read.
+ *
+ * @return false when the allocation fails.
+ */
+static bool ensure_shadow(int width, int height)
+{
+#if ER_LCD_FB_RGB565
+    (void)width;
+    (void)height;
+    return true;
+#else
+    if (s_lcd.shadow)
+    {
+        return true;
+    }
+    s_lcd.shadow = (uint8_t*)allocate_psram((size_t)width * height * (size_t)s_lcd.panel_bytes_per_pixel);
+    if (!s_lcd.shadow)
+    {
+        ESP_LOGE(TAG, "shadow framebuffer alloc failed");
+    }
+    return s_lcd.shadow != NULL;
+#endif
 }
 
 bool er_esp32_lcd_backend_rotation_changed(void)
@@ -1043,6 +1774,11 @@ bool er_esp32_lcd_backend_rotation_changed(void)
     }
     const ERDisplayRotation rotation = er_get_display_rotation();
     const bool swapped = rotation == ER_ROTATION_90 || rotation == ER_ROTATION_270;
+    if (rotation != ER_ROTATION_0 && !ensure_shadow(width, height))
+    {
+        return false;
+    }
+    s_lcd.rotated = rotation != ER_ROTATION_0;
     s_lcd.width = width;
     s_lcd.height = height;
     s_lcd.panel_width = swapped ? height : width;
@@ -1063,7 +1799,7 @@ bool er_esp32_lcd_backend_rotation_changed(void)
     return true;
 }
 
-bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
+static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERLcdPixelFormat panel_format)
 {
     int width = 0;
     int height = 0;
@@ -1072,9 +1808,23 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
         ESP_LOGE(TAG, "no display size: call er_set_display_rotation() first");
         return false;
     }
+    if (panel_format != ER_LCD_PIXEL_RGB565 && panel_format != ER_LCD_PIXEL_RGB888)
+    {
+        ESP_LOGE(TAG, "unknown panel pixel format %d", (int)panel_format);
+        return false;
+    }
+    if (ER_LCD_FB_RGB565 && panel_format != ER_LCD_PIXEL_RGB565)
+    {
+        ESP_LOGE(TAG, "an RGB888 panel needs the ARGB8888 canonical framebuffer: build with ER_LCD_FB_RGB565=0");
+        return false;
+    }
     const ERDisplayRotation rotation = er_get_display_rotation();
     const bool swapped = rotation == ER_ROTATION_90 || rotation == ER_ROTATION_270;
     s_lcd.panel = panel;
+    s_lcd.panel_kind = panel_kind;
+    s_lcd.panel_format = panel_format;
+    s_lcd.panel_bytes_per_pixel = panel_format == ER_LCD_PIXEL_RGB888 ? RGB888_BYTES : RGB565_BYTES;
+    s_lcd.rotated = rotation != ER_ROTATION_0;
     s_lcd.width = width; /* logical (canonical framebuffer) */
     s_lcd.height = height;
     s_lcd.panel_width = swapped ? height : width;
@@ -1094,20 +1844,19 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
     void* framebuffer1 = NULL;
     void* framebuffer2 = NULL;
     s_lcd.panel_framebuffer_count = 0;
-    if (esp_lcd_rgb_panel_get_frame_buffer(panel, TRIPLE_BUFFER_COUNT, &framebuffer0, &framebuffer1, &framebuffer2)
-            == ESP_OK
-        && framebuffer0 && framebuffer1 && framebuffer2 && framebuffer0 != framebuffer1 && framebuffer0 != framebuffer2
+    if (get_frame_buffers(TRIPLE_BUFFER_COUNT, &framebuffer0, &framebuffer1, &framebuffer2) == ESP_OK && framebuffer0
+        && framebuffer1 && framebuffer2 && framebuffer0 != framebuffer1 && framebuffer0 != framebuffer2
         && framebuffer1 != framebuffer2)
     {
         s_lcd.panel_framebuffer_count = TRIPLE_BUFFER_COUNT;
     }
-    else if (esp_lcd_rgb_panel_get_frame_buffer(panel, DOUBLE_BUFFER_COUNT, &framebuffer0, &framebuffer1) == ESP_OK
-             && framebuffer0 && framebuffer1 && framebuffer0 != framebuffer1)
+    else if (get_frame_buffers(DOUBLE_BUFFER_COUNT, &framebuffer0, &framebuffer1, NULL) == ESP_OK && framebuffer0
+             && framebuffer1 && framebuffer0 != framebuffer1)
     {
         s_lcd.panel_framebuffer_count = DOUBLE_BUFFER_COUNT;
         framebuffer2 = NULL;
     }
-    else if (esp_lcd_rgb_panel_get_frame_buffer(panel, 1, &framebuffer0) == ESP_OK && framebuffer0)
+    else if (get_frame_buffers(1, &framebuffer0, NULL, NULL) == ESP_OK && framebuffer0)
     {
         s_lcd.panel_framebuffer_count = 1;
         framebuffer1 = NULL;
@@ -1118,9 +1867,9 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
         ESP_LOGE(TAG, "the panel has no framebuffer");
         return false;
     }
-    s_lcd.panel_framebuffers[0] = (uint16_t*)framebuffer0;
-    s_lcd.panel_framebuffers[1] = (uint16_t*)framebuffer1;
-    s_lcd.panel_framebuffers[2] = (uint16_t*)framebuffer2;
+    s_lcd.panel_framebuffers[0] = (uint8_t*)framebuffer0;
+    s_lcd.panel_framebuffers[1] = (uint8_t*)framebuffer1;
+    s_lcd.panel_framebuffers[2] = (uint8_t*)framebuffer2;
     s_lcd.back = s_lcd.panel_framebuffer_count > 1 ? 1 : 0; /* with page flips fb0 shows first; draw into fb1 */
     for (int index = 0; index < TRIPLE_BUFFER_COUNT; index++)
     {
@@ -1133,10 +1882,7 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
     if (s_lcd.panel_framebuffer_count > 1)
     {
         s_lcd.flip_done = xSemaphoreCreateBinary();
-        const esp_lcd_rgb_panel_event_callbacks_t callbacks = {
-            .on_frame_buf_complete = frame_buf_complete_cb,
-        };
-        if (!s_lcd.flip_done || esp_lcd_rgb_panel_register_event_callbacks(panel, &callbacks, NULL) != ESP_OK)
+        if (!s_lcd.flip_done || register_frame_callback() != ESP_OK)
         {
             ESP_LOGW(TAG, "frame_buf_complete callback unavailable; drawing into one framebuffer");
             if (s_lcd.flip_done)
@@ -1155,15 +1901,19 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
      * the panel format (RGB565), an identity rotation (blits land at panel coordinates), and two or
      * more panel framebuffers. The engine's multi-buffer damage replay brings each one up to date, so
      * no canonical framebuffer is required at all. */
-    s_lcd.direct = (ER_LCD_DIRECT != 0) && (ER_LCD_FB_RGB565 != 0) && rotation == ER_ROTATION_0
-                   && s_lcd.panel_framebuffer_count > 1;
+    s_lcd.direct = (ER_LCD_DIRECT != 0) && (ER_LCD_FB_RGB565 != 0) && panel_format == ER_LCD_PIXEL_RGB565
+                   && rotation == ER_ROTATION_0 && s_lcd.panel_framebuffer_count > 1;
+
+#if ER_LCD_PPA_ACTIVE
+    ppa_start(); /* before the framebuffers: it reads the cache line size they are allocated on */
+#endif
 
     if (s_lcd.direct)
     {
         /* All panel framebuffers start as the composite target; clear them to opaque black. */
         for (int index = 0; index < s_lcd.panel_framebuffer_count; index++)
         {
-            memset(s_lcd.panel_framebuffers[index], 0, (size_t)width * height * sizeof(uint16_t));
+            memset(s_lcd.panel_framebuffers[index], 0, (size_t)width * height * (size_t)s_lcd.panel_bytes_per_pixel);
         }
         /* Push fb0 full-screen once: writes the cleared pixels back through the cache and makes
          * fb0 the displayed buffer, so the panel shows black instead of allocation garbage. */
@@ -1172,7 +1922,7 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
     }
     else
     {
-        s_lcd.framebuffer = (fbpx_t*)heap_caps_malloc((size_t)width * height * sizeof(fbpx_t), MALLOC_CAP_SPIRAM);
+        s_lcd.framebuffer = (fbpx_t*)allocate_psram((size_t)width * height * sizeof(fbpx_t));
         if (!s_lcd.framebuffer)
         {
             ESP_LOGE(TAG,
@@ -1185,16 +1935,12 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
         {
             s_lcd.framebuffer[index] = FB_CLEAR_PX;
         }
-#if !ER_LCD_FB_RGB565
-        s_lcd.shadow = (uint16_t*)heap_caps_malloc((size_t)width * height * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
-        if (!s_lcd.shadow)
+        if (s_lcd.rotated && !ensure_shadow(width, height))
         {
-            ESP_LOGE(TAG, "RGB565 shadow alloc failed");
             heap_caps_free(s_lcd.framebuffer);
             s_lcd.framebuffer = NULL;
             return false;
         }
-#endif
     }
 
     static EmbeddedRenderBackend backend;
@@ -1217,17 +1963,36 @@ bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel)
     s_pie = er_pie_blend_selftest();
     ESP_LOGI(TAG, "PIE SIMD blend: %s", s_pie ? "self-test passed, enabled" : "SELF-TEST FAILED, using C loops");
 #endif
+#if ER_LCD_PPA_ACTIVE
+    if (er_esp32_lcd_ppa_enabled())
+    {
+        ppa_selftest();
+    }
+#endif
 
     ESP_LOGI(TAG,
-             "LCD backend ready: logical %dx%d, panel %dx%d, rotation %d°, %s %s",
+             "LCD backend ready: %s %s panel, logical %dx%d, panel %dx%d, rotation %d°, %d fb(s), %s %s",
+             panel_kind == PANEL_KIND_DSI ? "MIPI-DSI" : "RGB",
+             panel_format == ER_LCD_PIXEL_RGB888 ? "RGB888" : "RGB565",
              width,
              height,
              s_lcd.panel_width,
              s_lcd.panel_height,
              (int)rotation,
+             s_lcd.panel_framebuffer_count,
              s_lcd.direct ? "DIRECT to panel fbs," : "canonical fb",
              s_lcd.direct       ? "no canonical fb"
              : ER_LCD_FB_RGB565 ? "RGB565"
                                 : "ARGB8888");
     return true;
+}
+
+bool er_esp32_lcd_backend_init(esp_lcd_panel_handle_t panel, ERLcdPixelFormat panel_format)
+{
+    return backend_init(panel, PANEL_KIND_RGB, panel_format);
+}
+
+bool er_esp32_lcd_backend_init_dsi(esp_lcd_panel_handle_t panel, ERLcdPixelFormat panel_format)
+{
+    return backend_init(panel, PANEL_KIND_DSI, panel_format);
 }
