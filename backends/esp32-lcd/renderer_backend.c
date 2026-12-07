@@ -537,8 +537,11 @@ static void* allocate_psram(size_t bytes);
  - PPA (ESP32-P4)
  ---------------------------------------------------------------------------------------------------------------------*/
 
-/** @brief Transactions a PPA client can hold at once: one per render worker and one for the host task. */
-#define PPA_PENDING_TRANSACTIONS 4
+/** @brief Transactions a PPA client can hold at once. Calls block, so a client only ever has one. */
+#define PPA_PENDING_TRANSACTIONS 1
+
+/** @brief Cores that can draw at once. */
+#define PPA_CORE_COUNT configNUMBER_OF_CORES
 
 /** @brief Self-test picture: wide enough that its middle block covers whole cache lines in every format. */
 #define PPA_TEST_WIDTH 128
@@ -559,9 +562,10 @@ typedef struct
 
 typedef struct
 {
-    ppa_client_handle_t fill_client;
-    ppa_client_handle_t copy_client; /**< Scale-rotate-mirror at 1:1: a copy that converts the format. */
-    size_t line_bytes;               /**< Cache line size of PSRAM. */
+    /* One pair per core: render workers are core-pinned, and the driver is only safe between separate clients. */
+    ppa_client_handle_t fill_clients[PPA_CORE_COUNT];
+    ppa_client_handle_t copy_clients[PPA_CORE_COUNT]; /**< Scale-rotate-mirror at 1:1: a copy that converts. */
+    size_t line_bytes;                                /**< Cache line size of PSRAM. */
     /* One switch per operation, cleared when its self-test fails or the driver refuses a call. */
     bool fill;
     bool copy_argb;
@@ -629,7 +633,7 @@ static esp_err_t ppa_fill_block(const PpaPicture* picture, uint32_t argb, int x,
         .fill_argb_color = {.val = argb},
         .mode = PPA_TRANS_MODE_BLOCKING,
     };
-    return ppa_do_fill(s_ppa.fill_client, &config);
+    return ppa_do_fill(s_ppa.fill_clients[xPortGetCoreID()], &config);
 }
 
 /** @brief Copies a block from one picture to another, converting the format. The output is opaque. */
@@ -676,7 +680,7 @@ static esp_err_t ppa_copy_block(const PpaPicture* source,
         .alpha_fix_val = ALPHA_OPAQUE,
         .mode = PPA_TRANS_MODE_BLOCKING,
     };
-    return ppa_do_scale_rotate_mirror(s_ppa.copy_client, &config);
+    return ppa_do_scale_rotate_mirror(s_ppa.copy_clients[xPortGetCoreID()], &config);
 }
 
 /**
@@ -893,11 +897,14 @@ static void ppa_start(void)
         .oper_type = PPA_OPERATION_SRM,
         .max_pending_trans_num = PPA_PENDING_TRANSACTIONS,
     };
-    if (ppa_register_client(&fill_config, &s_ppa.fill_client) != ESP_OK
-        || ppa_register_client(&copy_config, &s_ppa.copy_client) != ESP_OK)
+    for (int core = 0; core < PPA_CORE_COUNT; core++)
     {
-        ESP_LOGW(TAG, "PPA unavailable; the CPU draws everything");
-        return;
+        if (ppa_register_client(&fill_config, &s_ppa.fill_clients[core]) != ESP_OK
+            || ppa_register_client(&copy_config, &s_ppa.copy_clients[core]) != ESP_OK)
+        {
+            ESP_LOGW(TAG, "PPA unavailable; the CPU draws everything");
+            return;
+        }
     }
     s_ppa.fill = s_ppa.copy_argb = s_ppa.copy_565 = s_ppa.convert = true;
 }
