@@ -65,6 +65,7 @@ extern "C"
      * The same backend as er_esp32_lcd_backend_init(), for a DPI panel handle: esp_lcd_new_panel_dpi(), or a
      * vendor driver built on it. Set num_fbs to 3 in the panel's esp_lcd_dpi_panel_config_t for direct mode
      * with tear-free page flips; with 1 the backend draws into the live framebuffer and can tear.
+     * Set CONFIG_LCD_DSI_ISR_CACHE_SAFE=y, or the panel flashes blue whenever flash is written.
      *
      * @param[in] panel         An initialised esp_lcd MIPI-DSI DPI panel handle.
      * @param[in] panel_format  The panel's in_color_format: ER_LCD_PIXEL_RGB565 for LCD_COLOR_FMT_RGB565,

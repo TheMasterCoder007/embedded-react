@@ -29,6 +29,11 @@
 #include "esp32_lcd_backend.h"
 #include "native_renderer.h"
 
+#if ER_HOTRELOAD
+#include "driver/usb_serial_jtag.h"
+#include "erb_package_reload.h"
+#endif
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -43,6 +48,12 @@
 #define ERB_FONT_COUNT 16
 #define ERROR_MESSAGE_BYTES 160
 
+// hot reload over the USB port
+#define RELOAD_CHUNK_BYTES 4096U
+#define RELOAD_USB_RX_BYTES 8192U
+#define RELOAD_USB_TX_BYTES 4096U
+#define RELOAD_READ_BYTES 512
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -51,6 +62,12 @@
 static uint32_t s_arena[ERB_ARENA_BYTES / sizeof(uint32_t)];
 static BitmapFont s_fonts[ERB_FONT_COUNT];
 static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ERB_FONT_COUNT};
+
+// hot reload receiver
+#if ER_HOTRELOAD
+static ErbPackageReload s_reload;
+static uint32_t s_reload_buffer[ERB_PACKAGE_RELOAD_BUFFER_BYTES(RELOAD_CHUNK_BYTES) / sizeof(uint32_t)];
+#endif
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
@@ -68,6 +85,51 @@ static void host_log(const char* line, void* context)
     ESP_LOGI(LOG_TAG, "%s", line);
 }
 
+#if ER_HOTRELOAD
+/**
+ * @brief Readies the receiver and the USB port it reads, after the package has booted.
+ *
+ * @param slots - The board's package slots.
+ * @param config - What a reloaded package loads with.
+ * @param boot - What the boot found.
+ */
+static void reload_start(const ErbPackageSlots* slots, const ErbConfig* config, const ErbPackageSlotBoot* boot)
+{
+    erb_package_reload_init(
+        &s_reload, slots, config, boot, s_reload_buffer, RELOAD_CHUNK_BYTES, host_log, nullptr);
+
+    usb_serial_jtag_driver_config_t usb_config = {
+        .rx_buffer_size = RELOAD_USB_RX_BYTES,
+        .tx_buffer_size = RELOAD_USB_TX_BYTES,
+    };
+
+    // the console may have installed the driver already, which is just as good
+    const esp_err_t error = usb_serial_jtag_driver_install(&usb_config);
+    if (error != ESP_OK && error != ESP_ERR_INVALID_STATE)
+    {
+        ESP_LOGE(LOG_TAG, "hot reload disabled: %s", esp_err_to_name(error));
+    }
+}
+
+/**
+ * @brief Hands the receiver everything the USB port has. It writes flash and may replace the app, so call it
+ *        between frames.
+ */
+static void reload_poll()
+{
+    uint8_t bytes[RELOAD_READ_BYTES];
+    while (true)
+    {
+        const int count = usb_serial_jtag_read_bytes(bytes, sizeof(bytes), 0);
+        if (count <= 0)
+        {
+            break;
+        }
+        erb_package_reload_feed(&s_reload, bytes, (size_t)count);
+    }
+}
+#endif
+
 /**
  * @brief Loads and starts the configured package from available package slots.
  *
@@ -80,7 +142,8 @@ static void host_log(const char* line, void* context)
 static void load_package()
 {
     ErbPackageSlots slots;
-    if (!erb_package_slots_esp32_open(&slots))
+    const bool slots_found = erb_package_slots_esp32_open(&slots);
+    if (!slots_found)
     {
         ESP_LOGW(LOG_TAG, "package slots not found in the partition table");
     }
@@ -110,6 +173,13 @@ static void load_package()
     {
         ESP_LOGW(LOG_TAG, "no package running");
     }
+
+#if ER_HOTRELOAD
+    if (slots_found)
+    {
+        reload_start(&slots, &config, &boot);
+    }
+#endif
 }
 
 /**
@@ -187,8 +257,17 @@ void app_main()
             {
                 embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                 touch_down = false;
+#if ER_HOTRELOAD
+                // a tap clears a rejected package's error screen
+                erb_package_reload_tap(&s_reload);
+#endif
             }
         }
+
+#if ER_HOTRELOAD
+        // receive a hot reload
+        reload_poll();
+#endif
 
         // update time
         const uint32_t now = now_ms();

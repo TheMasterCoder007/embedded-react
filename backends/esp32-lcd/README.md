@@ -4,7 +4,8 @@ ESP32 backend for `esp_lcd` RGB panels (ESP32-S3, `er_esp32_lcd_backend_init()`)
 (ESP32-P4, `er_esp32_lcd_backend_init_dsi()`): CPU-side fill / copy / blend (with the S3's PIE SIMD unit
 for the blend inner loops), the LCD peripheral DMAs the framebuffer out. Both inits take the panel's
 pixel format, `ER_LCD_PIXEL_RGB565` or `ER_LCD_PIXEL_RGB888`. Give a DSI panel `num_fbs = 3` for page
-flips. The host calls
+flips, and set `CONFIG_LCD_DSI_ISR_CACHE_SAFE=y`: the DSI DMA restarts from an interrupt every frame, and
+without it a flash write stops the panel's refresh and it flashes blue. The host calls
 `er_esp32_lcd_present()` after each `er_commit()`. It picks direct mode (compositing straight into the
 panel's rotating framebuffers, copying what each one missed from the one shown last) or canonical mode (a
 separate framebuffer, copied and optionally rotated on present, page flipping when the panel has 2-3

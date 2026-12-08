@@ -71,6 +71,7 @@
 #include "esp32_lcd_backend.h"
 #include "native_renderer.h"
 
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
@@ -1639,8 +1640,11 @@ void er_esp32_lcd_overlay_capture(int x, int y, int width, int height)
  - Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-/** @brief Counts a frame boundary from the panel's ISR: scan-out has moved to the framebuffer flipped last. */
-static bool count_frame_boundary(void)
+/**
+ * @brief Counts a frame boundary from the panel's ISR: scan-out has moved to the framebuffer flipped last. In IRAM,
+ * with the frame callbacks, so the ISR can run while a flash write has the cache off.
+ */
+static IRAM_ATTR bool count_frame_boundary(void)
 {
     BaseType_t higher_priority_woken = pdFALSE;
     s_lcd.frame_count++;
@@ -1652,9 +1656,9 @@ static bool count_frame_boundary(void)
 }
 
 #if CONFIG_SOC_LCDCAM_RGB_LCD_SUPPORTED
-static bool rgb_frame_buf_complete_cb(esp_lcd_panel_handle_t panel,
-                                      const esp_lcd_rgb_panel_event_data_t* event_data,
-                                      void* user_ctx)
+static IRAM_ATTR bool rgb_frame_buf_complete_cb(esp_lcd_panel_handle_t panel,
+                                                const esp_lcd_rgb_panel_event_data_t* event_data,
+                                                void* user_ctx)
 {
     (void)panel;
     (void)event_data;
@@ -1664,7 +1668,7 @@ static bool rgb_frame_buf_complete_cb(esp_lcd_panel_handle_t panel,
 #endif
 
 #if CONFIG_SOC_MIPI_DSI_SUPPORTED
-static bool
+static IRAM_ATTR bool
 dsi_frame_buf_complete_cb(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t* event_data, void* user_ctx)
 {
     (void)panel;
