@@ -20,6 +20,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - The ESP32 LCD backend drives MIPI-DSI panels on the ESP32-P4: `er_esp32_lcd_backend_init_dsi()`.
 - The ESP32 LCD backend drives RGB888 panels, with no 16-bit banding on gradients and shadows.
 - ESP32-P4: `ER_LCD_PPA=1` draws opaque fills and copies through the pixel processing accelerator.
+- `embedded-react flash` and `pack` take `--board esp32-p4`.
 
 ### Changed
 

@@ -30,8 +30,8 @@ demos/                  JSX demo apps (thermostat, watch-face) written against t
                         Each compiles through both flows.
 
 examples/               End-to-end host integrations: one engine + one backend + one flow,
-                        packaged for a board (linux, linux-aot, esp32-s3, esp32-2432s028r,
-                        rp2040-touch-lcd-1.69).
+                        packaged for a board (linux, linux-aot, esp32-s3, esp32-p4,
+                        esp32-2432s028r, rp2040-touch-lcd-1.69).
 
 tools/                  Developer tooling: the SDL simulator, the WebAssembly simulator build and
                         dev server, the release and version-sync scripts, the consumer smoke test.

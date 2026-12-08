@@ -870,6 +870,7 @@ describe('boards', () => {
   it.each([
     ['esp32-2432s028r', 'esp32/esp32-2432s028r/partitions.csv'],
     ['esp32-s3', 'esp32/esp32-s3/partitions.csv'],
+    ['esp32-p4', 'esp32/esp32-p4/partitions.csv'],
   ])('%s matches %s', (name, csvPath) => {
     const lines = readFileSync(resolve(examples, csvPath), 'utf8').split('\n');
     const slot = label => {
