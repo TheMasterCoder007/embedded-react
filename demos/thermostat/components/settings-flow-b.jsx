@@ -1,0 +1,505 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {useState} from 'react';
+import {
+  View,
+  Text,
+  Pressable,
+  Modal,
+  ScrollView,
+  TextInput,
+} from 'embedded-react';
+import {
+  Button,
+  GAP,
+  HEADER_HEIGHT,
+  Header,
+  LIST_HEIGHT,
+  Label,
+  NetworkRow,
+  PAGE_HEIGHT,
+  PAGE_PADDING,
+  PAGE_WIDTH,
+  SettingRow,
+  ZONES,
+} from './network-views.jsx';
+import {OVERLAY, SCREEN_HEIGHT, SCREEN_WIDTH} from '../layout.js';
+import {THEMES} from '../theme.js';
+
+// Flow B's settings sheet: units, and on a wide panel the Wi-Fi and time-zone pages beside them, drawn as
+// RichApp.jsx draws them in Flow A. The sheet holds the network state itself, since a Flow B component can't
+// call a prop with arguments: the lists are mapped here, where their taps are bound.
+//
+// The firmware's Wi-Fi module fills in what these pages show. Until it does, the status stays NOT CONNECTED,
+// a scan finds nothing, and a time zone is only remembered here.
+
+const THEME = THEMES.dark;
+const UTC_ZONE = 11; // ZONES' index of UTC
+const MIN_PASSPHRASE_LENGTH = 8;
+const MAX_PASSPHRASE_LENGTH = 63;
+const HEX_KEY_LENGTH = 64;
+const PASSWORD_PAGE_HEIGHT =
+  2 * PAGE_PADDING + HEADER_HEIGHT + 44 + 12 + 2 * GAP;
+
+/** The Wi-Fi status, scan results and time zone the pages show, and what their buttons do. */
+function useNetwork() {
+  const [page, setPage] = useState(''); // '' for the sheet, 'wifi' or 'zone'
+  const [wifiLine, setWifiLine] = useState('NOT CONNECTED');
+  const [connectedSsid, setConnectedSsid] = useState('');
+  // Starts with a row only so the list's fields are known; a scan clears it.
+  const [networks, setNetworks] = useState([
+    {ssid: '', rssi: 0, secure: false},
+  ]);
+  const [scanning, setScanning] = useState(true);
+  const [wifiError, setWifiError] = useState('');
+  const [pendingSsid, setPendingSsid] = useState(''); // a secured network waiting for its password
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+  const [zoneIndex, setZoneIndex] = useState(UTC_ZONE);
+
+  const scan = () => {
+    setScanning(true);
+    setNetworks([]);
+    setWifiError('');
+  };
+  const openWifi = () => {
+    setPage('wifi');
+    scan();
+  };
+  const connect = ssid => {
+    setWifiLine(ssid + ' • CONNECTING...');
+  };
+  const pickNetwork = (ssid, secure) => {
+    if (secure) {
+      setPendingSsid(ssid);
+      setPassword('');
+      setPasswordError('');
+      return;
+    }
+    connect(ssid);
+  };
+  // Flow B has no string .length, so slices stand in for it: 8 to 63 characters, or 64 (a raw key).
+  const join = () => {
+    const eighth = password.slice(
+      MIN_PASSPHRASE_LENGTH - 1,
+      MIN_PASSPHRASE_LENGTH,
+    );
+    const sixtyFourth = password.slice(MAX_PASSPHRASE_LENGTH, HEX_KEY_LENGTH);
+    const sixtyFifth = password.slice(HEX_KEY_LENGTH, HEX_KEY_LENGTH + 1);
+    const tooShort = eighth === '';
+    const passphrase = sixtyFourth === '';
+    const rawKey = sixtyFourth !== '' && sixtyFifth === '';
+    if (tooShort || (!passphrase && !rawKey)) {
+      setPasswordError('USE 8-63 CHARACTERS OR 64 HEX DIGITS');
+      return;
+    }
+    connect(pendingSsid);
+    setPendingSsid('');
+  };
+  const forget = () => {
+    setWifiLine('NOT CONNECTED');
+    setConnectedSsid('');
+  };
+  const pickZone = index => {
+    setZoneIndex(index);
+    setPage('');
+  };
+
+  return {
+    page,
+    setPage,
+    wifiLine,
+    connectedSsid,
+    networks,
+    scanning,
+    wifiError,
+    pendingSsid,
+    setPendingSsid,
+    password,
+    setPassword,
+    showPassword,
+    setShowPassword,
+    passwordError,
+    setPasswordError,
+    zoneIndex,
+    scan,
+    openWifi,
+    pickNetwork,
+    join,
+    forget,
+    pickZone,
+  };
+}
+
+/** A °F / °C segment. */
+function Segment({label, on, onPress}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={{
+        flex: 1,
+        height: 44,
+        borderRadius: 9,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: on ? THEME.foreground : THEME.trackBackground,
+      }}>
+      <Text
+        style={{
+          fontSize: 12,
+          letterSpacing: 1,
+          color: on ? THEME.background : THEME.dim,
+        }}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** The sheet's title and close button. */
+function SheetHeader({onClose}) {
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+      }}>
+      <Text
+        style={{
+          fontSize: 12,
+          fontWeight: '600',
+          letterSpacing: 1,
+          color: THEME.foreground,
+        }}>
+        SETTINGS
+      </Text>
+      <Pressable
+        onPress={onClose}
+        style={{
+          width: 40,
+          height: 40,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}>
+        <Text style={{fontSize: 24, color: THEME.dim}}>×</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** The units row. */
+function Units({unit, onFahrenheit, onCelsius}) {
+  return (
+    <View style={{gap: 9}}>
+      <Label theme={THEME} text="UNITS" />
+      <View style={{flexDirection: 'row', gap: 4}}>
+        <Segment label="°F" on={unit === 'F'} onPress={onFahrenheit} />
+        <Segment label="°C" on={unit === 'C'} onPress={onCelsius} />
+      </View>
+    </View>
+  );
+}
+
+/** The sheet with units only, for a panel too narrow for the network column. */
+export function CompactSettings({
+  visible,
+  unit,
+  onFahrenheit,
+  onCelsius,
+  onClose,
+}) {
+  return (
+    <Modal visible={visible} backdropColor={THEME.scrim} style={OVERLAY}>
+      <View
+        style={{
+          width: Math.min(SCREEN_WIDTH - 40, 340),
+          backgroundColor: THEME.surface,
+          borderWidth: 1,
+          borderColor: THEME.line,
+          borderRadius: 16,
+          padding: 22,
+          gap: 20,
+        }}>
+        <SheetHeader onClose={onClose} />
+        <Units unit={unit} onFahrenheit={onFahrenheit} onCelsius={onCelsius} />
+      </View>
+    </Modal>
+  );
+}
+
+/** The sheet with the network column beside the units, and the Wi-Fi and time-zone pages it opens. */
+export function WideSettings({
+  visible,
+  unit,
+  onFahrenheit,
+  onCelsius,
+  onClose,
+}) {
+  const {
+    page,
+    setPage,
+    wifiLine,
+    connectedSsid,
+    networks,
+    scanning,
+    wifiError,
+    pendingSsid,
+    setPendingSsid,
+    password,
+    setPassword,
+    showPassword,
+    setShowPassword,
+    passwordError,
+    setPasswordError,
+    zoneIndex,
+    scan,
+    openWifi,
+    pickNetwork,
+    join,
+    forget,
+    pickZone,
+  } = useNetwork();
+
+  return (
+    <Modal visible={visible} backdropColor={THEME.scrim} style={OVERLAY}>
+      {/* The sheet. */}
+      <View
+        style={{
+          display: page === '' ? 'flex' : 'none',
+          width: 664,
+          backgroundColor: THEME.surface,
+          borderWidth: 1,
+          borderColor: THEME.line,
+          borderRadius: 16,
+          padding: 22,
+          gap: 20,
+        }}>
+        <SheetHeader onClose={onClose} />
+        <View style={{flexDirection: 'row', gap: 28}}>
+          <View style={{width: 296, gap: 20}}>
+            <Units
+              unit={unit}
+              onFahrenheit={onFahrenheit}
+              onCelsius={onCelsius}
+            />
+          </View>
+          <View style={{width: 296, gap: 20}}>
+            <SettingRow
+              theme={THEME}
+              label="WI-FI"
+              value={wifiLine}
+              onPress={() => openWifi()}
+            />
+            <SettingRow
+              theme={THEME}
+              label="TIME ZONE"
+              value={ZONES[zoneIndex].name}
+              onPress={() => setPage('zone')}
+            />
+          </View>
+        </View>
+      </View>
+
+      {/* The Wi-Fi page. */}
+      <View
+        style={{
+          display: page === 'wifi' && pendingSsid === '' ? 'flex' : 'none',
+          width: PAGE_WIDTH,
+          height: PAGE_HEIGHT,
+          backgroundColor: THEME.surface,
+          borderWidth: 1,
+          borderColor: THEME.line,
+          borderRadius: 16,
+          padding: PAGE_PADDING,
+          gap: GAP,
+        }}>
+        <Header theme={THEME} title="WI-FI  •  " detail={wifiLine}>
+          <Button theme={THEME} label="RESCAN" onPress={() => scan()} />
+          {connectedSsid !== '' ? (
+            <Button theme={THEME} label="FORGET" onPress={() => forget()} />
+          ) : null}
+          <Button
+            theme={THEME}
+            label="DONE"
+            strong
+            onPress={() => setPage('')}
+          />
+        </Header>
+        <ScrollView style={{height: LIST_HEIGHT}}>
+          <View style={{gap: 6}}>
+            {wifiError !== '' ? (
+              <Text
+                style={{
+                  fontSize: 10,
+                  letterSpacing: 1,
+                  color: THEME.accents.heat,
+                }}>
+                {wifiError}
+              </Text>
+            ) : null}
+            {scanning ? <Label theme={THEME} text="SCANNING..." /> : null}
+            {!scanning && networks.length === 0 ? (
+              <Label theme={THEME} text="NO NETWORKS FOUND" />
+            ) : null}
+            {networks.map(network => (
+              <NetworkRow
+                key={network.ssid}
+                theme={THEME}
+                accessPoint={network}
+                connected={network.ssid === connectedSsid}
+                onPress={() => pickNetwork(network.ssid, network.secure)}
+              />
+            ))}
+          </View>
+        </ScrollView>
+      </View>
+
+      {/* The password for a secured network, at the top so its buttons stay clear of the keyboard. */}
+      <View
+        style={{
+          display: page === 'wifi' && pendingSsid !== '' ? 'flex' : 'none',
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          width: SCREEN_WIDTH,
+          height: SCREEN_HEIGHT,
+          alignItems: 'center',
+          paddingTop: 36,
+        }}>
+        <View
+          style={{
+            width: PAGE_WIDTH,
+            height: PASSWORD_PAGE_HEIGHT,
+            backgroundColor: THEME.surface,
+            borderWidth: 1,
+            borderColor: THEME.line,
+            borderRadius: 16,
+            padding: PAGE_PADDING,
+            gap: GAP,
+          }}>
+          <Header theme={THEME} title="PASSWORD FOR " detail={pendingSsid}>
+            <Button
+              theme={THEME}
+              label="CANCEL"
+              onPress={() => setPendingSsid('')}
+            />
+            <Button theme={THEME} label="JOIN" strong onPress={() => join()} />
+          </Header>
+          <View style={{flexDirection: 'row', alignItems: 'center', gap: 10}}>
+            <TextInput
+              value={password}
+              secureTextEntry={!showPassword}
+              onChangeText={text => {
+                setPassword(text);
+                setPasswordError('');
+              }}
+              onSubmitEditing={() => join()}
+              placeholder="Tap to type the password"
+              placeholderTextColor={THEME.dim}
+              style={{
+                flex: 1,
+                height: 44,
+                borderRadius: 9,
+                paddingLeft: 12,
+                paddingRight: 12,
+                fontSize: 16,
+                color: THEME.foreground,
+                backgroundColor: THEME.trackBackground,
+              }}
+            />
+            <Button
+              theme={THEME}
+              label={showPassword ? 'HIDE' : 'SHOW'}
+              onPress={() => setShowPassword(!showPassword)}
+            />
+          </View>
+          <Text
+            style={{
+              fontSize: 10,
+              letterSpacing: 1,
+              color: passwordError !== '' ? THEME.accents.heat : THEME.dim,
+            }}>
+            {passwordError !== '' ? passwordError : 'SAVED ONCE IT CONNECTS'}
+          </Text>
+        </View>
+      </View>
+
+      {/* The time-zone page. */}
+      <View
+        style={{
+          display: page === 'zone' ? 'flex' : 'none',
+          width: PAGE_WIDTH,
+          height: PAGE_HEIGHT,
+          backgroundColor: THEME.surface,
+          borderWidth: 1,
+          borderColor: THEME.line,
+          borderRadius: 16,
+          padding: PAGE_PADDING,
+          gap: GAP,
+        }}>
+        <Header theme={THEME} title="TIME ZONE" detail="">
+          <Button
+            theme={THEME}
+            label="DONE"
+            strong
+            onPress={() => setPage('')}
+          />
+        </Header>
+        <ScrollView style={{height: LIST_HEIGHT}}>
+          <View style={{gap: 6}}>
+            {ZONES.map((zone, index) => (
+              <Pressable
+                key={zone.tz}
+                onPress={() => pickZone(index)}
+                style={{
+                  height: 44,
+                  borderRadius: 9,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  paddingLeft: 14,
+                  paddingRight: 14,
+                  backgroundColor:
+                    index === zoneIndex
+                      ? THEME.foreground
+                      : THEME.trackBackground,
+                }}>
+                <Text
+                  style={{
+                    flex: 1,
+                    fontSize: 16,
+                    color:
+                      index === zoneIndex ? THEME.background : THEME.foreground,
+                  }}>
+                  {zone.name}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: index === zoneIndex ? THEME.background : THEME.dim,
+                  }}>
+                  UTC{zone.utc}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}

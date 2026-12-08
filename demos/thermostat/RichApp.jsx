@@ -18,6 +18,7 @@ import {useState, useRef, useCallback, memo} from 'react';
 import {View, Text, Pressable, Image, Modal} from 'embedded-react';
 import cogIcon from './assets/cog.png';
 import {ThermoDial} from './components/dial.jsx';
+import {THEMES} from './theme.js';
 import {WeatherPanel} from './components/weather.jsx';
 import {HeaderClock, ClockSetter} from './components/clock.jsx';
 import {
@@ -49,59 +50,13 @@ import {
   THERMOSTAT_OUTER_HEIGHT,
   THERMOSTAT_OUTER_WIDTH,
   WEATHER_OUTER_HEIGHT,
+  WEATHER_BAR_WIDTH,
   WEATHER_OUTER_WIDTH,
-  WEATHER_WIDTH,
 } from './layout.js';
 
 // The thermostat's split and stack layouts in Flow A, on the real JS engine: the imperative drag dial, the
 // <Image>-backed weather panel, and the theme + units sheet. Flow B doesn't compile this file: App.jsx is its
 // whole app. index.jsx picks between the two.
-
-// Palettes. Values the design writes as rgba() are pre-mixed to SOLID hex wherever they land on a View
-// background or Text color — the engine ignores alpha on a View fill. Alpha survives on borders and on
-// vector paints, so `line` / `tick` (both strokes or borders) keep theirs.
-const THEMES = {
-  dark: {
-    background: '#0a0b0c',
-    surface: '#131517',
-    foreground: '#f2f3f4',
-    dim: '#7d7e7f',
-    secondary: '#afafb0',
-    line: '#ffffff1a',
-    tick: '#26282a', // SOLID: see the stroke note in components/dial.jsx
-    trackBackground: '#26282a',
-    barFill: '#969899',
-    rainText: '#5B9BD5',
-    scrim: '#000000',
-    accents: {
-      cool: '#4FA9F5',
-      heat: '#F2A64B',
-      auto: '#46C4A8',
-      off: '#8A8F94',
-    },
-    tints: {cool: '#1a2732', heat: '#2e261d', auto: '#192a28', off: '#212426'},
-  },
-  light: {
-    background: '#eeeeec',
-    surface: '#ffffff',
-    foreground: '#101112',
-    dim: '#8a8a8a',
-    secondary: '#525252',
-    line: '#0000001c',
-    tick: '#ededed', // SOLID: see the stroke note in components/dial.jsx
-    trackBackground: '#ededed',
-    barFill: '#737475',
-    rainText: '#2C6698',
-    scrim: '#141618',
-    accents: {
-      cool: '#1D7FD6',
-      heat: '#C87C1B',
-      auto: '#0E9C7E',
-      off: '#767B80',
-    },
-    tints: {cool: '#edf5fc', heat: '#fbf5ed', auto: '#ecf7f5', off: '#f4f4f5'},
-  },
-};
 
 // Per-theme style objects, built ONCE at module scope. memo(WeatherPanel) only skips re-rendering while
 // its props are referentially stable, so the weather card's style cannot be rebuilt each render.
@@ -122,12 +77,6 @@ for (const themeKey of ['dark', 'light']) {
     gap: 14,
   };
 }
-// The forecast row's flexible column: the card's inner width less the fixed columns and the five 12 px gaps.
-const BAR_WIDTH = Math.max(
-  24,
-  WEATHER_WIDTH - (46 + 24 + 36 + 30 + 30) - 12 * 5,
-);
-
 // A stepper press in °C moves half a degree.
 const HALF_CELSIUS_IN_FAHRENHEIT = 0.9;
 
@@ -576,7 +525,7 @@ export function RichApp() {
     <WeatherPanel
       theme={theme}
       unit={unit}
-      barWidth={BAR_WIDTH}
+      barWidth={WEATHER_BAR_WIDTH}
       style={WEATHER_STYLE[themeName]}
     />
   );

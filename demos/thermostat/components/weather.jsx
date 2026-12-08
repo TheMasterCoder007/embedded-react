@@ -69,14 +69,11 @@ export const WeatherPanel = memo(function WeatherPanel({
   barWidth,
   style,
 }) {
-  const fmt = fahrenheit =>
+  // A number, not a string, so the text that shows it compiles in both flows.
+  const toUnit = fahrenheit =>
     unit === 'C'
-      ? Math.round(((fahrenheit - 32) * 5) / 9) + '°'
-      : Math.round(fahrenheit) + '°';
-  const fmtBare = fahrenheit =>
-    unit === 'C'
-      ? String(Math.round(((fahrenheit - 32) * 5) / 9))
-      : String(Math.round(fahrenheit));
+      ? Math.round(((fahrenheit - 32) * 5) / 9)
+      : Math.round(fahrenheit);
   return (
     <View style={style}>
       <View
@@ -102,7 +99,7 @@ export const WeatherPanel = memo(function WeatherPanel({
                 fontWeight: '500',
                 color: theme.foreground,
               }}>
-              {fmt(OUTDOOR_FAHRENHEIT)}
+              {toUnit(OUTDOOR_FAHRENHEIT)}°
             </Text>
             <Text
               style={{
@@ -125,78 +122,71 @@ export const WeatherPanel = memo(function WeatherPanel({
       <View style={{height: 1, backgroundColor: theme.trackBackground}} />
 
       <ScrollView style={{flex: 1}}>
-        {FORECAST.map((forecast, dayIndex) => {
-          const left =
-            ((forecast.low - SCALE_MIN) / (SCALE_MAX - SCALE_MIN)) * barWidth;
-          const width =
-            ((forecast.high - forecast.low) / (SCALE_MAX - SCALE_MIN)) *
-            barWidth;
-          return (
-            <View
-              key={dayIndex}
+        {FORECAST.map((forecast, dayIndex) => (
+          <View
+            key={dayIndex}
+            style={{
+              height: 44,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 12,
+            }}>
+            <Text
               style={{
-                height: 44,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 12,
+                width: 46,
+                fontSize: 10,
+                letterSpacing: 1,
+                color: theme.foreground,
               }}>
-              <Text
-                style={{
-                  width: 46,
-                  fontSize: 10,
-                  letterSpacing: 1,
-                  color: theme.foreground,
-                }}>
-                {forecast.day}
-              </Text>
-              <Image
-                source={ICONS[forecast.condition]}
-                resizeMode="contain"
-                style={{width: 24, height: 24}}
-              />
-              <Text
-                style={{
-                  width: 36,
-                  fontSize: 10,
-                  color:
-                    forecast.precipitation >= RAINY_PERCENT
-                      ? theme.rainText
-                      : theme.secondary,
-                }}>
-                {forecast.precipitation > 0
-                  ? forecast.precipitation + '%'
-                  : '—'}
-              </Text>
-              <Text style={{width: 30, fontSize: 12, color: theme.dim}}>
-                {fmtBare(forecast.low)}
-              </Text>
-              {/* The high/low range bar: a track with the day's span laid over it at a pixel offset. Percent
-                  offsets aren't available here, and the column width is known, so both are in px. */}
+              {forecast.day}
+            </Text>
+            <Image
+              source={ICONS[forecast.condition]}
+              resizeMode="contain"
+              style={{width: 24, height: 24}}
+            />
+            <Text
+              style={{
+                width: 36,
+                fontSize: 10,
+                color:
+                  forecast.precipitation >= RAINY_PERCENT
+                    ? theme.rainText
+                    : theme.secondary,
+              }}>
+              {forecast.precipitation > 0 ? forecast.precipitation + '%' : '—'}
+            </Text>
+            <Text style={{width: 30, fontSize: 12, color: theme.dim}}>
+              {toUnit(forecast.low)}
+            </Text>
+            {/* The high/low range bar: a track with the day's span inset by a margin. Percent offsets
+                  aren't available here, and the column width is known, so both are in px. */}
+            <View
+              style={{
+                width: barWidth,
+                height: 3,
+                borderRadius: 2,
+                backgroundColor: theme.trackBackground,
+              }}>
               <View
                 style={{
-                  width: barWidth,
+                  marginLeft:
+                    ((forecast.low - SCALE_MIN) / (SCALE_MAX - SCALE_MIN)) *
+                    barWidth,
+                  width:
+                    ((forecast.high - forecast.low) / (SCALE_MAX - SCALE_MIN)) *
+                    barWidth,
                   height: 3,
                   borderRadius: 2,
-                  backgroundColor: theme.trackBackground,
-                }}>
-                <View
-                  style={{
-                    position: 'absolute',
-                    left: left,
-                    top: 0,
-                    width: width,
-                    height: 3,
-                    borderRadius: 2,
-                    backgroundColor: theme.barFill,
-                  }}
-                />
-              </View>
-              <Text style={{width: 30, fontSize: 12, color: theme.foreground}}>
-                {fmtBare(forecast.high)}
-              </Text>
+                  backgroundColor: theme.barFill,
+                }}
+              />
             </View>
-          );
-        })}
+            <Text style={{width: 30, fontSize: 12, color: theme.foreground}}>
+              {toUnit(forecast.high)}
+            </Text>
+          </View>
+        ))}
       </ScrollView>
     </View>
   );

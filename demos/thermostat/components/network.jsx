@@ -16,6 +16,20 @@
 
 import {useCallback, useEffect, useState} from 'react';
 import {View, Text, Pressable, ScrollView, TextInput} from 'embedded-react';
+import {
+  Button,
+  GAP,
+  HEADER_HEIGHT,
+  Header,
+  LIST_HEIGHT,
+  Label,
+  NetworkRow,
+  PAGE_HEIGHT,
+  PAGE_PADDING,
+  PAGE_WIDTH,
+  SettingRow,
+  ZONES,
+} from './network-views.jsx';
 
 // The settings sheet's Wi-Fi and time-zone pages (Flow A only). They drive the host's __erWifi and
 // __erClock, which the ESP32-S3 built with Wi-Fi installs before the app runs (see its main/network_js.h),
@@ -25,50 +39,16 @@ const wifi = globalThis.__erWifi;
 const clock = globalThis.__erClock;
 export const HAS_NETWORK = !!wifi && !!clock;
 
-// Time zones to pick from, as POSIX TZ strings with their daylight-saving rules, for the host to apply.
-export const ZONES = [
-  {name: 'Honolulu', utc: '-10', tz: 'HST10'},
-  {name: 'Anchorage', utc: '-9', tz: 'AKST9AKDT,M3.2.0,M11.1.0'},
-  {name: 'Vancouver / Los Angeles', utc: '-8', tz: 'PST8PDT,M3.2.0,M11.1.0'},
-  {name: 'Edmonton / Denver', utc: '-7', tz: 'MST7MDT,M3.2.0,M11.1.0'},
-  {name: 'Phoenix', utc: '-7', tz: 'MST7'},
-  {name: 'Winnipeg / Chicago', utc: '-6', tz: 'CST6CDT,M3.2.0,M11.1.0'},
-  {name: 'Regina', utc: '-6', tz: 'CST6'},
-  {name: 'Toronto / New York', utc: '-5', tz: 'EST5EDT,M3.2.0,M11.1.0'},
-  {name: 'Halifax', utc: '-4', tz: 'AST4ADT,M3.2.0,M11.1.0'},
-  {name: "St. John's", utc: '-3:30', tz: 'NST3:30NDT,M3.2.0,M11.1.0'},
-  {name: 'Sao Paulo', utc: '-3', tz: 'BRT3'},
-  {name: 'UTC', utc: '+0', tz: 'UTC0'},
-  {name: 'London', utc: '+0', tz: 'GMT0BST,M3.5.0/1,M10.5.0'},
-  {name: 'Paris / Berlin', utc: '+1', tz: 'CET-1CEST,M3.5.0,M10.5.0/3'},
-  {name: 'Athens / Helsinki', utc: '+2', tz: 'EET-2EEST,M3.5.0/3,M10.5.0/4'},
-  {name: 'Moscow', utc: '+3', tz: 'MSK-3'},
-  {name: 'Dubai', utc: '+4', tz: 'GST-4'},
-  {name: 'India', utc: '+5:30', tz: 'IST-5:30'},
-  {name: 'Beijing / Singapore', utc: '+8', tz: 'CST-8'},
-  {name: 'Tokyo', utc: '+9', tz: 'JST-9'},
-  {name: 'Sydney', utc: '+10', tz: 'AEST-10AEDT,M10.1.0,M4.1.0/3'},
-  {name: 'Auckland', utc: '+12', tz: 'NZST-12NZDT,M9.5.0,M4.1.0/3'},
-];
-
 const zoneName = timeZone => {
   const zone = ZONES.find(candidate => candidate.tz === timeZone);
   return zone ? zone.name : timeZone;
 };
-
-// A page is a larger sheet in the settings sheet's place; the list fills what the header leaves.
-const PAGE_WIDTH = 600;
-const PAGE_HEIGHT = 420;
-const PAGE_PADDING = 22;
-const HEADER_HEIGHT = 36;
-const GAP = 14;
 
 const STATUS_POLL_MS = 1000;
 const SCAN_POLL_MS = 500;
 const MIN_PASSPHRASE_LENGTH = 8;
 const MAX_PASSPHRASE_LENGTH = 63;
 const HEX_KEY_LENGTH = 64;
-const LIST_HEIGHT = PAGE_HEIGHT - 2 * PAGE_PADDING - HEADER_HEIGHT - GAP;
 
 const pageStyle = (theme, height) => ({
   width: PAGE_WIDTH,
@@ -116,88 +96,6 @@ function statusText(status) {
   return status.ssid + ' • ' + what;
 }
 
-function Label({theme, children}) {
-  return (
-    <Text style={{fontSize: 10, letterSpacing: 2, color: theme.dim}}>
-      {children}
-    </Text>
-  );
-}
-
-function Button({theme, label, strong, onPress}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={{
-        height: HEADER_HEIGHT,
-        paddingLeft: 16,
-        paddingRight: 16,
-        borderRadius: 9,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: strong ? theme.foreground : theme.trackBackground,
-      }}>
-      <Text
-        style={{
-          fontSize: 12,
-          letterSpacing: 1,
-          color: strong ? theme.background : theme.foreground,
-        }}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-function Header({theme, title, children}) {
-  return (
-    <View
-      style={{
-        height: HEADER_HEIGHT,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-      }}>
-      <Text
-        style={{
-          flex: 1,
-          fontSize: 12,
-          fontWeight: '600',
-          letterSpacing: 1,
-          color: theme.foreground,
-        }}>
-        {title}
-      </Text>
-      {children}
-    </View>
-  );
-}
-
-/** A tappable row: what is set, and a chevron to the page that changes it. */
-function SettingRow({theme, label, value, onPress}) {
-  return (
-    <View style={{gap: 9}}>
-      <Label theme={theme}>{label}</Label>
-      <Pressable
-        onPress={onPress}
-        style={{
-          height: 44,
-          borderRadius: 9,
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingLeft: 14,
-          paddingRight: 14,
-          backgroundColor: theme.trackBackground,
-        }}>
-        <Text style={{flex: 1, fontSize: 12, color: theme.foreground}}>
-          {value}
-        </Text>
-        <Text style={{fontSize: 16, color: theme.dim}}>{'>'}</Text>
-      </Pressable>
-    </View>
-  );
-}
-
 /** The settings sheet's network column. `onOpen('wifi' | 'zone')` swaps in that page. */
 export function NetworkRows({theme, onOpen}) {
   const [status] = useWifiStatus();
@@ -216,66 +114,6 @@ export function NetworkRows({theme, onOpen}) {
         onPress={() => onOpen('zone')}
       />
     </View>
-  );
-}
-
-const BAR_HEIGHTS = [5, 8, 11, 14];
-
-/** Signal strength as four bars. */
-function Bars({theme, rssi}) {
-  const litBars = rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : 1;
-  return (
-    <View
-      style={{
-        flexDirection: 'row',
-        alignItems: 'flex-end',
-        gap: 2,
-        height: 14,
-      }}>
-      {BAR_HEIGHTS.map((barHeight, barIndex) => (
-        <View
-          key={barIndex}
-          style={{
-            width: 4,
-            height: barHeight,
-            backgroundColor: barIndex < litBars ? theme.foreground : theme.dim,
-          }}
-        />
-      ))}
-    </View>
-  );
-}
-
-function NetworkRow({theme, accessPoint, tag, onPress}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={{
-        height: 46,
-        borderRadius: 9,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        paddingLeft: 14,
-        paddingRight: 14,
-        backgroundColor: theme.trackBackground,
-      }}>
-      <Text style={{flex: 1, fontSize: 16, color: theme.foreground}}>
-        {accessPoint.ssid}
-      </Text>
-      {tag ? (
-        <Text
-          style={{fontSize: 10, letterSpacing: 1, color: theme.accents.auto}}>
-          {tag}
-        </Text>
-      ) : null}
-      {accessPoint.secure ? (
-        <Text style={{fontSize: 10, letterSpacing: 1, color: theme.dim}}>
-          SECURED
-        </Text>
-      ) : null}
-      <Bars theme={theme} rssi={accessPoint.rssi} />
-    </Pressable>
   );
 }
 
@@ -342,7 +180,7 @@ export function WifiPage({theme, onDone}) {
 
   return (
     <View style={pageStyle(theme, PAGE_HEIGHT)}>
-      <Header theme={theme} title={'WI-FI  •  ' + statusText(status)}>
+      <Header theme={theme} title="WI-FI  •  " detail={statusText(status)}>
         <Button
           theme={theme}
           label="RESCAN"
@@ -373,20 +211,18 @@ export function WifiPage({theme, onDone}) {
             </Text>
           ) : null}
           {networks === null ? (
-            <Label theme={theme}>SCANNING...</Label>
+            <Label theme={theme} text="SCANNING..." />
           ) : networks.length === 0 ? (
-            <Label theme={theme}>NO NETWORKS FOUND</Label>
+            <Label theme={theme} text="NO NETWORKS FOUND" />
           ) : (
             networks.map(accessPoint => (
               <NetworkRow
                 key={accessPoint.ssid}
                 theme={theme}
                 accessPoint={accessPoint}
-                tag={
+                connected={
                   accessPoint.ssid === status.ssid &&
                   status.state === 'connected'
-                    ? 'CONNECTED'
-                    : null
                 }
                 onPress={() =>
                   accessPoint.secure
@@ -440,7 +276,7 @@ function PasswordPage({theme, ssid, onCancel, onJoin}) {
         theme,
         2 * PAGE_PADDING + HEADER_HEIGHT + 44 + 12 + 2 * GAP,
       )}>
-      <Header theme={theme} title={'PASSWORD FOR ' + ssid}>
+      <Header theme={theme} title="PASSWORD FOR " detail={ssid}>
         <Button theme={theme} label="CANCEL" onPress={onCancel} />
         <Button theme={theme} label="JOIN" strong onPress={join} />
       </Header>
@@ -490,7 +326,7 @@ export function ZonePage({theme, onDone}) {
   const [error, setError] = useState('');
   return (
     <View style={pageStyle(theme, PAGE_HEIGHT)}>
-      <Header theme={theme} title="TIME ZONE">
+      <Header theme={theme} title="TIME ZONE" detail="">
         <Button theme={theme} label="DONE" strong onPress={onDone} />
       </Header>
       <ScrollView style={{height: LIST_HEIGHT}}>
