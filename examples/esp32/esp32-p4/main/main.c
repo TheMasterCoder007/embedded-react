@@ -17,6 +17,7 @@
 #include "touch.h"
 #include "display.h"
 #include "network.h"
+#include "native_modules.h"
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -198,6 +199,8 @@ static void load_package(esp_lcd_touch_handle_t touch)
         .arena_bytes = sizeof(s_arena),
         .fonts = &s_font_storage,
         .log = host_log,
+        .natives = native_modules,
+        .native_count = native_module_count,
     };
 
     ErbPackageSlotBoot boot;
@@ -331,6 +334,9 @@ void app_main()
         {
             erb_set_wall_clock(epoch_ms);
         }
+
+        // post Wi-Fi status changes and scan results to the app
+        native_modules_frame();
 
         // update time
         const uint32_t now = now_ms();
