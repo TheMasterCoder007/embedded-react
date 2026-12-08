@@ -28,6 +28,7 @@
 #include "erb_runtime.h"
 #include "esp32_lcd_backend.h"
 #include "native_renderer.h"
+#include "er_error_screen.h"
 
 #if ER_HOTRELOAD
 #include "driver/usb_serial_jtag.h"
@@ -53,6 +54,9 @@
 #define RELOAD_USB_RX_BYTES 8192U
 #define RELOAD_USB_TX_BYTES 4096U
 #define RELOAD_READ_BYTES 512
+
+// errors
+#define ERROR_HOLD_MS 10000U
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
@@ -96,7 +100,14 @@ static void host_log(const char* line, void* context)
 static void reload_start(const ErbPackageSlots* slots, const ErbConfig* config, const ErbPackageSlotBoot* boot)
 {
     erb_package_reload_init(
-        &s_reload, slots, config, boot, s_reload_buffer, RELOAD_CHUNK_BYTES, host_log, nullptr);
+        &s_reload,
+        slots,
+        config,
+        boot,
+        s_reload_buffer,
+        RELOAD_CHUNK_BYTES,
+        host_log,
+        nullptr);
 
     usb_serial_jtag_driver_config_t usb_config = {
         .rx_buffer_size = RELOAD_USB_RX_BYTES,
@@ -131,6 +142,37 @@ static void reload_poll()
 #endif
 
 /**
+ * @brief Shows the error screen over the running app until the panel is touched or the hold time ends,
+ *        then hides it.
+ *
+ * @param touch - The touch handle, or nullptr when touch failed to start.
+ */
+static void hold_error_screen(esp_lcd_touch_handle_t touch)
+{
+    // draw the error screen and turn the backlight on, since the frame loop hasn't run yet
+    er_commit();
+    er_esp32_lcd_present();
+    display_set_backlight(100);
+
+    for (uint32_t waited_ms = 0; waited_ms < ERROR_HOLD_MS; waited_ms += FRAME_MS)
+    {
+        int touch_x = 0;
+        int touch_y = 0;
+        bool pressed = false;
+        if (touch != nullptr && touch_read(touch, &touch_x, &touch_y, &pressed) && pressed)
+        {
+            break;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(FRAME_MS));
+        er_commit();
+        er_esp32_lcd_present();
+    }
+
+    er_error_screen_hide();
+}
+
+/**
  * @brief Loads and starts the configured package from available package slots.
  *
  * Opens the ESP32 package slot table, prepares the runtime configuration with
@@ -138,8 +180,10 @@ static void reload_poll()
  * active package slot. Any boot error is converted to a readable message,
  * logged, and displayed through the package slot error handler. The final boot
  * state is logged, including the active slot when a package is running.
+ *
+ * @param touch - The touch handle, or nullptr when touch failed to start.
  */
-static void load_package()
+static void load_package(esp_lcd_touch_handle_t touch)
 {
     ErbPackageSlots slots;
     const bool slots_found = erb_package_slots_esp32_open(&slots);
@@ -168,6 +212,11 @@ static void load_package()
     if (running)
     {
         ESP_LOGI(LOG_TAG, "package running from slot %c", 'a' + boot.active);
+
+        if (boot.error.status != ERB_OK)
+        {
+            hold_error_screen(touch);
+        }
     }
     else
     {
@@ -229,7 +278,7 @@ void app_main()
     }
 
     // load the package
-    load_package();
+    load_package(touch);
 
     // main update loop
     bool touch_down = false;
