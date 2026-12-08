@@ -16,3 +16,5 @@ dependencies:
   #   public: true
   espressif/esp_lcd_ek79007: '*'
   espressif/esp_lcd_touch_gt911: '*'
+  espressif/esp_wifi_remote: '>=0.10,<2.0'
+  espressif/esp_hosted: '~2'

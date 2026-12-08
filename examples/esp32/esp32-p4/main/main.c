@@ -16,6 +16,7 @@
 
 #include "touch.h"
 #include "display.h"
+#include "network.h"
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -280,6 +281,12 @@ void app_main()
     // load the package
     load_package(touch);
 
+    // start Wi-Fi; the app still runs without it
+    if (!network_start())
+    {
+        ESP_LOGW(LOG_TAG, "wifi start failed, running offline");
+    }
+
     // main update loop
     bool touch_down = false;
     int last_touch_x = 0;
@@ -317,6 +324,13 @@ void app_main()
         // receive a hot reload
         reload_poll();
 #endif
+
+        // once the time is synced, hand the app the wall clock
+        int64_t epoch_ms = 0;
+        if (network_poll(&epoch_ms))
+        {
+            erb_set_wall_clock(epoch_ms);
+        }
 
         // update time
         const uint32_t now = now_ms();

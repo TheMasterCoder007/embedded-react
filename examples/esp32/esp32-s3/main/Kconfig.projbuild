@@ -6,7 +6,7 @@ menu "embedded-react: WiFi"
         help
             Runs a WiFi station the app can scan with and point at a network (the thermostat's settings
             sheet does), saves the network and the time zone in NVS, and keeps the app's Date.now() on an
-            NTP server (main/network.c). Off by default: WiFi takes internal RAM this board has little of
+            NTP server (../common/network.c). Off by default: WiFi takes internal RAM this board has little of
             (see the README's "WiFi" section).
 
     config ER_SNTP_SERVER

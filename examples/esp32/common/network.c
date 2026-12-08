@@ -14,10 +14,6 @@
  * limitations under the License.
  */
 
-/*
- * WiFi station, saved settings and SNTP (see network.h).
- */
-
 #include "network.h"
 
 #include "esp_event.h"
@@ -38,31 +34,40 @@
 #include <sys/time.h>
 #include <time.h>
 
-static const char* TAG = "network";
+/*----------------------------------------------------------------------------------------------------------------------
+ - Constants
+ ---------------------------------------------------------------------------------------------------------------------*/
 
+// logging
+static const char* TAG = "NETWORK";
+
+// saved settings
 #define NVS_NAMESPACE "er_net"
 #define DEFAULT_TIME_ZONE "UTC0"
 
-/* Scan records the driver hands over; more than NETWORK_SCAN_MAX, since several can share a name. */
+// scan records from the driver; more than NETWORK_SCAN_MAX, since several can share a name
 #define SCAN_RECORDS 32
 
-/* Reconnect backoff. With the network gone, every attempt is a full channel scan, so retry with a growing
-   gap rather than scanning back to back. */
+// reconnect backoff; with the network gone every attempt is a full scan, so the gap grows
 #define RETRY_MIN_MS 2000U
 #define RETRY_MAX_MS 60000U
 
+// time
 #define MS_PER_SECOND 1000
 #define US_PER_MS 1000
 #define SECONDS_PER_MINUTE 60
 #define MINUTES_PER_HOUR 60
 #define HOURS_PER_DAY 24
 
-/* Bytes for the time-sync log line's timestamp. */
 #define TIME_STAMP_BYTES 40
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - MACROS
+ ---------------------------------------------------------------------------------------------------------------------*/
 
 #define ARRAY_COUNT(array) ((int)(sizeof(array) / sizeof((array)[0])))
 
-/* Logs a failed setup call and gives up: the UI keeps running without WiFi. */
+// logs a failed setup call and returns false; the UI keeps running without Wi-Fi
 #define CHECK(call)                                                                                                    \
     do                                                                                                                 \
     {                                                                                                                  \
@@ -74,33 +79,49 @@ static const char* TAG = "network";
         }                                                                                                              \
     } while (0)
 
-/* Written by the WiFi/IP events, read by the frame loop. Short copies, so a spinlock. */
+/*----------------------------------------------------------------------------------------------------------------------
+ - Variables: Private
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+// written by the Wi-Fi events and read by the frame loop, under the lock
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static NetworkStatus s_status;
-static NetworkAp* s_scan_results; /* the last scan, in PSRAM */
+static NetworkAp* s_scan_results; // PSRAM
 static int s_ap_count = -1;
 
-static wifi_ap_record_t* s_records; /* event task only, in PSRAM */
-static NetworkAp* s_scan_buffer;    /* event task only, in PSRAM */
+// event task only
+static wifi_ap_record_t* s_records; // PSRAM
+static NetworkAp* s_scan_buffer;    // PSRAM
 
+// flags between tasks
 static atomic_bool s_scanning;
-static atomic_bool s_resume_after_scan; /* a connect attempt paused for a scan */
-static atomic_bool s_time_synced;       /* SNTP → network_poll() */
-static atomic_bool s_got_ip;            /* IP_EVENT_STA_GOT_IP → network_poll() */
+static atomic_bool s_resume_after_scan; // a join paused for a scan
+static atomic_bool s_time_synced;       // SNTP to network_poll()
+static atomic_bool s_got_ip;            // IP event to network_poll()
 
+// retries and event handlers
 static esp_timer_handle_t s_retry_timer;
-static uint32_t s_retry_ms = RETRY_MIN_MS; /* under s_lock */
+static uint32_t s_retry_ms = RETRY_MIN_MS; // under the lock
 static esp_event_handler_instance_t s_wifi_handler;
 static esp_event_handler_instance_t s_ip_handler;
 static bool s_started;
 
-/* Frame-loop task only. The pending network is saved once it connects. */
+// frame loop only; the pending network is saved once it connects
 static bool s_time_known;
 static char s_pending_ssid[NETWORK_SSID_BYTES];
 static char s_pending_password[NETWORK_PASSWORD_BYTES];
 static char s_time_zone[NETWORK_TIME_ZONE_BYTES] = DEFAULT_TIME_ZONE;
 
-/** @brief Updates the station's state. */
+/*----------------------------------------------------------------------------------------------------------------------
+ - Functions: Private
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/**
+ * @brief Set the station's state.
+ *
+ * @param state - The new state
+ * @param fail - Why the last attempt failed
+ */
 static void set_state(NetworkState state, NetworkFail fail)
 {
     portENTER_CRITICAL(&s_lock);
@@ -109,7 +130,11 @@ static void set_state(NetworkState state, NetworkFail fail)
     portEXIT_CRITICAL(&s_lock);
 }
 
-/** @brief Whether a network is chosen (the driver has one to join). */
+/**
+ * @brief Check if a network is chosen.
+ *
+ * @return True if the driver has a network to join, false otherwise
+ */
 static bool has_network(void)
 {
     portENTER_CRITICAL(&s_lock);
@@ -118,7 +143,11 @@ static bool has_network(void)
     return yes;
 }
 
-/** @brief Returns the delay before the next retry and doubles it for the one after, up to RETRY_MAX_MS. */
+/**
+ * @brief Get the delay before the next retry and double it for the one after, up to RETRY_MAX_MS.
+ *
+ * @return The delay in ms
+ */
 static uint32_t next_retry_ms(void)
 {
     portENTER_CRITICAL(&s_lock);
@@ -128,7 +157,9 @@ static uint32_t next_retry_ms(void)
     return delay_ms;
 }
 
-/** @brief Sets the retry delay back to RETRY_MIN_MS. */
+/**
+ * @brief Set the retry delay back to RETRY_MIN_MS.
+ */
 static void reset_retry(void)
 {
     portENTER_CRITICAL(&s_lock);
@@ -136,7 +167,12 @@ static void reset_retry(void)
     portEXIT_CRITICAL(&s_lock);
 }
 
-/** @brief Maps a disconnect reason to what the app can tell the user. */
+/**
+ * @brief Map a disconnect reason to a failure the app can show.
+ *
+ * @param reason - The driver's disconnect reason
+ * @return The failure
+ */
 static NetworkFail classify(uint8_t reason)
 {
     switch (reason)
@@ -156,7 +192,9 @@ static NetworkFail classify(uint8_t reason)
     }
 }
 
-/** @brief Joins the chosen network now, or once a running scan finishes. */
+/**
+ * @brief Join the chosen network now, or once a running scan finishes.
+ */
 static void join(void)
 {
     if (atomic_load(&s_scanning))
@@ -167,7 +205,11 @@ static void join(void)
     esp_wifi_connect();
 }
 
-/** @brief Retry-timer callback. */
+/**
+ * @brief Called by the retry timer to join again.
+ *
+ * @param arg - Unused
+ */
 static void retry_join(void* arg)
 {
     (void)arg;
@@ -177,7 +219,12 @@ static void retry_join(void* arg)
     }
 }
 
-/** @brief Whether this station can join a network secured this way: open, or a password on WPA2 or WPA3. */
+/**
+ * @brief Check if this station can join a network with this security: open, or WPA2 or WPA3 with a password.
+ *
+ * @param mode - The network's security
+ * @return True if it can join, false otherwise
+ */
 static bool joinable(wifi_auth_mode_t mode)
 {
     switch (mode)
@@ -190,12 +237,13 @@ static bool joinable(wifi_auth_mode_t mode)
         case WIFI_AUTH_WPA2_WPA3_PSK:
             return true;
         default:
-            return false; /* WEP and WPA1 are below make_config's WPA2 floor, and there is no EAP */
+            return false; // WEP and WPA1 are below the WPA2 minimum, and enterprise isn't supported
     }
 }
 
-/** @brief Copies the driver's scan records into s_scan_results: joinable named networks, one per name, strongest
- *  first. */
+/**
+ * @brief Copy the driver's scan records into the results: joinable named networks, one per name, strongest first.
+ */
 static void take_scan_results(void)
 {
     uint16_t record_count = SCAN_RECORDS;
@@ -224,7 +272,7 @@ static void take_scan_results(void)
         {
             if (count == NETWORK_SCAN_MAX)
             {
-                continue; /* the driver sorts strongest first, so what is left is weaker */
+                continue; // the driver sorts strongest first, so the rest are weaker
             }
             slot = count++;
             memcpy(s_scan_buffer[slot].ssid, record->ssid, sizeof(s_scan_buffer[slot].ssid));
@@ -236,7 +284,7 @@ static void take_scan_results(void)
             s_scan_buffer[slot].secure = record->authmode != WIFI_AUTH_OPEN && record->authmode != WIFI_AUTH_OWE;
         }
     }
-    /* Insertion sort, strongest first: a merged name can have moved up. */
+    // sort strongest first again, since merging names can move one up
     for (int index = 1; index < count; index++)
     {
         const NetworkAp network = s_scan_buffer[index];
@@ -254,7 +302,14 @@ static void take_scan_results(void)
     portEXIT_CRITICAL(&s_lock);
 }
 
-/** @brief WiFi + IP events, on the default event loop's task. */
+/**
+ * @brief Handle Wi-Fi and IP events, on the default event loop's task.
+ *
+ * @param argument - Unused
+ * @param base - The event's base
+ * @param event_id - The event's ID
+ * @param data - The event's data
+ */
 static void on_net_event(void* argument, esp_event_base_t base, int32_t event_id, void* data)
 {
     (void)argument;
@@ -270,7 +325,7 @@ static void on_net_event(void* argument, esp_event_base_t base, int32_t event_id
         const wifi_event_sta_disconnected_t* disconnected = (const wifi_event_sta_disconnected_t*)data;
         if (disconnected->reason == WIFI_REASON_ASSOC_LEAVE || !has_network())
         {
-            return; /* we left on purpose: for another network, a scan, or forget */
+            return; // left on purpose, for another network, a scan or a forget
         }
         const uint32_t retry_ms = next_retry_ms();
         ESP_LOGW(TAG,
@@ -297,18 +352,27 @@ static void on_net_event(void* argument, esp_event_base_t base, int32_t event_id
         set_state(NETWORK_CONNECTED, NETWORK_FAIL_NONE);
         reset_retry();
         atomic_store(&s_got_ip, true);
-        esp_netif_sntp_start(); /* (re)starts SNTP, so a reconnect also resyncs */
+        esp_netif_sntp_start(); // restarting SNTP means a reconnect also resyncs
     }
 }
 
-/** @brief SNTP sync notification: the system clock has just been set. */
+/**
+ * @brief Called by SNTP once it has set the system clock.
+ *
+ * @param time_value - Unused
+ */
 static void on_time_sync(struct timeval* time_value)
 {
     (void)time_value;
     atomic_store(&s_time_synced, true);
 }
 
-/** @brief Zeroes a buffer. Unlike a memset of a local about to go out of scope, the compiler cannot drop it. */
+/**
+ * @brief Zero a buffer in a way the compiler can't remove, unlike a memset of a local about to go out of scope.
+ *
+ * @param buffer - The buffer to zero
+ * @param length - Its size in bytes
+ */
 static void wipe(void* buffer, size_t length)
 {
     volatile unsigned char* byte = (volatile unsigned char*)buffer;
@@ -318,7 +382,14 @@ static void wipe(void* buffer, size_t length)
     }
 }
 
-/** @brief Reads a string key, leaving @p out alone when it is missing or does not fit. */
+/**
+ * @brief Read a saved string. Out is left as it was if the key is missing or doesn't fit.
+ *
+ * @param handle - The open NVS handle
+ * @param key - The key to read
+ * @param out - Receives the string
+ * @param capacity - Capacity of out
+ */
 static void read_key(nvs_handle_t handle, const char* key, char* out, size_t capacity)
 {
     size_t length = capacity;
@@ -330,7 +401,14 @@ static void read_key(nvs_handle_t handle, const char* key, char* out, size_t cap
     wipe(value, sizeof(value));
 }
 
-/** @brief Writes string keys and commits, returning whether they were saved; @p value NULL erases @p key. */
+/**
+ * @brief Save strings and commit them.
+ *
+ * @param keys - The keys to write
+ * @param values - The values to write; a NULL value erases its key
+ * @param count - The number of keys
+ * @return True if they were saved, false otherwise
+ */
 static bool write_keys(const char* const* keys, const char* const* values, int count)
 {
     nvs_handle_t handle;
@@ -341,7 +419,7 @@ static bool write_keys(const char* const* keys, const char* const* values, int c
         error = values[index] ? nvs_set_str(handle, keys[index], values[index]) : nvs_erase_key(handle, keys[index]);
         if (error == ESP_ERR_NVS_NOT_FOUND)
         {
-            error = ESP_OK; /* erasing a key that was never set */
+            error = ESP_OK; // erasing a key that was never set
         }
     }
     if (error == ESP_OK)
@@ -360,14 +438,21 @@ static bool write_keys(const char* const* keys, const char* const* values, int c
     return true;
 }
 
-/** @brief Applies s_time_zone. */
+/**
+ * @brief Apply the saved time zone to the system clock.
+ */
 static void apply_time_zone(void)
 {
     setenv("TZ", s_time_zone, 1);
     tzset();
 }
 
-/** @brief Whether @p text is all hex digits: a 64-character password is the raw key, in hex. */
+/**
+ * @brief Check if text is all hex digits, as a 64 character password must be.
+ *
+ * @param text - The text to check
+ * @return True if it is all hex digits, false otherwise
+ */
 static bool is_hex(const char* text)
 {
     for (; *text; text++)
@@ -380,7 +465,13 @@ static bool is_hex(const char* text)
     return true;
 }
 
-/** @brief Builds a station config; a full-length SSID or PSK has no terminator. */
+/**
+ * @brief Build a station config. A full length SSID or password has no terminator.
+ *
+ * @param config - Receives the config
+ * @param ssid - Network name
+ * @param password - Password, empty for an open network
+ */
 static void make_config(wifi_config_t* config, const char* ssid, const char* password)
 {
     memset(config, 0, sizeof(*config));
@@ -395,8 +486,12 @@ static void make_config(wifi_config_t* config, const char* ssid, const char* pas
 }
 
 #if CONFIG_NVS_ENCRYPTION
-/** @brief Erases the settings partition on the first encrypted boot. A password an unencrypted build saved
-    would otherwise stay readable in flash until NVS reused its page. */
+/**
+ * @brief Erase the saved settings on the first encrypted boot, so a password saved by an unencrypted build doesn't
+ *        stay readable in flash.
+ *
+ * @return ESP_OK if the settings are encrypted, the NVS error code otherwise
+ */
 static esp_err_t erase_plaintext_once(void)
 {
     nvs_handle_t handle;
@@ -433,9 +528,13 @@ static esp_err_t erase_plaintext_once(void)
 }
 #endif
 
+/*----------------------------------------------------------------------------------------------------------------------
+ - Functions: Public
+ ---------------------------------------------------------------------------------------------------------------------*/
+
 bool network_start(void)
 {
-    /* NVS holds what the app saves: the network and the time zone. WiFi keeps nothing of its own there. */
+    // NVS holds the saved network and time zone
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND)
     {
@@ -450,7 +549,7 @@ bool network_start(void)
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK)
     {
         read_key(handle, "tz", s_time_zone, sizeof(s_time_zone));
-        read_key(handle, "ssid", s_status.ssid, sizeof(s_status.ssid)); /* no other task yet: no lock */
+        read_key(handle, "ssid", s_status.ssid, sizeof(s_status.ssid)); // no other task yet, so no lock
         nvs_close(handle);
     }
     apply_time_zone();
@@ -466,7 +565,7 @@ bool network_start(void)
 
     CHECK(esp_netif_init());
     CHECK(esp_event_loop_create_default());
-    /* With assertions compiled out (NDEBUG) this returns NULL instead of aborting inside. */
+    // returns NULL rather than aborting when assertions are compiled out
     if (!esp_netif_create_default_wifi_sta())
     {
         ESP_LOGE(TAG, "esp_netif_create_default_wifi_sta failed");
@@ -482,7 +581,7 @@ bool network_start(void)
     CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     if (s_status.ssid[0] != '\0')
     {
-        /* The saved password is read only here, and wiped before anything can return. */
+        // the saved password is only read here, and wiped before anything can return
         char password[NETWORK_PASSWORD_BYTES] = "";
         if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK)
         {
@@ -498,7 +597,7 @@ bool network_start(void)
         s_status.state = NETWORK_CONNECTING;
     }
 
-    /* Started on each IP_EVENT_STA_GOT_IP. Nothing waits on it: the frame loop polls. */
+    // SNTP starts on each connection, and the frame loop polls for the sync
     esp_sntp_config_t sntp_cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG(CONFIG_ER_SNTP_SERVER);
     sntp_cfg.start = false;
     sntp_cfg.wait_for_sync = false;
@@ -528,7 +627,7 @@ bool network_scan_start(void)
     network_status(&status);
     if (status.state == NETWORK_CONNECTING || status.state == NETWORK_FAILED)
     {
-        /* A connect attempt holds the radio: pause it until the scan is done. */
+        // a join holds the radio, so pause it until the scan is done
         esp_timer_stop(s_retry_timer);
         atomic_store(&s_resume_after_scan, true);
         esp_wifi_disconnect();
@@ -580,7 +679,7 @@ bool network_connect(const char* ssid, const char* password)
     make_config(&config, ssid, password);
     esp_timer_stop(s_retry_timer);
     reset_retry();
-    esp_wifi_disconnect(); /* leave the current network; reported as ASSOC_LEAVE, which is ignored */
+    esp_wifi_disconnect(); // the disconnect event ignores this leave
     const esp_err_t error = esp_wifi_set_config(WIFI_IF_STA, &config);
     wipe(&config, sizeof(config));
     if (error != ESP_OK)
@@ -624,7 +723,7 @@ bool network_forget(void)
     static const char* const none[] = {NULL, NULL};
     if (!write_keys(keys, none, ARRAY_COUNT(keys)))
     {
-        return false; /* still saved, so the board rejoins it at the next boot */
+        return false; // still saved, so the board rejoins it at the next boot
     }
     ESP_LOGI(TAG, "network forgotten");
     return true;
@@ -643,7 +742,7 @@ bool network_poll(int64_t* epoch_ms)
     {
         static const char* const keys[] = {"ssid", "pass"};
         const char* const values[] = {s_pending_ssid, s_pending_password};
-        /* A failed save stays pending and is tried again at the next connection. */
+        // a failed save stays pending and is tried again at the next connection
         if (write_keys(keys, values, ARRAY_COUNT(keys)))
         {
             ESP_LOGI(TAG, "saved \"%s\"", s_pending_ssid);
@@ -680,7 +779,7 @@ int32_t network_utc_offset_s(void)
     struct tm utc;
     localtime_r(&now, &local);
     gmtime_r(&now, &utc);
-    /* The two are under a day apart, so a different year means one day either way. */
+    // they're under a day apart, so a different year means one day either way
     int days = local.tm_yday - utc.tm_yday;
     if (local.tm_year != utc.tm_year)
     {

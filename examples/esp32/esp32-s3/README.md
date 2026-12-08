@@ -28,7 +28,7 @@ main/
   host_common.c           what both hosts share: rotation, the render worker, the error screen's hold
   board.c / board.h       Waveshare 7" bring-up: CH422G expander, RGB panel, GT911 touch
   hotreload_usb.c         the USB receiver (built only with -DER_HOTRELOAD=1)
-  network.c / network_js.c   the WiFi station, SNTP, and the __erWifi / __erClock host globals (WiFi build)
+  network_js.c            the __erWifi / __erClock host globals over ../common/network.c (WiFi build)
 components/               CMakeLists-only wrappers that compile the fetched (or in-tree) engine, bridge,
                           QuickJS and esp32-lcd backend sources
 ```

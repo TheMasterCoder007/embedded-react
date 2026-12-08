@@ -3,6 +3,10 @@
 option(ER_HOTRELOAD "Enable hot reload over USB (dev only)" OFF)
 
 idf_component_register(SRCS "main.c" "touch.c" "display.c" "render_worker.c"
-        INCLUDE_DIRS ".")
+        "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common/network.c"
+        INCLUDE_DIRS "." "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common"
+        PRIV_REQUIRES engine erb-runtime esp32-lcd-backend
+        esp_lcd esp_timer esp_driver_gpio esp_driver_i2c esp_driver_ledc esp_driver_usb_serial_jtag
+        esp_wifi esp_netif esp_event nvs_flash)
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_HOTRELOAD=$<BOOL:${ER_HOTRELOAD}>)
