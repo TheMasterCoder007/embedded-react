@@ -26,6 +26,10 @@ const CONNECTING = 1;
 const CONNECTED = 2;
 const FAILED = 3;
 
+// why an attempt failed, as network.h numbers them
+const NOT_FAILED = 0;
+const WRONG_PASSWORD_FAIL = 1;
+
 // the lengths network_connect() accepts
 const SSID_MAX_LENGTH = 32;
 const PASSWORD_MIN_LENGTH = 8;
@@ -33,6 +37,9 @@ const PASSWORD_MAX_LENGTH = 64;
 
 // joining with this password fails, to try the error
 const WRONG_PASSWORD = 'wrongpassword';
+
+const SECONDS_PER_HOUR = 3600;
+const SECONDS_PER_MINUTE = 60;
 
 const NETWORKS: Network[] = [
   {ssid: 'Home', rssi: -48, secure: true},
@@ -42,9 +49,26 @@ const NETWORKS: Network[] = [
   {ssid: 'Garage', rssi: -88, secure: true},
 ];
 
+/**
+ * The standard offset in a POSIX TZ string, such as -28800 for "PST8PDT,M3.2.0,M11.1.0". Daylight saving is left
+ * out, which is close enough for the simulator.
+ */
+function standardOffsetSeconds(zone: string): number {
+  const match = /^[A-Za-z]+([+-]?)(\d+)(?::(\d+))?/.exec(zone);
+  if (!match) {
+    return 0;
+  }
+  const seconds =
+    Number(match[2]) * SECONDS_PER_HOUR +
+    Number(match[3] ?? 0) * SECONDS_PER_MINUTE;
+  // POSIX offsets are west of UTC, so "PST8" is UTC-8
+  return match[1] === '-' ? seconds : -seconds;
+}
+
 const wifi: NativeMock<Wifi> = emit => {
-  let status: Status = {state: IDLE, ssid: ''};
+  let status: Status = {state: IDLE, fail: NOT_FAILED, ssid: ''};
   let attempt = 0;
+  let timeZone = 'UTC0';
 
   // posted after the call returns, since an event posted during a call is dropped, as on the board
   const setStatus = (next: Status) => {
@@ -72,11 +96,13 @@ const wifi: NativeMock<Wifi> = emit => {
 
       // a later connect or a forget replaces this attempt
       const thisAttempt = ++attempt;
-      setStatus({state: CONNECTING, ssid});
+      setStatus({state: CONNECTING, fail: NOT_FAILED, ssid});
       setTimeout(() => {
         if (thisAttempt === attempt) {
+          const wrong = password === WRONG_PASSWORD;
           setStatus({
-            state: password === WRONG_PASSWORD ? FAILED : CONNECTED,
+            state: wrong ? FAILED : CONNECTED,
+            fail: wrong ? WRONG_PASSWORD_FAIL : NOT_FAILED,
             ssid,
           });
         }
@@ -85,11 +111,21 @@ const wifi: NativeMock<Wifi> = emit => {
     },
     forget: () => {
       attempt++;
-      setStatus({state: IDLE, ssid: ''});
+      setStatus({state: IDLE, fail: NOT_FAILED, ssid: ''});
       return true;
     },
-    setTimeZone: zone => zone.length > 0,
+    setTimeZone: zone => {
+      if (zone.length === 0) {
+        return false;
+      }
+      timeZone = zone;
+      return true;
+    },
+    timeZone: () => timeZone,
     status: () => status,
+    // the simulator's Date.now() is already the real time
+    timeKnown: () => true,
+    utcOffsetSeconds: () => standardOffsetSeconds(timeZone),
   };
 };
 

@@ -33,7 +33,10 @@ enum
     WIFI_CONNECT,
     WIFI_FORGET,
     WIFI_SET_TIME_ZONE,
+    WIFI_TIME_ZONE,
     WIFI_STATUS,
+    WIFI_TIME_KNOWN,
+    WIFI_UTC_OFFSET_SECONDS,
     WIFI_NETWORK,
     WIFI_SCAN_DONE,
     WIFI_STATUS_CHANGED,
@@ -54,6 +57,9 @@ static int s_next_row = 0;
 static NetworkStatus s_posted_status;
 static bool s_status_posted = false;
 static NetworkStatus s_status_result; // status()'s SSID must stay put until the call returns
+
+// time
+static char s_time_zone_result[NETWORK_TIME_ZONE_BYTES]; // timeZone()'s text must stay put until the call returns
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
@@ -137,6 +143,24 @@ static bool wifi_set_time_zone(const int32_t* arguments, int32_t* result, void* 
 }
 
 /**
+ * @brief Native wifi.timeZone(): the saved time zone.
+ *
+ * @param arguments - Unused
+ * @param result - Receives the POSIX TZ string
+ * @param context - Unused
+ * @return True, so the app keeps running
+ */
+static bool wifi_time_zone(const int32_t* arguments, int32_t* result, void* context)
+{
+    (void)arguments;
+    (void)context;
+
+    network_time_zone(s_time_zone_result, sizeof(s_time_zone_result));
+    *result = erb_native_text(s_time_zone_result);
+    return true;
+}
+
+/**
  * @brief Native wifi.status(): the station's current state.
  *
  * @param arguments - Unused
@@ -150,24 +174,63 @@ static bool wifi_status(const int32_t* arguments, int32_t* result, void* context
     (void)context;
 
     network_status(&s_status_result);
-    const WifiStatus status = {.state = (int32_t)s_status_result.state, .ssid = s_status_result.ssid};
+    const WifiStatus status = {
+        .state = (int32_t)s_status_result.state,
+        .fail = (int32_t)s_status_result.fail,
+        .ssid = s_status_result.ssid,
+    };
     wifi_status_pack(result, &status);
     return true;
 }
 
 /**
- * @brief Post statusChanged when the state or network differs from what was last posted.
+ * @brief Native wifi.timeKnown(): whether the clock has synced since boot.
+ *
+ * @param arguments - Unused
+ * @param result - Receives true once the time has synced
+ * @param context - Unused
+ * @return True, so the app keeps running
+ */
+static bool wifi_time_known(const int32_t* arguments, int32_t* result, void* context)
+{
+    (void)arguments;
+    (void)context;
+
+    *result = network_time_known();
+    return true;
+}
+
+/**
+ * @brief Native wifi.utcOffsetSeconds(): the time zone's current offset from UTC.
+ *
+ * @param arguments - Unused
+ * @param result - Receives the offset in seconds
+ * @param context - Unused
+ * @return True, so the app keeps running
+ */
+static bool wifi_utc_offset_seconds(const int32_t* arguments, int32_t* result, void* context)
+{
+    (void)arguments;
+    (void)context;
+
+    *result = network_utc_offset_s();
+    return true;
+}
+
+/**
+ * @brief Post statusChanged when the state, failure or network differs from what was last posted.
  */
 static void post_status()
 {
     NetworkStatus status;
     network_status(&status);
-    if (s_status_posted && status.state == s_posted_status.state && strcmp(status.ssid, s_posted_status.ssid) == 0)
+    if (s_status_posted && status.state == s_posted_status.state && status.fail == s_posted_status.fail
+        && strcmp(status.ssid, s_posted_status.ssid) == 0)
     {
         return;
     }
 
-    const WifiStatus changed = {.state = (int32_t)status.state, .ssid = status.ssid};
+    const WifiStatus changed = {.state = (int32_t)status.state, .fail = (int32_t)status.fail, .ssid = status.ssid};
     int32_t cells[WIFI_STATUS_CHANGED_ARG_CELLS];
     wifi_status_pack(&cells[WIFI_STATUS_CHANGED_ARG_STATUS], &changed);
 
@@ -229,7 +292,10 @@ const ErbNative native_modules[NATIVE_COUNT] = {
     [WIFI_CONNECT] = {WIFI_CONNECT_ENTRY, wifi_connect},
     [WIFI_FORGET] = {WIFI_FORGET_ENTRY, wifi_forget},
     [WIFI_SET_TIME_ZONE] = {WIFI_SET_TIME_ZONE_ENTRY, wifi_set_time_zone},
+    [WIFI_TIME_ZONE] = {WIFI_TIME_ZONE_ENTRY, wifi_time_zone},
     [WIFI_STATUS] = {WIFI_STATUS_ENTRY, wifi_status},
+    [WIFI_TIME_KNOWN] = {WIFI_TIME_KNOWN_ENTRY, wifi_time_known},
+    [WIFI_UTC_OFFSET_SECONDS] = {WIFI_UTC_OFFSET_SECONDS_ENTRY, wifi_utc_offset_seconds},
     [WIFI_NETWORK] = {WIFI_NETWORK_ENTRY, nullptr},
     [WIFI_SCAN_DONE] = {WIFI_SCAN_DONE_ENTRY, nullptr},
     [WIFI_STATUS_CHANGED] = {WIFI_STATUS_CHANGED_ENTRY, nullptr},

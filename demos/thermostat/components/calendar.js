@@ -43,7 +43,7 @@ export const MONTHS = [
   'NOV',
   'DEC',
 ];
-const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+export const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
 const isLeap = year => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 const daysInMonth = (year, month) =>

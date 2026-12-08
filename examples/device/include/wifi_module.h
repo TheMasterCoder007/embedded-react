@@ -21,22 +21,25 @@
 typedef struct
 {
     int32_t state;
+    int32_t fail;
     const char* ssid;
 } WifiStatus;
 
-#define WIFI_STATUS_CELLS 2
+#define WIFI_STATUS_CELLS 3
 
 static inline void wifi_status_pack(int32_t* cells, const WifiStatus* value)
 {
     cells[0] = value->state;
-    cells[1] = erb_native_text(value->ssid);
+    cells[1] = value->fail;
+    cells[2] = erb_native_text(value->ssid);
 }
 
 static inline WifiStatus wifi_status_unpack(const int32_t* cells)
 {
     WifiStatus value;
     value.state = cells[0];
-    value.ssid = erb_native_string(cells[1]);
+    value.fail = cells[1];
+    value.ssid = erb_native_string(cells[2]);
     return value;
 }
 
@@ -84,8 +87,17 @@ static inline WifiNetwork wifi_network_unpack(const int32_t* cells)
 #define WIFI_SET_TIME_ZONE_ARG_ZONE 0
 #define WIFI_SET_TIME_ZONE_ARG_CELLS 1
 
+/* timeZone(): string */
+#define WIFI_TIME_ZONE_ENTRY "wifi.timeZone", 1, "s:"
+
 /* status(): WifiStatus */
-#define WIFI_STATUS_ENTRY "wifi.status", 1, "{state:i,ssid:s}:"
+#define WIFI_STATUS_ENTRY "wifi.status", 1, "{state:i,fail:i,ssid:s}:"
+
+/* timeKnown(): boolean */
+#define WIFI_TIME_KNOWN_ENTRY "wifi.timeKnown", 1, "b:"
+
+/* utcOffsetSeconds(): Int */
+#define WIFI_UTC_OFFSET_SECONDS_ENTRY "wifi.utcOffsetSeconds", 1, "i:"
 
 /* Events */
 
@@ -100,8 +112,8 @@ static inline WifiNetwork wifi_network_unpack(const int32_t* cells)
 #define WIFI_SCAN_DONE_ARG_CELLS 1
 
 /* statusChanged(status: WifiStatus): void */
-#define WIFI_STATUS_CHANGED_ENTRY "wifi.statusChanged", 1, "v:{state:i,ssid:s}"
+#define WIFI_STATUS_CHANGED_ENTRY "wifi.statusChanged", 1, "v:{state:i,fail:i,ssid:s}"
 #define WIFI_STATUS_CHANGED_ARG_STATUS 0
-#define WIFI_STATUS_CHANGED_ARG_CELLS 2
+#define WIFI_STATUS_CHANGED_ARG_CELLS 3
 
 #endif

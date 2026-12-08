@@ -17,6 +17,8 @@
 import {useState, useCallback} from 'react';
 import {View, Text, Pressable, Image, Dial} from 'embedded-react';
 import cogIcon from './assets/cog.png';
+import {Wifi} from 'example-device';
+import {HeaderClock} from './components/clock-flow-b.jsx';
 import {WeatherPanel} from './components/weather.jsx';
 import {CompactSettings, WideSettings} from './components/settings-flow-b.jsx';
 import {THEMES} from './theme.js';
@@ -79,6 +81,19 @@ import {
 // The cog and the two steppers, as Flow A draws them; solo keeps them smaller to fund the dial.
 const COG_SIZE = SOLO ? 24 : 30;
 const STEP_SIZE = SOLO ? 44 : 52;
+
+/** The settings cog. */
+function CogButton({onPress}) {
+  return (
+    <Pressable onPress={onPress}>
+      <Image
+        source={cogIcon}
+        resizeMode="contain"
+        style={{width: COG_SIZE, height: COG_SIZE}}
+      />
+    </Pressable>
+  );
+}
 
 // ----------------------------------------------------------------------------------------------------
 // App
@@ -185,13 +200,17 @@ export function App() {
               </Text>
             )}
           </View>
-          <Pressable onPress={() => setSettings(true)}>
-            <Image
-              source={cogIcon}
-              resizeMode="contain"
-              style={{width: COG_SIZE, height: COG_SIZE}}
-            />
-          </Pressable>
+          {/* Solo's header has no room for the clock, and the clock needs the board's network time. */}
+          {SOLO ? (
+            <CogButton onPress={() => setSettings(true)} />
+          ) : (
+            <View style={{flexDirection: 'row', alignItems: 'center', gap: 16}}>
+              {Wifi.available ? (
+                <HeaderClock onPress={() => setSettings(true)} />
+              ) : null}
+              <CogButton onPress={() => setSettings(true)} />
+            </View>
+          )}
         </View>
 
         {/* Dial + modes. Portrait stacks them; landscape sets them side by side so the dial can use

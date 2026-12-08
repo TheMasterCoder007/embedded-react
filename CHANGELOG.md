@@ -22,6 +22,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - The ESP32 LCD backend drives RGB888 panels, with no 16-bit banding on gradients and shadows.
 - ESP32-P4: `ER_LCD_PPA=1` draws opaque fills and copies through the pixel processing accelerator.
 - `embedded-react flash` and `pack` take `--board esp32-p4`.
+- The thermostat demo's Flow B build has Wi-Fi, time zone and a network clock on boards with the example `wifi`
+  native module, as the ESP32-P4 example has.
 
 ### Changed
 

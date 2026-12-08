@@ -70,11 +70,13 @@ export interface Network {
 export interface Status {
   /** 0 idle, 1 connecting, 2 connected, 3 failed and retrying. */
   state: Int;
+  /** Why the last attempt failed: 0 not failed, 1 most often a wrong password, 2 not in range, 3 another reason. */
+  fail: Int;
   /** The network it is on or joining, empty when idle. */
   ssid: string;
 }
 
-/** Wi-Fi: scan for networks, join one, and set the time zone the clock shows. */
+/** Wi-Fi: scan for networks, join one, and the network time and time zone the clock shows. */
 export interface Wifi {
   /** Starts a scan, which `network` and `scanDone` bring. */
   scan(): boolean;
@@ -84,8 +86,14 @@ export interface Wifi {
   forget(): boolean;
   /** Applies and saves a POSIX TZ string, such as "PST8PDT,M3.2.0,M11.1.0". */
   setTimeZone(zone: string): boolean;
+  /** The saved time zone as a POSIX TZ string, "UTC0" until one is set. */
+  timeZone(): string;
   /** The current state, for an app that loads after the last `statusChanged`. */
   status(): Status;
+  /** Whether the clock has synced over the network since boot, so `Date.now()` is the real time. */
+  timeKnown(): boolean;
+  /** The time zone's offset from UTC in seconds, daylight saving included: local time is `Date.now()` plus it. */
+  utcOffsetSeconds(): Int;
   events: {
     /** One per network a scan found, since a method can't return a list. */
     network(network: Network): void;

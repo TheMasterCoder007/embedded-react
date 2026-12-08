@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {
   View,
   Text,
@@ -22,7 +22,9 @@ import {
   Modal,
   ScrollView,
   TextInput,
+  useNativeEvent,
 } from 'embedded-react';
+import {Wifi} from 'example-device';
 import {
   Button,
   GAP,
@@ -44,14 +46,24 @@ import {THEMES} from '../theme.js';
 // RichApp.jsx draws them in Flow A. The sheet holds the network state itself, since a Flow B component can't
 // call a prop with arguments: the lists are mapped here, where their taps are bound.
 //
-// The firmware's Wi-Fi module fills in what these pages show. Until it does, the status stays NOT CONNECTED,
-// a scan finds nothing, and a time zone is only remembered here.
+// The firmware's Wifi module fills these pages. On a board without it, the sheet has units only.
 
 const THEME = THEMES.dark;
 const UTC_ZONE = 11; // ZONES' index of UTC
+
+// Wifi's states and failure reasons
+const IDLE = 0;
+const CONNECTING = 1;
+const CONNECTED = 2;
+const WRONG_PASSWORD = 1;
+const NOT_FOUND = 2;
+
 const MIN_PASSPHRASE_LENGTH = 8;
 const MAX_PASSPHRASE_LENGTH = 63;
 const HEX_KEY_LENGTH = 64;
+// The sheet is wide only when it has the Wi-Fi column, as in Flow A.
+const COMPACT_WIDTH = Math.min(SCREEN_WIDTH - 40, 340);
+const WIDE_WIDTH = 664;
 const PASSWORD_PAGE_HEIGHT =
   2 * PAGE_PADDING + HEADER_HEIGHT + 44 + 12 + 2 * GAP;
 
@@ -72,17 +84,66 @@ function useNetwork() {
   const [passwordError, setPasswordError] = useState('');
   const [zoneIndex, setZoneIndex] = useState(UTC_ZONE);
 
+  // the status line and which network is connected
+  const showStatus = (state, fail, ssid) => {
+    setConnectedSsid(state === CONNECTED ? ssid : '');
+    if (state === IDLE) {
+      setWifiLine('NOT CONNECTED');
+    } else if (state === CONNECTING) {
+      setWifiLine(ssid + ' • CONNECTING...');
+    } else if (state === CONNECTED) {
+      setWifiLine(ssid + ' • CONNECTED');
+    } else if (fail === WRONG_PASSWORD) {
+      setWifiLine(ssid + ' • WRONG PASSWORD?');
+    } else if (fail === NOT_FOUND) {
+      setWifiLine(ssid + ' • NOT FOUND');
+    } else {
+      setWifiLine(ssid + ' • NOT CONNECTED');
+    }
+  };
+
+  // the board's status and saved time zone, read once since their events may have come before the app loaded
+  useEffect(() => {
+    if (Wifi.available) {
+      showStatus(Wifi.status().state, Wifi.status().fail, Wifi.status().ssid);
+      const zone = Wifi.timeZone();
+      for (let index = 0; index < ZONES.length; index++) {
+        if (ZONES[index].tz === zone) {
+          setZoneIndex(index);
+        }
+      }
+    }
+  }, []);
+  useNativeEvent(Wifi, 'statusChanged', status =>
+    showStatus(status.state, status.fail, status.ssid),
+  );
+
+  // scan rows arrive one by one, then scanDone
+  useNativeEvent(Wifi, 'network', network =>
+    setNetworks(previous => [
+      ...previous,
+      {ssid: network.ssid, rssi: network.rssi, secure: network.secure},
+    ]),
+  );
+  useNativeEvent(Wifi, 'scanDone', () => setScanning(false));
+
   const scan = () => {
     setScanning(true);
     setNetworks([]);
     setWifiError('');
+    if (!Wifi.scan()) {
+      setScanning(false);
+      setWifiError('SCAN FAILED, TRY AGAIN');
+    }
   };
   const openWifi = () => {
     setPage('wifi');
     scan();
   };
-  const connect = ssid => {
-    setWifiLine(ssid + ' • CONNECTING...');
+  const connect = (ssid, secret) => {
+    if (!Wifi.connect(ssid, secret)) {
+      setWifiError('COULD NOT JOIN ' + ssid);
+    }
   };
   const pickNetwork = (ssid, secure) => {
     if (secure) {
@@ -91,7 +152,7 @@ function useNetwork() {
       setPasswordError('');
       return;
     }
-    connect(ssid);
+    connect(ssid, '');
   };
   // Flow B has no string .length, so slices stand in for it: 8 to 63 characters, or 64 (a raw key).
   const join = () => {
@@ -108,16 +169,17 @@ function useNetwork() {
       setPasswordError('USE 8-63 CHARACTERS OR 64 HEX DIGITS');
       return;
     }
-    connect(pendingSsid);
+    connect(pendingSsid, password);
     setPendingSsid('');
+    setPassword('');
   };
   const forget = () => {
-    setWifiLine('NOT CONNECTED');
-    setConnectedSsid('');
+    Wifi.forget();
   };
-  const pickZone = index => {
+  const pickZone = (index, zone) => {
     setZoneIndex(index);
     setPage('');
+    Wifi.setTimeZone(zone);
   };
 
   return {
@@ -228,7 +290,7 @@ export function CompactSettings({
     <Modal visible={visible} backdropColor={THEME.scrim} style={OVERLAY}>
       <View
         style={{
-          width: Math.min(SCREEN_WIDTH - 40, 340),
+          width: COMPACT_WIDTH,
           backgroundColor: THEME.surface,
           borderWidth: 1,
           borderColor: THEME.line,
@@ -282,7 +344,7 @@ export function WideSettings({
       <View
         style={{
           display: page === '' ? 'flex' : 'none',
-          width: 664,
+          width: Wifi.available ? WIDE_WIDTH : COMPACT_WIDTH,
           backgroundColor: THEME.surface,
           borderWidth: 1,
           borderColor: THEME.line,
@@ -299,20 +361,22 @@ export function WideSettings({
               onCelsius={onCelsius}
             />
           </View>
-          <View style={{width: 296, gap: 20}}>
-            <SettingRow
-              theme={THEME}
-              label="WI-FI"
-              value={wifiLine}
-              onPress={() => openWifi()}
-            />
-            <SettingRow
-              theme={THEME}
-              label="TIME ZONE"
-              value={ZONES[zoneIndex].name}
-              onPress={() => setPage('zone')}
-            />
-          </View>
+          {Wifi.available ? (
+            <View style={{width: 296, gap: 20}}>
+              <SettingRow
+                theme={THEME}
+                label="WI-FI"
+                value={wifiLine}
+                onPress={() => openWifi()}
+              />
+              <SettingRow
+                theme={THEME}
+                label="TIME ZONE"
+                value={ZONES[zoneIndex].name}
+                onPress={() => setPage('zone')}
+              />
+            </View>
+          ) : null}
         </View>
       </View>
 
@@ -466,7 +530,7 @@ export function WideSettings({
             {ZONES.map((zone, index) => (
               <Pressable
                 key={zone.tz}
-                onPress={() => pickZone(index)}
+                onPress={() => pickZone(index, zone.tz)}
                 style={{
                   height: 44,
                   borderRadius: 9,
