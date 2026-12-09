@@ -1411,6 +1411,51 @@ static void test_text_input_tap_moves_cursor(void)
     printf("PASS: test_text_input_tap_moves_cursor\n");
 }
 
+#if ERUI_TRANSFORMS_FULL
+/** @brief A tap on an input inside a scaled parent lands on the character under the finger. */
+static void test_text_input_tap_in_scaled_parent(void)
+{
+    init_backend();
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+
+    /* Twice the size about its top left corner: the input's dots are 20 px apart on screen. */
+    ERNode* scaled = er_node_create(ER_NODE_VIEW);
+    props = props_auto();
+    props.width = 160;
+    props.height = 100;
+    props.background_color = 0xFF101010U;
+    props.transform_scale_x = 2.0f;
+    props.transform_scale_y = 2.0f;
+    props.transform_origin_x = 0.0f;
+    props.transform_origin_y = 0.0f;
+    er_node_set_props(scaled, &props);
+    er_tree_append_child(root, scaled);
+    ERNode* text_input = er_node_create(ER_NODE_TEXT_INPUT);
+    props = props_auto();
+    props.width = 160;
+    props.height = 36;
+    props.editable = 1;
+    props.secure_text_entry = 1;
+    er_node_set_props(text_input, &props);
+    er_tree_append_child(scaled, text_input);
+    er_text_input_set_text(text_input, "abcdef");
+    er_commit();
+
+    tap_input(2 * (30 + 4));
+    assert(text_input->is_focused && "The tap must reach the input");
+    type_character("1");
+    assert(strcmp(text_input->input_text, "abc1def") == 0 && "A tap must go through the parent's scale");
+
+    printf("PASS: test_text_input_tap_in_scaled_parent\n");
+}
+#endif
+
 #if ERUI_ONSCREEN_KEYBOARD
 /** @brief The on-screen keyboard's cursor keys move the cursor, and repeat while held. */
 static void test_keyboard_cursor_keys(void)
@@ -1552,6 +1597,9 @@ int main(void)
     test_text_input_cursor();
     test_text_input_cursor_multibyte();
     test_text_input_tap_moves_cursor();
+#if ERUI_TRANSFORMS_FULL
+    test_text_input_tap_in_scaled_parent();
+#endif
     test_keyboard_listener();
 #if ERUI_ONSCREEN_KEYBOARD
     test_keyboard_done_submits();
