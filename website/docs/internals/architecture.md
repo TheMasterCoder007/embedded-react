@@ -112,7 +112,7 @@ and the [C engine](../api/c-engine.md) reference cover it from the outside;
 [Engine internals](./engine-internals.md) covers the inside.
 
 **The backends** (`backends/`) each implement `EmbeddedRenderBackend` for one API: `esp32-lcd`
-(RGB parallel, PSRAM framebuffer), `esp32-spi-lcd` (banded RGB565), `pico-spi-lcd` (RP2040, one
+(RGB parallel and MIPI-DSI, PSRAM framebuffer), `esp32-spi-lcd` (banded RGB565), `pico-spi-lcd` (RP2040, one
 RGB565 framebuffer), `dma2d` (STM32 Chrom-ART), `sdl` (desktop), `software` and `web` (the browser
 simulator). [Writing a backend](./writing-a-backend.md) is the guide.
 

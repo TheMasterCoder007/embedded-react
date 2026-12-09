@@ -59,7 +59,7 @@ stubs / README-only:
 
 ### Examples / board bring-up
 
-Five examples run end-to-end (see the [board guides](https://embedded-react.dev/guides)). These are README-only and need wiring:
+Six examples run end-to-end (see the [board guides](https://embedded-react.dev/guides)). These are README-only and need wiring:
 
 - **`examples/stm32h7/`** — first STM32 bring-up. The backend (`backends/dma2d/`) is done;
   what is missing is a board project that wires it to an LTDC panel end to end.

@@ -11,14 +11,15 @@ thing done.
 Each verified board has an example firmware project in the repository and a guide here that walks
 from a fresh checkout to the app on the panel.
 
-| Board                                  | Flow   | Display                                  | Guide                                                        |
-| -------------------------------------- | ------ | ---------------------------------------- | ------------------------------------------------------------ |
-| Waveshare ESP32-S3-Touch-LCD-7         | A      | 7" 800×480 RGB, capacitive touch         | [ESP32-S3](./boards/esp32-s3.md)                             |
-| ESP32-2432S028R "Cheap Yellow Display" | B      | 2.4" 240×320 SPI, resistive touch        | [ESP32 CYD](./boards/esp32-cyd.md)                           |
-| Waveshare RP2040-Touch-LCD-1.69        | B      | 1.69" 240×280 SPI, capacitive touch, IMU | [RP2040](./boards/rp2040.md)                                 |
-| Linux desktop                          | A or B | SDL window                               | [Linux](./boards/linux.md)                                   |
-| STM32H7 with SDRAM                     | A      | LTDC panel via Chrom-ART                 | [STM32H7](./boards/stm32h7.md) (example project in progress) |
-| Raspberry Pi                           |        |                                          | [Raspberry Pi](./boards/raspberry-pi.md) (planned)           |
+| Board                                  | Flow   | Display                                       | Guide                                                        |
+| -------------------------------------- | ------ | --------------------------------------------- | ------------------------------------------------------------ |
+| Waveshare ESP32-S3-Touch-LCD-7         | A      | 7" 800×480 RGB, capacitive touch              | [ESP32-S3](./boards/esp32-s3.md)                             |
+| Waveshare ESP32-P4-WIFI6-Touch-LCD-7B  | B      | 7" 1024×600 MIPI-DSI, capacitive touch, Wi-Fi | [ESP32-P4](./boards/esp32-p4.md)                             |
+| ESP32-2432S028R "Cheap Yellow Display" | B      | 2.4" 240×320 SPI, resistive touch             | [ESP32 CYD](./boards/esp32-cyd.md)                           |
+| Waveshare RP2040-Touch-LCD-1.69        | B      | 1.69" 240×280 SPI, capacitive touch, IMU      | [RP2040](./boards/rp2040.md)                                 |
+| Linux desktop                          | A or B | SDL window                                    | [Linux](./boards/linux.md)                                   |
+| STM32H7 with SDRAM                     | A      | LTDC panel via Chrom-ART                      | [STM32H7](./boards/stm32h7.md) (example project in progress) |
+| Raspberry Pi                           |        |                                               | [Raspberry Pi](./boards/raspberry-pi.md) (planned)           |
 
 Not sure which flow your board wants? [Two flows](../concepts/two-flows.md) has the decision table.
 

@@ -11,7 +11,8 @@ panel's rotating framebuffers, copying what each one missed from the one shown l
 separate framebuffer, copied and optionally rotated on present, page flipping when the panel has 2-3
 framebuffers) at init.
 
-**Docs:** [ESP32-S3 guide, the backend](https://embedded-react.dev/guides/boards/esp32-s3#the-backend).
+**Docs:** [ESP32-S3 guide, the backend](https://embedded-react.dev/guides/boards/esp32-s3#the-backend) and
+[ESP32-P4 guide, the backend](https://embedded-react.dev/guides/boards/esp32-p4#the-backend).
 
 An RGB888 panel needs the ARGB8888 canonical framebuffer (`ER_LCD_FB_RGB565=0`, the ESP32-P4 default):
 the engine composites in 8-bit color and present converts the changed region to the panel's format, so

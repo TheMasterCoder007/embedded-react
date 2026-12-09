@@ -9,18 +9,21 @@ module in TypeScript. An app imports the modules it uses, and the same app runs 
 through the QuickJS bridge, and a Flow B package lists what it uses as imports the runtime matches at load.
 
 The board examples are the worked example on this page. One device package serves the
-[ESP32-S3](./boards/esp32-s3.md), the [CYD](./boards/esp32-cyd.md) and the [RP2040](./boards/rp2040.md), and the
-watch face demo imports its three modules:
+[ESP32-S3](./boards/esp32-s3.md), the [ESP32-P4](./boards/esp32-p4.md), the [CYD](./boards/esp32-cyd.md) and the
+[RP2040](./boards/rp2040.md). The watch face demo imports its first three modules, and the thermostat's Flow B build
+the fourth:
 
-| Module        | What it is                                                            | S3  | CYD | RP2040 |
-| ------------- | --------------------------------------------------------------------- | --- | --- | ------ |
-| `chip`        | The chip's name and free heap, and an event each second for the clock | Yes | Yes | Yes    |
-| `thermometer` | The chip's temperature sensor, optional                               | Yes | No  | Yes    |
-| `motion`      | The IMU's step count and the level's tilt, optional                   | No  | No  | Yes    |
+| Module        | What it is                                                                   | S3  | P4  | CYD | RP2040 |
+| ------------- | ---------------------------------------------------------------------------- | --- | --- | --- | ------ |
+| `chip`        | The chip's name and free heap, and an event each second for the clock        | Yes | No  | Yes | Yes    |
+| `thermometer` | The chip's temperature sensor, optional                                      | Yes | No  | No  | Yes    |
+| `motion`      | The IMU's step count and the level's tilt, optional                          | No  | No  | No  | Yes    |
+| `wifi`        | Scan, join and forget networks, the time zone and the network time, optional | No  | Yes | No  | No     |
 
 The package is in [`examples/device`](https://github.com/TheMasterCoder007/embedded-react/tree/master/examples/device),
-the app in [`demos/watch-face`](https://github.com/TheMasterCoder007/embedded-react/tree/master/demos/watch-face),
-and each board's C in its example's `native_modules.c`. The [hooks reference](../api/hooks.md#nativemodule) lists
+the apps in [`demos/watch-face`](https://github.com/TheMasterCoder007/embedded-react/tree/master/demos/watch-face)
+and [`demos/thermostat`](https://github.com/TheMasterCoder007/embedded-react/tree/master/demos/thermostat), and each
+board's C in its example's `native_modules.c`. The [hooks reference](../api/hooks.md#nativemodule) lists
 every type and signature letter.
 
 ## 1. Declare the modules in a device package
@@ -288,6 +291,9 @@ to a float's precision. A required module with no mock stops the app in the simu
 optional one with no mock is unavailable, which is how to try the app as a board without it would run. A board build
 never includes the mocks.
 
+The Flow B simulator (`dev --aot`) doesn't run mocks yet, so every module is missing there. Try an app that uses
+one in `dev`, or on a board.
+
 ## 8. A firmware that is never rebuilt
 
 A firmware in the field keeps serving apps written after it shipped. Three things keep that working:
@@ -327,8 +333,8 @@ That suits an app written for one firmware. `native-header` reads the app's file
 - **Strings by reference.** A string argument is read in place, so copy it to keep it past the call. Flow B builds
   text only where it is kept, so build a string in a const before passing it.
 - **No lists.** A method can't return a list. Post an event for each row instead.
-- **TypeScript.** The interface is what gives each method its signature, so an app with native modules is written in
-  TypeScript.
+- **TypeScript interfaces.** The interface is what gives each method its signature, so a device package is written
+  in TypeScript. The app that imports it can be JavaScript, as the thermostat is.
 
 Flow B's [`useHostValue`](../api/hooks.md#usehostvalue) is still there for a single number the firmware sets, but a
-module works in both flows, checks its types at load, and runs in the simulator.
+module works in both flows, checks its types at load, and runs on a mock in the Flow A simulator.

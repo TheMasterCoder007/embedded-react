@@ -50,14 +50,19 @@ from a 1280×800 tablet down to the 240×320 panel on a no-PSRAM ESP32:
 - `components/clock.jsx` and `components/network.jsx` (Flow A only) are the clock and the WI-FI and
   TIME ZONE pages. The latter drive the `__erWifi` and `__erClock` objects the
   [ESP32-S3 WiFi build](./boards/esp32-s3.md#wifi) installs, and appear only where those exist.
+- `components/clock-flow-b.jsx` and `components/settings-flow-b.jsx` are Flow B's header clock and settings sheet.
+  They call the optional `wifi` [native module](./native-modules.md) of `example-device`, which the
+  [ESP32-P4 example](./boards/esp32-p4.md#native-modules) registers, and appear only where `Wifi.available`.
+  `components/network-views.jsx` holds the Wi-Fi and time-zone views both flows draw, and `theme.js` the colours.
 
 **Where the two flows differ.** One Flow B package holds all three layouts, and the panel picks at boot. Its
-`split` and `stack` show the same dial beside a simple weather card, and it keeps every layout simpler:
+`split` and `stack` show the same dial and 14-day weather panel, and it keeps every layout simpler:
 
-- The settings sheet offers units only. A live theme switch would require every colour in the tree to
-  be a ternary of literals, so the theme is baked at build time.
+- The settings sheet offers units, and the WI-FI and TIME ZONE pages on a board with the `wifi` module. A live theme
+  switch would require every colour in the tree to be a ternary of literals, so the theme is baked at build time.
+- The header clock shows the network time only; there is no page to set it by hand.
 - AUTO's pair renders as one `<Text>` (`59°-76°`) rather than two tappable numbers: a `<Text>` lowers
-  to a single formatted string, so that is one node against four, and the CYD has little node headroom (39
+  to a single formatted string, so that is one node against four, and the CYD has little node headroom (41
   of 42).
 - The centre readout is state-driven rather than imperative. The drag itself is native in both
   flows.

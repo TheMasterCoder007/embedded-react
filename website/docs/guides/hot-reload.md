@@ -90,14 +90,15 @@ config partition, as the [ESP32-S3 guide](./boards/esp32-s3.md) describes.
 
 ## On the device with Flow B
 
-The ESP32-S3's Flow B build, the CYD and the RP2040 take a new package over their serial port on every save, with no
+The ESP32-S3's Flow B build, the ESP32-P4, the CYD and the RP2040 take a new package over their serial port on every save, with no
 reflash and no reboot. It is opt-in in the same way, so build the firmware with `ER_HOTRELOAD`:
 
-| Board  | Build with                               | Port                  |
-| ------ | ---------------------------------------- | --------------------- |
-| S3     | `idf.py -DER_HOTRELOAD=1` (Flow B build) | Native USB            |
-| CYD    | `idf.py -DER_HOTRELOAD=1`                | USB-C, the UART port  |
-| RP2040 | `cmake -DER_HOTRELOAD=1`                 | USB-C, the USB serial |
+| Board  | Build with                               | Port                   |
+| ------ | ---------------------------------------- | ---------------------- |
+| S3     | `idf.py -DER_HOTRELOAD=1` (Flow B build) | Native USB             |
+| P4     | `idf.py -DER_HOTRELOAD=1`                | USB-C, USB-Serial-JTAG |
+| CYD    | `idf.py -DER_HOTRELOAD=1`                | USB-C, the UART port   |
+| RP2040 | `cmake -DER_HOTRELOAD=1`                 | USB-C, the USB serial  |
 
 Then, from your project:
 

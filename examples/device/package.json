@@ -2,7 +2,7 @@
   "name": "example-device",
   "version": "1.0.0",
   "private": true,
-  "description": "The native modules the board examples' firmware offers apps: the chip, its thermometer and the motion sensor.",
+  "description": "The native modules the board examples' firmware offers apps: the chip, its thermometer, the motion sensor and Wi-Fi.",
   "type": "module",
   "exports": "./index.ts",
   "peerDependencies": {

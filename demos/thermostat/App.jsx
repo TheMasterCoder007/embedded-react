@@ -61,8 +61,8 @@ import {
 
 // Thermostat — one app, three layouts chosen from the panel size:
 //
-//   split   ≥760 px wide and landscape (wall tablet 1280×800, dash panel 1024×600, the 800×480 ESP32-S3
-//           panel): the arc dial and a weather card side by side.
+//   split   ≥760 px wide and landscape (wall tablet 1280×800, the 1024×600 ESP32-P4 panel, the 800×480
+//           ESP32-S3 panel): the arc dial and the 14-day weather panel side by side.
 //   stack   tall and at least 330 px wide (a 480×800 phone-shaped panel): the two cards stacked.
 //   solo    everything smaller (the 240×320 no-PSRAM CYD): the dial alone.
 //
@@ -75,8 +75,8 @@ import {
 // literals, and dynamic shapes expressed with <Dial>/<Arc> rather than a state-driven <Path d>. The Flow B
 // compiler follows the import and compiles the two as one app. One package holds a layout for each
 // of the three, and the panel picks at boot. A Flow A build shows RichApp.jsx on the split and stack panels,
-// with the imperative drag dial, the 14-day weather panel and the theme switch. See the README for the full
-// list of what differs.
+// with the imperative drag dial, the theme switch and the hand-set clock. See the README for the full list of
+// what differs.
 
 // The cog and the two steppers, as Flow A draws them; solo keeps them smaller to fund the dial.
 const COG_SIZE = SOLO ? 24 : 30;
