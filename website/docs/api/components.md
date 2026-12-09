@@ -293,6 +293,9 @@ it takes no children.
 | `onChangeText`                                 | `(text) => void` |                           |
 | `onSubmitEditing`, `onFocus`, `onBlur`         | `(e) => void`    |                           |
 
+The input has a cursor, which starts at the end of the text when the input takes the focus. Typing and backspace
+act at the cursor, and a tap in the text moves it to the nearest character.
+
 Focus brings up the engine's on-screen keyboard, in builds that include it (`ERUI_ONSCREEN_KEYBOARD`).
 Its done key calls `onSubmitEditing`, then takes the focus away. Its layout and colours are configurable with `setKeyboardConfig`, below, and [`Keyboard`](#keyboard) dismisses it and reports when it shows and hides. The style may set
 `cursorColor`.
@@ -875,7 +878,8 @@ updateVector(
 - **`setKeyboardConfig(config?)`** replaces the on-screen keyboard's layout and colours
   (`panelColor`, `keyColor`, `keyActiveColor`, `keyPressedColor`, `labelColor`, `fontSize`, `rowHeight`, `keyGap`,
   `keyRadius`, `gridColumns`, and `layers` as rows of keys with `char`, `label`, `layer`, `backspace`,
-  `done`, `span`, `highlight`). A held character or backspace key repeats after `keyRepeatDelay` ms (default 500),
+  `done`, `cursorLeft`, `cursorRight`, `span`, `highlight`). A `cursorLeft` or `cursorRight` key moves the input's
+  cursor one character. A held character, backspace or cursor key repeats after `keyRepeatDelay` ms (default 500),
   then every `keyRepeatInterval` ms (default 80). Pass nothing to restore the built-in QWERTY. A no-op in builds
   without the keyboard.
 

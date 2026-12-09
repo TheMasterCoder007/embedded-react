@@ -29,7 +29,7 @@ export const FORMAT_MAJOR = 1;
 export const FORMAT_MINOR = 24;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
-export const ENGINE_ABI = 4;
+export const ENGINE_ABI = 5;
 
 export const PACKAGE_TAG = 'erb';
 
@@ -845,4 +845,6 @@ export const ENGINE_VALUES: ReadonlyMap<string, number> = new Map([
   ['ER_KEYBOARD_KEY_BACKSPACE', 1],
   ['ER_KEYBOARD_KEY_DONE', 2],
   ['ER_KEYBOARD_KEY_LAYER', 3],
+  ['ER_KEYBOARD_KEY_CURSOR_LEFT', 4],
+  ['ER_KEYBOARD_KEY_CURSOR_RIGHT', 5],
 ]);

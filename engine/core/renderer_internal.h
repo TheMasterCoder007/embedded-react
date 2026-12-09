@@ -647,6 +647,14 @@ void er_input_set_move_coalescing(bool enabled);
  */
 void er_text_input_key(uint32_t keycode, const char* utf8_char);
 
+/**
+ * @brief Moves the focused TextInput's cursor to the character boundary nearest a point.
+ *
+ * @param[in] node  The focused TextInput.
+ * @param[in] x     The point's x in the space the node's computed box is in.
+ */
+void er_text_input_set_cursor_at(ERNode* node, int x);
+
 /** @brief Fingers tracked at once. */
 #define ER_MAX_TOUCHES 5U
 
@@ -662,7 +670,8 @@ void er_keyboard_draw(int screen_width, int screen_height);
  *         until that finger lifts or leaves it; otherwise false. */
 bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y);
 
-/** @brief Repeats the character or backspace key a finger holds: after the config's delay, then at its interval. */
+/** @brief Repeats the character, backspace or cursor key a finger holds: after the config's delay, then at its
+ * interval. */
 void er_keyboard_tick(uint32_t delta_ms);
 
 /** @brief Pixels the scene is shifted up for keyboard avoidance (0 when none); add to a touch Y for hit-testing. */

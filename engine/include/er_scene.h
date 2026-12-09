@@ -111,7 +111,7 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 4
+#define ER_ABI 5
 #define ER_ABI_MIN 1
 
     /*----------------------------------------------------------------------------------------------------------------------
@@ -2038,10 +2038,12 @@ extern "C"
     /** @brief What a keyboard key does when pressed. */
     typedef enum ERKeyboardKeyType
     {
-        ER_KEYBOARD_KEY_CHAR = 0,  /**< types the key's `text` (a letter, digit, symbol, or " " for space) */
-        ER_KEYBOARD_KEY_BACKSPACE, /**< deletes the character before the cursor */
-        ER_KEYBOARD_KEY_DONE,      /**< submits the input, then dismisses the keyboard (blurs the input) */
-        ER_KEYBOARD_KEY_LAYER      /**< switches the visible layer to `layer` (shift / 123 / #+= / ABC) */
+        ER_KEYBOARD_KEY_CHAR = 0,    /**< types the key's `text` (a letter, digit, symbol, or " " for space) */
+        ER_KEYBOARD_KEY_BACKSPACE,   /**< deletes the character before the cursor */
+        ER_KEYBOARD_KEY_DONE,        /**< submits the input, then dismisses the keyboard (blurs the input) */
+        ER_KEYBOARD_KEY_LAYER,       /**< switches the visible layer to `layer` (shift / 123 / #+= / ABC) */
+        ER_KEYBOARD_KEY_CURSOR_LEFT, /**< moves the cursor one character left */
+        ER_KEYBOARD_KEY_CURSOR_RIGHT /**< moves the cursor one character right */
     } ERKeyboardKeyType;
 
     /** @brief One key. `span` is its width in grid columns; rows are laid out proportionally so keys flex
@@ -2087,7 +2089,7 @@ extern "C"
         uint32_t key_active_color;       /**< highlighted-key fill ARGB (0 = default) */
         uint32_t label_color;            /**< key label ARGB (0 = default) */
         uint32_t key_pressed_color;      /**< fill ARGB of the key under the finger (0 = default) */
-        uint16_t key_repeat_delay_ms;    /**< hold before a character or backspace key repeats (0 = 500) */
+        uint16_t key_repeat_delay_ms;    /**< hold before a character, backspace or cursor key repeats (0 = 500) */
         uint16_t key_repeat_interval_ms; /**< time between repeats after that (0 = 80) */
     } ERKeyboardConfig;
 
@@ -2138,6 +2140,7 @@ extern "C"
      *
      * Blurs any previously focused input, marks the node dirty to draw the cursor,
      * and fires ER_EVENT_FOCUS on the new node and ER_EVENT_BLUR on the old one.
+     * The cursor starts at the end of the text.
      * The old node has lost the focus by the time its blur handler runs, so the handler may blur again
      * to no effect. A focus the handler gives an input itself stands, in place of this one.
      *
@@ -2169,7 +2172,8 @@ extern "C"
      * @brief Replaces the TextInput node's current text with the supplied string.
      *
      * Fires ER_EVENT_CHANGE_TEXT if the text changed.  Truncates at ER_TEXT_MAX
-     * characters.
+     * characters. On the focused input, a cursor at the end stays at the end and one
+     * inside the text keeps its place.
      *
      * @param[in] node  TextInput node.
      * @param[in] text  Null-terminated UTF-8 string.

@@ -3226,6 +3226,32 @@ export function App() {
     expect(key(3)[1]).not.toBe(NONE);
   });
 
+  it('writes cursor keys, each with a label', () => {
+    const source = `
+import {View, setKeyboardConfig} from 'embedded-react';
+setKeyboardConfig({
+  layers: [[[{cursorLeft: true}, {cursorRight: true, label: 'next'}]]],
+});
+export function App() {
+  return <View />;
+}`;
+    const {program} = compilePackage(source, 'app', SCREEN);
+    const {u16, view, tables} = readProgram(program);
+    const {offset} = tables.get(Table.keyboard);
+    // The keys follow the header, the one layer and its one row.
+    const keysOffset = offset + 36 + 2 * 4;
+    const labels = [u16(keysOffset), u16(keysOffset + 8)];
+    expect(labels).not.toContain(NONE);
+    expect(labels[0]).not.toBe(labels[1]);
+    expect([
+      view.getUint8(keysOffset + 4),
+      view.getUint8(keysOffset + 12),
+    ]).toEqual([
+      ENGINE_VALUES.get('ER_KEYBOARD_KEY_CURSOR_LEFT'),
+      ENGINE_VALUES.get('ER_KEYBOARD_KEY_CURSOR_RIGHT'),
+    ]);
+  });
+
   it('keeps the built-in layout when the config gives only a look', () => {
     const source = `
 import {View, setKeyboardConfig} from 'embedded-react';

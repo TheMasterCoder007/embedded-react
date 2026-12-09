@@ -1210,6 +1210,264 @@ static void test_text_input_blur_reentrant(void)
     printf("PASS: test_text_input_blur_reentrant\n");
 }
 
+/** @brief Types @p character into the focused input. */
+static void type_character(const char* character)
+{
+    embedded_renderer_key(0, character);
+}
+
+/** @brief Presses @p keycode @p count times. */
+static void press_key(uint32_t keycode, int count)
+{
+    for (int press = 0; press < count; press++)
+        embedded_renderer_key(keycode, NULL);
+}
+
+/** @brief A screen-sized root with one TextInput at its top left, focused. */
+static ERNode* focused_text_input(void)
+{
+    init_backend();
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    ERNode* text_input = append_text_input(root);
+    er_text_input_focus(text_input);
+    er_commit();
+    return text_input;
+}
+
+/** @brief Typing, backspace and delete act at the cursor, which the left, right, home and end keys move. */
+static void test_text_input_cursor(void)
+{
+    ERNode* text_input = focused_text_input();
+    s_change_count = 0;
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, on_change_text, NULL);
+
+    type_character("a");
+    type_character("b");
+    type_character("c");
+    press_key(ER_KEY_LEFT, 1);
+    type_character("X");
+    assert(strcmp(text_input->input_text, "abXc") == 0 && "A character must go in at the cursor");
+    press_key(ER_KEY_HOME, 1);
+    type_character("1");
+    press_key(ER_KEY_END, 1);
+    type_character("2");
+    assert(strcmp(text_input->input_text, "1abXc2") == 0 && "Home and end must reach the ends of the text");
+    assert(s_change_count == 6);
+
+    /* The ends of the text. */
+    press_key(ER_KEY_RIGHT, 3);
+    press_key(ER_KEY_DELETE, 1);
+    assert(strcmp(text_input->input_text, "1abXc2") == 0 && "Delete at the end must remove nothing");
+    press_key(ER_KEY_LEFT, 20);
+    press_key(ER_KEY_BACKSPACE, 1);
+    assert(strcmp(text_input->input_text, "1abXc2") == 0 && "Backspace at the start must remove nothing");
+    assert(s_change_count == 6 && "A key that changes nothing must not fire a change");
+    press_key(ER_KEY_DELETE, 1);
+    assert(strcmp(text_input->input_text, "abXc2") == 0 && "Delete must remove the character after the cursor");
+    press_key(ER_KEY_RIGHT, 3);
+    press_key(ER_KEY_BACKSPACE, 1);
+    assert(strcmp(text_input->input_text, "abc2") == 0 && "Backspace must remove the character before the cursor");
+    type_character("Y");
+    assert(strcmp(text_input->input_text, "abYc2") == 0 && "The cursor must stay where the character was removed");
+    assert(s_change_count == 9);
+
+    /* A blur and a focus put the cursor back at the end. */
+    er_text_input_blur();
+    er_text_input_focus(text_input);
+    type_character("!");
+    assert(strcmp(text_input->input_text, "abYc2!") == 0 && "A focused input must start with its cursor at the end");
+
+    /* A full input takes no more, wherever the cursor is. */
+    char full[ER_TEXT_MAX];
+    memset(full, 'x', sizeof(full) - 1U);
+    full[sizeof(full) - 1U] = '\0';
+    er_text_input_set_text(text_input, full);
+    press_key(ER_KEY_HOME, 1);
+    type_character("\xE2\x82\xAC");
+    assert(strcmp(text_input->input_text, full) == 0 && "A character that does not fit must not go in");
+
+    printf("PASS: test_text_input_cursor\n");
+}
+
+/** @brief The cursor moves, and backspace and delete remove, by whole UTF-8 characters. */
+static void test_text_input_cursor_multibyte(void)
+{
+    ERNode* text_input = focused_text_input();
+
+    /* One, two, three and four byte characters: a, e acute, the euro sign, an emoji, then b. */
+    er_text_input_set_text(text_input,
+                           "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80"
+                           "b");
+    press_key(ER_KEY_LEFT, 2);
+    press_key(ER_KEY_BACKSPACE, 1);
+    assert(strcmp(text_input->input_text,
+                  "a\xC3\xA9\xF0\x9F\x98\x80"
+                  "b")
+               == 0
+           && "Backspace must remove a whole character");
+    press_key(ER_KEY_LEFT, 1);
+    press_key(ER_KEY_DELETE, 1);
+    assert(strcmp(text_input->input_text,
+                  "a\xF0\x9F\x98\x80"
+                  "b")
+               == 0
+           && "Delete must remove a whole character");
+    press_key(ER_KEY_RIGHT, 1);
+    type_character("\xC3\xB1");
+    assert(strcmp(text_input->input_text,
+                  "a\xF0\x9F\x98\x80\xC3\xB1"
+                  "b")
+               == 0
+           && "Right must step over a whole character");
+
+    /* New text of the same shape leaves the cursor where it was. */
+    er_text_input_set_text(text_input,
+                           "A\xF0\x9F\x98\x80\xC3\x91"
+                           "B");
+    type_character("!");
+    assert(strcmp(text_input->input_text, "A\xF0\x9F\x98\x80\xC3\x91!B") == 0 && "New text must keep the cursor");
+
+    /* Shorter text pulls it back to the end. */
+    er_text_input_set_text(text_input, "xy");
+    type_character("z");
+    assert(strcmp(text_input->input_text, "xyz") == 0 && "A cursor past the new text must go to its end");
+
+    /* New text never leaves it inside a character. */
+    press_key(ER_KEY_HOME, 1);
+    press_key(ER_KEY_RIGHT, 1);
+    er_text_input_set_text(text_input, "\xE2\x82\xAC\xE2\x82\xAC");
+    type_character("q");
+    assert(strcmp(text_input->input_text, "q\xE2\x82\xAC\xE2\x82\xAC") == 0
+           && "The cursor must sit on a whole character");
+
+    /* A cursor at the end follows text that grows. */
+    press_key(ER_KEY_END, 1);
+    er_text_input_set_text(text_input, "longer text");
+    type_character("!");
+    assert(strcmp(text_input->input_text, "longer text!") == 0 && "A cursor at the end must stay at the end");
+
+    printf("PASS: test_text_input_cursor_multibyte\n");
+}
+
+/** @brief Taps @p x on the input's row. */
+static void tap_input(int x)
+{
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, x, 18);
+    embedded_renderer_touch(0, ER_TOUCH_UP, x, 18);
+}
+
+/** @brief A tap in the text moves the cursor to the nearest character boundary. */
+static void test_text_input_tap_moves_cursor(void)
+{
+    ERNode* text_input = focused_text_input();
+
+    /* A secure input with no padding: its dots are 10 px apart at the default 16 px font. */
+    ERProps props = props_auto();
+    props.width = 200;
+    props.height = 36;
+    props.editable = 1;
+    props.secure_text_entry = 1;
+    er_node_set_props(text_input, &props);
+    er_text_input_set_text(text_input, "abcdef");
+    er_commit();
+
+    tap_input(30 + 4);
+    assert(text_input->is_focused);
+    type_character("1");
+    assert(strcmp(text_input->input_text, "abc1def") == 0 && "A tap must pick the boundary on its left when nearer");
+    tap_input(50 + 6);
+    type_character("2");
+    assert(strcmp(text_input->input_text, "abc1de2f") == 0 && "A tap must pick the boundary on its right when nearer");
+    tap_input(1);
+    type_character("3");
+    assert(strcmp(text_input->input_text, "3abc1de2f") == 0 && "A tap before the text must go to its start");
+    tap_input(190);
+    type_character("4");
+    assert(strcmp(text_input->input_text, "3abc1de2f4") == 0 && "A tap past the text must go to its end");
+
+    /* Drawn text, with multi-byte characters: the cursor lands between whole characters. */
+    props.secure_text_entry = 0;
+    er_node_set_props(text_input, &props);
+    er_text_input_set_text(text_input, "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9");
+    er_commit();
+    tap_input(1);
+    type_character("<");
+    tap_input(190);
+    type_character(">");
+    assert(strcmp(text_input->input_text, "<\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9>") == 0);
+    er_text_input_set_text(text_input, "mmmmmmmm");
+    er_commit();
+    tap_input(3);
+    press_key(ER_KEY_RIGHT, 1);
+    type_character("|");
+    assert(strcmp(text_input->input_text, "m|mmmmmmm") == 0 && "A tap in the first character's left half is the start");
+
+    printf("PASS: test_text_input_tap_moves_cursor\n");
+}
+
+#if ERUI_ONSCREEN_KEYBOARD
+/** @brief The on-screen keyboard's cursor keys move the cursor, and repeat while held. */
+static void test_keyboard_cursor_keys(void)
+{
+    static const ERKeyboardKey k_keys[] = {
+        {"a", "a", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+        {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 1, 0xFFU},
+        {"<-", NULL, ER_KEYBOARD_KEY_CURSOR_LEFT, 0, 1, 0xFFU},
+        {"->", NULL, ER_KEYBOARD_KEY_CURSOR_RIGHT, 0, 1, 0xFFU},
+    };
+    static const ERKeyboardRow k_rows[] = {{k_keys, 4}};
+    static const ERKeyboardLayer k_layers[] = {{k_rows, 1}};
+    static const ERKeyboardConfig k_config = {
+        .layers = k_layers,
+        .layer_count = 1,
+        .grid_columns = 4,
+        .row_height_px = 40,
+        .key_repeat_delay_ms = REPEAT_DELAY_MS,
+        .key_repeat_interval_ms = REPEAT_INTERVAL_MS,
+    };
+    ERNode* text_input = focused_text_input();
+    er_keyboard_set_config(&k_config);
+    er_text_input_set_text(text_input, "0123456789");
+    er_commit();
+
+    /* Four 80 px keys: "a", backspace, left and right. */
+    const int key_a_x = 40;
+    const int key_backspace_x = 120;
+    const int key_left_x = 200;
+    const int key_right_x = 280;
+
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_left_x, REPEAT_KEY_Y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, key_left_x, REPEAT_KEY_Y);
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_a_x, REPEAT_KEY_Y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, key_a_x, REPEAT_KEY_Y);
+    assert(strcmp(text_input->input_text, "012345678a9") == 0 && "The left key must move the cursor");
+    assert(text_input->is_focused && "A cursor key must leave the input focused");
+
+    /* Held: once on the press, once at the delay, then once per interval. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_left_x, REPEAT_KEY_Y);
+    run_for(REPEAT_DELAY_MS + 2U * REPEAT_INTERVAL_MS);
+    embedded_renderer_touch(0, ER_TOUCH_UP, key_left_x, REPEAT_KEY_Y);
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_backspace_x, REPEAT_KEY_Y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, key_backspace_x, REPEAT_KEY_Y);
+    assert(strcmp(text_input->input_text, "01234678a9") == 0 && "A held cursor key must repeat");
+
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_right_x, REPEAT_KEY_Y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, key_right_x, REPEAT_KEY_Y);
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_a_x, REPEAT_KEY_Y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, key_a_x, REPEAT_KEY_Y);
+    assert(strcmp(text_input->input_text, "012346a78a9") == 0 && "The right key must move the cursor");
+
+    er_keyboard_set_config(NULL);
+    printf("PASS: test_keyboard_cursor_keys\n");
+}
+#endif
+
 /** @brief What on_keyboard_shown was told, in order: 's' for shown, 'h' for hidden. */
 static char s_keyboard_calls[16];
 
@@ -1291,12 +1549,16 @@ int main(void)
     test_text_input_read_only();
     test_text_input_destroyed_while_focused();
     test_text_input_blur_reentrant();
+    test_text_input_cursor();
+    test_text_input_cursor_multibyte();
+    test_text_input_tap_moves_cursor();
     test_keyboard_listener();
 #if ERUI_ONSCREEN_KEYBOARD
     test_keyboard_done_submits();
     test_keyboard_done_keeps_a_new_focus();
     test_keyboard_pressed_key();
     test_keyboard_key_repeat();
+    test_keyboard_cursor_keys();
 #endif
     test_modal_visible();
     test_flatlist_scrolls();

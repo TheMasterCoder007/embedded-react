@@ -1628,7 +1628,18 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
             /* Auto-focus TextInput on press; blur any focused TextInput when tapping
              * anything else so the keyboard is dismissed on outside taps. */
             if (press_target && press_target->type == ER_NODE_TEXT_INPUT && press_target->props.text_input.editable)
+            {
                 er_text_input_focus(press_target);
+                /* The focus and blur handlers are app code. The cursor goes to the tapped character. */
+                ERNode* focused_input = er_node_deref(touch->press_target);
+                int scroll_x = 0, scroll_y = 0, local_x = 0, local_y = 0;
+                if (focused_input)
+                {
+                    accumulate_scroll_offsets(focused_input, &scroll_x, &scroll_y);
+                    if (node_map_point(focused_input, x + scroll_x, y + scroll_y, &local_x, &local_y))
+                        er_text_input_set_cursor_at(focused_input, local_x);
+                }
+            }
             else
                 er_text_input_blur();
 

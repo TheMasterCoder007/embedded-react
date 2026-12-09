@@ -946,7 +946,7 @@ static void test_keyboard(void)
     EXPECT(ERB_ERROR_TABLE, "a key that types nothing");
     keyboard()->keys[1].label = 40;
     EXPECT(ERB_ERROR_TABLE, "a key label that isn't a string");
-    keyboard()->keys[1].type = ER_KEYBOARD_KEY_LAYER + 1u;
+    keyboard()->keys[1].type = ER_KEYBOARD_KEY_CURSOR_RIGHT + 1u;
     EXPECT(ERB_ERROR_TABLE, "an unknown key type");
     keyboard()->keys[1] = (TKey){STRING_OFF, ERB_NONE, ER_KEYBOARD_KEY_LAYER, 0, 1, 0xFFu};
     EXPECT(ERB_OK, "a layer key");
