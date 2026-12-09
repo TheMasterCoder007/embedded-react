@@ -182,6 +182,8 @@ typedef struct
 {
     uint16_t label, text;
     uint8_t type, layer, span, highlight;
+    uint8_t icon;                     /**< Since minor 26. */
+    uint32_t fill_color, label_color; /**< Since minor 26. */
 } TKey;
 
 /** @brief A keyboard table: its look, then its named layouts, and every layout's layers, rows and keys. */
@@ -191,6 +193,8 @@ typedef struct
     uint8_t grid_columns, key_gap, key_radius, font_size;
     uint32_t colors[5];     /**< Panel, key, active key, label and, since minor 23, pressed key. */
     uint16_t key_repeat[2]; /**< Delay and interval, since minor 24. */
+    bool has_font_family;   /**< Since minor 26. */
+    uint16_t font_family;   /**< A string, when it has one. */
     TGroup layouts[8];      /**< The named layouts, since minor 25. */
     uint32_t layout_count;
     uint32_t layout_layer_count; /**< How many of the layers, the last ones, are theirs. */
@@ -699,6 +703,11 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
             {
                 tb_u16(buffer, (uint16_t)keyboard->layout_count);
                 tb_u16(buffer, (uint16_t)keyboard->layout_layer_count);
+                if (package->minor >= ERB_FORMAT_MINOR_KEY_LOOK)
+                {
+                    tb_u16(buffer, keyboard->has_font_family ? keyboard->font_family : ERB_NONE);
+                    tb_u16(buffer, 0);
+                }
                 for (uint32_t index = 0; index < keyboard->layout_count; index++)
                 {
                     tb_u16(buffer, keyboard->layouts[index].first);
@@ -724,6 +733,14 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
                 tb_u8(buffer, key->layer);
                 tb_u8(buffer, key->span);
                 tb_u8(buffer, key->highlight);
+                if (package->minor >= ERB_FORMAT_MINOR_KEY_LOOK)
+                {
+                    tb_u32(buffer, key->fill_color);
+                    tb_u32(buffer, key->label_color);
+                    tb_u8(buffer, key->icon);
+                    tb_u8(buffer, 0);
+                    tb_u16(buffer, 0);
+                }
             }
             break;
         }

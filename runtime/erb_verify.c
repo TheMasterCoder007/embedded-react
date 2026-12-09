@@ -2050,9 +2050,18 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
         return fail(error, ERB_ERROR_TABLE, "keyboard header");
     }
     const ErbKeyboardTable keyboard = erb_keyboard_table(program, table);
+    const bool has_key_look = program->format_minor >= ERB_FORMAT_MINOR_KEY_LOOK;
+    if (has_key_look)
+    {
+        const uint16_t font_family = erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT);
+        if (font_family != ERB_NONE && font_family >= program->string_count)
+        {
+            return fail(error, ERB_ERROR_TABLE, "keyboard font family");
+        }
+    }
     if (length
         != header_size + (keyboard.layouts + keyboard.layers + keyboard.rows) * ERB_KEYBOARD_GROUP_SIZE
-               + (uint32_t)keyboard.keys * ERB_KEYBOARD_KEY_SIZE)
+               + (uint32_t)keyboard.keys * keyboard.key_size)
     {
         return fail(error, ERB_ERROR_TABLE, "keyboard table not whole records");
     }
@@ -2070,12 +2079,13 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
     }
     for (uint32_t index = 0; index < keyboard.keys; index++)
     {
-        const uint8_t* key = keyboard.key_records + index * ERB_KEYBOARD_KEY_SIZE;
+        const uint8_t* key = keyboard.key_records + index * keyboard.key_size;
         const uint16_t label = erb_u16(key + ERB_KEY_LABEL_AT);
         const uint16_t text = erb_u16(key + ERB_KEY_TEXT_AT);
         const uint8_t type = key[ERB_KEY_TYPE_AT];
         if ((label != ERB_NONE && label >= program->string_count) || (text != ERB_NONE && text >= program->string_count)
-            || type > ER_KEYBOARD_KEY_CURSOR_RIGHT || (type == ER_KEYBOARD_KEY_CHAR && text == ERB_NONE))
+            || type > ER_KEYBOARD_KEY_CURSOR_RIGHT || (type == ER_KEYBOARD_KEY_CHAR && text == ERB_NONE)
+            || (has_key_look && key[ERB_KEY_ICON_AT] > ER_KEYBOARD_ICON_HIDE))
         {
             return fail(error, ERB_ERROR_TABLE, "keyboard key");
         }
@@ -2095,7 +2105,7 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
         const uint32_t end_key = keyboard_layer_first_key(&keyboard, first_layer + layer_count);
         for (uint32_t index = first_key; index < end_key; index++)
         {
-            const uint8_t* key = keyboard.key_records + index * ERB_KEYBOARD_KEY_SIZE;
+            const uint8_t* key = keyboard.key_records + index * keyboard.key_size;
             if (key[ERB_KEY_TYPE_AT] == ER_KEYBOARD_KEY_LAYER && key[ERB_KEY_LAYER_AT] >= layer_count)
             {
                 return fail(error, ERB_ERROR_TABLE, "keyboard key");

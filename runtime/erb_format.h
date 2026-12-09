@@ -35,7 +35,7 @@
 #define ERB_FORMAT_MAJOR 1u
 
 /** @brief Additions within the major. A package's minor may be at most this. */
-#define ERB_FORMAT_MINOR 25u
+#define ERB_FORMAT_MINOR 26u
 
 /** @brief The minor whose table directory names each table's panel. Before it, every table is every panel's. */
 #define ERB_FORMAT_MINOR_PANELS 4u
@@ -87,6 +87,10 @@
 /** @brief The minor whose keyboard table holds named layouts: its header ends with their counts, and their groups
  *         follow it. Before it, the header is 36 bytes. */
 #define ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS 25u
+
+/** @brief The minor whose keyboard table names a label font, and whose keys hold their own colors and an icon.
+ *         Before it, the header is 40 bytes and a key 8. */
+#define ERB_FORMAT_MINOR_KEY_LOOK 26u
 
 /** @brief The container tag of a Flow B package. */
 #define ERB_TAG "erb"
@@ -214,12 +218,14 @@ enum
 #define ERB_NATIVE_EVENT_SIZE 12u
 #define ERB_INPUT_SIZE 4u
 #define ERB_INTERPOLATION_SIZE 72u
-#define ERB_KEYBOARD_HEADER_SIZE 40u
+#define ERB_KEYBOARD_HEADER_SIZE 44u
+#define ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_LOOK 40u
 #define ERB_KEYBOARD_HEADER_SIZE_BEFORE_LAYOUTS 36u
 #define ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_REPEAT 32u
 #define ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_PRESSED 28u
 #define ERB_KEYBOARD_GROUP_SIZE 4u
-#define ERB_KEYBOARD_KEY_SIZE 8u
+#define ERB_KEYBOARD_KEY_SIZE 20u
+#define ERB_KEYBOARD_KEY_SIZE_BEFORE_KEY_LOOK 8u
 
 /** @brief The strings table: a count, then one u32 byte offset per string. */
 #define ERB_STRINGS_COUNT_AT 0u
@@ -391,6 +397,7 @@ enum
 #define ERB_KEYBOARD_KEY_REPEAT_INTERVAL_AT 34u /**< Milliseconds, since minor 24. */
 #define ERB_KEYBOARD_LAYOUT_COUNT_AT 36u        /**< Named layouts, since minor 25. */
 #define ERB_KEYBOARD_LAYOUT_LAYER_COUNT_AT 38u  /**< The layers they have in all, since minor 25. */
+#define ERB_KEYBOARD_FONT_FAMILY_AT 40u         /**< A string, or ERB_NONE for the built-in font, since minor 26. */
 #define ERB_KEYBOARD_FIRST_AT 0u
 #define ERB_KEYBOARD_COUNT_AT 2u
 #define ERB_KEY_LABEL_AT 0u /**< A string, or ERB_NONE for none. */
@@ -399,6 +406,9 @@ enum
 #define ERB_KEY_LAYER_AT 5u
 #define ERB_KEY_SPAN_AT 6u
 #define ERB_KEY_HIGHLIGHT_AT 7u
+#define ERB_KEY_FILL_COLOR_AT 8u   /**< 0 for the keyboard's, since minor 26. */
+#define ERB_KEY_LABEL_COLOR_AT 12u /**< 0 for the keyboard's, since minor 26. */
+#define ERB_KEY_ICON_AT 16u        /**< An ERKeyboardIcon, since minor 26. */
 
 /** @brief Native import. */
 #define ERB_IMPORT_NAME_AT 0u

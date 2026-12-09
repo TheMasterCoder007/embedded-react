@@ -88,6 +88,36 @@ describe('keyboard IR', () => {
     );
   });
 
+  it("lowers a key's own colors and icon, and the label font", () => {
+    const keyboard = keyboardOf(
+      'setKeyboardConfig({fontFamily: "Mono", layers: [[[{char: "a"}, {backspace: true, icon: "backspace", color: "#123", labelColor: "red"}]]]});',
+    );
+    expect(keyboard.fontFamily).toBe('Mono');
+    const [plain, tinted] = keyboard.layers[0][0];
+    expect([plain.fillColor, plain.labelColor, plain.icon]).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    expect([tinted.fillColor, tinted.labelColor, tinted.icon]).toEqual([
+      0xff112233,
+      0xffff0000,
+      'backspace',
+    ]);
+    expect(keyboardOf('setKeyboardConfig({keyGap: 1});').fontFamily).toBeNull();
+  });
+
+  it('rejects an icon the engine does not draw, and a font that is not a name', () => {
+    expect(() =>
+      keyboardOf(
+        'setKeyboardConfig({layers: [[[{done: true, icon: "tick"}]]]});',
+      ),
+    ).toThrow('AOT: no setKeyboardConfig key icon is named "tick"');
+    expect(() => keyboardOf('setKeyboardConfig({fontFamily: 3});')).toThrow(
+      "AOT: setKeyboardConfig `fontFamily` must be a font's family name",
+    );
+  });
+
   it('rejects a layer key switching to a layer that is not there', () => {
     expect(() =>
       keyboardOf(

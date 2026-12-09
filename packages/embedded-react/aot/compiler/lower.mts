@@ -63,7 +63,7 @@ import {collectAnims, collectRefs} from './animations.mts';
 import {lowerEffect, lowerNativeEvent} from './handlers.mts';
 import {collectPanResponders} from './pan-responder.mts';
 import {emitNode} from './nodes.mts';
-import {fontUses} from './fonts.mts';
+import {fontUses, recordKeyboardFontUse} from './fonts.mts';
 import {lowerKeyboardConfig} from './keyboard.mts';
 import {itemValueAt} from './list-items.mts';
 import {normalizeUndefined, parseApp} from './parse.mts';
@@ -546,7 +546,10 @@ function lowerProgram(
   output.release = Boolean(options.release);
   output.optionalModules = optionalModulesOf(nativeModules);
   output.alertState = activeAlert;
-  const keyboard = lowerKeyboardConfig(ast.program); // a module-level setKeyboardConfig({...})
+  const keyboard = lowerKeyboardConfig(ast.program, moduleConstants); // a module-level setKeyboardConfig({...})
+  if (keyboard) {
+    recordKeyboardFontUse(keyboard, output);
+  }
   output.keyboardLayouts = keyboard?.layouts.map(layout => layout.name) ?? [];
   const root = emitNode(rootJSX, scope, output, environment, state);
 

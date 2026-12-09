@@ -2015,9 +2015,11 @@ static void apply_keyboard(void)
     const ErbKeyboardTable keyboard = erb_keyboard_table(program, table);
     const bool has_key_pressed = program->format_minor >= ERB_FORMAT_MINOR_KEY_PRESSED;
     const bool has_key_repeat = program->format_minor >= ERB_FORMAT_MINOR_KEY_REPEAT;
+    const bool has_key_look = program->format_minor >= ERB_FORMAT_MINOR_KEY_LOOK;
+    const uint16_t font_family = has_key_look ? erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT) : ERB_NONE;
     for (uint32_t index = 0; index < keyboard.keys; index++)
     {
-        const uint8_t* key = keyboard.key_records + index * ERB_KEYBOARD_KEY_SIZE;
+        const uint8_t* key = keyboard.key_records + index * keyboard.key_size;
         const uint16_t label = erb_u16(key + ERB_KEY_LABEL_AT);
         const uint16_t text = erb_u16(key + ERB_KEY_TEXT_AT);
         s_keyboard_keys[index] = (ERKeyboardKey){
@@ -2027,6 +2029,9 @@ static void apply_keyboard(void)
             .layer = key[ERB_KEY_LAYER_AT],
             .span = key[ERB_KEY_SPAN_AT],
             .highlight_layer = key[ERB_KEY_HIGHLIGHT_AT],
+            .icon = has_key_look ? key[ERB_KEY_ICON_AT] : (uint8_t)ER_KEYBOARD_ICON_NONE,
+            .fill_color = has_key_look ? erb_u32(key + ERB_KEY_FILL_COLOR_AT) : 0u,
+            .label_color = has_key_look ? erb_u32(key + ERB_KEY_LABEL_COLOR_AT) : 0u,
         };
     }
     for (uint32_t index = 0; index < keyboard.rows; index++)
@@ -2064,6 +2069,7 @@ static void apply_keyboard(void)
         .key_pressed_color = has_key_pressed ? erb_u32(table + ERB_KEYBOARD_KEY_PRESSED_COLOR_AT) : 0u,
         .key_repeat_delay_ms = has_key_repeat ? erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_DELAY_AT) : 0u,
         .key_repeat_interval_ms = has_key_repeat ? erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_INTERVAL_AT) : 0u,
+        .font_family = font_family == ERB_NONE ? NULL : erb_string(program, font_family),
     };
     er_keyboard_set_config(&s_keyboard);
 #endif

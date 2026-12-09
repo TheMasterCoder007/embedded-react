@@ -3639,7 +3639,8 @@ ER_BRIDGE_MARSHAL_FN(js_set_text_spans)
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
- - On-screen keyboard config (Flow A): setKeyboardConfig({ ...colours/sizes, layers?, layouts? }) → ERKeyboardConfig.
+ - On-screen keyboard config (Flow A): setKeyboardConfig({ ...colours/sizes/font, layers?, layouts? }) →
+ ERKeyboardConfig.
  - er_keyboard_set_config keeps the POINTER, so the parsed structs live in persistent static pools (the JS
  - objects/strings are transient). Re-config overwrites the pools. No-op unless ERUI_ONSCREEN_KEYBOARD=1.
  - The pools hold every layout's layers, rows and keys together.
@@ -3747,6 +3748,33 @@ static bool kbd_color(JSContext* ctx, JSValueConst object, const char* name, uin
     return valid;
 }
 
+/** Reads key.icon, a built-in icon's name, as its ERKeyboardIcon. A name nothing has is no icon, with a warning. */
+static uint8_t kbd_icon(JSContext* ctx, JSValueConst key)
+{
+    static const char* const k_icon_names[] = {
+        [ER_KEYBOARD_ICON_BACKSPACE] = "backspace",
+        [ER_KEYBOARD_ICON_ENTER] = "enter",
+        [ER_KEYBOARD_ICON_SHIFT] = "shift",
+        [ER_KEYBOARD_ICON_HIDE] = "hide",
+    };
+    JSValue value;
+    if (!prop_get(ctx, key, "icon", &value))
+        return ER_KEYBOARD_ICON_NONE;
+    uint8_t icon = ER_KEYBOARD_ICON_NONE;
+    const char* name = JS_ToCString(ctx, value);
+    for (uint8_t candidate = 1U; name && candidate < sizeof(k_icon_names) / sizeof(k_icon_names[0]); candidate++)
+    {
+        if (strcmp(name, k_icon_names[candidate]) == 0)
+            icon = candidate;
+    }
+    if (name && icon == ER_KEYBOARD_ICON_NONE)
+        fprintf(stderr, "setKeyboardConfig: no key icon is named \"%s\"\n", name);
+    if (name)
+        JS_FreeCString(ctx, name);
+    JS_FreeValue(ctx, value);
+    return icon;
+}
+
 /**
  * @brief Parses one layout's `layers` array into the pools, after what they already hold.
  *
@@ -3818,6 +3846,9 @@ static const ERKeyboardLayer* kbd_parse_layers(JSContext* ctx, JSValueConst laye
                     keyboard_key->span = (uint8_t)(number > 0 ? number : 1);
                 if (kbd_bool(ctx, key, "highlight"))
                     keyboard_key->highlight_layer = (uint8_t)layer_index;
+                kbd_color(ctx, key, "color", &keyboard_key->fill_color);
+                kbd_color(ctx, key, "labelColor", &keyboard_key->label_color);
+                keyboard_key->icon = kbd_icon(ctx, key);
                 JS_FreeValue(ctx, key);
             }
             ERKeyboardRow* keyboard_row = &s_kbd_rows[s_kbd_row_count++];
@@ -3855,6 +3886,7 @@ static JSValue js_set_keyboard_config(JSContext* ctx, JSValueConst this_val, int
     kbd_color(ctx, config_object, "keyActiveColor", &config->key_active_color);
     kbd_color(ctx, config_object, "keyPressedColor", &config->key_pressed_color);
     kbd_color(ctx, config_object, "labelColor", &config->label_color);
+    config->font_family = kbd_intern_prop(ctx, config_object, "fontFamily");
     if (kbd_int(ctx, config_object, "fontSize", &number))
         config->font_size_px = (uint8_t)number;
     if (kbd_int(ctx, config_object, "rowHeight", &number))
