@@ -229,10 +229,8 @@ static void load_package(esp_lcd_touch_handle_t touch)
     }
 
 #if ER_HOTRELOAD
-    if (slots_found)
-    {
-        reload_start(&slots, &config, &boot);
-    }
+    // start it even without slots, since the frame loop polls it; it refuses a package it has nowhere to write
+    reload_start(&slots, &config, &boot);
 #endif
 }
 
