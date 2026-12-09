@@ -70,6 +70,7 @@ const wifi: NativeMock<Wifi> = emit => {
   let status: Status = {state: IDLE, fail: NOT_FAILED, ssid: ''};
   let attempt = 0;
   let timeZone = 'UTC0';
+  let scanning = false;
 
   // posted after the call returns, since an event posted during a call is dropped, as on the board
   const setStatus = (next: Status) => {
@@ -79,7 +80,11 @@ const wifi: NativeMock<Wifi> = emit => {
 
   return {
     scan: () => {
+      // a scan already running is left to finish, as on the board
+      if (scanning) return true;
+      scanning = true;
       setTimeout(() => {
+        scanning = false;
         NETWORKS.forEach(network => emit('network', network));
         emit('scanDone', NETWORKS.length);
       }, SCAN_MS);

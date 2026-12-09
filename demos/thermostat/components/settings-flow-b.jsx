@@ -83,6 +83,7 @@ function useNetwork() {
   const [showPassword, setShowPassword] = useState(false);
   const [passwordError, setPasswordError] = useState('');
   const [zoneIndex, setZoneIndex] = useState(UTC_ZONE);
+  const [zoneError, setZoneError] = useState('');
 
   // the status line and which network is connected
   const showStatus = (state, fail, ssid) => {
@@ -178,12 +179,24 @@ function useNetwork() {
     setPassword('');
   };
   const forget = () => {
-    Wifi.forget();
+    setWifiError('');
+    if (!Wifi.forget()) {
+      setWifiError("COULDN'T FORGET THE NETWORK");
+    }
   };
+  const openZone = () => {
+    setZoneError('');
+    setPage('zone');
+  };
+  // the board applies the zone even when it can't save it, so keep the page open to say so
   const pickZone = (index, zone) => {
     setZoneIndex(index);
-    setPage('');
-    Wifi.setTimeZone(zone);
+    if (Wifi.setTimeZone(zone)) {
+      setZoneError('');
+      setPage('');
+    } else {
+      setZoneError('TIME ZONE SET, BUT NOT SAVED');
+    }
   };
 
   return {
@@ -203,11 +216,13 @@ function useNetwork() {
     passwordError,
     setPasswordError,
     zoneIndex,
+    zoneError,
     scan,
     openWifi,
     pickNetwork,
     join,
     forget,
+    openZone,
     pickZone,
   };
 }
@@ -334,11 +349,13 @@ export function WideSettings({
     passwordError,
     setPasswordError,
     zoneIndex,
+    zoneError,
     scan,
     openWifi,
     pickNetwork,
     join,
     forget,
+    openZone,
     pickZone,
   } = useNetwork();
 
@@ -377,7 +394,7 @@ export function WideSettings({
                 theme={THEME}
                 label="TIME ZONE"
                 value={ZONES[zoneIndex].name}
-                onPress={() => setPage('zone')}
+                onPress={() => openZone()}
               />
             </View>
           ) : null}
@@ -531,6 +548,16 @@ export function WideSettings({
         </Header>
         <ScrollView style={{height: LIST_HEIGHT}}>
           <View style={{gap: 6}}>
+            {zoneError !== '' ? (
+              <Text
+                style={{
+                  fontSize: 10,
+                  letterSpacing: 1,
+                  color: THEME.accents.heat,
+                }}>
+                {zoneError}
+              </Text>
+            ) : null}
             {ZONES.map((zone, index) => (
               <Pressable
                 key={zone.tz}
