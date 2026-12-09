@@ -18,6 +18,7 @@
 #include "display.h"
 #include "network.h"
 #include "native_modules.h"
+#include "render_worker.h"
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -272,6 +273,12 @@ void app_main()
     {
         ESP_LOGE(LOG_TAG, "render backend init failed");
         return;
+    }
+
+    // split each frame's raster across both cores; one core still works if this fails
+    if (!render_worker_init())
+    {
+        ESP_LOGW(LOG_TAG, "render worker failed, rendering on one core");
     }
 
     // initialize the touch
