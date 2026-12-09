@@ -59,7 +59,8 @@ const kbdSize = (size: unknown): number | null =>
  * Lowers one JS keyboard key object. A key marked `highlight` (e.g., shift) is drawn highlighted while its own
  * layer is showing. Shapes: { char } (types it), { char:' ', span } (space), { label, layer } (switch),
  * { label, backspace }, { label, done }, { label, cursorLeft }, { label, cursorRight }; optional span / highlight,
- * its own color / labelColor, and an icon in place of the label.
+ * its own color / labelColor, and an icon in place of the label. A layer key marked `oneShot` switches for one
+ * character.
  *
  * @param key  The key's config object.
  * @param layerIndex  The index of the layer the key is on.
@@ -124,6 +125,7 @@ function lowerKey(
     layer,
     span: key.span != null ? Math.round(Number(key.span)) : 1,
     highlightLayer: key.highlight ? layerIndex : null,
+    oneShot: kind === 'layer' && Boolean(key.oneShot),
     fillColor: kbdColor(key.color),
     labelColor: kbdColor(key.labelColor),
     icon,

@@ -229,6 +229,8 @@ export interface ProgramKey {
   /** The key's own colors, 0 for the keyboard's. */
   fillColor: number;
   labelColor: number;
+  /** 1 on a layer key that returns after the next character. */
+  oneShot: number;
 }
 
 /** The on-screen keyboard's look, its layout (no layers keeps the engine's own) and its named layouts, in order. */
@@ -872,7 +874,7 @@ function keyboardTable(keyboard: ProgramKeyboard): Uint8Array {
     writer.u32(key.fillColor);
     writer.u32(key.labelColor);
     writer.u8(key.icon);
-    writer.u8(0);
+    writer.u8(key.oneShot);
     writer.u16(0);
   }
   return writer.done();

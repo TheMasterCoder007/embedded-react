@@ -39,6 +39,8 @@ export interface IrKeyboardKey {
   span: number;
   /** The layer the key is drawn highlighted on (its own, for a shift key), or null for never. */
   highlightLayer: number | null;
+  /** A layer key that switches for one character, then returns to the layer it was pressed on. */
+  oneShot: boolean;
   /** The key's own fill and label colors, ARGB, or null for the config's. */
   fillColor: number | null;
   labelColor: number | null;

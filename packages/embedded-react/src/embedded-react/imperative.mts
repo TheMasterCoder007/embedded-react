@@ -99,7 +99,8 @@ export function scrollTo(
  *
  * Key shapes: { char } types it; { char: ' ', span } a space bar; { label, layer } switches layer;
  * { label, backspace } / { label, done }; { label, cursorLeft } / { label, cursorRight } move the cursor;
- * optional `span` (grid columns) and `highlight` (lit on its layer). A key may also take its own `color` and
+ * optional `span` (grid columns) and `highlight` (lit on its layer). A layer key marked `oneShot` switches for
+ * one character, then returns. A key may also take its own `color` and
  * `labelColor`, and an `icon` (backspace, enter, shift or hide) drawn in place of its label. `fontFamily` names
  * the label font.
  * `layouts` names more layouts, each a `layers` array, for a <TextInput keyboardType> to pick:

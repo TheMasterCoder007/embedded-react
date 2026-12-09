@@ -2975,6 +2975,7 @@ function keyboardTable(
           )!,
           fillColor: key.fillColor ?? 0,
           labelColor: key.labelColor ?? 0,
+          oneShot: key.oneShot ? 1 : 0,
         })),
       ),
     );

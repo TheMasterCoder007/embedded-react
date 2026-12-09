@@ -1130,6 +1130,130 @@ static void test_keyboard_key_repeat(void)
     er_keyboard_set_config(NULL);
     printf("PASS: test_keyboard_key_repeat\n");
 }
+
+/** @brief A one-row layout of 80 px keys: "a", a one-shot key to layer 1, a plain one, and backspace. Layer 1 is
+ *         "B", a key back to layer 0, "B" and backspace. */
+#define ONE_SHOT_KEY_CHAR_X 40
+#define ONE_SHOT_KEY_ONCE_X 120
+#define ONE_SHOT_KEY_PLAIN_X 200
+#define ONE_SHOT_KEY_BACKSPACE_X 280
+#define ONE_SHOT_KEY_Y 220
+
+/** @brief Presses and lifts the key at @p x of the one-shot layout. */
+static void tap_one_shot_key(int x)
+{
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, x, ONE_SHOT_KEY_Y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, x, ONE_SHOT_KEY_Y);
+}
+
+/** @brief A one-shot layer key switches for one character, then the keyboard returns to the layer it came from. */
+static void test_keyboard_one_shot_layer(void)
+{
+    init_backend();
+    er_reset();
+    static const ERKeyboardKey k_first_keys[] = {
+        {"a", "a", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+        {"once", NULL, ER_KEYBOARD_KEY_LAYER, 1, 1, 0xFFU, .one_shot = 1},
+        {"lock", NULL, ER_KEYBOARD_KEY_LAYER, 1, 1, 0xFFU},
+        {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 1, 0xFFU},
+    };
+    static const ERKeyboardKey k_second_keys[] = {
+        {"B", "B", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+        {"back", NULL, ER_KEYBOARD_KEY_LAYER, 0, 1, 0xFFU},
+        {"B", "B", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+        {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 1, 0xFFU},
+    };
+    static const ERKeyboardRow k_first_rows[] = {{k_first_keys, 4}};
+    static const ERKeyboardRow k_second_rows[] = {{k_second_keys, 4}};
+    static const ERKeyboardLayer k_layers[] = {{k_first_rows, 1}, {k_second_rows, 1}};
+    static const ERKeyboardConfig k_config = {
+        .layers = k_layers,
+        .layer_count = 2,
+        .grid_columns = 4,
+        .row_height_px = 40,
+        .key_repeat_delay_ms = REPEAT_DELAY_MS,
+        .key_repeat_interval_ms = REPEAT_INTERVAL_MS,
+    };
+    er_keyboard_set_config(&k_config);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    ERNode* text_input = append_text_input(root);
+    er_text_input_focus(text_input);
+    er_commit();
+
+    /* One character from layer 1, then layer 0 again. */
+    tap_one_shot_key(ONE_SHOT_KEY_ONCE_X);
+    tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
+    tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
+    assert(strcmp(text_input->input_text, "Ba") == 0 && "A one-shot layer key must switch for one character");
+
+    /* A plain layer key stays until another layer key. */
+    tap_one_shot_key(ONE_SHOT_KEY_PLAIN_X);
+    tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
+    tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
+    assert(strcmp(text_input->input_text, "BaBB") == 0 && "A plain layer key must stay on its layer");
+    tap_one_shot_key(ONE_SHOT_KEY_ONCE_X); /* layer 1's key back to layer 0 */
+
+    /* Only a character key ends it: a backspace leaves the layer showing. */
+    tap_one_shot_key(ONE_SHOT_KEY_ONCE_X);
+    tap_one_shot_key(ONE_SHOT_KEY_BACKSPACE_X);
+    tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
+    tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
+    assert(strcmp(text_input->input_text, "BaBBa") == 0 && "A backspace must not end a one-shot layer");
+
+    /* A layer key pressed in between drops the return. */
+    tap_one_shot_key(ONE_SHOT_KEY_ONCE_X);
+    tap_one_shot_key(ONE_SHOT_KEY_ONCE_X); /* back */
+    tap_one_shot_key(ONE_SHOT_KEY_PLAIN_X);
+    tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
+    tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
+    assert(strcmp(text_input->input_text, "BaBBaBB") == 0 && "Another layer key must drop the one-shot return");
+    tap_one_shot_key(ONE_SHOT_KEY_ONCE_X);
+
+    /* The character held does not repeat: the key under the finger is the first layer's now. */
+    tap_one_shot_key(ONE_SHOT_KEY_ONCE_X);
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, ONE_SHOT_KEY_CHAR_X, ONE_SHOT_KEY_Y);
+    run_for(1000U);
+    embedded_renderer_touch(0, ER_TOUCH_UP, ONE_SHOT_KEY_CHAR_X, ONE_SHOT_KEY_Y);
+    assert(strcmp(text_input->input_text, "BaBBaBBB") == 0 && "The one-shot character must not repeat");
+
+    /* A newly focused input starts over. */
+    tap_one_shot_key(ONE_SHOT_KEY_ONCE_X);
+    er_text_input_blur();
+    er_text_input_focus(text_input);
+    er_commit();
+    tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
+    tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
+    assert(strcmp(text_input->input_text, "BaBBaBBBaa") == 0 && "A focus change must forget the one-shot layer");
+
+    /* The built-in layout's shift is one: shift, a, b types "Ab". Rows 1 and 2 hold "a" and shift … "b". */
+    er_keyboard_set_config(NULL);
+    er_text_input_set_text(text_input, "");
+    er_commit();
+    ERRect strip;
+    assert(er_keyboard_get_frame(&strip));
+    const int row_height = strip.height / 4;
+    const int column_width = SCREEN_WIDTH / 20;
+    const int letter_a_x = 2 * column_width;
+    const int shift_x = column_width;
+    const int letter_b_x = 12 * column_width;
+    const int row_1_y = strip.y + row_height + row_height / 2;
+    const int row_2_y = strip.y + 2 * row_height + row_height / 2;
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, shift_x, row_2_y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, shift_x, row_2_y);
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, letter_a_x, row_1_y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, letter_a_x, row_1_y);
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, letter_b_x, row_2_y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, letter_b_x, row_2_y);
+    assert(strcmp(text_input->input_text, "Ab") == 0 && "The built-in shift must be upper case for one letter");
+
+    printf("PASS: test_keyboard_one_shot_layer\n");
+}
 #endif
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -1787,8 +1911,8 @@ static void test_keyboard_key_look(void)
     er_reset();
     static const ERKeyboardKey k_keys[] = {
         {"a", "a", ER_KEYBOARD_KEY_CHAR, 0, 5, 0xFFU},
-        {"b", "b", ER_KEYBOARD_KEY_CHAR, 0, 5, 0xFFU, ER_KEYBOARD_ICON_NONE, LOOK_FILL_COLOR, LOOK_LABEL_COLOR},
-        {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 5, 0xFFU, ER_KEYBOARD_ICON_BACKSPACE, 0, LOOK_LABEL_COLOR},
+        {"b", "b", ER_KEYBOARD_KEY_CHAR, 0, 5, 0xFFU, ER_KEYBOARD_ICON_NONE, 0, LOOK_FILL_COLOR, LOOK_LABEL_COLOR},
+        {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 5, 0xFFU, ER_KEYBOARD_ICON_BACKSPACE, 0, 0, LOOK_LABEL_COLOR},
         {"OK", NULL, ER_KEYBOARD_KEY_DONE, 0, 5, 0xFFU, 0xEEU},
     };
     static const ERKeyboardRow k_rows[] = {{k_keys, 4}};
@@ -1875,6 +1999,7 @@ int main(void)
     test_keyboard_done_keeps_a_new_focus();
     test_keyboard_pressed_key();
     test_keyboard_key_repeat();
+    test_keyboard_one_shot_layer();
     test_keyboard_cursor_keys();
     test_keyboard_layout_per_input();
     test_keyboard_key_look();

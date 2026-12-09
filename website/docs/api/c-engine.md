@@ -110,7 +110,7 @@ keyboard feeds the focused text input through `embedded_renderer_key(keycode, ut
 the cursor, `ER_KEY_BACKSPACE` and `ER_KEY_DELETE` remove the character before and after it, and `ER_KEY_LEFT`,
 `ER_KEY_RIGHT`, `ER_KEY_HOME` and `ER_KEY_END` move it.
 `er_scroll_view_set_offset` scrolls programmatically; `er_text_input_focus`/`blur`/`get_text`/
-`set_text` drive a text input; `er_keyboard_set_config` swaps the on-screen keyboard, whose keys may each carry a `fill_color`, a `label_color` and an `icon` (`ER_KEYBOARD_ICON_*`) drawn in place of the label, and an input's `keyboard_type` prop picks which of its layouts it brings up (`ER_KEYBOARD_TYPE_DEFAULT`, `ER_KEYBOARD_TYPE_NUMERIC`, or `ER_KEYBOARD_TYPE_CUSTOM` plus an index into the config's `layouts`); `er_keyboard_set_listener` reports when it shows and hides, and `er_keyboard_get_frame` reads the strip it covers;
+`set_text` drive a text input; `er_keyboard_set_config` swaps the on-screen keyboard, whose keys may each carry a `fill_color`, a `label_color` and an `icon` (`ER_KEYBOARD_ICON_*`) drawn in place of the label, and whose layer keys may be `one_shot` (back to the layer they were pressed on after the next character), and an input's `keyboard_type` prop picks which of its layouts it brings up (`ER_KEYBOARD_TYPE_DEFAULT`, `ER_KEYBOARD_TYPE_NUMERIC`, or `ER_KEYBOARD_TYPE_CUSTOM` plus an index into the config's `layouts`); `er_keyboard_set_listener` reports when it shows and hides, and `er_keyboard_get_frame` reads the strip it covers;
 `er_arc_get_value(node)` reads a `Dial`'s current value.
 
 ## Animation

@@ -68,6 +68,11 @@ setKeyboardConfig({
   ],
 });
 
+// A shift that lasts one character.
+setKeyboardConfig({
+  layers: [[[{label: 'shift', layer: 1, oneShot: true}]], [[{char: 'A'}]]],
+});
+
 export const inputs = [
   <TextInput keyboardType="numeric" />,
   <TextInput keyboardType="hex" />,

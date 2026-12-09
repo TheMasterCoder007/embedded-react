@@ -901,8 +901,10 @@ updateVector(
 - **`setKeyboardConfig(config?)`** replaces the on-screen keyboard's layout and colours
   (`panelColor`, `keyColor`, `keyActiveColor`, `keyPressedColor`, `labelColor`, `fontSize`, `rowHeight`, `keyGap`,
   `keyRadius`, `gridColumns`, and `layers` as rows of keys with `char`, `label`, `layer`, `backspace`,
-  `done`, `cursorLeft`, `cursorRight`, `span`, `highlight`, `color`, `labelColor`, `icon`). A `cursorLeft` or
-  `cursorRight` key moves the input's cursor one character. A key's `color` and `labelColor` replace `keyColor` and
+  `done`, `cursorLeft`, `cursorRight`, `span`, `highlight`, `oneShot`, `color`, `labelColor`, `icon`). A `cursorLeft` or
+  `cursorRight` key moves the input's cursor one character. A `layer` key marked `oneShot` switches for one
+  character, then returns to the layer it was pressed on, as the built-in shift does:
+  `{label: 'shift', layer: 1, oneShot: true}`. A key's `color` and `labelColor` replace `keyColor` and
   `labelColor` for that key, and its `icon` (`backspace`, `enter`, `shift` or `hide`) is drawn in place of its
   label, in the label colour: `{backspace: true, icon: 'backspace', color: '#46536a'}`. `fontFamily` names the label
   font, as a `<Text>`'s does. A held character, backspace or cursor key repeats after `keyRepeatDelay` ms (default 500),

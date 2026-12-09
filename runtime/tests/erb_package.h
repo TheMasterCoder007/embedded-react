@@ -184,6 +184,7 @@ typedef struct
     uint8_t type, layer, span, highlight;
     uint8_t icon;                     /**< Since minor 26. */
     uint32_t fill_color, label_color; /**< Since minor 26. */
+    uint8_t one_shot;                 /**< Since minor 27. */
 } TKey;
 
 /** @brief A keyboard table: its look, then its named layouts, and every layout's layers, rows and keys. */
@@ -738,7 +739,7 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
                     tb_u32(buffer, key->fill_color);
                     tb_u32(buffer, key->label_color);
                     tb_u8(buffer, key->icon);
-                    tb_u8(buffer, 0);
+                    tb_u8(buffer, package->minor >= ERB_FORMAT_MINOR_KEY_ONE_SHOT ? key->one_shot : 0);
                     tb_u16(buffer, 0);
                 }
             }

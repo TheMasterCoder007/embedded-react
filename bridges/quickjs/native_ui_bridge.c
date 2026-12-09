@@ -3846,6 +3846,7 @@ static const ERKeyboardLayer* kbd_parse_layers(JSContext* ctx, JSValueConst laye
                     keyboard_key->span = (uint8_t)(number > 0 ? number : 1);
                 if (kbd_bool(ctx, key, "highlight"))
                     keyboard_key->highlight_layer = (uint8_t)layer_index;
+                keyboard_key->one_shot = keyboard_key->type == ER_KEYBOARD_KEY_LAYER && kbd_bool(ctx, key, "oneShot");
                 kbd_color(ctx, key, "color", &keyboard_key->fill_color);
                 kbd_color(ctx, key, "labelColor", &keyboard_key->label_color);
                 keyboard_key->icon = kbd_icon(ctx, key);

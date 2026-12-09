@@ -1170,6 +1170,14 @@ const SCENARIOS: Scenario[] = [
     settle: 950,
     flowA: true,
   },
+  // A one-shot shift, "A", and the first layer again for "b".
+  {
+    name: 'keyboard-one-shot',
+    file: fixture('keyboard-one-shot'),
+    screen: PORTRAIT,
+    taps: '120,30 24,275 24,245 72,245',
+    flowA: true,
+  },
   // Then done, which puts the keyboard away.
   {
     name: 'keyboard-done',
