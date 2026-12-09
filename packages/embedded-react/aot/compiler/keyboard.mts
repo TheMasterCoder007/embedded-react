@@ -51,7 +51,7 @@ const kbdSize = (size: unknown): number | null =>
 /**
  * Lowers one JS keyboard key object. A key marked `highlight` (e.g., shift) is drawn highlighted while its own
  * layer is showing. Shapes: { char } (types it), { char:' ', span } (space), { label, layer } (switch),
- * { label, backspace }, { label, done }; optional span / highlight.
+ * { label, backspace }, { label, done }, { label, cursorLeft }, { label, cursorRight }; optional span / highlight.
  *
  * @param key  The key's config object.
  * @param layerIndex  The index of the layer the key is on.
@@ -80,6 +80,12 @@ function lowerKey(
   } else if (key.done) {
     kind = 'done';
     label = key.label ?? 'OK';
+  } else if (key.cursorLeft) {
+    kind = 'cursorLeft';
+    label = key.label ?? '<-';
+  } else if (key.cursorRight) {
+    kind = 'cursorRight';
+    label = key.label ?? '->';
   } else if (key.layer != null) {
     kind = 'layer';
     label = key.label ?? '';
@@ -90,7 +96,7 @@ function lowerKey(
     label = key.label ?? (String(key.char) === ' ' ? '' : String(key.char)); // a space bar shows no label
   } else {
     throw aotError(
-      'AOT: a setKeyboardConfig key needs one of char / layer / backspace / done',
+      'AOT: a setKeyboardConfig key needs one of char / layer / backspace / done / cursorLeft / cursorRight',
     );
   }
 

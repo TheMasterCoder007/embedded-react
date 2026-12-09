@@ -106,7 +106,9 @@ through `embedded_renderer_touch(id, phase, x, y)`; `er_touch_active_count()` re
 Moves are coalesced to the newest one per finger per frame;
 `embedded_renderer_set_touch_coalescing(false)` dispatches every sample instead, and `embedded_renderer_flush_touch()` /
 `embedded_renderer_has_pending_touch()` let a host dispatch them before its own commit. A physical
-keyboard feeds the focused text input through `embedded_renderer_key(keycode, utf8)`.
+keyboard feeds the focused text input through `embedded_renderer_key(keycode, utf8)`: a character goes in at
+the cursor, `ER_KEY_BACKSPACE` and `ER_KEY_DELETE` remove the character before and after it, and `ER_KEY_LEFT`,
+`ER_KEY_RIGHT`, `ER_KEY_HOME` and `ER_KEY_END` move it.
 `er_scroll_view_set_offset` scrolls programmatically; `er_text_input_focus`/`blur`/`get_text`/
 `set_text` drive a text input; `er_keyboard_set_config` swaps the on-screen keyboard; `er_keyboard_set_listener` reports when it shows and hides, and `er_keyboard_get_frame` reads the strip it covers;
 `er_arc_get_value(node)` reads a `Dial`'s current value.

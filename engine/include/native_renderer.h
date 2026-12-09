@@ -288,13 +288,19 @@ extern "C"
 #define ER_KEY_ESCAPE 27U
 /** @brief Keycode for the Delete key (forward-delete). */
 #define ER_KEY_DELETE 127U
+/** @brief Keycodes for the cursor keys. They are Unicode private-use values, so no character has them. */
+#define ER_KEY_LEFT 0xE000U
+#define ER_KEY_RIGHT 0xE001U
+#define ER_KEY_HOME 0xE002U
+#define ER_KEY_END 0xE003U
 
     /**
      * @brief Delivers a keyboard event to the currently focused TextInput node.
      *
      * When a TextInput is focused (via er_text_input_focus()), calling this function
-     * inserts utf8_char into the text buffer (for printable characters), or processes
-     * control codes such as ER_KEY_BACKSPACE and ER_KEY_RETURN.
+     * inserts utf8_char at the cursor (for printable characters), or processes
+     * control codes such as ER_KEY_BACKSPACE and ER_KEY_RETURN. ER_KEY_LEFT, ER_KEY_RIGHT,
+     * ER_KEY_HOME and ER_KEY_END move the cursor.
      *
      * @param[in] keycode    Key code (use ER_KEY_* macros for control keys, or 0 for
      *                       pure UTF-8 character input).

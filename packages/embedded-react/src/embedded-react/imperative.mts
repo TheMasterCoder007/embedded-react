@@ -97,7 +97,8 @@ export function scrollTo(
  *               ... ] });                                                    // more layers
  *
  * Key shapes: { char } types it; { char: ' ', span } a space bar; { label, layer } switches layer;
- * { label, backspace } / { label, done }; optional `span` (grid columns) and `highlight` (lit on its layer).
+ * { label, backspace } / { label, done }; { label, cursorLeft } / { label, cursorRight } move the cursor;
+ * optional `span` (grid columns) and `highlight` (lit on its layer).
  * Pass nothing/null to restore the default.
  */
 export function setKeyboardConfig(config?: KeyboardConfig | null): void {

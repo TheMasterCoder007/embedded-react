@@ -245,7 +245,8 @@ const ERDebug er_debug = {
 static int16_t s_bounds_width = 0; /**< er_set_screen_bounds(): the largest the root may be; 0 = no limit. */
 static int16_t s_bounds_height = 0;
 static uint64_t s_now_ms = 0;
-static uint16_t s_focused_input_tag = ER_INVALID_TAG;         /**< Currently focused TextInput node. */
+static uint16_t s_focused_input_tag = ER_INVALID_TAG; /**< Currently focused TextInput node. */
+static uint16_t s_input_cursor = 0U; /**< Cursor of the focused TextInput: a byte offset into its text. */
 static uint8_t s_last_cursor_phase = ER_CURSOR_PHASE_UNKNOWN; /**< Last cursor blink phase (0/1) seen by er_commit. */
 static bool s_keyboard_dirty =
     false; /**< Set when the keyboard shows/hides/switches layer so the next commit repaints it. */
@@ -2681,6 +2682,48 @@ static bool node_covers_opaque(
     return rect_x >= left && rect_y >= top && (rect_x + rect_width) <= right && (rect_y + rect_height) <= bottom;
 }
 
+/** @brief Whether @p byte is a UTF-8 continuation byte: part of the character before it. */
+static inline bool utf8_continues(char byte)
+{
+    return ((unsigned char)byte & 0xC0U) == 0x80U;
+}
+
+/** @brief The offset of the character that ends at @p offset in @p text, or 0 at the start. */
+static size_t utf8_previous(const char* text, size_t offset)
+{
+    if (offset == 0U)
+        return 0U;
+    offset--;
+    while (offset > 0U && utf8_continues(text[offset]))
+        offset--;
+    return offset;
+}
+
+/** @brief The offset after the character at @p offset in @p text, or @p offset at the end. */
+static size_t utf8_next(const char* text, size_t offset)
+{
+    if (text[offset] == '\0')
+        return offset;
+    offset++;
+    while (utf8_continues(text[offset]))
+        offset++;
+    return offset;
+}
+
+/**
+ * @brief The dot a secure TextInput draws for each character.
+ *
+ * @param[in]  font_size  The input's font size.
+ * @param[out] dot_size   Receives the dot's diameter.
+ * @param[out] dot_gap    Receives the gap between two dots.
+ */
+static void masked_dot_metrics(uint8_t font_size, int* dot_size, int* dot_gap)
+{
+    const uint8_t size = er_text_clamp_font_size(font_size);
+    *dot_size = (size * 3 + 4) / 8; /* 6 px at 16 px */
+    *dot_gap = (size / 4 > 2) ? size / 4 : 2;
+}
+
 /**
  * @brief Draws a TextInput's text as one dot per character (secureTextEntry), on the line the text uses.
  *
@@ -2688,31 +2731,27 @@ static bool node_covers_opaque(
  *
  * @param[in] text    The input's text (UTF-8).
  * @param[in] params  Its text params: the content box as the clip, the color and the font.
- *
- * @return Width of the dots, which is where the cursor goes.
  */
-static int paint_masked_text(const char* text, const ERTextRenderParams* params)
+static void paint_masked_text(const char* text, const ERTextRenderParams* params)
 {
     const uint8_t size = er_text_clamp_font_size(params->font_size);
     int line_height = 0;
     er_text_measure("", size, params->font_family, 0, 0, NULL, &line_height);
-    const int dot_size = (size * 3 + 4) / 8; /* 6 px at 16 px */
-    const int dot_gap = (size / 4 > 2) ? size / 4 : 2;
+    int dot_size = 0;
+    int dot_gap = 0;
+    masked_dot_metrics(size, &dot_size, &dot_gap);
     const int y = params->clip.y + (line_height - dot_size) / 2;
     const bool fits = y >= params->clip.y && y + dot_size <= params->clip.y + params->clip.height;
     const int right = params->clip.x + params->clip.width;
     int x = params->clip.x + dot_gap / 2;
-    int count = 0;
     for (const char* cursor = text; *cursor; cursor++)
     {
-        if (((unsigned char)*cursor & 0xC0U) == 0x80U)
-            continue; /* a continuation byte: the same character */
+        if (utf8_continues(*cursor))
+            continue; /* the same character */
         if (fits && x + dot_size <= right)
             er_rrect_fill_bordered(params->color, 0x00000000U, 0, x, y, dot_size, dot_size, dot_size / 2);
         x += dot_size + dot_gap;
-        count++;
     }
-    return count * (dot_size + dot_gap);
 }
 
 /**
@@ -3289,6 +3328,47 @@ static void clip_to_damage(int* left, int* top, int* right, int* bottom)
 #define ER_INPUT_PADDING_Y 3
 #define ER_INPUT_CURSOR_WIDTH 2
 
+/** @brief A TextInput's left inset: its border plus its padding. */
+static int input_padding_left(const ERNode* node)
+{
+    return node->props.text_input.border_width
+           + er_layout_pad_edge(node->layout.padding_left, node->layout.padding, ER_INPUT_PADDING_X);
+}
+
+/**
+ * @brief Where a TextInput's cursor draws when it is @p offset bytes into the text.
+ *
+ * @param[in] node    The TextInput.
+ * @param[in] offset  A character boundary in its text.
+ *
+ * @return Pixels from the left edge of the text.
+ */
+static int input_cursor_x(const ERNode* node, size_t offset)
+{
+    const ERTextInputProps* input_props = &node->props.text_input;
+    const uint8_t font_size = input_props->font_size ? input_props->font_size : ER_INPUT_FONT_SIZE;
+    if (input_props->secure)
+    {
+        int dot_size = 0;
+        int dot_gap = 0;
+        masked_dot_metrics(font_size, &dot_size, &dot_gap);
+        int characters = 0;
+        for (size_t index = 0U; index < offset; index++)
+        {
+            if (!utf8_continues(node->input_text[index]))
+                characters++;
+        }
+        return characters * (dot_size + dot_gap);
+    }
+    /* The width before the cursor: all of the text, less what follows the cursor. */
+    int width = 0;
+    int following_width = 0;
+    int height = 0;
+    er_text_measure(node->input_text, font_size, input_props->font_family, 0, 0, &width, &height);
+    er_text_measure(node->input_text + offset, font_size, input_props->font_family, 0, 0, &following_width, &height);
+    return width - following_width;
+}
+
 static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width, int height)
 {
     switch (node->type)
@@ -3518,9 +3598,7 @@ static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width
         {
             const ERTextInputProps* input_props = &node->props.text_input;
             const ERLayoutSpec* input_layout = &node->layout;
-            const int padding_left =
-                input_props->border_width
-                + er_layout_pad_edge(input_layout->padding_left, input_layout->padding, ER_INPUT_PADDING_X);
+            const int padding_left = input_padding_left(node);
             const int padding_right =
                 input_props->border_width
                 + er_layout_pad_edge(input_layout->padding_right, input_layout->padding, ER_INPUT_PADDING_X);
@@ -3567,26 +3645,15 @@ static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width
             params.font_family = input_props->font_family;
             params.number_of_lines = 1;
             params.ellipsize_mode = ER_TEXT_ELLIPSIZE_CLIP;
-            const bool masked = input_props->secure && !show_placeholder;
-            int typed_width = 0;
-            if (masked)
-                typed_width = paint_masked_text(node->input_text, &params);
+            if (input_props->secure && !show_placeholder)
+                paint_masked_text(node->input_text, &params);
             else
                 er_text_render(&params);
 
-            /* Blinking cursor when focused and not showing placeholder. */
-            if (node->is_focused && !show_placeholder && cursor_blink_on(s_now_ms))
+            /* Blinking cursor when focused. */
+            if (node->is_focused && cursor_blink_on(s_now_ms))
             {
-                int typed_height = 0;
-                if (!masked)
-                    er_text_measure(node->input_text,
-                                    params.font_size,
-                                    input_props->font_family,
-                                    0,
-                                    params.font_weight,
-                                    &typed_width,
-                                    &typed_height);
-                int cursor_x = box_x + padding_left + typed_width;
+                int cursor_x = box_x + padding_left + input_cursor_x(node, s_input_cursor);
                 const int max_cursor_x = box_x + width - padding_right - ER_INPUT_CURSOR_WIDTH;
                 if (cursor_x > max_cursor_x)
                     cursor_x = max_cursor_x;
@@ -3595,21 +3662,6 @@ static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width
                                                  : (input_props->color ? input_props->color : ER_DEFAULT_TEXT_COLOR);
                 er_rrect_fill_bordered(
                     caret_color, 0x00000000U, 0, cursor_x, box_y + padding_top, ER_INPUT_CURSOR_WIDTH, inner_height, 0);
-            }
-            else if (node->is_focused && show_placeholder && cursor_blink_on(s_now_ms))
-            {
-                /* Cursor at start when field is empty. */
-                const uint32_t caret_color = input_props->cursor_color
-                                                 ? input_props->cursor_color
-                                                 : (input_props->color ? input_props->color : ER_DEFAULT_TEXT_COLOR);
-                er_rrect_fill_bordered(caret_color,
-                                       0x00000000U,
-                                       0,
-                                       box_x + padding_left,
-                                       box_y + padding_top,
-                                       ER_INPUT_CURSOR_WIDTH,
-                                       inner_height,
-                                       0);
             }
             break;
         }
@@ -4750,6 +4802,7 @@ void er_text_input_focus(ERNode* node)
 
     node->is_focused = true;
     s_focused_input_tag = node->tag;
+    s_input_cursor = (uint16_t)strlen(node->input_text);
     er_mark_dirty_upward(node);
 
     const EREventHandler* handler = &node->events[ER_EVENT_FOCUS];
@@ -4794,9 +4847,42 @@ void er_text_input_set_text(ERNode* node, const char* text)
 {
     if (!node || node->type != ER_NODE_TEXT_INPUT || !text)
         return;
+    const bool cursor_at_end = node->is_focused && node->input_text[s_input_cursor] == '\0';
     strncpy(node->input_text, text, ER_TEXT_MAX);
     node->input_text[ER_TEXT_MAX] = '\0';
+    if (node->is_focused)
+    {
+        /* A cursor at the end stays there; one in the text stays where it is, on a whole character. */
+        const size_t length = strlen(node->input_text);
+        if (cursor_at_end || s_input_cursor > length)
+            s_input_cursor = (uint16_t)length;
+        while (s_input_cursor > 0U && utf8_continues(node->input_text[s_input_cursor]))
+            s_input_cursor--;
+    }
     er_mark_dirty_upward(node);
+}
+
+void er_text_input_set_cursor_at(ERNode* node, int x)
+{
+    if (!node || node->type != ER_NODE_TEXT_INPUT || !node->is_focused)
+        return;
+    const int target_x = x - (int)node->computed.x - input_padding_left(node);
+    size_t offset = 0U;
+    int offset_x = 0;
+    while (node->input_text[offset] != '\0')
+    {
+        const size_t next_offset = utf8_next(node->input_text, offset);
+        const int next_x = input_cursor_x(node, next_offset);
+        if (2 * target_x < offset_x + next_x)
+            break; /* nearer the boundary before this character */
+        offset = next_offset;
+        offset_x = next_x;
+    }
+    if (offset != s_input_cursor)
+    {
+        s_input_cursor = (uint16_t)offset;
+        er_mark_dirty_upward(node);
+    }
 }
 
 /**
@@ -5312,6 +5398,9 @@ void er_node_set_vector_dirty_rect(ERNode* node, int x, int y, int width, int he
 /**
  * @brief Processes a keyboard event for the currently focused TextInput node.
  *
+ * A character is inserted at the cursor, backspace and delete remove the character before and after it, and
+ * left, right, home and end move it by whole UTF-8 characters.
+ *
  * @param[in] keycode    Control key code (ER_KEY_*) or 0 for printable characters.
  * @param[in] utf8_char  Character to insert, or NULL for control keys.
  */
@@ -5323,20 +5412,47 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
     if (!node || !node->props.text_input.editable)
         return;
 
-    const size_t length = strlen(node->input_text);
+    char* text = node->input_text;
+    const size_t length = strlen(text);
+    const size_t cursor = s_input_cursor < length ? s_input_cursor : length;
+    size_t moved_cursor = cursor;
     bool changed = false;
 
-    if (keycode == ER_KEY_BACKSPACE || keycode == ER_KEY_DELETE)
+    if (keycode == ER_KEY_BACKSPACE)
     {
-        if (length > 0)
+        if (cursor > 0U)
         {
-            /* Remove the last UTF-8 character (back up past any continuation bytes). */
-            size_t end = length - 1;
-            while (end > 0 && ((unsigned char)node->input_text[end] & 0xC0U) == 0x80U)
-                end--;
-            node->input_text[end] = '\0';
+            /* Remove the character before the cursor. */
+            moved_cursor = utf8_previous(text, cursor);
+            memmove(text + moved_cursor, text + cursor, length - cursor + 1U);
             changed = true;
         }
+    }
+    else if (keycode == ER_KEY_DELETE)
+    {
+        if (cursor < length)
+        {
+            /* Remove the character after the cursor. */
+            const size_t character_end = utf8_next(text, cursor);
+            memmove(text + cursor, text + character_end, length - character_end + 1U);
+            changed = true;
+        }
+    }
+    else if (keycode == ER_KEY_LEFT)
+    {
+        moved_cursor = utf8_previous(text, cursor);
+    }
+    else if (keycode == ER_KEY_RIGHT)
+    {
+        moved_cursor = utf8_next(text, cursor);
+    }
+    else if (keycode == ER_KEY_HOME)
+    {
+        moved_cursor = 0U;
+    }
+    else if (keycode == ER_KEY_END)
+    {
+        moved_cursor = length;
     }
     else if (keycode == ER_KEY_RETURN)
     {
@@ -5347,21 +5463,30 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
             data.changed_text = node->input_text;
             handler->callback(node, &data, handler->user_data);
         }
+        return;
     }
     else if (keycode == ER_KEY_ESCAPE)
     {
         er_text_input_blur();
+        return;
     }
     else if (utf8_char && utf8_char[0] != '\0')
     {
-        /* Append the UTF-8 character if there is room. */
+        /* Insert the UTF-8 character at the cursor if there is room. */
         const size_t char_length = strlen(utf8_char);
         if (length + char_length < ER_TEXT_MAX)
         {
-            memcpy(node->input_text + length, utf8_char, char_length);
-            node->input_text[length + char_length] = '\0';
+            memmove(text + cursor + char_length, text + cursor, length - cursor + 1U);
+            memcpy(text + cursor, utf8_char, char_length);
+            moved_cursor = cursor + char_length;
             changed = true;
         }
+    }
+
+    if (moved_cursor != s_input_cursor)
+    {
+        s_input_cursor = (uint16_t)moved_cursor;
+        er_mark_dirty_upward(node);
     }
 
     if (changed)
@@ -5796,11 +5921,15 @@ static void er_kbd_set_pressed(const ERKeyboardKey* key, const ERRect* rect, uin
     }
 }
 
-/** @brief Types a character or backspace key into the focused input. */
+/** @brief Sends a character, backspace or cursor key to the focused input. */
 static void er_kbd_type_key(const ERKeyboardKey* key)
 {
     if (key->type == ER_KEYBOARD_KEY_BACKSPACE)
         er_text_input_key(ER_KEY_BACKSPACE, NULL);
+    else if (key->type == ER_KEYBOARD_KEY_CURSOR_LEFT)
+        er_text_input_key(ER_KEY_LEFT, NULL);
+    else if (key->type == ER_KEYBOARD_KEY_CURSOR_RIGHT)
+        er_text_input_key(ER_KEY_RIGHT, NULL);
     else
         er_text_input_key(0, key->text ? key->text : "");
 }
@@ -5886,6 +6015,8 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
                     break;
                 }
                 case ER_KEYBOARD_KEY_BACKSPACE:
+                case ER_KEYBOARD_KEY_CURSOR_LEFT:
+                case ER_KEYBOARD_KEY_CURSOR_RIGHT:
                 case ER_KEYBOARD_KEY_CHAR:
                 default:
                 {

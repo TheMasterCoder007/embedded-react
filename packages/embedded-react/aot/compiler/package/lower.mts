@@ -317,6 +317,8 @@ const KEY_TYPES: Record<IrKeyKind, string> = {
   layer: 'ER_KEYBOARD_KEY_LAYER',
   backspace: 'ER_KEYBOARD_KEY_BACKSPACE',
   done: 'ER_KEYBOARD_KEY_DONE',
+  cursorLeft: 'ER_KEYBOARD_KEY_CURSOR_LEFT',
+  cursorRight: 'ER_KEYBOARD_KEY_CURSOR_RIGHT',
 };
 
 /** The highlight layer that means "never highlighted". */

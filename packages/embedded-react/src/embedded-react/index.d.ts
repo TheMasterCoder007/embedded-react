@@ -1515,7 +1515,10 @@ export function scrollTo(
   offset?: {x?: number; y?: number; animated?: boolean},
 ): ScrollPosition | undefined;
 
-/** One key in a `setKeyboardConfig` layer. `char` types it; `layer` switches layer; `backspace`/`done` act. */
+/**
+ * One key in a `setKeyboardConfig` layer. `char` types it; `layer` switches layer; `backspace`/`done` act;
+ * `cursorLeft`/`cursorRight` move the cursor.
+ */
 export interface KeyboardKey {
   char?: string;
   label?: string;
@@ -1523,6 +1526,10 @@ export interface KeyboardKey {
   layer?: number;
   backspace?: boolean;
   done?: boolean;
+  /** Moves the cursor one character left. */
+  cursorLeft?: boolean;
+  /** Moves the cursor one character right. */
+  cursorRight?: boolean;
   /** Grid columns the key spans (default 1) — a wider space bar or shift. */
   span?: number;
   /** Lit while its own layer is showing. */
@@ -1542,7 +1549,7 @@ export interface KeyboardConfig {
   keyGap?: number;
   keyRadius?: number;
   gridColumns?: number;
-  /** Milliseconds a character or backspace key is held before it repeats (default 500). */
+  /** Milliseconds a character, backspace or cursor key is held before it repeats (default 500). */
   keyRepeatDelay?: number;
   /** Milliseconds between repeats after that (default 80). */
   keyRepeatInterval?: number;

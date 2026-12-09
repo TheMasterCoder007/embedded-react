@@ -1177,6 +1177,16 @@ const SCENARIOS: Scenario[] = [
     screen: PORTRAIT,
     taps: '120,30 24,245 72,245 120,305',
   },
+  // "abcde", a tap between "b" and "c", "e", left twice, "d", right and a backspace: "adecde", the cursor after "ad".
+  // The settle time ends the scenario while the cursor shows.
+  {
+    name: 'keyboard-cursor',
+    file: fixture('keyboard-cursor'),
+    screen: PORTRAIT,
+    taps: '120,30 24,245 72,245 120,245 168,245 216,245 40,30 216,245 24,275 24,275 168,245 72,275 216,275',
+    settle: 750,
+    flowA: true,
+  },
   {
     name: 'keyboard-look',
     file: fixture('keyboard-look'),

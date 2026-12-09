@@ -3808,6 +3808,16 @@ static JSValue js_set_keyboard_config(JSContext* ctx, JSValueConst this_val, int
                         keyboard_key->type = ER_KEYBOARD_KEY_DONE;
                         keyboard_key->label = label ? label : "OK";
                     }
+                    else if (kbd_bool(ctx, key, "cursorLeft"))
+                    {
+                        keyboard_key->type = ER_KEYBOARD_KEY_CURSOR_LEFT;
+                        keyboard_key->label = label ? label : "<-";
+                    }
+                    else if (kbd_bool(ctx, key, "cursorRight"))
+                    {
+                        keyboard_key->type = ER_KEYBOARD_KEY_CURSOR_RIGHT;
+                        keyboard_key->label = label ? label : "->";
+                    }
                     else if (kbd_int(ctx, key, "layer", &layer_target))
                     {
                         keyboard_key->type = ER_KEYBOARD_KEY_LAYER;

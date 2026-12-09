@@ -30,12 +30,16 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   `keyPressedColor`.
 - A held character or backspace key on the on-screen keyboard repeats, in both flows. `setKeyboardConfig` takes
   `keyRepeatDelay` and `keyRepeatInterval`.
+- `TextInput` has a cursor, in both flows: typing and backspace act at it, and a tap in the text moves it.
+- `setKeyboardConfig` keys take `cursorLeft` and `cursorRight`.
+- `embedded_renderer_key()` takes `ER_KEY_LEFT`, `ER_KEY_RIGHT`, `ER_KEY_HOME` and `ER_KEY_END`.
 
 ### Changed
 
 - `er_esp32_lcd_backend_init()` takes the panel's pixel format: pass `ER_LCD_PIXEL_RGB565` to keep what you had.
 
-- Flow B packages are now format minor 24 and engine ABI 4. Firmware built before this version does not load
+- `ER_KEY_DELETE` removes the character after the cursor. It used to act as backspace.
+- Flow B packages are now format minor 24 and engine ABI 5. Firmware built before this version does not load
   them.
 - The watch-face demo's pager is a `pagingEnabled` ScrollView.
 

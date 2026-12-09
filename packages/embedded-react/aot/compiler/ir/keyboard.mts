@@ -19,7 +19,8 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /** What a key does when tapped. */
-export type IrKeyKind = 'char' | 'layer' | 'backspace' | 'done';
+export type IrKeyKind =
+  'char' | 'layer' | 'backspace' | 'done' | 'cursorLeft' | 'cursorRight';
 
 /** One on-screen keyboard key. */
 export interface IrKeyboardKey {

@@ -435,6 +435,33 @@ static bool node_map_point(const ERNode* node, int x, int y, int* out_x, int* ou
     return true;
 }
 
+/**
+ * @brief Maps a screen point into the space a node's computed box is in, through every ancestor.
+ *
+ * Follows hit_test_node() on its way down: each ancestor's transform, then its scroll offset.
+ *
+ * @param[in]  node         Node whose space to map into.
+ * @param[in]  x,y          Screen-space point.
+ * @param[out] out_x,out_y  Receives the node-space point.
+ *
+ * @return false when the point projects behind a perspective plane on the way.
+ */
+static bool map_point_through_ancestors(const ERNode* node, int x, int y, int* out_x, int* out_y)
+{
+    const ERNode* parent = er_get_node(node->parent_tag);
+    if (parent)
+    {
+        if (!map_point_through_ancestors(parent, x, y, &x, &y))
+            return false;
+        if (parent->type == ER_NODE_SCROLL_VIEW || parent->type == ER_NODE_FLAT_LIST)
+        {
+            x += (int)parent->scroll_offset_x;
+            y += (int)parent->scroll_offset_y;
+        }
+    }
+    return node_map_point(node, x, y, out_x, out_y);
+}
+
 static bool point_inside_transformed_with_slop(const ERNode* node, int x, int y)
 {
     int local_x, local_y;
@@ -1628,7 +1655,14 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
             /* Auto-focus TextInput on press; blur any focused TextInput when tapping
              * anything else so the keyboard is dismissed on outside taps. */
             if (press_target && press_target->type == ER_NODE_TEXT_INPUT && press_target->props.text_input.editable)
+            {
                 er_text_input_focus(press_target);
+                /* The focus and blur handlers are app code. The cursor goes to the tapped character. */
+                ERNode* focused_input = er_node_deref(touch->press_target);
+                int local_x = 0, local_y = 0;
+                if (focused_input && map_point_through_ancestors(focused_input, x, y, &local_x, &local_y))
+                    er_text_input_set_cursor_at(focused_input, local_x);
+            }
             else
                 er_text_input_blur();
 
