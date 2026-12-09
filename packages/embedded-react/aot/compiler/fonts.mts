@@ -94,7 +94,8 @@ export function recordKeyboardFontUse(keyboard: IrKeyboard, output: Out): void {
     return;
   }
 
-  const size = keyboard.fontSize || KEYBOARD_FONT_SIZE;
+  // The package carries the size as one byte, and the engine reads 0 as its default.
+  const size = (keyboard.fontSize ?? 0) & 0xff || KEYBOARD_FONT_SIZE;
   fontSizesOf(output, keyboard.fontFamily).sizes.add(
     Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, size)),
   );
