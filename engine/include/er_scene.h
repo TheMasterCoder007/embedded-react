@@ -2077,15 +2077,16 @@ extern "C"
     {
         const ERKeyboardLayer* layers; /**< layer array; NULL = built-in QWERTY (lower/UPPER/123/#+=) */
         uint8_t layer_count;
-        uint8_t grid_columns;      /**< total columns a row's spans add up to (0 = 20) */
-        uint16_t row_height_px;    /**< height of each key row (0 = auto, ~1/11 of the screen height) */
-        uint8_t key_gap_px;        /**< gap inset around each key (0 = 2) */
-        uint8_t key_radius_px;     /**< key corner radius (0 = 5) */
-        uint8_t font_size_px;      /**< label font size (0 = 16) */
-        uint32_t panel_color;      /**< strip backdrop ARGB (0 = default) */
-        uint32_t key_color;        /**< key fill ARGB (0 = default) */
-        uint32_t key_active_color; /**< highlighted-key fill ARGB (0 = default) */
-        uint32_t label_color;      /**< key label ARGB (0 = default) */
+        uint8_t grid_columns;       /**< total columns a row's spans add up to (0 = 20) */
+        uint16_t row_height_px;     /**< height of each key row (0 = auto, ~1/11 of the screen height) */
+        uint8_t key_gap_px;         /**< gap inset around each key (0 = 2) */
+        uint8_t key_radius_px;      /**< key corner radius (0 = 5) */
+        uint8_t font_size_px;       /**< label font size (0 = 16) */
+        uint32_t panel_color;       /**< strip backdrop ARGB (0 = default) */
+        uint32_t key_color;         /**< key fill ARGB (0 = default) */
+        uint32_t key_active_color;  /**< highlighted-key fill ARGB (0 = default) */
+        uint32_t label_color;       /**< key label ARGB (0 = default) */
+        uint32_t key_pressed_color; /**< fill ARGB of the key under the finger (0 = default) */
     } ERKeyboardConfig;
 
     /**

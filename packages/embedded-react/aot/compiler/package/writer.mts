@@ -238,6 +238,7 @@ export interface ProgramKeyboard {
   keyColor: number;
   keyActiveColor: number;
   labelColor: number;
+  keyPressedColor: number;
 }
 
 /** Where a run of a function's code starts in the source. */
@@ -828,6 +829,7 @@ function keyboardTable(keyboard: ProgramKeyboard): Uint8Array {
   writer.u32(keyboard.keyColor);
   writer.u32(keyboard.keyActiveColor);
   writer.u32(keyboard.labelColor);
+  writer.u32(keyboard.keyPressedColor);
   const groups = (sizes: number[]): void => {
     let first = 0;
     for (const size of sizes) {

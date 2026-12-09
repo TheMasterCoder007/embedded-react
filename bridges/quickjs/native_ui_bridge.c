@@ -3758,6 +3758,7 @@ static JSValue js_set_keyboard_config(JSContext* ctx, JSValueConst this_val, int
     kbd_color(ctx, config_object, "panelColor", &config->panel_color);
     kbd_color(ctx, config_object, "keyColor", &config->key_color);
     kbd_color(ctx, config_object, "keyActiveColor", &config->key_active_color);
+    kbd_color(ctx, config_object, "keyPressedColor", &config->key_pressed_color);
     kbd_color(ctx, config_object, "labelColor", &config->label_color);
     if (kbd_int(ctx, config_object, "fontSize", &number))
         config->font_size_px = (uint8_t)number;

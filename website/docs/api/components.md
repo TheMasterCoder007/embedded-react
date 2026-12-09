@@ -873,7 +873,7 @@ updateVector(
   **Flow B:** pass the ref's `.current` and an object literal, with `animated` a literal `true` or `false`, and
   keep the position in a `const` before reading it.
 - **`setKeyboardConfig(config?)`** replaces the on-screen keyboard's layout and colours
-  (`panelColor`, `keyColor`, `keyActiveColor`, `labelColor`, `fontSize`, `rowHeight`, `keyGap`,
+  (`panelColor`, `keyColor`, `keyActiveColor`, `keyPressedColor`, `labelColor`, `fontSize`, `rowHeight`, `keyGap`,
   `keyRadius`, `gridColumns`, and `layers` as rows of keys with `char`, `label`, `layer`, `backspace`,
   `done`, `span`, `highlight`). Pass nothing to restore the built-in QWERTY. A no-op in builds without
   the keyboard.

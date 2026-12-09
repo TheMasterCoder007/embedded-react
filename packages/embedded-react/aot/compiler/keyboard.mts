@@ -192,6 +192,7 @@ const lowerConfig = withLoc((configArgument: t.Node): IrKeyboard => {
     panelColor: kbdColor(config.panelColor),
     keyColor: kbdColor(config.keyColor),
     keyActiveColor: kbdColor(config.keyActiveColor),
+    keyPressedColor: kbdColor(config.keyPressedColor),
     labelColor: kbdColor(config.labelColor),
   };
 });

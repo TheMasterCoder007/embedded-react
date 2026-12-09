@@ -290,9 +290,10 @@ commits with `VCOMMITP`, which keeps them:
 
 ### The keyboard
 
-The `keyboard` table is `setKeyboardConfig`: a 28-byte header, `layer_count u16`, `row_count u16`,
+The `keyboard` table is `setKeyboardConfig`: a 32-byte header, `layer_count u16`, `row_count u16`,
 `key_count u16`, `row_height u16`, `grid_columns u8`, `key_gap u8`, `key_radius u8`, `font_size u8`, then the
-panel, key, active key and label colors (`u32` each). A 0 size or color is the engine's default, and no
+panel, key, active key, label and pressed key colors (`u32` each). Before minor 23 the header is 28 bytes, with
+no pressed key color. A 0 size or color is the engine's default, and no
 layers keeps its built-in layout. Then `layer_count` layers and `row_count` rows, each `first u16`,
 `count u16` naming a run of the rows or keys after the ones before it, and `key_count` 8-byte keys:
 `label u16` and `text u16` (strings, or `0xFFFF` for none), `type u8` (the engine's `ERKeyboardKeyType`),

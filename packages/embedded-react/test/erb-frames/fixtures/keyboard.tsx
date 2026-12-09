@@ -18,6 +18,7 @@ setKeyboardConfig({
   panelColor: '#101820',
   keyColor: '#304058',
   keyActiveColor: '#f4a261',
+  keyPressedColor: '#2a9d8f',
   labelColor: '#f0f0f0',
   layers: [
     [

@@ -52,5 +52,6 @@ export interface IrKeyboard {
   panelColor: number | null;
   keyColor: number | null;
   keyActiveColor: number | null;
+  keyPressedColor: number | null;
   labelColor: number | null;
 }

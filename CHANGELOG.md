@@ -26,12 +26,14 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `embedded-react flash` and `pack` take `--board esp32-p4`.
 - The thermostat demo's Flow B build has Wi-Fi, time zone and a network clock on boards with the example `wifi`
   native module, as the ESP32-P4 example has.
+- The on-screen keyboard draws the key under the finger pressed, in both flows. `setKeyboardConfig` takes
+  `keyPressedColor`.
 
 ### Changed
 
 - `er_esp32_lcd_backend_init()` takes the panel's pixel format: pass `ER_LCD_PIXEL_RGB565` to keep what you had.
 
-- Flow B packages are now format minor 22 and engine ABI 4. Firmware built before this version does not load
+- Flow B packages are now format minor 23 and engine ABI 4. Firmware built before this version does not load
   them.
 - The watch-face demo's pager is a `pagingEnabled` ScrollView.
 

@@ -69,7 +69,7 @@ interface Scenario {
   /** Build with no sizes named. */
   everySize?: boolean;
   listCap?: number;
-  /** Taps and drags (`x,y`, `x,y>x2,y2`, `x,y>x2,y2/steps`), resizes (`@WxH`) and wall clock sets (`!clock`), in order. */
+  /** Taps, drags and holds (`x,y`, `x,y>x2,y2`, `x,y>x2,y2/steps`, `x,y_`), resizes (`@WxH`) and wall clock sets (`!clock`), in order. */
   taps?: string;
   /** The size the taps leave the app at, when they resize it. */
   resized?: Size;
@@ -113,7 +113,7 @@ const everySize = (name: string, file: string, sizes: Size[]): Scenario[] =>
     everySize: true,
   }));
 
-// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag (of 8 moves, or of N with "/N" after it), and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
+// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag (of 8 moves, or of N with "/N" after it), "x,y_" is a press that is never released, and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
 // takes the frame (500 when it is left out), so a scenario can sample an animation as it runs. `release` builds the
 // package for release, without its debug table.
 const SCENARIOS: Scenario[] = [
@@ -1152,6 +1152,14 @@ const SCENARIOS: Scenario[] = [
     file: fixture('keyboard'),
     screen: PORTRAIT,
     taps: '120,30 24,245 72,245 24,275 120,245 216,275 216,245 120,275',
+  },
+  // "a" typed and let go, then a finger held on "b": that key alone draws pressed.
+  {
+    name: 'keyboard-pressed',
+    file: fixture('keyboard'),
+    screen: PORTRAIT,
+    taps: '120,30 24,245 72,245_',
+    flowA: true,
   },
   // Then done, which puts the keyboard away.
   {
