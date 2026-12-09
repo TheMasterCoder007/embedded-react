@@ -108,7 +108,12 @@ import type {Label, Register} from './bytecode.mts';
 import type {ExprType, InputText, ProgramSlots} from './codegen.mts';
 import type {SourcePosition} from '../diagnostics.mts';
 import type {IrApp} from '../ir/app.mts';
-import type {IrKeyboard, IrKeyboardKey, IrKeyKind} from '../ir/keyboard.mts';
+import type {
+  IrKeyboard,
+  IrKeyboardKey,
+  IrKeyIcon,
+  IrKeyKind,
+} from '../ir/keyboard.mts';
 import {lowerCheck} from './checks.mts';
 import type {IrBootSlot} from '../ir/boot.mts';
 import type {IrExpr, IrNativeCall} from '../ir/expressions.mts';
@@ -320,6 +325,14 @@ const KEY_TYPES: Record<IrKeyKind, string> = {
   done: 'ER_KEYBOARD_KEY_DONE',
   cursorLeft: 'ER_KEYBOARD_KEY_CURSOR_LEFT',
   cursorRight: 'ER_KEYBOARD_KEY_CURSOR_RIGHT',
+};
+
+/** Key icon → its ERKeyboardIcon. */
+const KEY_ICON_VALUES: Record<IrKeyIcon, string> = {
+  backspace: 'ER_KEYBOARD_ICON_BACKSPACE',
+  enter: 'ER_KEYBOARD_ICON_ENTER',
+  shift: 'ER_KEYBOARD_ICON_SHIFT',
+  hide: 'ER_KEYBOARD_ICON_HIDE',
 };
 
 /** The highlight layer that means "never highlighted". */
@@ -2955,6 +2968,13 @@ function keyboardTable(
           layer: byte(key.layer),
           span: byte(key.span),
           highlight: byte(key.highlightLayer ?? NEVER_HIGHLIGHTED),
+          icon: ENGINE_VALUES.get(
+            key.icon === null
+              ? 'ER_KEYBOARD_ICON_NONE'
+              : KEY_ICON_VALUES[key.icon],
+          )!,
+          fillColor: key.fillColor ?? 0,
+          labelColor: key.labelColor ?? 0,
         })),
       ),
     );
@@ -2973,6 +2993,7 @@ function keyboardTable(
     keyPressedColor: keyboard.keyPressedColor ?? 0,
     keyRepeatDelay: (keyboard.keyRepeatDelay ?? 0) & 0xffff,
     keyRepeatInterval: (keyboard.keyRepeatInterval ?? 0) & 0xffff,
+    fontFamily: string(keyboard.fontFamily),
   };
 }
 

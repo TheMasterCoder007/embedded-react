@@ -19,14 +19,17 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 import {parseColor} from '../../src/embedded-react/svg-ops.mts';
-import {aotError, withLoc} from './diagnostics.mts';
+import {aotError, checkEngineString, withLoc} from './diagnostics.mts';
+import {KEY_ICONS} from './ir/keyboard.mts';
 import {evalStatic} from './static-eval.mts';
 import type * as t from '@babel/types';
 import type {
   IrKeyboard,
   IrKeyboardKey,
   IrKeyboardLayout,
+  IrKeyIcon,
 } from './ir/keyboard.mts';
+import type {Scope} from './types.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
@@ -55,7 +58,8 @@ const kbdSize = (size: unknown): number | null =>
 /**
  * Lowers one JS keyboard key object. A key marked `highlight` (e.g., shift) is drawn highlighted while its own
  * layer is showing. Shapes: { char } (types it), { char:' ', span } (space), { label, layer } (switch),
- * { label, backspace }, { label, done }, { label, cursorLeft }, { label, cursorRight }; optional span / highlight.
+ * { label, backspace }, { label, done }, { label, cursorLeft }, { label, cursorRight }; optional span / highlight,
+ * its own color / labelColor, and an icon in place of the label.
  *
  * @param key  The key's config object.
  * @param layerIndex  The index of the layer the key is on.
@@ -104,6 +108,14 @@ function lowerKey(
     );
   }
 
+  const icon = key.icon == null ? null : (String(key.icon) as IrKeyIcon);
+  if (icon !== null && !KEY_ICONS.includes(icon)) {
+    throw aotError(
+      `AOT: no setKeyboardConfig key icon is named "${icon}"`,
+      `use one of ${KEY_ICONS.join(', ')}.`,
+    );
+  }
+
   // Span defaults to one grid column.
   return {
     kind,
@@ -112,7 +124,37 @@ function lowerKey(
     layer,
     span: key.span != null ? Math.round(Number(key.span)) : 1,
     highlightLayer: key.highlight ? layerIndex : null,
+    fillColor: kbdColor(key.color),
+    labelColor: kbdColor(key.labelColor),
+    icon,
   };
+}
+
+/**
+ * The config's `fontFamily` as a family's name; null for the built-in font.
+ *
+ * @param fontFamily  The value, if the config gives one.
+ *
+ * @returns The name, or null.
+ */
+function kbdFontFamily(fontFamily: unknown): string | null {
+  if (fontFamily == null || fontFamily === '') {
+    return null;
+  }
+
+  if (typeof fontFamily !== 'string') {
+    throw aotError(
+      "AOT: setKeyboardConfig `fontFamily` must be a font's family name",
+      "import the font file and use its name: import Manrope from './Manrope.ttf' → fontFamily: Manrope.",
+    );
+  }
+
+  checkEngineString(
+    fontFamily,
+    'ER_FONT_FAMILY_MAX',
+    `font family "${fontFamily}"`,
+  );
+  return fontFamily;
 }
 
 /**
@@ -175,70 +217,74 @@ function lowerLayers(layers: unknown[], what: string): IrKeyboardKey[][][] {
  * Lowers the argument of a `setKeyboardConfig(...)` call, its AOT errors located at it.
  *
  * @param configArg  The call's config argument.
+ * @param scope  The module's constants, an imported font's family among them.
  *
  * @returns The config.
  */
-const lowerConfig = withLoc((configArgument: t.Node): IrKeyboard => {
-  // Fold the config object at compile time.
-  let config;
-  try {
-    config = evalStatic(configArgument, {}) as
-      Record<string, unknown> | null | undefined;
-  } catch {
-    throw aotError(
-      'AOT: setKeyboardConfig(...) needs a statically-foldable config object',
-      'pass an object literal of colors/sizes (+ optional `layers` and `layouts`) — no state or runtime values.',
-    );
-  }
-
-  if (config == null || typeof config !== 'object') {
-    throw aotError('AOT: setKeyboardConfig(...) needs a config object');
-  }
-
-  // Lower the layout when the app gives one; an empty table holds nothing.
-  const layers = Array.isArray(config.layers)
-    ? lowerLayers(config.layers, 'layers')
-    : null;
-
-  // The named layouts, in the config's order: an input's keyboardType counts along them.
-  const layouts: IrKeyboardLayout[] = [];
-  if (config.layouts != null) {
-    if (typeof config.layouts !== 'object' || Array.isArray(config.layouts)) {
+const lowerConfig = withLoc(
+  (configArgument: t.Node, scope: Scope): IrKeyboard => {
+    // Fold the config object at compile time.
+    let config;
+    try {
+      config = evalStatic(configArgument, scope) as
+        Record<string, unknown> | null | undefined;
+    } catch {
       throw aotError(
-        'AOT: setKeyboardConfig `layouts` must be an object of layouts by name',
-        'e.g. layouts: { hex: [[[{ char: "a" }, { done: true }]]] }',
+        'AOT: setKeyboardConfig(...) needs a statically-foldable config object',
+        'pass an object literal of colors/sizes (+ optional `layers` and `layouts`) — no state or runtime values.',
       );
     }
-    for (const [name, layoutLayers] of Object.entries(config.layouts)) {
-      if (!Array.isArray(layoutLayers)) {
+
+    if (config == null || typeof config !== 'object') {
+      throw aotError('AOT: setKeyboardConfig(...) needs a config object');
+    }
+
+    // Lower the layout when the app gives one; an empty table holds nothing.
+    const layers = Array.isArray(config.layers)
+      ? lowerLayers(config.layers, 'layers')
+      : null;
+
+    // The named layouts, in the config's order: an input's keyboardType counts along them.
+    const layouts: IrKeyboardLayout[] = [];
+    if (config.layouts != null) {
+      if (typeof config.layouts !== 'object' || Array.isArray(config.layouts)) {
         throw aotError(
-          `AOT: setKeyboardConfig \`layouts.${name}\` must be an array of layers`,
+          'AOT: setKeyboardConfig `layouts` must be an object of layouts by name',
+          'e.g. layouts: { hex: [[[{ char: "a" }, { done: true }]]] }',
         );
       }
-      layouts.push({
-        name,
-        layers: lowerLayers(layoutLayers, `layouts.${name}`),
-      });
+      for (const [name, layoutLayers] of Object.entries(config.layouts)) {
+        if (!Array.isArray(layoutLayers)) {
+          throw aotError(
+            `AOT: setKeyboardConfig \`layouts.${name}\` must be an array of layers`,
+          );
+        }
+        layouts.push({
+          name,
+          layers: lowerLayers(layoutLayers, `layouts.${name}`),
+        });
+      }
     }
-  }
 
-  return {
-    layers,
-    layouts,
-    gridColumns: kbdSize(config.gridColumns),
-    rowHeight: kbdSize(config.rowHeight),
-    keyGap: kbdSize(config.keyGap),
-    keyRadius: kbdSize(config.keyRadius),
-    fontSize: kbdSize(config.fontSize),
-    keyRepeatDelay: kbdSize(config.keyRepeatDelay),
-    keyRepeatInterval: kbdSize(config.keyRepeatInterval),
-    panelColor: kbdColor(config.panelColor),
-    keyColor: kbdColor(config.keyColor),
-    keyActiveColor: kbdColor(config.keyActiveColor),
-    keyPressedColor: kbdColor(config.keyPressedColor),
-    labelColor: kbdColor(config.labelColor),
-  };
-});
+    return {
+      layers,
+      layouts,
+      gridColumns: kbdSize(config.gridColumns),
+      rowHeight: kbdSize(config.rowHeight),
+      keyGap: kbdSize(config.keyGap),
+      keyRadius: kbdSize(config.keyRadius),
+      fontSize: kbdSize(config.fontSize),
+      fontFamily: kbdFontFamily(config.fontFamily),
+      keyRepeatDelay: kbdSize(config.keyRepeatDelay),
+      keyRepeatInterval: kbdSize(config.keyRepeatInterval),
+      panelColor: kbdColor(config.panelColor),
+      keyColor: kbdColor(config.keyColor),
+      keyActiveColor: kbdColor(config.keyActiveColor),
+      keyPressedColor: kbdColor(config.keyPressedColor),
+      labelColor: kbdColor(config.labelColor),
+    };
+  },
+);
 
 /**
  * Lowers a module-level `setKeyboardConfig({...})`, which customizes the on-screen keyboard (colors/sizes, and
@@ -246,10 +292,14 @@ const lowerConfig = withLoc((configArgument: t.Node): IrKeyboard => {
  * `layers` to keep the built-in QWERTY.
  *
  * @param program  The parsed module.
+ * @param scope  The module's constants.
  *
  * @returns The config, or null when the module has none.
  */
-export function lowerKeyboardConfig(program: t.Program): IrKeyboard | null {
+export function lowerKeyboardConfig(
+  program: t.Program,
+  scope: Scope = {},
+): IrKeyboard | null {
   // Find the first top-level setKeyboardConfig(...) call; without one, the built-in keyboard stays as is.
   let configArgument: t.Node | null = null;
   for (const statement of program.body) {
@@ -264,5 +314,5 @@ export function lowerKeyboardConfig(program: t.Program): IrKeyboard | null {
     }
   }
 
-  return configArgument ? lowerConfig(configArgument) : null;
+  return configArgument ? lowerConfig(configArgument, scope) : null;
 }

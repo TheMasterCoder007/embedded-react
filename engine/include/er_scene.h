@@ -111,7 +111,7 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 6
+#define ER_ABI 7
 #define ER_ABI_MIN 1
 
     /*----------------------------------------------------------------------------------------------------------------------
@@ -2047,6 +2047,17 @@ extern "C"
         ER_KEYBOARD_KEY_CURSOR_RIGHT /**< moves the cursor one character right */
     } ERKeyboardKeyType;
 
+    /** @brief A symbol the engine draws on a key in place of its label, in the key's label color and sized from
+     *         the label font size. */
+    typedef enum ERKeyboardIcon
+    {
+        ER_KEYBOARD_ICON_NONE = 0,  /**< the label */
+        ER_KEYBOARD_ICON_BACKSPACE, /**< a left-pointing tag with a cross */
+        ER_KEYBOARD_ICON_ENTER,     /**< a return arrow */
+        ER_KEYBOARD_ICON_SHIFT,     /**< an up arrow */
+        ER_KEYBOARD_ICON_HIDE       /**< a down chevron */
+    } ERKeyboardIcon;
+
     /** @brief One key. `span` is its width in grid columns; rows are laid out proportionally so keys flex
      *         to any screen width. For ER_KEYBOARD_KEY_LAYER, `highlight_layer` (else 0xFF) draws the key active
      *         when that layer is showing — e.g. a shift key lit on the UPPERCASE layer. */
@@ -2058,6 +2069,9 @@ extern "C"
         uint8_t layer;           /**< target layer for ER_KEYBOARD_KEY_LAYER */
         uint8_t span;            /**< width in grid columns (>= 1) */
         uint8_t highlight_layer; /**< highlight this key while this layer shows (0xFF = never) */
+        uint8_t icon;            /**< ERKeyboardIcon drawn in place of the label (0 = the label) */
+        uint32_t fill_color;     /**< this key's fill ARGB (0 = the config's key_color) */
+        uint32_t label_color;    /**< this key's label or icon ARGB (0 = the config's label_color) */
     } ERKeyboardKey;
 
     /** @brief A row of keys (laid out left→right, centred when narrower than the grid). */
@@ -2107,6 +2121,7 @@ extern "C"
         uint16_t key_repeat_interval_ms; /**< time between repeats after that (0 = 80) */
         const ERKeyboardLayout* layouts; /**< more layouts, for inputs whose keyboard_type names one; NULL = none */
         uint8_t layout_count;
+        const char* font_family; /**< label font family; NULL or "" = built-in Inter */
     } ERKeyboardConfig;
 
     /**

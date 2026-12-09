@@ -1711,6 +1711,147 @@ static void test_keyboard_layout_per_input(void)
     er_keyboard_set_config(NULL);
     printf("PASS: test_keyboard_layout_per_input\n");
 }
+
+#define LOOK_KEY_COLOR 0xFF202020U
+#define LOOK_FILL_COLOR 0xFF0000C0U
+#define LOOK_LABEL_COLOR 0xFFFF0000U
+#define LOOK_KEY_WIDTH (SCREEN_WIDTH / 4)
+
+/** @brief blend_rect that composites, so labels and icons reach the framebuffer. */
+static void fb_blend_over(
+    const void* source, int source_stride_bytes, uint8_t alpha, int x, int y, int width, int height, void* ctx)
+{
+    (void)ctx;
+    for (int row = 0; row < height; row++)
+    {
+        const uint32_t* source_row = (const uint32_t*)((const uint8_t*)source + row * source_stride_bytes);
+        for (int column = 0; column < width; column++)
+        {
+            if (y + row < 0 || y + row >= SCREEN_HEIGHT || x + column < 0 || x + column >= SCREEN_WIDTH)
+                continue;
+            uint32_t* target = &s_framebuffer[(y + row) * SCREEN_WIDTH + x + column];
+            const uint32_t source_alpha = (source_row[column] >> 24) * alpha / 255U;
+            uint32_t blended = 0xFF000000U;
+            for (int shift = 0; shift < 24; shift += 8)
+            {
+                const uint32_t above = ((source_row[column] >> shift) & 0xFFU) * alpha / 255U;
+                const uint32_t below = ((*target >> shift) & 0xFFU) * (255U - source_alpha) / 255U;
+                blended |= (above + below > 255U ? 255U : above + below) << shift;
+            }
+            *target = blended;
+        }
+    }
+}
+
+/** @brief copy_rect that composites, as glyph rows need. */
+static void fb_copy_over(const void* source, int source_stride_bytes, int x, int y, int width, int height, void* ctx)
+{
+    fb_blend_over(source, source_stride_bytes, 255U, x, y, width, height, ctx);
+}
+
+/** @brief How many pixels of the look test's key are a color, or with @p differ, are any other. Alpha is left out:
+ *         fb_fill() writes a rounded corner's as it comes. */
+static int look_key_pixels(int key_index, uint32_t color, bool differ)
+{
+    ERRect strip = {0};
+    er_keyboard_get_frame(&strip);
+    int count = 0;
+    for (int row = strip.y; row < strip.y + strip.height; row++)
+        for (int column = key_index * LOOK_KEY_WIDTH; column < (key_index + 1) * LOOK_KEY_WIDTH; column++)
+            count += (((s_framebuffer[row * SCREEN_WIDTH + column] ^ color) & 0xFFFFFFU) == 0U) != differ;
+    return count;
+}
+
+/** @brief How many pixels of the look test's key are mostly red, as the edges of a red label are. */
+static int look_key_red_pixels(int key_index)
+{
+    ERRect strip = {0};
+    er_keyboard_get_frame(&strip);
+    int count = 0;
+    for (int row = strip.y; row < strip.y + strip.height; row++)
+        for (int column = key_index * LOOK_KEY_WIDTH; column < (key_index + 1) * LOOK_KEY_WIDTH; column++)
+            count += ((s_framebuffer[row * SCREEN_WIDTH + column] >> 16) & 0xFFU) >= 0x80U;
+    return count;
+}
+
+/** @brief A key's own fill and label colors, its icon, and the config's label font. */
+static void test_keyboard_key_look(void)
+{
+    init_backend();
+    static const EmbeddedRenderBackend k_blending_backend = {
+        .fill_rect = fb_fill,
+        .copy_rect = fb_copy_over,
+        .blend_rect = fb_blend_over,
+    };
+    embedded_renderer_set_backend(&k_blending_backend);
+    er_reset();
+    static const ERKeyboardKey k_keys[] = {
+        {"a", "a", ER_KEYBOARD_KEY_CHAR, 0, 5, 0xFFU},
+        {"b", "b", ER_KEYBOARD_KEY_CHAR, 0, 5, 0xFFU, ER_KEYBOARD_ICON_NONE, LOOK_FILL_COLOR, LOOK_LABEL_COLOR},
+        {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 5, 0xFFU, ER_KEYBOARD_ICON_BACKSPACE, 0, LOOK_LABEL_COLOR},
+        {"OK", NULL, ER_KEYBOARD_KEY_DONE, 0, 5, 0xFFU, 0xEEU},
+    };
+    static const ERKeyboardRow k_rows[] = {{k_keys, 4}};
+    static const ERKeyboardLayer k_layers[] = {{k_rows, 1}};
+    static ERKeyboardConfig config = {
+        .layers = k_layers,
+        .layer_count = 1,
+        .row_height_px = 40,
+        .font_size_px = 24,
+        .key_color = LOOK_KEY_COLOR,
+        .panel_color = LOOK_KEY_COLOR,
+    };
+    config.font_family = NULL;
+    er_keyboard_set_config(&config);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    ERNode* text_input = append_text_input(root);
+    er_text_input_focus(text_input);
+    er_commit();
+
+    const int key_pixels = LOOK_KEY_WIDTH * 40;
+    assert(look_key_pixels(0, LOOK_FILL_COLOR, false) == 0 && "A key with no fill of its own takes the config's");
+    assert(look_key_pixels(0, LOOK_KEY_COLOR, true) > 0 && "A label must draw");
+    assert(look_key_pixels(1, LOOK_FILL_COLOR, false) > key_pixels / 2 && "A key's own fill must draw");
+    assert(look_key_red_pixels(1) > 0 && "A key's own label color must draw");
+    assert(look_key_pixels(2, LOOK_LABEL_COLOR, false) > 20 && "An icon must draw, in the key's label color");
+    assert(look_key_pixels(3, LOOK_KEY_COLOR, true) == 0 && "An icon the engine doesn't know draws nothing");
+
+    /* A pressed icon key repaints whole. */
+    const int icon_pixels = look_key_pixels(2, LOOK_LABEL_COLOR, false);
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 2 * LOOK_KEY_WIDTH + 10, SCREEN_HEIGHT - 20);
+    er_commit();
+    embedded_renderer_touch(0, ER_TOUCH_UP, 2 * LOOK_KEY_WIDTH + 10, SCREEN_HEIGHT - 20);
+    er_commit();
+    assert(look_key_pixels(2, LOOK_LABEL_COLOR, false) == icon_pixels && "A released icon key must draw as it did");
+
+    /* The labels take the config's font: one of empty glyphs draws none. The icon stays. */
+    static const uint8_t k_blank_bitmap[1];
+    static const GlyphInfo k_blank_glyphs['~' - ' ' + 1];
+    static const BitmapFont blank_font = {.bitmap = k_blank_bitmap,
+                                          .glyphs = k_blank_glyphs,
+                                          .first = ' ',
+                                          .last = '~',
+                                          .pixel_size = 24U,
+                                          .line_height = 30U,
+                                          .format = 8U};
+    er_font_register("Blank", &blank_font);
+    config.font_family = "Blank";
+    er_keyboard_set_config(&config);
+    er_commit();
+    assert(look_key_pixels(0, LOOK_KEY_COLOR, true) == 0 && "The labels must draw in the config's font");
+    assert(look_key_pixels(1, LOOK_FILL_COLOR, true) < key_pixels / 2 && look_key_red_pixels(1) == 0);
+    assert(look_key_pixels(2, LOOK_LABEL_COLOR, false) == icon_pixels && "The font must leave an icon alone");
+
+    er_text_input_blur();
+    er_keyboard_set_config(NULL);
+    printf("PASS: test_keyboard_key_look\n");
+}
 #endif
 
 int main(void)
@@ -1736,6 +1877,7 @@ int main(void)
     test_keyboard_key_repeat();
     test_keyboard_cursor_keys();
     test_keyboard_layout_per_input();
+    test_keyboard_key_look();
 #endif
     test_modal_visible();
     test_flatlist_scrolls();

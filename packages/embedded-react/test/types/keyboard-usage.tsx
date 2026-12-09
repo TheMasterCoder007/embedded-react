@@ -53,6 +53,21 @@ setKeyboardConfig({
 // @ts-expect-error layouts go by name
 setKeyboardConfig({layouts: [[[[{char: 'f'}]]]]});
 
+// A key's own colors and icon, and the label font.
+setKeyboardConfig({
+  fontFamily: 'Inter-Bold',
+  layers: [
+    [
+      [
+        {char: 'a', color: '#333', labelColor: 'white'},
+        {backspace: true, icon: 'backspace'},
+        // @ts-expect-error one of the engine's icons
+        {done: true, icon: 'tick'},
+      ],
+    ],
+  ],
+});
+
 export const inputs = [
   <TextInput keyboardType="numeric" />,
   <TextInput keyboardType="hex" />,

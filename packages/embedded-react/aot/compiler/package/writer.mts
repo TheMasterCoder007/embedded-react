@@ -224,6 +224,11 @@ export interface ProgramKey {
   layer: number;
   span: number;
   highlight: number;
+  /** An ERKeyboardIcon, 0 for the label. */
+  icon: number;
+  /** The key's own colors, 0 for the keyboard's. */
+  fillColor: number;
+  labelColor: number;
 }
 
 /** The on-screen keyboard's look, its layout (no layers keeps the engine's own) and its named layouts, in order. */
@@ -242,6 +247,8 @@ export interface ProgramKeyboard {
   keyPressedColor: number;
   keyRepeatDelay: number;
   keyRepeatInterval: number;
+  /** The label font's family, a string index, or NONE for the built-in font. */
+  fontFamily: number;
 }
 
 /** Where a run of a function's code starts in the source. */
@@ -840,6 +847,8 @@ function keyboardTable(keyboard: ProgramKeyboard): Uint8Array {
   writer.u16(keyboard.keyRepeatInterval);
   writer.u16(keyboard.layouts.length);
   writer.u16(layoutLayers.length);
+  writer.u16(keyboard.fontFamily);
+  writer.u16(0);
   const groups = (sizes: number[], first = 0): void => {
     for (const size of sizes) {
       writer.u16(first);
@@ -860,6 +869,11 @@ function keyboardTable(keyboard: ProgramKeyboard): Uint8Array {
     writer.u8(key.layer);
     writer.u8(key.span);
     writer.u8(key.highlight);
+    writer.u32(key.fillColor);
+    writer.u32(key.labelColor);
+    writer.u8(key.icon);
+    writer.u8(0);
+    writer.u16(0);
   }
   return writer.done();
 }

@@ -1193,6 +1193,22 @@ const SCENARIOS: Scenario[] = [
     screen: PORTRAIT,
     taps: '120,30',
   },
+  // Keys with their own colors, and icons in place of labels. "qt", then a backspace: "q".
+  {
+    name: 'keyboard-key-look',
+    file: fixture('keyboard-key-look'),
+    screen: PORTRAIT,
+    taps: '120,30 24,235 216,235 216,269',
+    flowA: true,
+  },
+  // Its shift key, an icon, lit on the layer it switches to: "qA".
+  {
+    name: 'keyboard-key-look-shift',
+    file: fixture('keyboard-key-look'),
+    screen: PORTRAIT,
+    taps: '120,30 24,235 24,269 72,269',
+    flowA: true,
+  },
   // The second input brings up the engine's number pad: "120".
   {
     name: 'keyboard-layouts-numeric',

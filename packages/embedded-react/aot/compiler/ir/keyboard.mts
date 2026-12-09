@@ -22,6 +22,10 @@
 export type IrKeyKind =
   'char' | 'layer' | 'backspace' | 'done' | 'cursorLeft' | 'cursorRight';
 
+/** The symbols the engine draws on a key. */
+export const KEY_ICONS = ['backspace', 'enter', 'shift', 'hide'] as const;
+export type IrKeyIcon = (typeof KEY_ICONS)[number];
+
 /** One on-screen keyboard key. */
 export interface IrKeyboardKey {
   kind: IrKeyKind;
@@ -35,6 +39,11 @@ export interface IrKeyboardKey {
   span: number;
   /** The layer the key is drawn highlighted on (its own, for a shift key), or null for never. */
   highlightLayer: number | null;
+  /** The key's own fill and label colors, ARGB, or null for the config's. */
+  fillColor: number | null;
+  labelColor: number | null;
+  /** The symbol drawn in place of the label, or null. */
+  icon: IrKeyIcon | null;
 }
 
 /** A layout a `<TextInput keyboardType>` picks by name. */
@@ -57,6 +66,8 @@ export interface IrKeyboard {
   keyGap: number | null;
   keyRadius: number | null;
   fontSize: number | null;
+  /** The label font's family, or null for the built-in font. */
+  fontFamily: string | null;
   /** Milliseconds. */
   keyRepeatDelay: number | null;
   keyRepeatInterval: number | null;

@@ -1539,7 +1539,16 @@ export interface KeyboardKey {
   span?: number;
   /** Lit while its own layer is showing. */
   highlight?: boolean;
+  /** This key's fill, in place of the config's `keyColor`. */
+  color?: string;
+  /** This key's label or icon color, in place of the config's `labelColor`. */
+  labelColor?: string;
+  /** A built-in symbol drawn in place of the label. */
+  icon?: KeyboardIcon;
 }
+
+/** A symbol the engine draws on a key. */
+export type KeyboardIcon = 'backspace' | 'enter' | 'shift' | 'hide';
 
 /** A `<TextInput keyboardType>`: a built-in layout, or the name of one of `setKeyboardConfig`'s `layouts`. */
 export type KeyboardType = 'default' | 'numeric' | (string & {});
@@ -1552,6 +1561,8 @@ export interface KeyboardConfig {
   /** The key under the finger. */
   keyPressedColor?: string;
   labelColor?: string;
+  /** The label font, as a `<Text>`'s `fontFamily` names it (default: the built-in font). */
+  fontFamily?: string;
   fontSize?: number;
   rowHeight?: number;
   keyGap?: number;

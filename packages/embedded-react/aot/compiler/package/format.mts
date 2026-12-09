@@ -26,10 +26,10 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 export const FORMAT_MAJOR = 1;
-export const FORMAT_MINOR = 25;
+export const FORMAT_MINOR = 26;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
-export const ENGINE_ABI = 6;
+export const ENGINE_ABI = 7;
 
 export const PACKAGE_TAG = 'erb';
 
@@ -71,9 +71,9 @@ export const TAPE_HEADER_SIZE = 16;
 export const PAINT_SIZE = 24;
 export const GRADIENT_SIZE = 24;
 export const STOP_SIZE = 8;
-export const KEYBOARD_HEADER_SIZE = 40;
+export const KEYBOARD_HEADER_SIZE = 44;
 export const KEYBOARD_GROUP_SIZE = 4;
-export const KEYBOARD_KEY_SIZE = 8;
+export const KEYBOARD_KEY_SIZE = 20;
 
 /** Engine resources a package names in its needs, besides nodes. */
 export const Resource = {
@@ -848,4 +848,9 @@ export const ENGINE_VALUES: ReadonlyMap<string, number> = new Map([
   ['ER_KEYBOARD_KEY_LAYER', 3],
   ['ER_KEYBOARD_KEY_CURSOR_LEFT', 4],
   ['ER_KEYBOARD_KEY_CURSOR_RIGHT', 5],
+  ['ER_KEYBOARD_ICON_NONE', 0],
+  ['ER_KEYBOARD_ICON_BACKSPACE', 1],
+  ['ER_KEYBOARD_ICON_ENTER', 2],
+  ['ER_KEYBOARD_ICON_SHIFT', 3],
+  ['ER_KEYBOARD_ICON_HIDE', 4],
 ]);

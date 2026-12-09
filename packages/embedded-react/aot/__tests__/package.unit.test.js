@@ -3167,8 +3167,12 @@ setKeyboardConfig({
   keyPressedColor: '#abc',
   keyRepeatDelay: 400,
   keyRepeatInterval: 60,
+  fontFamily: 'Mono',
   layers: [
-    [[{char: 'a', span: 5}, {label: 'up', layer: 1, span: 5}], [{done: true}]],
+    [
+      [{char: 'a', span: 5}, {label: 'up', layer: 1, span: 5}],
+      [{done: true, icon: 'enter', color: '#102030', labelColor: '#fff'}],
+    ],
     [[{char: 'A'}, {backspace: true}]],
   ],
 });
@@ -3179,7 +3183,7 @@ export function App() {
     const {u16, u32, view, tables} = readProgram(program);
     const {offset, length} = tables.get(Table.keyboard);
     const u8 = fieldOffset => view.getUint8(offset + fieldOffset);
-    expect(length).toBe(40 + (2 + 3) * 4 + 5 * 8);
+    expect(length).toBe(44 + (2 + 3) * 4 + 5 * 20);
     expect([0, 2, 4, 6].map(fieldOffset => u16(offset + fieldOffset))).toEqual([
       2, 3, 5, 30,
     ]);
@@ -3192,10 +3196,11 @@ export function App() {
     ]).toEqual([10, 0, 0xff333333, 0, 0xffaabbcc]);
     expect([u16(offset + 32), u16(offset + 34)]).toEqual([400, 60]);
     expect([u16(offset + 36), u16(offset + 38)]).toEqual([0, 0]);
+    expect(u16(offset + 40)).not.toBe(NONE);
     // Layers name their rows, rows their keys, each after the one before.
     const groups = Array.from({length: 5}, (_, index) => [
-      u16(offset + 40 + index * 4),
-      u16(offset + 42 + index * 4),
+      u16(offset + 44 + index * 4),
+      u16(offset + 46 + index * 4),
     ]);
     expect(groups).toEqual([
       [0, 2],
@@ -3205,7 +3210,7 @@ export function App() {
       [3, 2],
     ]);
     const key = index => {
-      const keyOffset = 60 + index * 8;
+      const keyOffset = 64 + index * 20;
       return [
         u16(offset + keyOffset),
         u16(offset + keyOffset + 2),
@@ -3213,6 +3218,9 @@ export function App() {
         u8(keyOffset + 5),
         u8(keyOffset + 6),
         u8(keyOffset + 7),
+        u32(offset + keyOffset + 8),
+        u32(offset + keyOffset + 12),
+        u8(keyOffset + 16),
       ];
     };
     const kind = name => ENGINE_VALUES.get(name);
@@ -3222,8 +3230,20 @@ export function App() {
       1,
       5,
       255,
+      0,
+      0,
+      0,
     ]);
-    expect(key(2)[2]).toBe(kind('ER_KEYBOARD_KEY_DONE'));
+    // The done key's own colors, and the enter icon.
+    expect(key(2).slice(2)).toEqual([
+      kind('ER_KEYBOARD_KEY_DONE'),
+      0,
+      1,
+      255,
+      0xff102030,
+      0xffffffff,
+      2,
+    ]);
     expect(key(3)[1]).not.toBe(NONE);
   });
 
@@ -3240,13 +3260,13 @@ export function App() {
     const {u16, view, tables} = readProgram(program);
     const {offset} = tables.get(Table.keyboard);
     // The keys follow the header, the one layer and its one row.
-    const keysOffset = offset + 40 + 2 * 4;
-    const labels = [u16(keysOffset), u16(keysOffset + 8)];
+    const keysOffset = offset + 44 + 2 * 4;
+    const labels = [u16(keysOffset), u16(keysOffset + 20)];
     expect(labels).not.toContain(NONE);
     expect(labels[0]).not.toBe(labels[1]);
     expect([
       view.getUint8(keysOffset + 4),
-      view.getUint8(keysOffset + 12),
+      view.getUint8(keysOffset + 24),
     ]).toEqual([
       ENGINE_VALUES.get('ER_KEYBOARD_KEY_CURSOR_LEFT'),
       ENGINE_VALUES.get('ER_KEYBOARD_KEY_CURSOR_RIGHT'),
@@ -3263,8 +3283,12 @@ export function App() {
     const {program} = compilePackage(source, 'app', SCREEN);
     const {u16, u32, tables} = readProgram(program);
     const {offset, length} = tables.get(Table.keyboard);
-    expect(length).toBe(40);
-    expect([u16(offset), u32(offset + 24)]).toEqual([0, 0xffffffff]);
+    expect(length).toBe(44);
+    expect([u16(offset), u32(offset + 24), u16(offset + 40)]).toEqual([
+      0,
+      0xffffffff,
+      NONE,
+    ]);
   });
 
   it('writes named layouts after the header, their layers after the default ones', () => {
@@ -3283,14 +3307,14 @@ export function App() {
     const {program} = compilePackage(source, 'app', SCREEN);
     const {u16, tables} = readProgram(program);
     const {offset, length} = tables.get(Table.keyboard);
-    expect(length).toBe(40 + (2 + 4 + 5) * 4 + 6 * 8);
+    expect(length).toBe(44 + (2 + 4 + 5) * 4 + 6 * 20);
     // One default layer, 5 rows and 6 keys in all, then 2 layouts of 3 layers.
     expect([0, 2, 4, 36, 38].map(at => u16(offset + at))).toEqual([
       1, 5, 6, 2, 3,
     ]);
     const groups = Array.from({length: 6}, (_, index) => [
-      u16(offset + 40 + index * 4),
-      u16(offset + 42 + index * 4),
+      u16(offset + 44 + index * 4),
+      u16(offset + 46 + index * 4),
     ]);
     expect(groups).toEqual([
       [1, 1],

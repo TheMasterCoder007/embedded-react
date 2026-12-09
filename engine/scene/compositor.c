@@ -5533,14 +5533,16 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
 #if ERUI_ONSCREEN_KEYBOARD
 
 /* ---- Built-in default layout: lowercase / UPPERCASE / numbers / symbols, the iOS-style QWERTY pages. ---- */
-#define KEY_CHAR(text) {(text), (text), ER_KEYBOARD_KEY_CHAR, 0, 2, 0xFFU} /* char key, span 2 */
-#define KEY_SPACE {NULL, " ", ER_KEYBOARD_KEY_CHAR, 0, 12, 0xFFU}          /* blank space bar */
-#define KEY_BACKSPACE {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 3, 0xFFU}
-#define KEY_DONE {"OK", NULL, ER_KEYBOARD_KEY_DONE, 0, 4, 0xFFU}
+/* The fields every built-in key leaves at their defaults: no icon, the keyboard's own colors. */
+#define KEY_LOOK ER_KEYBOARD_ICON_NONE, 0U, 0U
+#define KEY_CHAR(text) {(text), (text), ER_KEYBOARD_KEY_CHAR, 0, 2, 0xFFU, KEY_LOOK} /* char key, span 2 */
+#define KEY_SPACE {NULL, " ", ER_KEYBOARD_KEY_CHAR, 0, 12, 0xFFU, KEY_LOOK}          /* blank space bar */
+#define KEY_BACKSPACE {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 3, 0xFFU, KEY_LOOK}
+#define KEY_DONE {"OK", NULL, ER_KEYBOARD_KEY_DONE, 0, 4, 0xFFU, KEY_LOOK}
 #define KEY_SWITCH_ROW2(label, target, highlight)                                                                      \
-    {(label), NULL, ER_KEYBOARD_KEY_LAYER, (target), 3, (highlight)} /* row-2 left switch */
+    {(label), NULL, ER_KEYBOARD_KEY_LAYER, (target), 3, (highlight), KEY_LOOK} /* row-2 left switch */
 #define KEY_SWITCH_ROW3(label, target)                                                                                 \
-    {(label), NULL, ER_KEYBOARD_KEY_LAYER, (target), 4, 0xFFU} /* row-3 left switch */
+    {(label), NULL, ER_KEYBOARD_KEY_LAYER, (target), 4, 0xFFU, KEY_LOOK} /* row-3 left switch */
 
 static const ERKeyboardKey s_lower_row0[] = {KEY_CHAR("q"),
                                              KEY_CHAR("w"),
@@ -5665,17 +5667,18 @@ static const ERKeyboardRow s_symbol_rows[] = {
     {s_symbol_row0, 10}, {s_symbol_row1, 8}, {s_symbol_row2, 7}, {s_symbols_row3, 3}};
 
 /* ---- Built-in number pad (ER_KEYBOARD_TYPE_NUMERIC): three columns of digits and one of actions. ---- */
-#define KEY_PAD(text) {(text), (text), ER_KEYBOARD_KEY_CHAR, 0, 5, 0xFFU}
+#define KEY_PAD(text) {(text), (text), ER_KEYBOARD_KEY_CHAR, 0, 5, 0xFFU, KEY_LOOK}
 static const ERKeyboardKey s_pad_row0[] = {
-    KEY_PAD("1"), KEY_PAD("2"), KEY_PAD("3"), {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 5, 0xFFU}};
+    KEY_PAD("1"), KEY_PAD("2"), KEY_PAD("3"), {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 5, 0xFFU, KEY_LOOK}};
 static const ERKeyboardKey s_pad_row1[] = {KEY_PAD("4"), KEY_PAD("5"), KEY_PAD("6"), KEY_PAD("-")};
 static const ERKeyboardKey s_pad_row2[] = {KEY_PAD("7"), KEY_PAD("8"), KEY_PAD("9"), KEY_PAD(".")};
-static const ERKeyboardKey s_pad_row3[] = {{"0", "0", ER_KEYBOARD_KEY_CHAR, 0, 15, 0xFFU},
-                                           {"OK", NULL, ER_KEYBOARD_KEY_DONE, 0, 5, 0xFFU}};
+static const ERKeyboardKey s_pad_row3[] = {{"0", "0", ER_KEYBOARD_KEY_CHAR, 0, 15, 0xFFU, KEY_LOOK},
+                                           {"OK", NULL, ER_KEYBOARD_KEY_DONE, 0, 5, 0xFFU, KEY_LOOK}};
 static const ERKeyboardRow s_pad_rows[] = {{s_pad_row0, 4}, {s_pad_row1, 4}, {s_pad_row2, 4}, {s_pad_row3, 2}};
 static const ERKeyboardLayer s_keyboard_numeric_layers[1] = {{s_pad_rows, 4}};
 #undef KEY_PAD
 
+#undef KEY_LOOK
 #undef KEY_CHAR
 #undef KEY_SPACE
 #undef KEY_BACKSPACE
@@ -5862,7 +5865,83 @@ static void er_kbd_foreach(int screen_width, int screen_height, er_kbd_key_fn ca
     }
 }
 
-/** Draws one key: a rounded fill (brighter when highlighted or pressed) + its centred label. */
+/* The key icons, as stroked lines on a 24-unit square: each run is a point count, then that many x, y pairs. A
+ * negative count closes the run. A 0 ends the icon. */
+static const int8_t s_keyboard_icon_backspace[] = {-5, 9,  5, 21, 5,  21, 19, 9, 19, 3,  12,
+                                                   2,  12, 9, 17, 15, 2,  17, 9, 12, 15, 0};
+static const int8_t s_keyboard_icon_enter[] = {3, 20, 5, 20, 13, 5, 13, 3, 9, 9, 5, 13, 9, 17, 0};
+static const int8_t s_keyboard_icon_shift[] = {-7, 12, 4, 20, 12, 15, 12, 15, 19, 9, 19, 9, 12, 4, 12, 0};
+static const int8_t s_keyboard_icon_hide[] = {3, 5, 9, 12, 16, 19, 9, 0};
+static const int8_t* const s_keyboard_icons[] = {
+    [ER_KEYBOARD_ICON_BACKSPACE] = s_keyboard_icon_backspace,
+    [ER_KEYBOARD_ICON_ENTER] = s_keyboard_icon_enter,
+    [ER_KEYBOARD_ICON_SHIFT] = s_keyboard_icon_shift,
+    [ER_KEYBOARD_ICON_HIDE] = s_keyboard_icon_hide,
+};
+#define ER_KEYBOARD_ICON_GRID 24
+#define ER_KEYBOARD_ICON_OPS_MAX 64
+
+/** @brief Draws a key's icon centred on it, a little larger than the label font. An icon the engine doesn't know
+ *         draws nothing. */
+static void er_kbd_draw_icon(const ERKbdHit1* hit, uint32_t color, int font_size)
+{
+    const uint8_t icon = hit->key->icon;
+    if (icon >= sizeof(s_keyboard_icons) / sizeof(s_keyboard_icons[0]) || !s_keyboard_icons[icon])
+        return;
+    int size = font_size + font_size / 4;
+    if (size > hit->width)
+        size = hit->width;
+    if (size > hit->height)
+        size = hit->height;
+    const float scale = (float)size / (float)ER_KEYBOARD_ICON_GRID;
+    float ops[ER_KEYBOARD_ICON_OPS_MAX];
+    int op_count = 0;
+    ops[op_count++] = ER_VECTOR_OP_SHAPE;
+    ops[op_count++] = 0.0f;
+    for (const int8_t* run = s_keyboard_icons[icon]; *run != 0;)
+    {
+        const bool closed = *run < 0;
+        const int point_count = closed ? -*run : *run;
+        run++;
+        for (int point_index = 0; point_index < point_count; point_index++, run += 2)
+        {
+            ops[op_count++] = point_index == 0 ? ER_VECTOR_OP_MOVE : ER_VECTOR_OP_LINE;
+            ops[op_count++] = (float)run[0] * scale;
+            ops[op_count++] = (float)run[1] * scale;
+        }
+        if (closed)
+            ops[op_count++] = ER_VECTOR_OP_CLOSE;
+    }
+    const float stroke_width = scale * 2.0f;
+    const ERVectorPaint paint = {.stroke = color,
+                                 .stroke_width = stroke_width < 1.0f ? 1.0f : stroke_width,
+                                 .cap = ER_VECTOR_CAP_ROUND,
+                                 .join = ER_VECTOR_JOIN_ROUND};
+    /* Inside the key and whatever is being repainted. */
+    int left = hit->x, top = hit->y, right = hit->x + hit->width, bottom = hit->y + hit->height;
+    int clip_x, clip_y, clip_width, clip_height;
+    if (er_get_clip_rect(&clip_x, &clip_y, &clip_width, &clip_height))
+    {
+        left = left > clip_x ? left : clip_x;
+        top = top > clip_y ? top : clip_y;
+        right = right < clip_x + clip_width ? right : clip_x + clip_width;
+        bottom = bottom < clip_y + clip_height ? bottom : clip_y + clip_height;
+    }
+    er_vector_render(ops,
+                     op_count,
+                     &paint,
+                     1,
+                     NULL,
+                     0,
+                     hit->x + (hit->width - size) / 2,
+                     hit->y + (hit->height - size) / 2,
+                     left,
+                     top,
+                     right,
+                     bottom);
+}
+
+/** Draws one key: a rounded fill (brighter when highlighted or pressed) + its centred label or icon. */
 static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
 {
     const ERKeyboardConfig* config = (const ERKeyboardConfig*)user_data;
@@ -5872,7 +5951,8 @@ static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
         && (hit->x >= clip_x + clip_width || hit->x + hit->width <= clip_x || hit->y >= clip_y + clip_height
             || hit->y + hit->height <= clip_y))
         return;
-    const uint32_t key_color = config->key_color ? config->key_color : ER_KEYBOARD_KEY_COLOR;
+    const uint32_t config_key_color = config->key_color ? config->key_color : ER_KEYBOARD_KEY_COLOR;
+    const uint32_t key_color = hit->key->fill_color ? hit->key->fill_color : config_key_color;
     const uint32_t active_color = config->key_active_color ? config->key_active_color : ER_KEYBOARD_KEY_ACTIVE_COLOR;
     const uint32_t pressed_color =
         config->key_pressed_color ? config->key_pressed_color : ER_KEYBOARD_KEY_PRESSED_COLOR;
@@ -5880,12 +5960,17 @@ static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
     for (uint8_t finger_id = 0U; finger_id < ER_MAX_TOUCHES; finger_id++)
         pressed = pressed || s_keyboard_presses[finger_id].key == hit->key;
     const uint32_t fill_color = pressed ? pressed_color : (hit->highlight ? active_color : key_color);
-    const uint32_t label_color = config->label_color ? config->label_color : ER_KEYBOARD_LABEL_COLOR;
+    const uint32_t config_label_color = config->label_color ? config->label_color : ER_KEYBOARD_LABEL_COLOR;
+    const uint32_t label_color = hit->key->label_color ? hit->key->label_color : config_label_color;
     const int radius = config->key_radius_px ? (int)config->key_radius_px : ER_KEYBOARD_KEY_RADIUS;
     const int font_size = config->font_size_px ? (int)config->font_size_px : ER_KEYBOARD_FONT_SIZE;
     er_rrect_fill_bordered(fill_color, 0xFF000000U, 0, hit->x, hit->y, hit->width, hit->height, radius);
     const char* label = hit->key->label ? hit->key->label : hit->key->text;
-    if (label && label[0] && label[0] != ' ') /* the space bar (text " ") stays blank */
+    if (hit->key->icon != ER_KEYBOARD_ICON_NONE)
+    {
+        er_kbd_draw_icon(hit, label_color, font_size);
+    }
+    else if (label && label[0] && label[0] != ' ') /* the space bar (text " ") stays blank */
     {
         ERTextRenderParams params;
         memset(&params, 0, sizeof(params));
@@ -5896,6 +5981,7 @@ static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
         params.clip = (ERRect){hit->x, top, hit->width, (hit->y + hit->height) - top};
         params.color = label_color;
         params.font_size = (uint16_t)font_size;
+        params.font_family = (config->font_family && config->font_family[0]) ? config->font_family : NULL;
         params.text_align = ER_TEXT_ALIGN_CENTER;
         params.number_of_lines = 1;
         er_text_render(&params);

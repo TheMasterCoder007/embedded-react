@@ -19,6 +19,7 @@
  * bakes each imported font at exactly these sizes.
  */
 
+import type {IrKeyboard} from './ir/keyboard.mts';
 import type {IrNode} from './ir/nodes.mts';
 import type {Out} from './out.mts';
 import type {FontUse} from './types.mts';
@@ -29,6 +30,9 @@ import type {FontUse} from './types.mts';
 
 /** The size the engine draws a <TextInput> at when its style names none. */
 const INPUT_FONT_SIZE = 16;
+
+/** The size the engine draws a keyboard label at when the config names none. */
+const KEYBOARD_FONT_SIZE = 16;
 
 /** The range the engine clamps a font size into before it looks a font up. */
 const MIN_FONT_SIZE = 8;
@@ -77,6 +81,24 @@ export function recordFontUse(node: IrNode, output: Out): void {
       : fontSizesOf(output, node.fontFamily?.name ?? '');
   sizes.forEach(size => use.sizes.add(size));
   use.open ||= open;
+}
+
+/**
+ * Records the size the on-screen keyboard draws its labels at, under the config's font family.
+ *
+ * @param keyboard  The keyboard config.
+ * @param output  Everything emitted so far.
+ */
+export function recordKeyboardFontUse(keyboard: IrKeyboard, output: Out): void {
+  if (keyboard.fontFamily === null) {
+    return;
+  }
+
+  // The package carries the size as one byte, and the engine reads 0 as its default.
+  const size = (keyboard.fontSize ?? 0) & 0xff || KEYBOARD_FONT_SIZE;
+  fontSizesOf(output, keyboard.fontFamily).sizes.add(
+    Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, size)),
+  );
 }
 
 /**

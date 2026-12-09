@@ -290,20 +290,24 @@ commits with `VCOMMITP`, which keeps them:
 
 ### The keyboard
 
-The `keyboard` table is `setKeyboardConfig`: a 40-byte header, `layer_count u16`, `row_count u16`,
+The `keyboard` table is `setKeyboardConfig`: a 44-byte header, `layer_count u16`, `row_count u16`,
 `key_count u16`, `row_height u16`, `grid_columns u8`, `key_gap u8`, `key_radius u8`, `font_size u8`, then the
 panel, key, active key, label and pressed key colors (`u32` each), `key_repeat_delay u16` and
-`key_repeat_interval u16` in milliseconds, and `layout_count u16` and `layout_layer_count u16`. Before minor 25
-the header is 36 bytes, with no named layouts; before minor 24 it is 32 bytes, with no key repeat times either,
+`key_repeat_interval u16` in milliseconds, `layout_count u16` and `layout_layer_count u16`, and
+`font_family u16` (a string, or `0xFFFF` for the built-in font) with two bytes of padding. Before minor 26 the
+header is 40 bytes, with no font family; before minor 25 it is 36 bytes, with no named layouts either; before
+minor 24 it is 32 bytes, with no key repeat times either,
 and before minor 23 it is 28 bytes, with no pressed key color. A 0 size, color or time is the engine's default.
 
 `layer_count` is the default layout's layers, and 0 keeps the engine's built-in layout. `layout_count` is the
 named layouts, in `setKeyboardConfig`'s order, and `layout_layer_count` the layers they have in all. After the
 header come `layout_count` layouts, `layer_count + layout_layer_count` layers and `row_count` rows, each
 `first u16`, `count u16` naming a run of the layers, rows or keys after the ones before it: the default layout's
-layers are first, so the first named layout starts at `layer_count`. Then `key_count` 8-byte keys:
+layers are first, so the first named layout starts at `layer_count`. Then `key_count` 20-byte keys:
 `label u16` and `text u16` (strings, or `0xFFFF` for none), `type u8` (the engine's `ERKeyboardKeyType`),
-`layer u8` (counted within the key's own layout), `span u8` and `highlight u8` (`0xFF` for never).
+`layer u8` (counted within the key's own layout), `span u8`, `highlight u8` (`0xFF` for never), `fill_color u32`
+and `label_color u32` (0 for the keyboard's), `icon u8` (the engine's `ERKeyboardIcon`, 0 for the label) and three
+bytes of padding. Before minor 26 a key is its first 8 bytes.
 
 A `<TextInput keyboardType>` is the input's `keyboard_type` prop: 0 for the default layout, 1 for the engine's
 number pad, and 2 plus the layout's index (`ER_KEYBOARD_TYPE_CUSTOM`) for a named layout.

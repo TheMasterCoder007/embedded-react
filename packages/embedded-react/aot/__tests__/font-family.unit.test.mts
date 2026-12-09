@@ -87,6 +87,37 @@ describe('fontFamily', () => {
     ]);
   });
 
+  it("lists the keyboard's label font at its label size", () => {
+    const config = (look: string): string =>
+      `import {setKeyboardConfig} from 'embedded-react';\nsetKeyboardConfig({${look}});`;
+    const sized = compile('', config('fontFamily: Bold, fontSize: 20'));
+    expect(holds(sized.program, 'Inter-Bold')).toBe(true);
+    expect(sized.fonts).toEqual([
+      {
+        family: 'Inter-Bold',
+        importPath: './Inter-Bold.ttf',
+        sizes: [20],
+        openSizes: false,
+      },
+    ]);
+    expect(compile('', config('fontFamily: Regular')).fonts[0].sizes).toEqual([
+      16,
+    ]);
+    expect(compile('', config('fontSize: 20')).fonts).toEqual([]);
+  });
+
+  it("bakes the keyboard's font at the size its package byte gives", () => {
+    const sizes = (fontSize: number): number[] =>
+      compile(
+        '',
+        `import {setKeyboardConfig} from 'embedded-react';
+         setKeyboardConfig({fontFamily: Bold, fontSize: ${fontSize}});`,
+      ).fonts[0].sizes;
+    expect(sizes(300)).toEqual([44]);
+    expect(sizes(-1)).toEqual([96]);
+    expect(sizes(256)).toEqual([16]);
+  });
+
   it('adds the sizes of spans and the size of a TextInput', () => {
     const result = compile(
       `<Text style={{fontFamily: Bold, fontSize: 24}}>a<Text style={{fontSize: 32}}>b</Text></Text>
