@@ -317,9 +317,9 @@ setKeyboardConfig({
 ```
 
 Every layout starts on its first layer, and the strip is as tall as the layout's own rows, so it can change
-height as the focus moves between inputs. A name nothing has shows the default layout, with a warning.
+height as the focus moves between inputs. A name that isn't registered shows the default layout, with a warning.
 
-**Flow B:** `keyboardType` must be a constant, and a name nothing has is a build error.
+**Flow B:** `keyboardType` must be a constant, and a name that isn't registered is a build error.
 
 ## Switch
 

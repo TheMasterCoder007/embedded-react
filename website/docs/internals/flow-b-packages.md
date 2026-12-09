@@ -306,7 +306,7 @@ layers are first, so the first named layout starts at `layer_count`. Then `key_c
 `layer u8` (counted within the key's own layout), `span u8` and `highlight u8` (`0xFF` for never).
 
 A `<TextInput keyboardType>` is the input's `keyboard_type` prop: 0 for the default layout, 1 for the engine's
-number pad, and 2 on for the named layouts in order.
+number pad, and 2 plus the layout's index (`ER_KEYBOARD_TYPE_CUSTOM`) for a named layout.
 
 The runtime copies the layout into the engine's structs, the strings left in place, and hands it to
 `er_keyboard_set_config()` once the root is built. It hands the
