@@ -265,10 +265,12 @@ typedef struct
 static ERKeyboardPress s_keyboard_presses[ER_MAX_TOUCHES]; /**< By finger. */
 static ERRect s_keyboard_press_rects[ER_KEYBOARD_PRESS_RECTS_MAX];
 static uint8_t s_keyboard_press_rect_count = 0;
+static uint32_t s_keyboard_release_count = 0; /**< Times every key was released at once. */
 
 /** @brief Forgets every pressed key, for when the strip repaints whole. */
 static void keyboard_release_keys(void)
 {
+    s_keyboard_release_count++;
     for (uint8_t finger_id = 0U; finger_id < ER_MAX_TOUCHES; finger_id++)
         s_keyboard_presses[finger_id].key = NULL;
 }
@@ -5886,9 +5888,14 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
                 case ER_KEYBOARD_KEY_BACKSPACE:
                 case ER_KEYBOARD_KEY_CHAR:
                 default:
+                {
+                    /* A handler that moves the focus or changes the layout releases the key: no repeat. */
+                    const uint32_t release_count = s_keyboard_release_count;
                     er_kbd_type_key(search.key);
-                    typed_key = search.key;
+                    if (s_keyboard_release_count == release_count)
+                        typed_key = search.key;
                     break;
+                }
             }
         }
         /* The key now under the finger draws pressed: the key's action may have changed the layer or the

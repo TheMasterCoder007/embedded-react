@@ -1020,6 +1020,14 @@ static void run_for(uint32_t duration_ms)
     }
 }
 
+/** @brief ER_EVENT_CHANGE_TEXT callback that hands the focus to the input in user_data. */
+static void change_focuses_other(ERNode* node, const EREventData* data, void* user_data)
+{
+    (void)node;
+    (void)data;
+    er_text_input_focus((ERNode*)user_data);
+}
+
 /** @brief A held character or backspace key repeats after the delay, then at the interval. Other keys act once. */
 static void test_keyboard_key_repeat(void)
 {
@@ -1107,6 +1115,17 @@ static void test_keyboard_key_repeat(void)
     embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_DONE_X, REPEAT_KEY_Y);
     assert(s_submit_count == 1 && "A held done key must submit once");
     assert(strcmp(text_input->input_text, "012b") == 0);
+
+    /* A key whose change handler moves the focus does not repeat into the next input. */
+    ERNode* next_input = append_text_input(root);
+    er_text_input_focus(text_input);
+    er_commit();
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, change_focuses_other, next_input);
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    assert(strcmp(text_input->input_text, "012ba") == 0 && next_input->is_focused);
+    run_for(1000U);
+    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    assert(strcmp(next_input->input_text, "") == 0 && "A key must not repeat into a newly focused input");
 
     er_keyboard_set_config(NULL);
     printf("PASS: test_keyboard_key_repeat\n");
