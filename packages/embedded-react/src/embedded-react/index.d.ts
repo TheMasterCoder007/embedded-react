@@ -1539,6 +1539,8 @@ export interface KeyboardKey {
   span?: number;
   /** Lit while its own layer is showing. */
   highlight?: boolean;
+  /** On a `layer` key: switch for one character, then return to the layer it was pressed on. */
+  oneShot?: boolean;
   /** This key's fill, in place of the config's `keyColor`. */
   color?: string;
   /** This key's label or icon color, in place of the config's `labelColor`. */

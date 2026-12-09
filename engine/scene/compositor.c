@@ -251,6 +251,9 @@ static uint8_t s_last_cursor_phase = ER_CURSOR_PHASE_UNKNOWN; /**< Last cursor b
 static bool s_keyboard_dirty =
     false; /**< Set when the keyboard shows/hides/switches layer so the next commit repaints it. */
 static uint8_t s_keyboard_layer = 0; /**< Active key layer index into the (default or app-supplied) layout. */
+#define ER_KEYBOARD_NO_RETURN_LAYER 0xFFU
+/** The layer the next character key returns to, after a one-shot layer key. */
+static uint8_t s_keyboard_return_layer = ER_KEYBOARD_NO_RETURN_LAYER;
 #if ERUI_ONSCREEN_KEYBOARD
 /** @brief Key rects a press or release changed since the last commit. More than this repaints the strip. */
 #define ER_KEYBOARD_PRESS_RECTS_MAX 4
@@ -4141,6 +4144,7 @@ void er_node_destroy(ERNode* node)
         s_focused_input_tag = ER_INVALID_TAG;
         s_keyboard_dirty = true;
         s_keyboard_layer = 0;
+        s_keyboard_return_layer = ER_KEYBOARD_NO_RETURN_LAYER;
 #if ERUI_ONSCREEN_KEYBOARD
         keyboard_release_keys();
 #endif
@@ -4644,6 +4648,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
                     /* The keyboard on screen is this input's: swap its layout. */
                     s_keyboard_dirty = true;
                     s_keyboard_layer = 0;
+                    s_keyboard_return_layer = ER_KEYBOARD_NO_RETURN_LAYER;
 #if ERUI_ONSCREEN_KEYBOARD
                     keyboard_release_keys();
 #endif
@@ -4782,6 +4787,7 @@ void er_text_input_focus(ERNode* node)
     s_focus_changes++;
     s_keyboard_dirty = true; /* focus is changing → repaint the on-screen keyboard strip (show or hide) */
     s_keyboard_layer = 0;    /* a freshly focused input starts on its layout's first layer */
+    s_keyboard_return_layer = ER_KEYBOARD_NO_RETURN_LAYER;
 #if ERUI_ONSCREEN_KEYBOARD
     keyboard_release_keys();
 #endif
@@ -5533,8 +5539,8 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
 #if ERUI_ONSCREEN_KEYBOARD
 
 /* ---- Built-in default layout: lowercase / UPPERCASE / numbers / symbols, the iOS-style QWERTY pages. ---- */
-/* The fields every built-in key leaves at their defaults: no icon, the keyboard's own colors. */
-#define KEY_LOOK ER_KEYBOARD_ICON_NONE, 0U, 0U
+/* The fields every built-in key leaves at their defaults: no icon, not one-shot, the keyboard's own colors. */
+#define KEY_LOOK ER_KEYBOARD_ICON_NONE, 0U, 0U, 0U
 #define KEY_CHAR(text) {(text), (text), ER_KEYBOARD_KEY_CHAR, 0, 2, 0xFFU, KEY_LOOK} /* char key, span 2 */
 #define KEY_SPACE {NULL, " ", ER_KEYBOARD_KEY_CHAR, 0, 12, 0xFFU, KEY_LOOK}          /* blank space bar */
 #define KEY_BACKSPACE {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 3, 0xFFU, KEY_LOOK}
@@ -5543,6 +5549,8 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
     {(label), NULL, ER_KEYBOARD_KEY_LAYER, (target), 3, (highlight), KEY_LOOK} /* row-2 left switch */
 #define KEY_SWITCH_ROW3(label, target)                                                                                 \
     {(label), NULL, ER_KEYBOARD_KEY_LAYER, (target), 4, 0xFFU, KEY_LOOK} /* row-3 left switch */
+/* Shift: UPPERCASE for one character. */
+#define KEY_SHIFT_ONCE {"^", NULL, ER_KEYBOARD_KEY_LAYER, 1, 3, 1, ER_KEYBOARD_ICON_NONE, 1U, 0U, 0U}
 
 static const ERKeyboardKey s_lower_row0[] = {KEY_CHAR("q"),
                                              KEY_CHAR("w"),
@@ -5563,7 +5571,7 @@ static const ERKeyboardKey s_lower_row1[] = {KEY_CHAR("a"),
                                              KEY_CHAR("j"),
                                              KEY_CHAR("k"),
                                              KEY_CHAR("l")};
-static const ERKeyboardKey s_lower_row2[] = {KEY_SWITCH_ROW2("^", 1, 1),
+static const ERKeyboardKey s_lower_row2[] = {KEY_SHIFT_ONCE,
                                              KEY_CHAR("z"),
                                              KEY_CHAR("x"),
                                              KEY_CHAR("c"),
@@ -5685,6 +5693,7 @@ static const ERKeyboardLayer s_keyboard_numeric_layers[1] = {{s_pad_rows, 4}};
 #undef KEY_DONE
 #undef KEY_SWITCH_ROW2
 #undef KEY_SWITCH_ROW3
+#undef KEY_SHIFT_ONCE
 
 static const ERKeyboardLayer s_keyboard_default_layers[4] = {
     {s_lower_rows, 4}, {s_upper_rows, 4}, {s_number_rows, 4}, {s_symbol_rows, 4}};
@@ -5732,6 +5741,7 @@ void er_keyboard_set_config(const ERKeyboardConfig* config)
 {
     s_keyboard_config = config;
     s_keyboard_layer = 0;
+    s_keyboard_return_layer = ER_KEYBOARD_NO_RETURN_LAYER;
     s_keyboard_dirty = true;
     keyboard_release_keys();
 }
@@ -6130,6 +6140,7 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
             switch (search.key->type)
             {
                 case ER_KEYBOARD_KEY_LAYER:
+                    s_keyboard_return_layer = search.key->one_shot ? s_keyboard_layer : ER_KEYBOARD_NO_RETURN_LAYER;
                     s_keyboard_layer = search.key->layer;
                     s_keyboard_dirty = true; /* the whole keyboard relabels → repaint its strip next commit */
                     keyboard_release_keys();
@@ -6155,7 +6166,16 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
                 {
                     /* A handler that moves the focus or changes the layout releases the key: no repeat. */
                     const uint32_t release_count = s_keyboard_release_count;
+                    const bool is_character = search.key->type == ER_KEYBOARD_KEY_CHAR;
                     er_kbd_type_key(search.key);
+                    if (is_character && s_keyboard_return_layer != ER_KEYBOARD_NO_RETURN_LAYER)
+                    {
+                        /* The character a one-shot layer key waited for. */
+                        s_keyboard_layer = s_keyboard_return_layer;
+                        s_keyboard_return_layer = ER_KEYBOARD_NO_RETURN_LAYER;
+                        s_keyboard_dirty = true;
+                        keyboard_release_keys();
+                    }
                     if (s_keyboard_release_count == release_count)
                         typed_key = search.key;
                     break;

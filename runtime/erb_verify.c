@@ -2051,6 +2051,7 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
     }
     const ErbKeyboardTable keyboard = erb_keyboard_table(program, table);
     const bool has_key_look = program->format_minor >= ERB_FORMAT_MINOR_KEY_LOOK;
+    const bool has_one_shot = program->format_minor >= ERB_FORMAT_MINOR_KEY_ONE_SHOT;
     if (has_key_look)
     {
         const uint16_t font_family = erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT);
@@ -2085,7 +2086,9 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
         const uint8_t type = key[ERB_KEY_TYPE_AT];
         if ((label != ERB_NONE && label >= program->string_count) || (text != ERB_NONE && text >= program->string_count)
             || type > ER_KEYBOARD_KEY_CURSOR_RIGHT || (type == ER_KEYBOARD_KEY_CHAR && text == ERB_NONE)
-            || (has_key_look && key[ERB_KEY_ICON_AT] > ER_KEYBOARD_ICON_HIDE))
+            || (has_key_look && key[ERB_KEY_ICON_AT] > ER_KEYBOARD_ICON_HIDE)
+            || (has_one_shot
+                && (key[ERB_KEY_ONE_SHOT_AT] > 1u || (key[ERB_KEY_ONE_SHOT_AT] && type != ER_KEYBOARD_KEY_LAYER))))
         {
             return fail(error, ERB_ERROR_TABLE, "keyboard key");
         }

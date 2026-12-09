@@ -35,7 +35,7 @@
 #define ERB_FORMAT_MAJOR 1u
 
 /** @brief Additions within the major. A package's minor may be at most this. */
-#define ERB_FORMAT_MINOR 26u
+#define ERB_FORMAT_MINOR 27u
 
 /** @brief The minor whose table directory names each table's panel. Before it, every table is every panel's. */
 #define ERB_FORMAT_MINOR_PANELS 4u
@@ -91,6 +91,9 @@
 /** @brief The minor whose keyboard table names a label font, and whose keys hold their own colors and an icon.
  *         Before it, the header is 40 bytes and a key 8. */
 #define ERB_FORMAT_MINOR_KEY_LOOK 26u
+
+/** @brief The minor whose keyboard layer keys may be one-shot. Before it, the byte is padding. */
+#define ERB_FORMAT_MINOR_KEY_ONE_SHOT 27u
 
 /** @brief The container tag of a Flow B package. */
 #define ERB_TAG "erb"
@@ -409,6 +412,7 @@ enum
 #define ERB_KEY_FILL_COLOR_AT 8u   /**< 0 for the keyboard's, since minor 26. */
 #define ERB_KEY_LABEL_COLOR_AT 12u /**< 0 for the keyboard's, since minor 26. */
 #define ERB_KEY_ICON_AT 16u        /**< An ERKeyboardIcon, since minor 26. */
+#define ERB_KEY_ONE_SHOT_AT 17u    /**< 1 on a layer key that returns after the next character, since minor 27. */
 
 /** @brief Native import. */
 #define ERB_IMPORT_NAME_AT 0u

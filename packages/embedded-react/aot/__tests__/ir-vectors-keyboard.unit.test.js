@@ -107,6 +107,17 @@ describe('keyboard IR', () => {
     expect(keyboardOf('setKeyboardConfig({keyGap: 1});').fontFamily).toBeNull();
   });
 
+  it('lowers a one-shot layer key', () => {
+    const keyboard = keyboardOf(
+      'setKeyboardConfig({layers: [[[{label: "shift", layer: 1, oneShot: true}, {label: "lock", layer: 1}, {char: "a", oneShot: true}]], [[{char: "A"}]]]});',
+    );
+    expect(keyboard.layers[0][0].map(key => key.oneShot)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
   it('rejects an icon the engine does not draw, and a font that is not a name', () => {
     expect(() =>
       keyboardOf(

@@ -2016,6 +2016,7 @@ static void apply_keyboard(void)
     const bool has_key_pressed = program->format_minor >= ERB_FORMAT_MINOR_KEY_PRESSED;
     const bool has_key_repeat = program->format_minor >= ERB_FORMAT_MINOR_KEY_REPEAT;
     const bool has_key_look = program->format_minor >= ERB_FORMAT_MINOR_KEY_LOOK;
+    const bool has_one_shot = program->format_minor >= ERB_FORMAT_MINOR_KEY_ONE_SHOT;
     const uint16_t font_family = has_key_look ? erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT) : ERB_NONE;
     for (uint32_t index = 0; index < keyboard.keys; index++)
     {
@@ -2030,6 +2031,7 @@ static void apply_keyboard(void)
             .span = key[ERB_KEY_SPAN_AT],
             .highlight_layer = key[ERB_KEY_HIGHLIGHT_AT],
             .icon = has_key_look ? key[ERB_KEY_ICON_AT] : (uint8_t)ER_KEYBOARD_ICON_NONE,
+            .one_shot = has_one_shot ? key[ERB_KEY_ONE_SHOT_AT] : 0u,
             .fill_color = has_key_look ? erb_u32(key + ERB_KEY_FILL_COLOR_AT) : 0u,
             .label_color = has_key_look ? erb_u32(key + ERB_KEY_LABEL_COLOR_AT) : 0u,
         };

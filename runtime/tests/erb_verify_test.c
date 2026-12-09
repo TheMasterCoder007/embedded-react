@@ -991,6 +991,15 @@ static void test_keyboard(void)
     EXPECT(ERB_OK, "a layer key");
     keyboard()->keys[1] = (TKey){STRING_OFF, ERB_NONE, ER_KEYBOARD_KEY_LAYER, 1, 1, 0xFFu};
     EXPECT(ERB_ERROR_TABLE, "a layer key switching to a layer that isn't there");
+    keyboard()->keys[1] = (TKey){STRING_OFF, ERB_NONE, ER_KEYBOARD_KEY_LAYER, 0, 1, 0xFFu, .one_shot = 1};
+    EXPECT(ERB_OK, "a one-shot layer key");
+    keyboard()->keys[1] = (TKey){STRING_OFF, ERB_NONE, ER_KEYBOARD_KEY_LAYER, 0, 1, 0xFFu, .one_shot = 2};
+    EXPECT(ERB_ERROR_TABLE, "a one-shot byte that isn't 0 or 1");
+    keyboard()->keys[1].one_shot = 1;
+    EXPECT(ERB_ERROR_TABLE, "a one-shot key that isn't a layer key");
+    keyboard()->keys[1].one_shot = 1;
+    base()->minor = ERB_FORMAT_MINOR_KEY_ONE_SHOT - 1u;
+    EXPECT(ERB_OK, "a keyboard from before one-shot layer keys");
     keyboard_layouts();
     EXPECT(ERB_OK, "named layouts");
     keyboard_layouts()->layer_count = 2;

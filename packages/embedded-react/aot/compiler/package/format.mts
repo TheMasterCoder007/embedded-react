@@ -26,10 +26,10 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 export const FORMAT_MAJOR = 1;
-export const FORMAT_MINOR = 26;
+export const FORMAT_MINOR = 27;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
-export const ENGINE_ABI = 7;
+export const ENGINE_ABI = 8;
 
 export const PACKAGE_TAG = 'erb';
 

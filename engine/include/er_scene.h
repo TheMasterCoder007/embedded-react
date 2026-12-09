@@ -111,7 +111,7 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 7
+#define ER_ABI 8
 #define ER_ABI_MIN 1
 
     /*----------------------------------------------------------------------------------------------------------------------
@@ -2060,7 +2060,9 @@ extern "C"
 
     /** @brief One key. `span` is its width in grid columns; rows are laid out proportionally so keys flex
      *         to any screen width. For ER_KEYBOARD_KEY_LAYER, `highlight_layer` (else 0xFF) draws the key active
-     *         when that layer is showing — e.g. a shift key lit on the UPPERCASE layer. */
+     *         when that layer is showing — e.g. a shift key lit on the UPPERCASE layer. A `one_shot` layer key
+     *         switches for one character: the next ER_KEYBOARD_KEY_CHAR typed returns to the layer it was
+     *         pressed on. */
     typedef struct ERKeyboardKey
     {
         const char* label;       /**< text shown on the key; NULL falls back to `text` */
@@ -2070,6 +2072,7 @@ extern "C"
         uint8_t span;            /**< width in grid columns (>= 1) */
         uint8_t highlight_layer; /**< highlight this key while this layer shows (0xFF = never) */
         uint8_t icon;            /**< ERKeyboardIcon drawn in place of the label (0 = the label) */
+        uint8_t one_shot;        /**< for ER_KEYBOARD_KEY_LAYER: 1 = return after the next character key */
         uint32_t fill_color;     /**< this key's fill ARGB (0 = the config's key_color) */
         uint32_t label_color;    /**< this key's label or icon ARGB (0 = the config's label_color) */
     } ERKeyboardKey;

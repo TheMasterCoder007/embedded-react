@@ -3170,7 +3170,7 @@ setKeyboardConfig({
   fontFamily: 'Mono',
   layers: [
     [
-      [{char: 'a', span: 5}, {label: 'up', layer: 1, span: 5}],
+      [{char: 'a', span: 5}, {label: 'up', layer: 1, span: 5, oneShot: true}],
       [{done: true, icon: 'enter', color: '#102030', labelColor: '#fff'}],
     ],
     [[{char: 'A'}, {backspace: true}]],
@@ -3221,9 +3221,11 @@ export function App() {
         u32(offset + keyOffset + 8),
         u32(offset + keyOffset + 12),
         u8(keyOffset + 16),
+        u8(keyOffset + 17),
       ];
     };
     const kind = name => ENGINE_VALUES.get(name);
+    // The layer key is one-shot.
     expect(key(1).slice(1)).toEqual([
       NONE,
       kind('ER_KEYBOARD_KEY_LAYER'),
@@ -3233,6 +3235,7 @@ export function App() {
       0,
       0,
       0,
+      1,
     ]);
     // The done key's own colors, and the enter icon.
     expect(key(2).slice(2)).toEqual([
@@ -3243,6 +3246,7 @@ export function App() {
       0xff102030,
       0xffffffff,
       2,
+      0,
     ]);
     expect(key(3)[1]).not.toBe(NONE);
   });

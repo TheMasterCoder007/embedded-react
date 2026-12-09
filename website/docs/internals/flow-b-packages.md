@@ -306,8 +306,9 @@ header come `layout_count` layouts, `layer_count + layout_layer_count` layers an
 layers are first, so the first named layout starts at `layer_count`. Then `key_count` 20-byte keys:
 `label u16` and `text u16` (strings, or `0xFFFF` for none), `type u8` (the engine's `ERKeyboardKeyType`),
 `layer u8` (counted within the key's own layout), `span u8`, `highlight u8` (`0xFF` for never), `fill_color u32`
-and `label_color u32` (0 for the keyboard's), `icon u8` (the engine's `ERKeyboardIcon`, 0 for the label) and three
-bytes of padding. Before minor 26 a key is its first 8 bytes.
+and `label_color u32` (0 for the keyboard's), `icon u8` (the engine's `ERKeyboardIcon`, 0 for the label),
+`one_shot u8` (1 on a layer key that returns after the next character) and two bytes of padding. Before minor 27
+`one_shot` is padding, and before minor 26 a key is its first 8 bytes.
 
 A `<TextInput keyboardType>` is the input's `keyboard_type` prop: 0 for the default layout, 1 for the engine's
 number pad, and 2 plus the layout's index (`ER_KEYBOARD_TYPE_CUSTOM`) for a named layout.
