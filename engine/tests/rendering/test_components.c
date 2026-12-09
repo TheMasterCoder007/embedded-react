@@ -1424,11 +1424,12 @@ static void test_text_input_tap_in_scaled_parent(void)
     er_node_set_props(root, &props);
     er_tree_set_root(root);
 
-    /* Twice the size about its top left corner: the input's dots are 20 px apart on screen. */
+    /* Twice the size about its top left corner: the input's dots are 20 px apart on screen. The parent is small
+       enough to be drawn scaled in a build with a small transform buffer. */
     ERNode* scaled = er_node_create(ER_NODE_VIEW);
     props = props_auto();
-    props.width = 160;
-    props.height = 100;
+    props.width = 100;
+    props.height = 40;
     props.background_color = 0xFF101010U;
     props.transform_scale_x = 2.0f;
     props.transform_scale_y = 2.0f;
@@ -1438,7 +1439,7 @@ static void test_text_input_tap_in_scaled_parent(void)
     er_tree_append_child(root, scaled);
     ERNode* text_input = er_node_create(ER_NODE_TEXT_INPUT);
     props = props_auto();
-    props.width = 160;
+    props.width = 100;
     props.height = 36;
     props.editable = 1;
     props.secure_text_entry = 1;
