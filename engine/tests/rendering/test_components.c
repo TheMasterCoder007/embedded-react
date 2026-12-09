@@ -859,6 +859,138 @@ static void test_keyboard_done_keeps_a_new_focus(void)
     er_text_input_blur();
     printf("PASS: test_keyboard_done_keeps_a_new_focus\n");
 }
+
+/** @brief The default layout's "q" key on this screen, and a pixel inside it clear of its label. */
+#define KEY_Q_X 2
+#define KEY_Q_Y 146
+#define KEY_Q_WIDTH 28
+#define KEY_Q_HEIGHT 20
+#define KEY_Q_PROBE (156 * SCREEN_WIDTH + 5)
+/** @brief The same pixel of the "w" key beside it. */
+#define KEY_W_PROBE (156 * SCREEN_WIDTH + 37)
+#define KEYBOARD_TOP 144
+#define DAMAGE_MARGIN 2
+#define PRESSED_COLOR 0xFFCC2200U
+
+/** @brief Commits, then checks the keyboard strip changed only inside the "q" key, in pixels and in damage. */
+static void commit_changes_only_key_q(const char* step)
+{
+    static uint32_t before[SCREEN_WIDTH * SCREEN_HEIGHT];
+    memcpy(before, s_framebuffer, sizeof(before));
+    er_commit();
+    for (int row = KEYBOARD_TOP; row < SCREEN_HEIGHT; row++)
+    {
+        for (int column = 0; column < SCREEN_WIDTH; column++)
+        {
+            const bool in_key =
+                column >= KEY_Q_X && column < KEY_Q_X + KEY_Q_WIDTH && row >= KEY_Q_Y && row < KEY_Q_Y + KEY_Q_HEIGHT;
+            if (!in_key && before[row * SCREEN_WIDTH + column] != s_framebuffer[row * SCREEN_WIDTH + column])
+            {
+                printf("FAIL: %s changed (%d, %d), outside the key\n", step, column, row);
+                assert(false);
+            }
+        }
+    }
+    ERRect rects[ER_DAMAGE_RECTS_MAX];
+    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    bool key_damaged = false;
+    for (int rect_index = 0; rect_index < rect_count; rect_index++)
+    {
+        const ERRect* rect = &rects[rect_index];
+        if (rect->y + rect->height <= KEYBOARD_TOP)
+            continue; /* the input, above the keyboard */
+        key_damaged = true;
+        assert(rect->x >= KEY_Q_X - DAMAGE_MARGIN && rect->y >= KEY_Q_Y - DAMAGE_MARGIN
+               && rect->x + rect->width <= KEY_Q_X + KEY_Q_WIDTH + DAMAGE_MARGIN
+               && rect->y + rect->height <= KEY_Q_Y + KEY_Q_HEIGHT + DAMAGE_MARGIN
+               && "A press or release must damage its key's rectangle and no more");
+    }
+    assert(key_damaged && "A press or release must damage its key");
+}
+
+/** @brief A key draws pressed while its finger is down on it, and only that key repaints. */
+static void test_keyboard_pressed_key(void)
+{
+    init_backend();
+    er_reset();
+    static const ERKeyboardConfig k_config = {.key_pressed_color = PRESSED_COLOR};
+    er_keyboard_set_config(&k_config);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    props.background_color = 0xFF000000U;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    ERNode* text_input = append_text_input(root);
+    er_text_input_focus(text_input);
+    er_commit();
+    er_commit(); /* past the first frame's full repaint */
+
+    const uint32_t key_color = s_framebuffer[KEY_Q_PROBE];
+    assert(key_color != PRESSED_COLOR && s_framebuffer[KEY_W_PROBE] == key_color);
+
+    /* Down and up. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
+    commit_changes_only_key_q("press");
+    assert(s_framebuffer[KEY_Q_PROBE] == PRESSED_COLOR && "The key under the finger must draw pressed");
+    embedded_renderer_touch(0, ER_TOUCH_MOVE, 12, 152);
+    er_commit();
+    assert(s_framebuffer[KEY_Q_PROBE] == PRESSED_COLOR && "A move inside the key must keep it pressed");
+    embedded_renderer_touch(0, ER_TOUCH_UP, 12, 152);
+    commit_changes_only_key_q("release");
+    assert(s_framebuffer[KEY_Q_PROBE] == key_color && "A lifted key must draw as it did");
+
+    /* Down, then onto the next key: no key is pressed, and nothing more is typed. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
+    er_commit();
+    assert(s_framebuffer[KEY_Q_PROBE] == PRESSED_COLOR);
+    embedded_renderer_touch(0, ER_TOUCH_MOVE, 40, 150);
+    commit_changes_only_key_q("move off");
+    assert(s_framebuffer[KEY_Q_PROBE] == key_color && "A key the finger left must draw as it did");
+    assert(s_framebuffer[KEY_W_PROBE] == key_color && "The key the finger moved onto must not draw pressed");
+    embedded_renderer_touch(0, ER_TOUCH_UP, 40, 150);
+    er_commit();
+    assert(strcmp(text_input->input_text, "qq") == 0 && "Each press types once");
+
+    /* Down, then off the keyboard. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
+    er_commit();
+    embedded_renderer_touch(0, ER_TOUCH_MOVE, 10, 100);
+    commit_changes_only_key_q("move off the keyboard");
+    assert(s_framebuffer[KEY_Q_PROBE] == key_color && "A key the finger left must draw as it did");
+    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 100);
+
+    /* Another finger does not lift it. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
+    embedded_renderer_touch(1, ER_TOUCH_MOVE, 10, 100);
+    embedded_renderer_touch(1, ER_TOUCH_MOVE, 40, 150);
+    embedded_renderer_touch(1, ER_TOUCH_UP, 40, 150);
+    er_commit();
+    assert(s_framebuffer[KEY_Q_PROBE] == PRESSED_COLOR && "Another finger must not lift the key");
+    embedded_renderer_touch(0, ER_TOUCH_CANCEL, 10, 150);
+    er_commit();
+    assert(s_framebuffer[KEY_Q_PROBE] == key_color && "A cancelled touch must lift the key");
+
+    /* Two fingers on two keys: each key is pressed until its own finger lifts. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
+    embedded_renderer_touch(1, ER_TOUCH_DOWN, 40, 150);
+    er_commit();
+    assert(s_framebuffer[KEY_Q_PROBE] == PRESSED_COLOR && "A second key down must not lift the first");
+    assert(s_framebuffer[KEY_W_PROBE] == PRESSED_COLOR && "The second finger's key must draw pressed");
+    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 150);
+    er_commit();
+    assert(s_framebuffer[KEY_Q_PROBE] == key_color && "The first finger's key must lift with it");
+    assert(s_framebuffer[KEY_W_PROBE] == PRESSED_COLOR && "The second finger's key must stay pressed");
+    embedded_renderer_touch(1, ER_TOUCH_UP, 40, 150);
+    er_commit();
+    assert(s_framebuffer[KEY_W_PROBE] == key_color && "The second finger's key must lift with it");
+
+    er_text_input_blur();
+    er_keyboard_set_config(NULL);
+    printf("PASS: test_keyboard_pressed_key\n");
+}
 #endif
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -1024,6 +1156,7 @@ int main(void)
 #if ERUI_ONSCREEN_KEYBOARD
     test_keyboard_done_submits();
     test_keyboard_done_keeps_a_new_focus();
+    test_keyboard_pressed_key();
 #endif
     test_modal_visible();
     test_flatlist_scrolls();

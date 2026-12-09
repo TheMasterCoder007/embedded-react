@@ -1534,6 +1534,8 @@ export interface KeyboardConfig {
   panelColor?: string;
   keyColor?: string;
   keyActiveColor?: string;
+  /** The key under the finger. */
+  keyPressedColor?: string;
   labelColor?: string;
   fontSize?: number;
   rowHeight?: number;

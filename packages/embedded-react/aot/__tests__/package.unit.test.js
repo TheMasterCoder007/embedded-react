@@ -3164,6 +3164,7 @@ setKeyboardConfig({
   gridColumns: 10,
   rowHeight: 30,
   keyColor: '#333',
+  keyPressedColor: '#abc',
   layers: [
     [[{char: 'a', span: 5}, {label: 'up', layer: 1, span: 5}], [{done: true}]],
     [[{char: 'A'}, {backspace: true}]],
@@ -3176,17 +3177,21 @@ export function App() {
     const {u16, u32, view, tables} = readProgram(program);
     const {offset, length} = tables.get(Table.keyboard);
     const u8 = fieldOffset => view.getUint8(offset + fieldOffset);
-    expect(length).toBe(28 + (2 + 3) * 4 + 5 * 8);
+    expect(length).toBe(32 + (2 + 3) * 4 + 5 * 8);
     expect([0, 2, 4, 6].map(fieldOffset => u16(offset + fieldOffset))).toEqual([
       2, 3, 5, 30,
     ]);
-    expect([u8(8), u8(9), u32(offset + 16), u32(offset + 12)]).toEqual([
-      10, 0, 0xff333333, 0,
-    ]);
+    expect([
+      u8(8),
+      u8(9),
+      u32(offset + 16),
+      u32(offset + 12),
+      u32(offset + 28),
+    ]).toEqual([10, 0, 0xff333333, 0, 0xffaabbcc]);
     // Layers name their rows, rows their keys, each after the one before.
     const groups = Array.from({length: 5}, (_, index) => [
-      u16(offset + 28 + index * 4),
-      u16(offset + 30 + index * 4),
+      u16(offset + 32 + index * 4),
+      u16(offset + 34 + index * 4),
     ]);
     expect(groups).toEqual([
       [0, 2],
@@ -3196,7 +3201,7 @@ export function App() {
       [3, 2],
     ]);
     const key = index => {
-      const keyOffset = 48 + index * 8;
+      const keyOffset = 52 + index * 8;
       return [
         u16(offset + keyOffset),
         u16(offset + keyOffset + 2),
@@ -3228,7 +3233,7 @@ export function App() {
     const {program} = compilePackage(source, 'app', SCREEN);
     const {u16, u32, tables} = readProgram(program);
     const {offset, length} = tables.get(Table.keyboard);
-    expect(length).toBe(28);
+    expect(length).toBe(32);
     expect([u16(offset), u32(offset + 24)]).toEqual([0, 0xffffffff]);
   });
 });

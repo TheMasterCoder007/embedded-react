@@ -23,7 +23,7 @@
  *
  * taps is "x,y x,y ...": each is a press and release, with a 16 ms tick after each half. "x,y>x2,y2" is a drag
  * instead: a press at x,y, DRAG_STEPS moves to x2,y2 with a tick after each, and a release there. "x,y>x2,y2/N"
- * takes N moves, for a drag slower or faster than that. "@WxH" gives the
+ * takes N moves, for a drag slower or faster than that. "x,y_" is a press that is never released. "@WxH" gives the
  * running app a new screen size, and the frame is then that size. The frame is written as width * height ARGB8888
  * words, little-endian, after the taps and a settle of settle_ms (SETTLE_MS when it is left out), so a scenario can
  * take its frame in the middle of an animation. Both flows get the same probe
@@ -416,7 +416,7 @@ static void set_clock(void)
     frame();
 }
 
-/** @brief Runs the taps, drags, resizes and clock sets in @p taps ("x,y x,y>x2,y2 @WxH !clock ..."). */
+/** @brief Runs the taps, drags, holds, resizes and clock sets in @p taps ("x,y x,y>x2,y2 x,y_ @WxH !clock ..."). */
 static void run_taps(const char* taps)
 {
     const char* cursor = taps;
@@ -459,8 +459,17 @@ static void run_taps(const char* taps)
                 steps = 1;
             }
         }
+        const bool hold = !drag && *cursor == '_';
+        if (hold)
+        {
+            cursor++;
+        }
         embedded_renderer_touch(TOUCH_FINGER, ER_TOUCH_DOWN, x, y);
         frame();
+        if (hold)
+        {
+            continue;
+        }
         for (int step = 1; drag && step <= steps; step++)
         {
             embedded_renderer_touch(

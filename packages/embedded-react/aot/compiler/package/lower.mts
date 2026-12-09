@@ -2964,6 +2964,7 @@ function keyboardTable(
     keyColor: keyboard.keyColor ?? 0,
     keyActiveColor: keyboard.keyActiveColor ?? 0,
     labelColor: keyboard.labelColor ?? 0,
+    keyPressedColor: keyboard.keyPressedColor ?? 0,
   };
 }
 

@@ -647,6 +647,9 @@ void er_input_set_move_coalescing(bool enabled);
  */
 void er_text_input_key(uint32_t keycode, const char* utf8_char);
 
+/** @brief Fingers tracked at once. */
+#define ER_MAX_TOUCHES 5U
+
 /** @brief True when the software keyboard should be drawn (enabled + a TextInput is focused). */
 bool er_keyboard_active(void);
 
@@ -655,8 +658,9 @@ bool er_keyboard_active(void);
 void er_keyboard_draw(int screen_width, int screen_height);
 
 /** @brief Routes a touch to the on-screen keyboard. Returns true (consumed) when the keyboard is active and
- *         the point is inside its strip — a key DOWN types into the focused input; otherwise false. */
-bool er_keyboard_dispatch_touch(ERTouchPhase phase, int x, int y);
+ *         the point is inside its strip — a key DOWN types into the focused input and draws the key pressed
+ *         until that finger lifts or leaves it; otherwise false. */
+bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y);
 
 /** @brief Pixels the scene is shifted up for keyboard avoidance (0 when none); add to a touch Y for hit-testing. */
 int er_keyboard_avoid_offset(void);

@@ -26,7 +26,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 export const FORMAT_MAJOR = 1;
-export const FORMAT_MINOR = 22;
+export const FORMAT_MINOR = 23;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
 export const ENGINE_ABI = 4;
@@ -71,7 +71,7 @@ export const TAPE_HEADER_SIZE = 16;
 export const PAINT_SIZE = 24;
 export const GRADIENT_SIZE = 24;
 export const STOP_SIZE = 8;
-export const KEYBOARD_HEADER_SIZE = 28;
+export const KEYBOARD_HEADER_SIZE = 32;
 export const KEYBOARD_GROUP_SIZE = 4;
 export const KEYBOARD_KEY_SIZE = 8;
 

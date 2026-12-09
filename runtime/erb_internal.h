@@ -182,6 +182,13 @@ typedef struct
     uint32_t counting[ERB_BIT_WORDS(ERB_MAX_FUNCTIONS)]; /**< Entry points whose worst case exceeds the budget. */
 } ErbProgram;
 
+/** @brief The size of the package's keyboard table header. */
+static inline uint32_t erb_keyboard_header_size(const ErbProgram* program)
+{
+    return program->format_minor >= ERB_FORMAT_MINOR_KEY_PRESSED ? ERB_KEYBOARD_HEADER_SIZE
+                                                                 : ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_PRESSED;
+}
+
 /* Record accessors. */
 static inline const uint8_t* erb_slot(const ErbProgram* program, uint32_t index)
 {

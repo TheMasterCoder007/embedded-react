@@ -35,7 +35,7 @@
 #define ERB_FORMAT_MAJOR 1u
 
 /** @brief Additions within the major. A package's minor may be at most this. */
-#define ERB_FORMAT_MINOR 22u
+#define ERB_FORMAT_MINOR 23u
 
 /** @brief The minor whose table directory names each table's panel. Before it, every table is every panel's. */
 #define ERB_FORMAT_MINOR_PANELS 4u
@@ -75,6 +75,10 @@
 
 /** @brief The minor whose ScrollViews snap, ease to an offset (SCROLLE) and report coming to rest. */
 #define ERB_FORMAT_MINOR_SNAP 22u
+
+/** @brief The minor whose keyboard table header ends with the pressed key's color. Before it, the header is 28 bytes.
+ */
+#define ERB_FORMAT_MINOR_KEY_PRESSED 23u
 
 /** @brief The container tag of a Flow B package. */
 #define ERB_TAG "erb"
@@ -202,7 +206,8 @@ enum
 #define ERB_NATIVE_EVENT_SIZE 12u
 #define ERB_INPUT_SIZE 4u
 #define ERB_INTERPOLATION_SIZE 72u
-#define ERB_KEYBOARD_HEADER_SIZE 28u
+#define ERB_KEYBOARD_HEADER_SIZE 32u
+#define ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_PRESSED 28u
 #define ERB_KEYBOARD_GROUP_SIZE 4u
 #define ERB_KEYBOARD_KEY_SIZE 8u
 
@@ -369,6 +374,7 @@ enum
 #define ERB_KEYBOARD_KEY_COLOR_AT 16u
 #define ERB_KEYBOARD_KEY_ACTIVE_COLOR_AT 20u
 #define ERB_KEYBOARD_LABEL_COLOR_AT 24u
+#define ERB_KEYBOARD_KEY_PRESSED_COLOR_AT 28u /**< Since minor 23. */
 #define ERB_KEYBOARD_FIRST_AT 0u
 #define ERB_KEYBOARD_COUNT_AT 2u
 #define ERB_KEY_LABEL_AT 0u /**< A string, or ERB_NONE for none. */

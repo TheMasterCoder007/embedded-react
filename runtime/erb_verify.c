@@ -2030,7 +2030,8 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
     {
         return true;
     }
-    if (length < ERB_KEYBOARD_HEADER_SIZE)
+    const uint32_t header_size = erb_keyboard_header_size(program);
+    if (length < header_size)
     {
         return fail(error, ERB_ERROR_TABLE, "keyboard header");
     }
@@ -2038,8 +2039,7 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
     const uint16_t rows = erb_u16(table + ERB_KEYBOARD_ROW_COUNT_AT);
     const uint16_t keys = erb_u16(table + ERB_KEYBOARD_KEY_COUNT_AT);
     if (length
-        != ERB_KEYBOARD_HEADER_SIZE + ((uint32_t)layers + rows) * ERB_KEYBOARD_GROUP_SIZE
-               + (uint32_t)keys * ERB_KEYBOARD_KEY_SIZE)
+        != header_size + ((uint32_t)layers + rows) * ERB_KEYBOARD_GROUP_SIZE + (uint32_t)keys * ERB_KEYBOARD_KEY_SIZE)
     {
         return fail(error, ERB_ERROR_TABLE, "keyboard table not whole records");
     }
@@ -2048,7 +2048,7 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
         return fail(error, ERB_ERROR_TOO_BIG, "keyboard layout larger than the firmware holds");
     }
     /* The engine counts a layer's rows and a row's keys in a byte. */
-    const uint8_t* layer_groups = table + ERB_KEYBOARD_HEADER_SIZE;
+    const uint8_t* layer_groups = table + header_size;
     const uint8_t* row_groups = layer_groups + layers * ERB_KEYBOARD_GROUP_SIZE;
     if (!keyboard_groups(layer_groups, layers, rows, UINT8_MAX) || !keyboard_groups(row_groups, rows, keys, UINT8_MAX))
     {

@@ -27,7 +27,6 @@
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#define ER_MAX_TOUCHES 5U
 #define ER_LONG_PRESS_MS 500U          /**< Long-press hold time when a node sets no delayLongPress of its own. */
 #define ER_SCROLL_SLOP 5               /**< Minimum cumulative pan distance in pixels before auto-scroll claims. */
 #define ER_SCROLL_FRICTION 0.002f      /**< Velocity decay per millisecond (≈ React Native deceleration:0.998/frame). */
@@ -1538,7 +1537,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
     /* On-screen keyboard (if active) gets first refusal: taps inside its strip type into the focused input
      * and are consumed so they never reach the scene below it. The keyboard is drawn in fixed screen space,
      * so it sees the raw point. */
-    if (er_keyboard_dispatch_touch(phase, x, y))
+    if (er_keyboard_dispatch_touch(finger_id, phase, x, y))
         return;
 
     /* Map the screen point back into the scene when it has been shifted up for keyboard avoidance, so taps
