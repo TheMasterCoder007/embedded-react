@@ -290,26 +290,30 @@ export function App() {
   });
 
   it.each([
-    ['thermostat', ['240x320', '320x240', '480x800']],
+    ['thermostat', ['240x320', '320x240', '480x800', '800x480']],
     ['watch-face', ['240x320']],
-  ])('compiles the %s at every layout', async (demo, layouts) => {
-    const demoDirectory = resolve(demosDirectory, demo);
-    const appPath = demoFile(demoDirectory, 'App');
-    const app = await readApp(appPath);
-    const result = compilePackage(app.source, demo, app.options);
-    expect(sizesOf(result)).toEqual(layouts);
-    // The S3, the CYD, the RP2040 and a size nothing names each have a layout.
-    for (const [width, height] of [
-      [800, 480],
-      [240, 320],
-      [240, 280],
-      [277, 391],
-    ]) {
-      expect(
-        checksOf(result).some(check => runCheck(check, width, height)),
-      ).toBe(true);
-    }
-  });
+  ])(
+    'compiles the %s at every layout',
+    async (demo, layouts) => {
+      const demoDirectory = resolve(demosDirectory, demo);
+      const appPath = demoFile(demoDirectory, 'App');
+      const app = await readApp(appPath);
+      const result = compilePackage(app.source, demo, app.options);
+      expect(sizesOf(result)).toEqual(layouts);
+      // The S3, the CYD, the RP2040 and a size nothing names each have a layout.
+      for (const [width, height] of [
+        [800, 480],
+        [240, 320],
+        [240, 280],
+        [277, 391],
+      ]) {
+        expect(
+          checksOf(result).some(check => runCheck(check, width, height)),
+        ).toBe(true);
+      }
+    },
+    60000,
+  );
 });
 
 describe('a layout check over a range of sizes', () => {

@@ -169,7 +169,11 @@ function useNetwork() {
       setPasswordError('USE 8-63 CHARACTERS OR 64 HEX DIGITS');
       return;
     }
-    connect(pendingSsid, password);
+    // the board refuses a 64 character key that isn't hex, so keep the page open
+    if (!Wifi.connect(pendingSsid, password)) {
+      setPasswordError("COULDN'T START CONNECTING");
+      return;
+    }
     setPendingSsid('');
     setPassword('');
   };

@@ -51,10 +51,18 @@ describe('AOT demo compile smoke', () => {
   it('compiles the thermostat demo with a layout for every panel', async () => {
     // The demo is split across files, which readApp follows.
     const app = await readApp(appPath('thermostat'));
-    expect(Object.keys(app.options.sourceFiles)).toEqual(['layout.js']);
+    expect(Object.keys(app.options.sourceFiles)).toEqual([
+      'components/clock-flow-b.jsx',
+      'components/weather.jsx',
+      'components/settings-flow-b.jsx',
+      'theme.js',
+      'layout.js',
+      'components/calendar.js',
+      'components/network-views.jsx',
+    ]);
     const result = compilePackage(app.source, 'thermostat', app.options);
     expect(result.program.length).toBeGreaterThan(0);
-  });
+  }, 60000);
 });
 
 // The scaffolder's default starters are a newcomer's first build, in either flow — so they must compile

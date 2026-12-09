@@ -164,3 +164,5 @@ Copy the example folder out on its own and `idf.py build` fetches the engine, th
 backend, and the shared Wi-Fi code from GitHub at the tag in `CMakeLists.txt`. Flow B needs no QuickJS. The engine
 and the runtime are also on the ESP-IDF Component Registry ([Installation](../../getting-started/installation.mdx)
 has the command), but the backend is not, so the example uses `FetchContent`, which covers all of them.
+
+The tag has to be a release that includes this example. Until one is out, build the example inside the repository.

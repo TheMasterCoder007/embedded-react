@@ -34,6 +34,7 @@ const WRONG_PASSWORD_FAIL = 1;
 const SSID_MAX_LENGTH = 32;
 const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_MAX_LENGTH = 64;
+const HEX_KEY = /^[0-9a-fA-F]+$/; // a 64 character password is the raw key in hex
 
 // joining with this password fails, to try the error
 const WRONG_PASSWORD = 'wrongpassword';
@@ -89,7 +90,8 @@ const wifi: NativeMock<Wifi> = emit => {
         ssid.length === 0 ||
         ssid.length > SSID_MAX_LENGTH ||
         password.length > PASSWORD_MAX_LENGTH ||
-        (password.length > 0 && password.length < PASSWORD_MIN_LENGTH)
+        (password.length > 0 && password.length < PASSWORD_MIN_LENGTH) ||
+        (password.length === PASSWORD_MAX_LENGTH && !HEX_KEY.test(password))
       ) {
         return false;
       }
