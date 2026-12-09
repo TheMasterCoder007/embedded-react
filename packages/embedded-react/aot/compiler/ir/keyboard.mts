@@ -37,13 +37,21 @@ export interface IrKeyboardKey {
   highlightLayer: number | null;
 }
 
+/** A layout a `<TextInput keyboardType>` picks by name. */
+export interface IrKeyboardLayout {
+  name: string;
+  layers: IrKeyboardKey[][][];
+}
+
 /**
- * A module-level `setKeyboardConfig({...})`, folded: an optional layout (layers of rows of keys) and the sizes
- * and colors. A size or color the app leaves out is null, which the engine reads as its default.
+ * A module-level `setKeyboardConfig({...})`, folded: an optional layout (layers of rows of keys), more layouts by
+ * name, and the sizes and colors. A size or color the app leaves out is null, which the engine reads as its default.
  */
 export interface IrKeyboard {
   /** The layout, or null to keep the built-in QWERTY. */
   layers: IrKeyboardKey[][][] | null;
+  /** The named layouts, in the order the config gives them. */
+  layouts: IrKeyboardLayout[];
   gridColumns: number | null;
   rowHeight: number | null;
   keyGap: number | null;

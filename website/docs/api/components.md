@@ -285,13 +285,14 @@ it takes no children.
 />
 ```
 
-| Prop                                           | Type             | Notes                     |
-| ---------------------------------------------- | ---------------- | ------------------------- |
-| `value`, `placeholder`, `placeholderTextColor` |                  |                           |
-| `editable`                                     | `boolean`        |                           |
-| `secureTextEntry`                              | `boolean`        | Draws a dot per character |
-| `onChangeText`                                 | `(text) => void` |                           |
-| `onSubmitEditing`, `onFocus`, `onBlur`         | `(e) => void`    |                           |
+| Prop                                           | Type             | Notes                                                                                    |
+| ---------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
+| `value`, `placeholder`, `placeholderTextColor` |                  |                                                                                          |
+| `editable`                                     | `boolean`        |                                                                                          |
+| `secureTextEntry`                              | `boolean`        | Draws a dot per character                                                                |
+| `keyboardType`                                 | `string`         | The keyboard layout the input brings up: `default`, `numeric`, or a named one. See below |
+| `onChangeText`                                 | `(text) => void` |                                                                                          |
+| `onSubmitEditing`, `onFocus`, `onBlur`         | `(e) => void`    |                                                                                          |
 
 The input has a cursor, which starts at the end of the text when the input takes the focus. Typing and backspace
 act at the cursor, and a tap in the text moves it to the nearest character.
@@ -299,6 +300,26 @@ act at the cursor, and a tap in the text moves it to the nearest character.
 Focus brings up the engine's on-screen keyboard, in builds that include it (`ERUI_ONSCREEN_KEYBOARD`).
 Its done key calls `onSubmitEditing`, then takes the focus away. Its layout and colours are configurable with `setKeyboardConfig`, below, and [`Keyboard`](#keyboard) dismisses it and reports when it shows and hides. The style may set
 `cursorColor`.
+
+`keyboardType` picks the layout the keyboard shows while this input has the focus. `default` is the app's own
+layout (`setKeyboardConfig`'s `layers`), or the built-in QWERTY. `numeric` is a built-in number pad: the digits,
+`-`, `.`, backspace and done. Any other value names one of `setKeyboardConfig`'s `layouts`:
+
+```jsx
+setKeyboardConfig({
+  layouts: {
+    hex: [[[{char: 'a'}, {char: 'b'}, {char: 'c'}, {backspace: true}], [{done: true, span: 4}]]],
+  },
+});
+
+<TextInput keyboardType="numeric" />
+<TextInput keyboardType="hex" />
+```
+
+Every layout starts on its first layer, and the strip is as tall as the layout's own rows, so it can change
+height as the focus moves between inputs. A name that isn't registered shows the default layout, with a warning.
+
+**Flow B:** `keyboardType` must be a constant, and a name that isn't registered is a build error.
 
 ## Switch
 
@@ -392,7 +413,9 @@ React Native's `Keyboard`, over the engine's on-screen keyboard, which shows whi
 
 A listener gets `{endCoordinates}`, shaped like `metrics()`: the keyboard's strip when it shows, and the
 same strip just below the screen when it hides. Nothing animates, so each `Will` event fires just
-before its `Did`. Moving the focus from one input to another keeps the keyboard up and fires nothing.
+before its `Did`. Moving the focus from one input to another keeps the keyboard up and fires nothing, unless
+the new input's [`keyboardType`](#textinput) makes the strip a different height: then the show events fire again
+with the new strip.
 The engine already lifts the scene so the focused input clears the keyboard.
 
 In a build without the keyboard (`ERUI_ONSCREEN_KEYBOARD` off) no event fires and `isVisible()` is
@@ -880,8 +903,10 @@ updateVector(
   `keyRadius`, `gridColumns`, and `layers` as rows of keys with `char`, `label`, `layer`, `backspace`,
   `done`, `cursorLeft`, `cursorRight`, `span`, `highlight`). A `cursorLeft` or `cursorRight` key moves the input's
   cursor one character. A held character, backspace or cursor key repeats after `keyRepeatDelay` ms (default 500),
-  then every `keyRepeatInterval` ms (default 80). Pass nothing to restore the built-in QWERTY. A no-op in builds
-  without the keyboard.
+  then every `keyRepeatInterval` ms (default 80). `layouts` is an object of more layouts by name, each written as
+  `layers` is, for a [`<TextInput keyboardType>`](#textinput) to pick; they share the colours and sizes, and one
+  named `numeric` replaces the built-in number pad. Call it before the first render, so every input finds its
+  layout. Pass nothing to restore the built-in QWERTY. A no-op in builds without the keyboard.
 
 Measured on the ESP32-S3, an imperative `updateVector` cut the JavaScript cost of a dial drag by
 about 98% compared with a render per move. See [Performance](../guides/performance.md).

@@ -81,15 +81,16 @@
 #define ERB_MAX_IMAGES 128u /* the engine's default */
 #endif
 
-/** @brief Most keys a package's keyboard layout may have, in all its layers. Sizes the runtime's copy of the layout
+/** @brief Most keys a package's keyboard layouts may have, in all their layers. Sizes the runtime's copy of the layout
  *         when the engine has its on-screen keyboard (12 bytes a key on a 32-bit MCU). */
 #ifndef ERB_MAX_KEYBOARD_KEYS
 #define ERB_MAX_KEYBOARD_KEYS 128u
 #endif
 
-/** @brief Most rows and layers a package's keyboard layout may have, in all. */
+/** @brief Most rows and layers a package's keyboard layouts may have, in all, and most named layouts. */
 #define ERB_MAX_KEYBOARD_ROWS 32u
 #define ERB_MAX_KEYBOARD_LAYERS 8u
+#define ERB_MAX_KEYBOARD_LAYOUTS 4u
 
 /** @brief Deepest a template's tree may nest. */
 #ifndef ERB_MAX_TEMPLATE_DEPTH

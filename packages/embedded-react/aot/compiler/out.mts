@@ -87,6 +87,8 @@ export class Out {
   animationGroupEntries = 0;
   /** Numbers the next animation sequence. */
   sequenceCount = 0;
+  /** The names of setKeyboardConfig's layouts, in order: what a <TextInput keyboardType> may name. */
+  keyboardLayouts: string[] = [];
   /** Image assets the app reaches: asset name → source-relative import path. */
   readonly images = new Map<string, string>();
   /** A dynamic image source was reached, so every imported image has to be baked. */

@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import {describe, it, expect} from 'vitest';
+import {describe, it, expect, vi} from 'vitest';
+import {setKeyboardLayoutNames} from '../keyboard-types.mts';
 import {
   buildProps,
   flattenStyle,
@@ -128,6 +129,26 @@ describe('buildProps', () => {
     expect(
       buildProps('TextInput', {style: {}, value: 'pw', secureTextEntry: true}),
     ).toEqual({value: 'pw', secureTextEntry: true});
+  });
+
+  it("turns a <TextInput keyboardType> into the engine's number for it", () => {
+    const typeOf = (keyboardType: string) =>
+      buildProps('TextInput', {style: {}, keyboardType}).keyboardType;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setKeyboardLayoutNames([]);
+    expect(['default', 'numeric'].map(typeOf)).toEqual([0, 1]);
+    expect(buildProps('TextInput', {style: {}})).toEqual({});
+
+    // The app's layouts follow, in order; one named numeric stands in for the built-in pad.
+    setKeyboardLayoutNames(['hex', 'numeric']);
+    expect(['default', 'hex', 'numeric'].map(typeOf)).toEqual([0, 2, 3]);
+    expect(warn).not.toHaveBeenCalled();
+
+    // A name nothing has: the default layout, and one warning.
+    expect([typeOf('pin'), typeOf('pin')]).toEqual([0, 0]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    setKeyboardLayoutNames([]);
+    warn.mockRestore();
   });
 
   it('resolves an <Image source> string to imageName', () => {

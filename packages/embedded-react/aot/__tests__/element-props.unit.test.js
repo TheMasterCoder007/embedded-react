@@ -236,6 +236,7 @@ const SAMPLES = {
       cursorColor: 'cursorColor="#f00"',
       editable: 'editable={false}',
       secureTextEntry: 'secureTextEntry',
+      keyboardType: 'keyboardType="numeric"',
     },
   },
   ActivityIndicator: {

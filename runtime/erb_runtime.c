@@ -87,6 +87,7 @@ static ERVectorGradient s_gradients[ERUI_VECTOR_GRADIENTS_MAX];
 static ERKeyboardKey s_keyboard_keys[ERB_MAX_KEYBOARD_KEYS];
 static ERKeyboardRow s_keyboard_rows[ERB_MAX_KEYBOARD_ROWS];
 static ERKeyboardLayer s_keyboard_layers[ERB_MAX_KEYBOARD_LAYERS];
+static ERKeyboardLayout s_keyboard_layouts[ERB_MAX_KEYBOARD_LAYOUTS];
 static ERKeyboardConfig s_keyboard;
 #endif
 static uint32_t s_queue_head;
@@ -2011,17 +2012,12 @@ static void apply_keyboard(void)
     {
         return;
     }
-    const uint16_t layers = erb_u16(table + ERB_KEYBOARD_LAYER_COUNT_AT);
-    const uint16_t rows = erb_u16(table + ERB_KEYBOARD_ROW_COUNT_AT);
-    const uint16_t keys = erb_u16(table + ERB_KEYBOARD_KEY_COUNT_AT);
+    const ErbKeyboardTable keyboard = erb_keyboard_table(program, table);
     const bool has_key_pressed = program->format_minor >= ERB_FORMAT_MINOR_KEY_PRESSED;
     const bool has_key_repeat = program->format_minor >= ERB_FORMAT_MINOR_KEY_REPEAT;
-    const uint8_t* layer_groups = table + erb_keyboard_header_size(program);
-    const uint8_t* row_groups = layer_groups + layers * ERB_KEYBOARD_GROUP_SIZE;
-    const uint8_t* key_records = row_groups + rows * ERB_KEYBOARD_GROUP_SIZE;
-    for (uint32_t index = 0; index < keys; index++)
+    for (uint32_t index = 0; index < keyboard.keys; index++)
     {
-        const uint8_t* key = key_records + index * ERB_KEYBOARD_KEY_SIZE;
+        const uint8_t* key = keyboard.key_records + index * ERB_KEYBOARD_KEY_SIZE;
         const uint16_t label = erb_u16(key + ERB_KEY_LABEL_AT);
         const uint16_t text = erb_u16(key + ERB_KEY_TEXT_AT);
         s_keyboard_keys[index] = (ERKeyboardKey){
@@ -2033,21 +2029,29 @@ static void apply_keyboard(void)
             .highlight_layer = key[ERB_KEY_HIGHLIGHT_AT],
         };
     }
-    for (uint32_t index = 0; index < rows; index++)
+    for (uint32_t index = 0; index < keyboard.rows; index++)
     {
-        const uint8_t* group = row_groups + index * ERB_KEYBOARD_GROUP_SIZE;
+        const uint8_t* group = keyboard.row_groups + index * ERB_KEYBOARD_GROUP_SIZE;
         s_keyboard_rows[index].keys = &s_keyboard_keys[erb_u16(group + ERB_KEYBOARD_FIRST_AT)];
         s_keyboard_rows[index].count = (uint8_t)erb_u16(group + ERB_KEYBOARD_COUNT_AT);
     }
-    for (uint32_t index = 0; index < layers; index++)
+    for (uint32_t index = 0; index < keyboard.layers; index++)
     {
-        const uint8_t* group = layer_groups + index * ERB_KEYBOARD_GROUP_SIZE;
+        const uint8_t* group = keyboard.layer_groups + index * ERB_KEYBOARD_GROUP_SIZE;
         s_keyboard_layers[index].rows = &s_keyboard_rows[erb_u16(group + ERB_KEYBOARD_FIRST_AT)];
         s_keyboard_layers[index].count = (uint8_t)erb_u16(group + ERB_KEYBOARD_COUNT_AT);
     }
+    for (uint32_t index = 0; index < keyboard.layouts; index++)
+    {
+        const uint8_t* group = keyboard.layout_groups + index * ERB_KEYBOARD_GROUP_SIZE;
+        s_keyboard_layouts[index].layers = &s_keyboard_layers[erb_u16(group + ERB_KEYBOARD_FIRST_AT)];
+        s_keyboard_layouts[index].layer_count = (uint8_t)erb_u16(group + ERB_KEYBOARD_COUNT_AT);
+    }
     s_keyboard = (ERKeyboardConfig){
-        .layers = layers ? s_keyboard_layers : NULL,
-        .layer_count = (uint8_t)layers,
+        .layers = keyboard.default_layers ? s_keyboard_layers : NULL,
+        .layer_count = (uint8_t)keyboard.default_layers,
+        .layouts = keyboard.layouts ? s_keyboard_layouts : NULL,
+        .layout_count = (uint8_t)keyboard.layouts,
         .grid_columns = table[ERB_KEYBOARD_GRID_COLUMNS_AT],
         .row_height_px = erb_u16(table + ERB_KEYBOARD_ROW_HEIGHT_AT),
         .key_gap_px = table[ERB_KEYBOARD_KEY_GAP_AT],

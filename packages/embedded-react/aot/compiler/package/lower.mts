@@ -108,7 +108,7 @@ import type {Label, Register} from './bytecode.mts';
 import type {ExprType, InputText, ProgramSlots} from './codegen.mts';
 import type {SourcePosition} from '../diagnostics.mts';
 import type {IrApp} from '../ir/app.mts';
-import type {IrKeyboard, IrKeyKind} from '../ir/keyboard.mts';
+import type {IrKeyboard, IrKeyboardKey, IrKeyKind} from '../ir/keyboard.mts';
 import {lowerCheck} from './checks.mts';
 import type {IrBootSlot} from '../ir/boot.mts';
 import type {IrExpr, IrNativeCall} from '../ir/expressions.mts';
@@ -144,6 +144,7 @@ import type {
   Program,
   ProgramBinding,
   ProgramFunction,
+  ProgramKey,
   ProgramKeyboard,
   ProgramPropEntry,
   ProgramRow,
@@ -2944,8 +2945,8 @@ function keyboardTable(
   const byte = (value: number | null): number => (value ?? 0) & 0xff;
   const string = (text: string | null): number =>
     text == null ? NONE : tables.string(text);
-  return {
-    layers: (keyboard.layers ?? []).map(layer =>
+  const programLayers = (layers: IrKeyboardKey[][][]): ProgramKey[][][] =>
+    layers.map(layer =>
       layer.map(row =>
         row.map(key => ({
           label: string(key.label),
@@ -2956,7 +2957,10 @@ function keyboardTable(
           highlight: byte(key.highlightLayer ?? NEVER_HIGHLIGHTED),
         })),
       ),
-    ),
+    );
+  return {
+    layers: programLayers(keyboard.layers ?? []),
+    layouts: keyboard.layouts.map(layout => programLayers(layout.layers)),
     rowHeight: (keyboard.rowHeight ?? 0) & 0xffff,
     gridColumns: byte(keyboard.gridColumns),
     keyGap: byte(keyboard.keyGap),

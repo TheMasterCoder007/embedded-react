@@ -184,13 +184,16 @@ typedef struct
     uint8_t type, layer, span, highlight;
 } TKey;
 
-/** @brief A keyboard table: its look, then its layers, rows and keys. */
+/** @brief A keyboard table: its look, then its named layouts, and every layout's layers, rows and keys. */
 typedef struct
 {
     uint16_t row_height;
     uint8_t grid_columns, key_gap, key_radius, font_size;
     uint32_t colors[5];     /**< Panel, key, active key, label and, since minor 23, pressed key. */
     uint16_t key_repeat[2]; /**< Delay and interval, since minor 24. */
+    TGroup layouts[8];      /**< The named layouts, since minor 25. */
+    uint32_t layout_count;
+    uint32_t layout_layer_count; /**< How many of the layers, the last ones, are theirs. */
     TGroup layers[12];
     uint32_t layer_count;
     TGroup rows[12];
@@ -679,7 +682,7 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
             const TKeyboard* keyboard = &package->keyboard;
             if (!package->has_keyboard)
                 return false;
-            tb_u16(buffer, (uint16_t)keyboard->layer_count);
+            tb_u16(buffer, (uint16_t)(keyboard->layer_count - keyboard->layout_layer_count));
             tb_u16(buffer, (uint16_t)keyboard->row_count);
             tb_u16(buffer, (uint16_t)keyboard->key_count);
             tb_u16(buffer, keyboard->row_height);
@@ -692,6 +695,16 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
                 tb_u32(buffer, keyboard->colors[color]);
             for (int field = 0; package->minor >= ERB_FORMAT_MINOR_KEY_REPEAT && field < 2; field++)
                 tb_u16(buffer, keyboard->key_repeat[field]);
+            if (package->minor >= ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS)
+            {
+                tb_u16(buffer, (uint16_t)keyboard->layout_count);
+                tb_u16(buffer, (uint16_t)keyboard->layout_layer_count);
+                for (uint32_t index = 0; index < keyboard->layout_count; index++)
+                {
+                    tb_u16(buffer, keyboard->layouts[index].first);
+                    tb_u16(buffer, keyboard->layouts[index].count);
+                }
+            }
             for (uint32_t index = 0; index < keyboard->layer_count; index++)
             {
                 tb_u16(buffer, keyboard->layers[index].first);

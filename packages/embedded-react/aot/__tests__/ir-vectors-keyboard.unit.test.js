@@ -58,6 +58,36 @@ describe('keyboard IR', () => {
     ).toThrow('AOT: setKeyboardConfig `layers[1]` needs at least one row');
   });
 
+  it('lowers named layouts in the order the config gives them', () => {
+    const keyboard = keyboardOf(
+      'setKeyboardConfig({layouts: {pin: [[[{char: "1"}]]], hex: [[[{char: "f"}]], [[{char: "F"}]]]}});',
+    );
+    expect(keyboard.layers).toBeNull();
+    expect(
+      keyboard.layouts.map(layout => [layout.name, layout.layers.length]),
+    ).toEqual([
+      ['pin', 1],
+      ['hex', 2],
+    ]);
+    expect(keyboardOf('setKeyboardConfig({keyGap: 1});').layouts).toEqual([]);
+  });
+
+  it('rejects a named layout that is not layers, or switches to a layer of another layout', () => {
+    expect(() => keyboardOf('setKeyboardConfig({layouts: []});')).toThrow(
+      'AOT: setKeyboardConfig `layouts` must be an object of layouts by name',
+    );
+    expect(() =>
+      keyboardOf('setKeyboardConfig({layouts: {pin: []}});'),
+    ).toThrow('AOT: setKeyboardConfig `layouts.pin` needs at least one layer');
+    expect(() =>
+      keyboardOf(
+        'setKeyboardConfig({layers: [[[{char: "a"}]], [[{char: "A"}]]], layouts: {pin: [[[{label: "up", layer: 1}]]]}});',
+      ),
+    ).toThrow(
+      'AOT: a setKeyboardConfig layer key switches to layer 1, but there are only 1',
+    );
+  });
+
   it('rejects a layer key switching to a layer that is not there', () => {
     expect(() =>
       keyboardOf(

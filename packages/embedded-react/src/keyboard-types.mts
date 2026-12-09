@@ -1,0 +1,73 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// A <TextInput keyboardType> as the number the engine knows it by (ER_KEYBOARD_TYPE_* in er_scene.h): the
+// built-in layouts, then the layouts setKeyboardConfig registered, in the order it gave them. Both flows
+// number them here.
+
+/** The engine's built-in layouts. */
+export const BUILT_IN_KEYBOARD_TYPES: Record<string, number> = {
+  default: 0,
+  numeric: 1,
+};
+
+/** The number of the app's first layout; the rest follow. */
+const FIRST_LAYOUT_TYPE = 2;
+
+/**
+ * The engine's number for a keyboard type. A layout the app registered under a built-in's name stands in for it.
+ *
+ * @param keyboardType  The type's name.
+ * @param layoutNames  The names of the app's layouts, in order.
+ *
+ * @returns The number, or undefined when nothing has that name.
+ */
+export function keyboardTypeNumber(
+  keyboardType: string,
+  layoutNames: readonly string[],
+): number | undefined {
+  const layoutIndex = layoutNames.indexOf(keyboardType);
+  if (layoutIndex >= 0) return FIRST_LAYOUT_TYPE + layoutIndex;
+  return Object.hasOwn(BUILT_IN_KEYBOARD_TYPES, keyboardType)
+    ? BUILT_IN_KEYBOARD_TYPES[keyboardType]
+    : undefined;
+}
+
+// Flow A: the layouts the last setKeyboardConfig registered.
+let registeredLayoutNames: readonly string[] = [];
+const warnedTypes = new Set<string>();
+
+/** Records the names of the layouts setKeyboardConfig registered, in order. */
+export function setKeyboardLayoutNames(layoutNames: readonly string[]): void {
+  registeredLayoutNames = layoutNames;
+}
+
+/**
+ * The engine's number for a `keyboardType` prop. A name nothing has gets the default layout and one warning.
+ */
+export function resolveKeyboardType(keyboardType: unknown): number {
+  const name = String(keyboardType);
+  const number = keyboardTypeNumber(name, registeredLayoutNames);
+  if (number !== undefined) return number;
+  if (!warnedTypes.has(name)) {
+    warnedTypes.add(name);
+    console.warn(
+      `embedded-react: no keyboard layout named "${name}" — <TextInput> shows the default one. ` +
+        'Register it with setKeyboardConfig({layouts}) before the first render.',
+    );
+  }
+  return BUILT_IN_KEYBOARD_TYPES.default;
+}

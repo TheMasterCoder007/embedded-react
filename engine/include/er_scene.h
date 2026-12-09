@@ -111,7 +111,7 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 5
+#define ER_ABI 6
 #define ER_ABI_MIN 1
 
     /*----------------------------------------------------------------------------------------------------------------------
@@ -894,6 +894,7 @@ extern "C"
         uint32_t cursor_color;                    /**< Cursor bar color; 0 = same as color field. */
         uint8_t editable;                         /**< 1 = editable (default), 0 = read-only. */
         uint8_t secure_text_entry;                /**< 1 = a dot per character (passwords), 0 = the text. */
+        uint8_t keyboard_type; /**< The on-screen keyboard layout the input brings up: an ER_KEYBOARD_TYPE_* value. */
 
         /* --- Modal --- */
         uint8_t modal_visible;   /**< 1 = shown, 0 = hidden (default). */
@@ -2073,6 +2074,19 @@ extern "C"
         uint8_t count;
     } ERKeyboardLayer;
 
+    /** @brief A layout an input picks by its place in ERKeyboardConfig.layouts. */
+    typedef struct ERKeyboardLayout
+    {
+        const ERKeyboardLayer* layers;
+        uint8_t layer_count;
+    } ERKeyboardLayout;
+
+    /** @brief The layout a TextInput brings up (ERProps.keyboard_type). A type with no layout behind it shows
+     *         the default one. Each layout starts on its layer 0, and the strip is as tall as its own rows. */
+#define ER_KEYBOARD_TYPE_DEFAULT 0U /**< the config's `layers`, or the built-in QWERTY */
+#define ER_KEYBOARD_TYPE_NUMERIC 1U /**< the built-in number pad */
+#define ER_KEYBOARD_TYPE_CUSTOM 2U  /**< this plus n is the config's `layouts[n]` */
+
     /** @brief Full keyboard description supplied by the app. Any color/size left 0 uses the engine default,
      *         so a caller can override just a few fields. `layers` NULL keeps the built-in QWERTY layout. */
     typedef struct ERKeyboardConfig
@@ -2091,6 +2105,8 @@ extern "C"
         uint32_t key_pressed_color;      /**< fill ARGB of the key under the finger (0 = default) */
         uint16_t key_repeat_delay_ms;    /**< hold before a character, backspace or cursor key repeats (0 = 500) */
         uint16_t key_repeat_interval_ms; /**< time between repeats after that (0 = 80) */
+        const ERKeyboardLayout* layouts; /**< more layouts, for inputs whose keyboard_type names one; NULL = none */
+        uint8_t layout_count;
     } ERKeyboardConfig;
 
     /**
@@ -2118,7 +2134,8 @@ extern "C"
      * @brief Sets the one listener told when the on-screen keyboard shows or hides.
      *
      * It shows when a TextInput takes the focus with none focused before, and hides when the focus goes.
-     * Moving the focus from one input to another tells nothing. Never called when the engine is built
+     * Moving the focus from one input to another tells nothing, unless the new input's layout makes the strip
+     * a different height: then it is told the keyboard has shown again. Never called when the engine is built
      * without ERUI_ONSCREEN_KEYBOARD=1. er_reset() hides the keyboard without a call.
      *
      * @param[in] listener   The listener, or NULL for none.

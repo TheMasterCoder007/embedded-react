@@ -350,7 +350,8 @@ typedef struct
     uint32_t placeholder_color;
     uint32_t cursor_color;
     uint8_t editable;
-    uint8_t secure; /**< Draw a dot per character (secureTextEntry). */
+    uint8_t secure;        /**< Draw a dot per character (secureTextEntry). */
+    uint8_t keyboard_type; /**< An ER_KEYBOARD_TYPE_* value. */
 } ERTextInputProps;
 
 /**

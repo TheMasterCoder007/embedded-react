@@ -62,7 +62,8 @@ while the code that breaks it is still one line.
   `ellipsizeMode` is `'tail'` or `'clip'`. `visible` or an event on an `<Svg>` is not supported:
   wrap it in a `<View>` or `<Pressable>`.
 - `<TextInput>`, `<Switch>`, `<ActivityIndicator>`, `Animated.View`/`Text`/`Image` and a
-  module-level `setKeyboardConfig({...})` also compile.
+  module-level `setKeyboardConfig({...})` also compile. A `<TextInput keyboardType>` must be a constant:
+  `default`, `numeric` or a name in the config's `layouts`.
 - `<FlatList>` honours `data`, `renderItem`, `keyExtractor` and `style` only, and
   `renderItem` must destructure `({item, index})`. For anything more, use `<ScrollView>` with `.map`.
 - `<SectionList>` is unrolled at build time, so the number of sections is fixed: write `sections`

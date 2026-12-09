@@ -185,12 +185,48 @@ typedef struct
 /** @brief The size of the package's keyboard table header. */
 static inline uint32_t erb_keyboard_header_size(const ErbProgram* program)
 {
-    if (program->format_minor >= ERB_FORMAT_MINOR_KEY_REPEAT)
+    if (program->format_minor >= ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS)
     {
         return ERB_KEYBOARD_HEADER_SIZE;
     }
+    if (program->format_minor >= ERB_FORMAT_MINOR_KEY_REPEAT)
+    {
+        return ERB_KEYBOARD_HEADER_SIZE_BEFORE_LAYOUTS;
+    }
     return program->format_minor >= ERB_FORMAT_MINOR_KEY_PRESSED ? ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_REPEAT
                                                                  : ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_PRESSED;
+}
+
+/** @brief A keyboard table's counts, and where each run of its records starts. */
+typedef struct
+{
+    uint16_t layouts;        /**< Named layouts. */
+    uint16_t default_layers; /**< The default layout's layers, which come first. */
+    uint32_t layers;         /**< Every layout's. */
+    uint16_t rows;
+    uint16_t keys;
+    const uint8_t* layout_groups;
+    const uint8_t* layer_groups;
+    const uint8_t* row_groups;
+    const uint8_t* key_records;
+} ErbKeyboardTable;
+
+/** @brief Reads a keyboard table's header. The table must be at least erb_keyboard_header_size() long. */
+static inline ErbKeyboardTable erb_keyboard_table(const ErbProgram* program, const uint8_t* table)
+{
+    const bool has_layouts = program->format_minor >= ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS;
+    ErbKeyboardTable keyboard;
+    keyboard.layouts = has_layouts ? erb_u16(table + ERB_KEYBOARD_LAYOUT_COUNT_AT) : 0u;
+    keyboard.default_layers = erb_u16(table + ERB_KEYBOARD_LAYER_COUNT_AT);
+    keyboard.layers =
+        (uint32_t)keyboard.default_layers + (has_layouts ? erb_u16(table + ERB_KEYBOARD_LAYOUT_LAYER_COUNT_AT) : 0u);
+    keyboard.rows = erb_u16(table + ERB_KEYBOARD_ROW_COUNT_AT);
+    keyboard.keys = erb_u16(table + ERB_KEYBOARD_KEY_COUNT_AT);
+    keyboard.layout_groups = table + erb_keyboard_header_size(program);
+    keyboard.layer_groups = keyboard.layout_groups + (uint32_t)keyboard.layouts * ERB_KEYBOARD_GROUP_SIZE;
+    keyboard.row_groups = keyboard.layer_groups + keyboard.layers * ERB_KEYBOARD_GROUP_SIZE;
+    keyboard.key_records = keyboard.row_groups + (uint32_t)keyboard.rows * ERB_KEYBOARD_GROUP_SIZE;
+    return keyboard;
 }
 
 /* Record accessors. */

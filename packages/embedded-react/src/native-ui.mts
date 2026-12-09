@@ -17,7 +17,11 @@
 // The QuickJS C bridge (native_ui_bridge.c) installs a global `NativeUI` object before the
 // bundle runs. Re-export it so the rest of the JS imports it cleanly instead of touching the
 // global directly.
-import type {KeyboardConfig, ScrollPosition} from './embedded-react/index.d.ts';
+import type {
+  KeyboardConfig,
+  KeyboardKey,
+  ScrollPosition,
+} from './embedded-react/index.d.ts';
 import type {HostProps} from './props.mts';
 
 /** A function the bridge runs a frame or a native event through. */
@@ -26,6 +30,11 @@ export type Batcher = (
   firstArgument: unknown,
   secondArgument: unknown,
 ) => unknown;
+
+/** A keyboard config as the engine takes it: the named layouts in order, each one's layers. */
+export interface NativeKeyboardConfig extends Omit<KeyboardConfig, 'layouts'> {
+  layouts: KeyboardKey[][][][];
+}
 
 /** Where the on-screen keyboard is, in screen pixels. */
 export interface KeyboardFrame {
@@ -88,7 +97,7 @@ export interface NativeUIBridge {
 
   keyboardFrame(): KeyboardFrame | undefined;
   setKeyboardListener(listener: (shown: boolean) => void): void;
-  setKeyboardConfig(config: KeyboardConfig | null): void;
+  setKeyboardConfig(config: NativeKeyboardConfig | null): void;
   dismissKeyboard(): void;
 
   // Runs after the host changes the `screen` size. `followed` says the app lays out again when it does.

@@ -26,10 +26,10 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 export const FORMAT_MAJOR = 1;
-export const FORMAT_MINOR = 24;
+export const FORMAT_MINOR = 25;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
-export const ENGINE_ABI = 5;
+export const ENGINE_ABI = 6;
 
 export const PACKAGE_TAG = 'erb';
 
@@ -71,7 +71,7 @@ export const TAPE_HEADER_SIZE = 16;
 export const PAINT_SIZE = 24;
 export const GRADIENT_SIZE = 24;
 export const STOP_SIZE = 8;
-export const KEYBOARD_HEADER_SIZE = 36;
+export const KEYBOARD_HEADER_SIZE = 40;
 export const KEYBOARD_GROUP_SIZE = 4;
 export const KEYBOARD_KEY_SIZE = 8;
 
@@ -680,6 +680,7 @@ const PROPS_IN_ORDER: [field: string, kind: PropKindName, max?: number][] = [
   ['vector_dash_offset', 'float'],
   ['paging_enabled', 'bool'],
   ['snap_to_interval', 'u16'],
+  ['keyboard_type', 'u8'],
 ];
 
 /** Span props start at this id, SPAN_STRIDE ids per span. */

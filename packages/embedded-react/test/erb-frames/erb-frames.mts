@@ -1193,6 +1193,30 @@ const SCENARIOS: Scenario[] = [
     screen: PORTRAIT,
     taps: '120,30',
   },
+  // The second input brings up the engine's number pad: "120".
+  {
+    name: 'keyboard-layouts-numeric',
+    file: fixture('keyboard-layouts'),
+    screen: PORTRAIT,
+    taps: '120,76 30,215 90,215 90,305',
+    flowA: true,
+  },
+  // Then the third, whose named layout is two rows: the strip shrinks. "c", its second layer, "E".
+  {
+    name: 'keyboard-layouts-named',
+    file: fixture('keyboard-layouts'),
+    screen: PORTRAIT,
+    taps: '120,76 30,215 90,215 90,305 120,122 90,275 228,275 162,275',
+    flowA: true,
+  },
+  // Then the first, which names no layout: the app's default one. "yz".
+  {
+    name: 'keyboard-layouts-default',
+    file: fixture('keyboard-layouts'),
+    screen: PORTRAIT,
+    taps: '120,76 30,215 90,215 90,305 120,122 90,275 228,275 162,275 120,30 180,245 60,275',
+    flowA: true,
+  },
   // One package with named panels, at each of them.
   {
     name: 'responsive-panels-portrait',
