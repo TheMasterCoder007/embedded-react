@@ -973,6 +973,20 @@ static void test_keyboard_pressed_key(void)
     er_commit();
     assert(s_framebuffer[KEY_Q_PROBE] == key_color && "A cancelled touch must lift the key");
 
+    /* Two fingers on two keys: each key is pressed until its own finger lifts. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
+    embedded_renderer_touch(1, ER_TOUCH_DOWN, 40, 150);
+    er_commit();
+    assert(s_framebuffer[KEY_Q_PROBE] == PRESSED_COLOR && "A second key down must not lift the first");
+    assert(s_framebuffer[KEY_W_PROBE] == PRESSED_COLOR && "The second finger's key must draw pressed");
+    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 150);
+    er_commit();
+    assert(s_framebuffer[KEY_Q_PROBE] == key_color && "The first finger's key must lift with it");
+    assert(s_framebuffer[KEY_W_PROBE] == PRESSED_COLOR && "The second finger's key must stay pressed");
+    embedded_renderer_touch(1, ER_TOUCH_UP, 40, 150);
+    er_commit();
+    assert(s_framebuffer[KEY_W_PROBE] == key_color && "The second finger's key must lift with it");
+
     er_text_input_blur();
     er_keyboard_set_config(NULL);
     printf("PASS: test_keyboard_pressed_key\n");

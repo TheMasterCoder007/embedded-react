@@ -27,7 +27,6 @@
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#define ER_MAX_TOUCHES 5U
 #define ER_LONG_PRESS_MS 500U          /**< Long-press hold time when a node sets no delayLongPress of its own. */
 #define ER_SCROLL_SLOP 5               /**< Minimum cumulative pan distance in pixels before auto-scroll claims. */
 #define ER_SCROLL_FRICTION 0.002f      /**< Velocity decay per millisecond (≈ React Native deceleration:0.998/frame). */

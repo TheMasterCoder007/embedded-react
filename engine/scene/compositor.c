@@ -253,11 +253,22 @@ static uint8_t s_keyboard_layer = 0; /**< Active key layer index into the (defau
 #if ERUI_ONSCREEN_KEYBOARD
 /** @brief Key rects a press or release changed since the last commit. More than this repaints the strip. */
 #define ER_KEYBOARD_PRESS_RECTS_MAX 4
-static const ERKeyboardKey* s_keyboard_pressed_key = NULL; /**< Key drawn pressed, or NULL. */
-static uint8_t s_keyboard_pressed_finger = 0;              /**< Finger holding it down. */
-static ERRect s_keyboard_pressed_rect;                     /**< Its screen rect. */
+/** @brief The key a finger holds down (NULL for none), and its screen rect. */
+typedef struct
+{
+    const ERKeyboardKey* key;
+    ERRect rect;
+} ERKeyboardPress;
+static ERKeyboardPress s_keyboard_presses[ER_MAX_TOUCHES]; /**< By finger. */
 static ERRect s_keyboard_press_rects[ER_KEYBOARD_PRESS_RECTS_MAX];
 static uint8_t s_keyboard_press_rect_count = 0;
+
+/** @brief Forgets every pressed key, for when the strip repaints whole. */
+static void keyboard_release_keys(void)
+{
+    for (uint8_t finger_id = 0U; finger_id < ER_MAX_TOUCHES; finger_id++)
+        s_keyboard_presses[finger_id].key = NULL;
+}
 #endif
 static ERKeyboardListener s_keyboard_listener = NULL; /**< Told when the keyboard shows or hides. */
 static void* s_keyboard_listener_data = NULL;
@@ -4072,7 +4083,7 @@ void er_node_destroy(ERNode* node)
         s_keyboard_dirty = true;
         s_keyboard_layer = 0;
 #if ERUI_ONSCREEN_KEYBOARD
-        s_keyboard_pressed_key = NULL;
+        keyboard_release_keys();
 #endif
     }
     /* A destroyed node that was still linked into the tree changes its siblings' layout. */
@@ -4697,7 +4708,7 @@ void er_text_input_focus(ERNode* node)
     s_keyboard_dirty = true; /* focus is changing → repaint the on-screen keyboard strip (show or hide) */
     s_keyboard_layer = 0;    /* a freshly focused input starts on the lowercase layer */
 #if ERUI_ONSCREEN_KEYBOARD
-    s_keyboard_pressed_key = NULL;
+    keyboard_release_keys();
 #endif
 
     /* Blur the currently focused node first. */
@@ -5542,7 +5553,7 @@ void er_keyboard_set_config(const ERKeyboardConfig* config)
     s_keyboard_config = config;
     s_keyboard_layer = 0;
     s_keyboard_dirty = true;
-    s_keyboard_pressed_key = NULL;
+    keyboard_release_keys();
 }
 
 bool er_keyboard_active(void)
@@ -5684,8 +5695,10 @@ static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
     const uint32_t active_color = config->key_active_color ? config->key_active_color : ER_KEYBOARD_KEY_ACTIVE_COLOR;
     const uint32_t pressed_color =
         config->key_pressed_color ? config->key_pressed_color : ER_KEYBOARD_KEY_PRESSED_COLOR;
-    const uint32_t fill_color =
-        hit->key == s_keyboard_pressed_key ? pressed_color : (hit->highlight ? active_color : key_color);
+    bool pressed = false;
+    for (uint8_t finger_id = 0U; finger_id < ER_MAX_TOUCHES; finger_id++)
+        pressed = pressed || s_keyboard_presses[finger_id].key == hit->key;
+    const uint32_t fill_color = pressed ? pressed_color : (hit->highlight ? active_color : key_color);
     const uint32_t label_color = config->label_color ? config->label_color : ER_KEYBOARD_LABEL_COLOR;
     const int radius = config->key_radius_px ? (int)config->key_radius_px : ER_KEYBOARD_KEY_RADIUS;
     const int font_size = config->font_size_px ? (int)config->font_size_px : ER_KEYBOARD_FONT_SIZE;
@@ -5755,27 +5768,27 @@ static void er_kbd_damage_key(const ERRect* rect)
     s_keyboard_press_rects[s_keyboard_press_rect_count++] = *rect;
 }
 
-/** @brief Changes which key draws pressed (NULL for none), repainting the old and the new one. */
+/** @brief Changes which key a finger holds down (NULL for none), repainting the old and the new one. */
 static void er_kbd_set_pressed(const ERKeyboardKey* key, const ERRect* rect, uint8_t finger_id)
 {
-    if (key == s_keyboard_pressed_key)
+    ERKeyboardPress* press = &s_keyboard_presses[finger_id];
+    if (key == press->key)
         return;
-    if (s_keyboard_pressed_key)
-        er_kbd_damage_key(&s_keyboard_pressed_rect);
-    s_keyboard_pressed_key = key;
+    if (press->key)
+        er_kbd_damage_key(&press->rect);
+    press->key = key;
     if (key)
     {
-        s_keyboard_pressed_rect = *rect;
-        s_keyboard_pressed_finger = finger_id;
+        press->rect = *rect;
         er_kbd_damage_key(rect);
     }
 }
 
 bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 {
-    const bool holds_key = s_keyboard_pressed_key && finger_id == s_keyboard_pressed_finger;
-    if (!er_keyboard_active())
+    if (finger_id >= ER_MAX_TOUCHES || !er_keyboard_active())
         return false;
+    const ERKeyboardKey* held_key = s_keyboard_presses[finger_id].key;
     ERNode* root = er_get_node(s_root_tag);
     if (!root)
         return false;
@@ -5785,9 +5798,8 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
     er_keyboard_rect(screen_width, screen_height, &strip);
     if (x < strip.x || x >= strip.x + strip.width || y < strip.y || y >= strip.y + strip.height)
     {
-        if (holds_key)
-            er_kbd_set_pressed(NULL, NULL, finger_id); /* the finger left the keyboard */
-        return false;                                  /* outside the keyboard → let the scene handle the touch */
+        er_kbd_set_pressed(NULL, NULL, finger_id); /* the finger left the keyboard */
+        return false;                              /* outside the keyboard → let the scene handle the touch */
     }
     ERKbdHit search;
     search.x = x;
@@ -5803,7 +5815,7 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
                 case ER_KEYBOARD_KEY_LAYER:
                     s_keyboard_layer = search.key->layer;
                     s_keyboard_dirty = true; /* the whole keyboard relabels → repaint its strip next commit */
-                    s_keyboard_pressed_key = NULL;
+                    keyboard_release_keys();
                     break;
                 case ER_KEYBOARD_KEY_BACKSPACE:
                     er_text_input_key(ER_KEY_BACKSPACE, NULL);
@@ -5834,11 +5846,11 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
             er_kbd_foreach(screen_width, screen_height, er_kbd_hit_one, &search);
         er_kbd_set_pressed(search.key, &search.rect, finger_id);
     }
-    else if (holds_key)
+    else if (held_key)
     {
         if (phase == ER_TOUCH_MOVE)
             er_kbd_foreach(screen_width, screen_height, er_kbd_hit_one, &search);
-        if (search.key != s_keyboard_pressed_key)
+        if (search.key != held_key)
             er_kbd_set_pressed(NULL, NULL, finger_id); /* lifted, cancelled or moved off the key */
     }
     return true; /* consume all phases inside the keyboard so they never reach the scene */
@@ -6065,7 +6077,7 @@ void er_reset(void)
     s_focused_input_tag = ER_INVALID_TAG;
     s_keyboard_shown = false; /* the old scene's listener is not told */
 #if ERUI_ONSCREEN_KEYBOARD
-    s_keyboard_pressed_key = NULL;
+    keyboard_release_keys();
     s_keyboard_press_rect_count = 0;
 #endif
     s_last_cursor_phase = ER_CURSOR_PHASE_UNKNOWN;

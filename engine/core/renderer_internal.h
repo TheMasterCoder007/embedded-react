@@ -647,6 +647,9 @@ void er_input_set_move_coalescing(bool enabled);
  */
 void er_text_input_key(uint32_t keycode, const char* utf8_char);
 
+/** @brief Fingers tracked at once. */
+#define ER_MAX_TOUCHES 5U
+
 /** @brief True when the software keyboard should be drawn (enabled + a TextInput is focused). */
 bool er_keyboard_active(void);
 
