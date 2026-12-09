@@ -185,7 +185,11 @@ typedef struct
 /** @brief The size of the package's keyboard table header. */
 static inline uint32_t erb_keyboard_header_size(const ErbProgram* program)
 {
-    return program->format_minor >= ERB_FORMAT_MINOR_KEY_PRESSED ? ERB_KEYBOARD_HEADER_SIZE
+    if (program->format_minor >= ERB_FORMAT_MINOR_KEY_REPEAT)
+    {
+        return ERB_KEYBOARD_HEADER_SIZE;
+    }
+    return program->format_minor >= ERB_FORMAT_MINOR_KEY_PRESSED ? ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_REPEAT
                                                                  : ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_PRESSED;
 }
 

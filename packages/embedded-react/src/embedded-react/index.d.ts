@@ -1542,6 +1542,10 @@ export interface KeyboardConfig {
   keyGap?: number;
   keyRadius?: number;
   gridColumns?: number;
+  /** Milliseconds a character or backspace key is held before it repeats (default 500). */
+  keyRepeatDelay?: number;
+  /** Milliseconds between repeats after that (default 80). */
+  keyRepeatInterval?: number;
   layers?: KeyboardKey[][][];
 }
 

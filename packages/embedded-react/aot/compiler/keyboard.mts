@@ -189,6 +189,8 @@ const lowerConfig = withLoc((configArgument: t.Node): IrKeyboard => {
     keyGap: kbdSize(config.keyGap),
     keyRadius: kbdSize(config.keyRadius),
     fontSize: kbdSize(config.fontSize),
+    keyRepeatDelay: kbdSize(config.keyRepeatDelay),
+    keyRepeatInterval: kbdSize(config.keyRepeatInterval),
     panelColor: kbdColor(config.panelColor),
     keyColor: kbdColor(config.keyColor),
     keyActiveColor: kbdColor(config.keyActiveColor),

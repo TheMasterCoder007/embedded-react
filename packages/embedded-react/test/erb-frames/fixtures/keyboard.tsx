@@ -1,5 +1,5 @@
 // setKeyboardConfig with a layout of its own: two layers, a shift key lit on the second, a space bar, a backspace
-// and a done key, in colors and sizes of its own.
+// and a done key, in colors and sizes of its own, with key repeat times of its own.
 import {useState} from 'react';
 import {
   View,
@@ -20,6 +20,8 @@ setKeyboardConfig({
   keyActiveColor: '#f4a261',
   keyPressedColor: '#2a9d8f',
   labelColor: '#f0f0f0',
+  keyRepeatDelay: 600,
+  keyRepeatInterval: 100,
   layers: [
     [
       [

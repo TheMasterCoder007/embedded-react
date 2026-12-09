@@ -258,14 +258,19 @@ typedef struct
 {
     const ERKeyboardKey* key;
     ERRect rect;
+    bool repeats;            /**< The finger typed this key, so holding it types it again. */
+    bool repeating;          /**< Past the delay. */
+    uint32_t repeat_wait_ms; /**< Time held since the key last acted. */
 } ERKeyboardPress;
 static ERKeyboardPress s_keyboard_presses[ER_MAX_TOUCHES]; /**< By finger. */
 static ERRect s_keyboard_press_rects[ER_KEYBOARD_PRESS_RECTS_MAX];
 static uint8_t s_keyboard_press_rect_count = 0;
+static uint32_t s_keyboard_release_count = 0; /**< Times every key was released at once. */
 
 /** @brief Forgets every pressed key, for when the strip repaints whole. */
 static void keyboard_release_keys(void)
 {
+    s_keyboard_release_count++;
     for (uint8_t finger_id = 0U; finger_id < ER_MAX_TOUCHES; finger_id++)
         s_keyboard_presses[finger_id].key = NULL;
 }
@@ -5525,7 +5530,7 @@ static const ERKeyboardRow s_symbol_rows[] = {
 
 static const ERKeyboardLayer s_keyboard_default_layers[4] = {
     {s_lower_rows, 4}, {s_upper_rows, 4}, {s_number_rows, 4}, {s_symbol_rows, 4}};
-static const ERKeyboardConfig s_keyboard_default_config = {s_keyboard_default_layers, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+static const ERKeyboardConfig s_keyboard_default_config = {.layers = s_keyboard_default_layers, .layer_count = 4};
 static const ERKeyboardConfig* s_keyboard_config = NULL; /**< app override; NULL = built-in default */
 
 /** @brief The active keyboard config (app-supplied or the built-in default). */
@@ -5592,6 +5597,10 @@ static int er_kbd_rows(void)
 #define ER_KEYBOARD_KEY_PRESSED_COLOR 0xFF6F8FBCU
 #define ER_KEYBOARD_LABEL_COLOR 0xFFE7EDF5U
 #define ER_KEYBOARD_PANEL_COLOR 0xFF12181FU
+#define ER_KEYBOARD_REPEAT_DELAY_MS 500U
+#define ER_KEYBOARD_REPEAT_INTERVAL_MS 80U
+/** @brief Repeats one tick types at most, so a long frame does not type a burst. */
+#define ER_KEYBOARD_REPEATS_PER_TICK 4U
 
 /** @brief Gap (px) kept between a focused input and the keyboard strip above it. */
 #define ER_KEYBOARD_INPUT_CLEARANCE 8
@@ -5777,10 +5786,55 @@ static void er_kbd_set_pressed(const ERKeyboardKey* key, const ERRect* rect, uin
     if (press->key)
         er_kbd_damage_key(&press->rect);
     press->key = key;
+    press->repeats = false;
+    press->repeating = false;
+    press->repeat_wait_ms = 0U;
     if (key)
     {
         press->rect = *rect;
         er_kbd_damage_key(rect);
+    }
+}
+
+/** @brief Types a character or backspace key into the focused input. */
+static void er_kbd_type_key(const ERKeyboardKey* key)
+{
+    if (key->type == ER_KEYBOARD_KEY_BACKSPACE)
+        er_text_input_key(ER_KEY_BACKSPACE, NULL);
+    else
+        er_text_input_key(0, key->text ? key->text : "");
+}
+
+void er_keyboard_tick(uint32_t delta_ms)
+{
+    const ERKeyboardConfig* config = er_kbd_cfg();
+    const uint32_t delay_ms = config->key_repeat_delay_ms ? config->key_repeat_delay_ms : ER_KEYBOARD_REPEAT_DELAY_MS;
+    const uint32_t interval_ms =
+        config->key_repeat_interval_ms ? config->key_repeat_interval_ms : ER_KEYBOARD_REPEAT_INTERVAL_MS;
+    for (uint8_t finger_id = 0U; finger_id < ER_MAX_TOUCHES; finger_id++)
+    {
+        ERKeyboardPress* press = &s_keyboard_presses[finger_id];
+        if (!press->key || !press->repeats)
+            continue;
+        press->repeat_wait_ms =
+            UINT32_MAX - press->repeat_wait_ms < delta_ms ? UINT32_MAX : press->repeat_wait_ms + delta_ms;
+        /* Typing runs app code, which can put the keyboard away or change its layout: both release the key. */
+        uint8_t repeats_typed = 0U;
+        while (press->key && press->repeats && er_keyboard_active())
+        {
+            const uint32_t wait_ms = press->repeating ? interval_ms : delay_ms;
+            if (press->repeat_wait_ms < wait_ms)
+                break;
+            if (repeats_typed == ER_KEYBOARD_REPEATS_PER_TICK)
+            {
+                press->repeat_wait_ms = 0U; /* drop the rest of a long frame */
+                break;
+            }
+            press->repeat_wait_ms -= wait_ms;
+            press->repeating = true;
+            repeats_typed++;
+            er_kbd_type_key(press->key);
+        }
     }
 }
 
@@ -5807,6 +5861,7 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
     search.key = NULL;
     if (phase == ER_TOUCH_DOWN)
     {
+        const ERKeyboardKey* typed_key = NULL;
         er_kbd_foreach(screen_width, screen_height, er_kbd_hit_one, &search);
         if (search.key)
         {
@@ -5816,9 +5871,6 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
                     s_keyboard_layer = search.key->layer;
                     s_keyboard_dirty = true; /* the whole keyboard relabels → repaint its strip next commit */
                     keyboard_release_keys();
-                    break;
-                case ER_KEYBOARD_KEY_BACKSPACE:
-                    er_text_input_key(ER_KEY_BACKSPACE, NULL);
                     break;
                 case ER_KEYBOARD_KEY_DONE:
                 {
@@ -5833,10 +5885,17 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
                     }
                     break;
                 }
+                case ER_KEYBOARD_KEY_BACKSPACE:
                 case ER_KEYBOARD_KEY_CHAR:
                 default:
-                    er_text_input_key(0, search.key->text ? search.key->text : "");
+                {
+                    /* A handler that moves the focus or changes the layout releases the key: no repeat. */
+                    const uint32_t release_count = s_keyboard_release_count;
+                    er_kbd_type_key(search.key);
+                    if (s_keyboard_release_count == release_count)
+                        typed_key = search.key;
                     break;
+                }
             }
         }
         /* The key now under the finger draws pressed: the key's action may have changed the layer or the
@@ -5845,6 +5904,11 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
         if (er_keyboard_active())
             er_kbd_foreach(screen_width, screen_height, er_kbd_hit_one, &search);
         er_kbd_set_pressed(search.key, &search.rect, finger_id);
+        /* Only a key this press typed repeats, not the one a layer switch put under the finger. */
+        ERKeyboardPress* press = &s_keyboard_presses[finger_id];
+        press->repeats = search.key && search.key == typed_key;
+        press->repeating = false;
+        press->repeat_wait_ms = 0U;
     }
     else if (held_key)
     {
@@ -5871,6 +5935,10 @@ void er_keyboard_draw(int screen_width, int screen_height)
 {
     (void)screen_width;
     (void)screen_height;
+}
+void er_keyboard_tick(uint32_t delta_ms)
+{
+    (void)delta_ms;
 }
 bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 {

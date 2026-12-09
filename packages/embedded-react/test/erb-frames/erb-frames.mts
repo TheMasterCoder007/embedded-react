@@ -1161,6 +1161,15 @@ const SCENARIOS: Scenario[] = [
     taps: '120,30 24,245 72,245_',
     flowA: true,
   },
+  // A finger held on "a": typed once, then four repeats.
+  {
+    name: 'keyboard-repeat',
+    file: fixture('keyboard'),
+    screen: PORTRAIT,
+    taps: '120,30 24,245_',
+    settle: 950,
+    flowA: true,
+  },
   // Then done, which puts the keyboard away.
   {
     name: 'keyboard-done',

@@ -189,7 +189,8 @@ typedef struct
 {
     uint16_t row_height;
     uint8_t grid_columns, key_gap, key_radius, font_size;
-    uint32_t colors[5]; /**< Panel, key, active key, label and, since minor 23, pressed key. */
+    uint32_t colors[5];     /**< Panel, key, active key, label and, since minor 23, pressed key. */
+    uint16_t key_repeat[2]; /**< Delay and interval, since minor 24. */
     TGroup layers[12];
     uint32_t layer_count;
     TGroup rows[12];
@@ -689,6 +690,8 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
             const int color_count = package->minor >= ERB_FORMAT_MINOR_KEY_PRESSED ? 5 : 4;
             for (int color = 0; color < color_count; color++)
                 tb_u32(buffer, keyboard->colors[color]);
+            for (int field = 0; package->minor >= ERB_FORMAT_MINOR_KEY_REPEAT && field < 2; field++)
+                tb_u16(buffer, keyboard->key_repeat[field]);
             for (uint32_t index = 0; index < keyboard->layer_count; index++)
             {
                 tb_u16(buffer, keyboard->layers[index].first);

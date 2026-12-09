@@ -3770,6 +3770,10 @@ static JSValue js_set_keyboard_config(JSContext* ctx, JSValueConst this_val, int
         config->key_radius_px = (uint8_t)number;
     if (kbd_int(ctx, config_object, "gridColumns", &number))
         config->grid_columns = (uint8_t)number;
+    if (kbd_int(ctx, config_object, "keyRepeatDelay", &number))
+        config->key_repeat_delay_ms = (uint16_t)number;
+    if (kbd_int(ctx, config_object, "keyRepeatInterval", &number))
+        config->key_repeat_interval_ms = (uint16_t)number;
 
     JSValue layers = JS_GetPropertyStr(ctx, config_object, "layers");
     if (JS_IsArray(layers))

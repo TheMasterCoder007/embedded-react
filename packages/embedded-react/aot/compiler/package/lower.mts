@@ -2965,6 +2965,8 @@ function keyboardTable(
     keyActiveColor: keyboard.keyActiveColor ?? 0,
     labelColor: keyboard.labelColor ?? 0,
     keyPressedColor: keyboard.keyPressedColor ?? 0,
+    keyRepeatDelay: (keyboard.keyRepeatDelay ?? 0) & 0xffff,
+    keyRepeatInterval: (keyboard.keyRepeatInterval ?? 0) & 0xffff,
   };
 }
 

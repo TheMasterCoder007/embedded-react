@@ -908,6 +908,15 @@ static void commit_changes_only_key_q(const char* step)
     assert(key_damaged && "A press or release must damage its key");
 }
 
+/** @brief ER_EVENT_SUBMIT_EDITING callback that only counts. */
+static void on_count_submit(ERNode* node, const EREventData* data, void* user_data)
+{
+    (void)node;
+    (void)data;
+    (void)user_data;
+    s_submit_count++;
+}
+
 /** @brief A key draws pressed while its finger is down on it, and only that key repaints. */
 static void test_keyboard_pressed_key(void)
 {
@@ -990,6 +999,136 @@ static void test_keyboard_pressed_key(void)
     er_text_input_blur();
     er_keyboard_set_config(NULL);
     printf("PASS: test_keyboard_pressed_key\n");
+}
+
+/** @brief A one-row layout of 80 px keys: "a", backspace, a key to layer 1 and done. Layer 1 is all "b". */
+#define REPEAT_KEY_A_X 40
+#define REPEAT_KEY_BACKSPACE_X 120
+#define REPEAT_KEY_LAYER_X 200
+#define REPEAT_KEY_DONE_X 280
+#define REPEAT_KEY_Y 220
+#define REPEAT_DELAY_MS 300U
+#define REPEAT_INTERVAL_MS 100U
+
+/** @brief Runs the engine for @p duration_ms in 10 ms frames. */
+static void run_for(uint32_t duration_ms)
+{
+    for (uint32_t elapsed_ms = 0U; elapsed_ms < duration_ms; elapsed_ms += 10U)
+    {
+        er_commit();
+        embedded_renderer_tick(10U);
+    }
+}
+
+/** @brief ER_EVENT_CHANGE_TEXT callback that hands the focus to the input in user_data. */
+static void change_focuses_other(ERNode* node, const EREventData* data, void* user_data)
+{
+    (void)node;
+    (void)data;
+    er_text_input_focus((ERNode*)user_data);
+}
+
+/** @brief A held character or backspace key repeats after the delay, then at the interval. Other keys act once. */
+static void test_keyboard_key_repeat(void)
+{
+    init_backend();
+    er_reset();
+    static const ERKeyboardKey k_first_keys[] = {
+        {"a", "a", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+        {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 1, 0xFFU},
+        {"2", NULL, ER_KEYBOARD_KEY_LAYER, 1, 1, 0xFFU},
+        {"OK", NULL, ER_KEYBOARD_KEY_DONE, 0, 1, 0xFFU},
+    };
+    static const ERKeyboardKey k_second_keys[] = {
+        {"b", "b", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+        {"b", "b", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+        {"b", "b", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+        {"b", "b", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+    };
+    static const ERKeyboardRow k_first_rows[] = {{k_first_keys, 4}};
+    static const ERKeyboardRow k_second_rows[] = {{k_second_keys, 4}};
+    static const ERKeyboardLayer k_layers[] = {{k_first_rows, 1}, {k_second_rows, 1}};
+    static const ERKeyboardConfig k_config = {
+        .layers = k_layers,
+        .layer_count = 2,
+        .grid_columns = 4,
+        .row_height_px = 40,
+        .key_repeat_delay_ms = REPEAT_DELAY_MS,
+        .key_repeat_interval_ms = REPEAT_INTERVAL_MS,
+    };
+    er_keyboard_set_config(&k_config);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    ERNode* text_input = append_text_input(root);
+    er_text_input_set_text(text_input, "0123456789");
+    er_text_input_focus(text_input);
+    er_commit();
+
+    /* Backspace: once on the press, once at the delay, then once per interval. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+    assert(strcmp(text_input->input_text, "012345678") == 0 && "The press must delete once");
+    run_for(REPEAT_DELAY_MS - 10U);
+    assert(strcmp(text_input->input_text, "012345678") == 0 && "No repeat before the delay");
+    run_for(10U);
+    assert(strcmp(text_input->input_text, "01234567") == 0 && "The first repeat comes at the delay");
+    run_for(3U * REPEAT_INTERVAL_MS);
+    assert(strcmp(text_input->input_text, "01234") == 0 && "Then one delete per interval");
+    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+    run_for(1000U);
+    assert(strcmp(text_input->input_text, "01234") == 0 && "A lifted key must stop repeating");
+
+    /* A character key repeats too, until the finger leaves it. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    run_for(REPEAT_DELAY_MS + REPEAT_INTERVAL_MS);
+    assert(strcmp(text_input->input_text, "01234aaa") == 0 && "A held character key must repeat");
+    embedded_renderer_touch(0, ER_TOUCH_MOVE, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+    run_for(1000U);
+    assert(strcmp(text_input->input_text, "01234aaa") == 0 && "A key the finger left must stop repeating");
+    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+
+    /* A frame much longer than the interval types a few repeats, not one per interval missed. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+    embedded_renderer_tick(60000U);
+    assert(strcmp(text_input->input_text, "012") == 0 && "A long frame must not delete a burst");
+    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+
+    /* A held layer key switches once, and the "b" it puts under the finger is not typed. */
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_LAYER_X, REPEAT_KEY_Y);
+    run_for(1000U);
+    assert(strcmp(text_input->input_text, "012") == 0 && "A held layer key must type nothing");
+    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_LAYER_X, REPEAT_KEY_Y);
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    assert(strcmp(text_input->input_text, "012b") == 0 && "The layer key must have switched the layer");
+
+    /* A held done key submits once. */
+    er_keyboard_set_config(&k_config); /* back to the first layer */
+    s_submit_count = 0;
+    er_event_set(text_input, ER_EVENT_SUBMIT_EDITING, on_count_submit, NULL);
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_DONE_X, REPEAT_KEY_Y);
+    run_for(1000U);
+    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_DONE_X, REPEAT_KEY_Y);
+    assert(s_submit_count == 1 && "A held done key must submit once");
+    assert(strcmp(text_input->input_text, "012b") == 0);
+
+    /* A key whose change handler moves the focus does not repeat into the next input. */
+    ERNode* next_input = append_text_input(root);
+    er_text_input_focus(text_input);
+    er_commit();
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, change_focuses_other, next_input);
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    assert(strcmp(text_input->input_text, "012ba") == 0 && next_input->is_focused);
+    run_for(1000U);
+    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    assert(strcmp(next_input->input_text, "") == 0 && "A key must not repeat into a newly focused input");
+
+    er_keyboard_set_config(NULL);
+    printf("PASS: test_keyboard_key_repeat\n");
 }
 #endif
 
@@ -1157,6 +1296,7 @@ int main(void)
     test_keyboard_done_submits();
     test_keyboard_done_keeps_a_new_focus();
     test_keyboard_pressed_key();
+    test_keyboard_key_repeat();
 #endif
     test_modal_visible();
     test_flatlist_scrolls();

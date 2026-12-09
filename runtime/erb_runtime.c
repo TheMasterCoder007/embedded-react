@@ -2015,6 +2015,7 @@ static void apply_keyboard(void)
     const uint16_t rows = erb_u16(table + ERB_KEYBOARD_ROW_COUNT_AT);
     const uint16_t keys = erb_u16(table + ERB_KEYBOARD_KEY_COUNT_AT);
     const bool has_key_pressed = program->format_minor >= ERB_FORMAT_MINOR_KEY_PRESSED;
+    const bool has_key_repeat = program->format_minor >= ERB_FORMAT_MINOR_KEY_REPEAT;
     const uint8_t* layer_groups = table + erb_keyboard_header_size(program);
     const uint8_t* row_groups = layer_groups + layers * ERB_KEYBOARD_GROUP_SIZE;
     const uint8_t* key_records = row_groups + rows * ERB_KEYBOARD_GROUP_SIZE;
@@ -2057,6 +2058,8 @@ static void apply_keyboard(void)
         .key_active_color = erb_u32(table + ERB_KEYBOARD_KEY_ACTIVE_COLOR_AT),
         .label_color = erb_u32(table + ERB_KEYBOARD_LABEL_COLOR_AT),
         .key_pressed_color = has_key_pressed ? erb_u32(table + ERB_KEYBOARD_KEY_PRESSED_COLOR_AT) : 0u,
+        .key_repeat_delay_ms = has_key_repeat ? erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_DELAY_AT) : 0u,
+        .key_repeat_interval_ms = has_key_repeat ? erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_INTERVAL_AT) : 0u,
     };
     er_keyboard_set_config(&s_keyboard);
 #endif

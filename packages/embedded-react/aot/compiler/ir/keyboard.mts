@@ -48,6 +48,9 @@ export interface IrKeyboard {
   keyGap: number | null;
   keyRadius: number | null;
   fontSize: number | null;
+  /** Milliseconds. */
+  keyRepeatDelay: number | null;
+  keyRepeatInterval: number | null;
   /** ARGB colors. */
   panelColor: number | null;
   keyColor: number | null;
