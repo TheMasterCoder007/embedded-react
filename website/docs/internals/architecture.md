@@ -30,8 +30,8 @@ demos/                  JSX demo apps (thermostat, watch-face) written against t
                         Each compiles through both flows.
 
 examples/               End-to-end host integrations: one engine + one backend + one flow,
-                        packaged for a board (linux, linux-aot, esp32-s3, esp32-2432s028r,
-                        rp2040-touch-lcd-1.69).
+                        packaged for a board (linux, linux-aot, esp32-s3, esp32-p4,
+                        esp32-2432s028r, rp2040-touch-lcd-1.69).
 
 tools/                  Developer tooling: the SDL simulator, the WebAssembly simulator build and
                         dev server, the release and version-sync scripts, the consumer smoke test.
@@ -112,7 +112,7 @@ and the [C engine](../api/c-engine.md) reference cover it from the outside;
 [Engine internals](./engine-internals.md) covers the inside.
 
 **The backends** (`backends/`) each implement `EmbeddedRenderBackend` for one API: `esp32-lcd`
-(RGB parallel, PSRAM framebuffer), `esp32-spi-lcd` (banded RGB565), `pico-spi-lcd` (RP2040, one
+(RGB parallel and MIPI-DSI, PSRAM framebuffer), `esp32-spi-lcd` (banded RGB565), `pico-spi-lcd` (RP2040, one
 RGB565 framebuffer), `dma2d` (STM32 Chrom-ART), `sdl` (desktop), `software` and `web` (the browser
 simulator). [Writing a backend](./writing-a-backend.md) is the guide.
 

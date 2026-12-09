@@ -1,0 +1,15 @@
+[scheme:er_psram_bss]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
+[mapping:engine_psram_bss]
+archive: libengine.a
+entries:
+    vector (default)
+    arc (default)
+    scratch_pool (default)
+    native_renderer (default)
+    vector_store (er_psram_bss)
+    vector_cache (er_psram_bss)
+    * (er_psram_bss)

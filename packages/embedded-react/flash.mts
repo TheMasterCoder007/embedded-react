@@ -166,6 +166,14 @@ export const BOARDS: Record<string, Board> = {
       {address: 0x710000, bytes: 0x200000},
     ],
   },
+  'esp32-p4': {
+    tool: 'esptool',
+    chip: 'esp32p4',
+    slots: [
+      {address: 0x410000, bytes: 0x400000},
+      {address: 0x810000, bytes: 0x400000},
+    ],
+  },
   'rp2040-touch-lcd-1.69': {
     tool: 'picotool',
     slots: [

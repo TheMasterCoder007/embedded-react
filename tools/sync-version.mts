@@ -272,6 +272,11 @@ const MANIFESTS: Manifest[] = [
     write: gitTagWrite,
   },
   {
+    path: 'examples/esp32/esp32-p4/CMakeLists.txt',
+    read: gitTagRead,
+    write: gitTagWrite,
+  },
+  {
     path: 'examples/esp32/esp32-2432s028r/CMakeLists.txt',
     read: gitTagRead,
     write: gitTagWrite,

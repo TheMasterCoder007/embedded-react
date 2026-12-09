@@ -54,6 +54,11 @@ export const WEATHER_OUTER_HEIGHT =
 const THERMOSTAT_WIDTH = THERMOSTAT_OUTER_WIDTH - 2 * CARD_PADDING;
 const THERMOSTAT_HEIGHT = THERMOSTAT_OUTER_HEIGHT - 2 * CARD_PADDING;
 export const WEATHER_WIDTH = WEATHER_OUTER_WIDTH - 2 * CARD_PADDING;
+// The forecast row's range bar: the card's inner width less the fixed columns and the five 12 px gaps.
+export const WEATHER_BAR_WIDTH = Math.max(
+  24,
+  WEATHER_WIDTH - (46 + 24 + 36 + 30 + 30) - 12 * 5,
+);
 
 // The dial box. The design crops its canvas to viewBox "0 34 320 232", which slices ~18 units off the top
 // of the r=134 guide ring (and more off the bottom) — on a real panel that just reads as "the dial is cut
@@ -157,10 +162,3 @@ export const OVERLAY = {
   alignItems: 'center',
   justifyContent: 'center',
 };
-
-// A Flow B panel's weather card: today, then the next few days. Flow A's has the 14-day chart.
-export const FORECAST = [
-  {key: 'tue', day: 'TUE', temps: '74° / 58°'},
-  {key: 'wed', day: 'WED', temps: '71° / 55°'},
-  {key: 'thu', day: 'THU', temps: '68° / 52°'},
-];

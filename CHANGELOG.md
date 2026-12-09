@@ -17,9 +17,15 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   run by the engine with no app code.
 - `ScrollView` takes `horizontal`, and `onMomentumScrollEnd` fires once when the content comes to rest.
 - `scrollTo(handle, {x, y, animated: true})` eases to the offset.
-- The ESP32 LCD backend drives MIPI-DSI panels on the ESP32-P4: `er_esp32_lcd_backend_init_dsi()`.
+- The ESP32 LCD backend drives MIPI-DSI panels on the ESP32-P4: `er_esp32_lcd_backend_init_dsi()`. Set
+  `CONFIG_LCD_DSI_ISR_CACHE_SAFE=y` so the panel keeps refreshing while flash is written.
 - The ESP32 LCD backend drives RGB888 panels, with no 16-bit banding on gradients and shadows.
 - ESP32-P4: `ER_LCD_PPA=1` draws opaque fills and copies through the pixel processing accelerator.
+- An ESP32-P4 example for the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B: Flow B, hot reload, and Wi-Fi through an
+  optional `wifi` native module.
+- `embedded-react flash` and `pack` take `--board esp32-p4`.
+- The thermostat demo's Flow B build has Wi-Fi, time zone and a network clock on boards with the example `wifi`
+  native module, as the ESP32-P4 example has.
 
 ### Changed
 

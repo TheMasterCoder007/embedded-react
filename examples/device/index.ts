@@ -14,14 +14,12 @@
  * limitations under the License.
  */
 
-// The native modules the board examples offer apps. An app imports the ones it uses, and each board's
-// native_modules.c builds its table from the headers generated from this file (include/).
-//
-// Every board has the chip. The thermometer and the motion sensor are optional: the S3 has no motion sensor, and the
-// CYD has neither.
-
 import {nativeModule} from 'embedded-react';
 import type {Int, Int64} from 'embedded-react';
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Declare Native Module Interfaces
+ ---------------------------------------------------------------------------------------------------------------------*/
 
 /** The board's chip. */
 export interface Chip {
@@ -59,6 +57,57 @@ export interface Motion {
   };
 }
 
+/** A network a Wi-Fi scan found. */
+export interface Network {
+  ssid: string;
+  /** Signal strength, in dBm. */
+  rssi: Int;
+  /** Whether it needs a password. */
+  secure: boolean;
+}
+
+/** Where the Wi-Fi station is. */
+export interface Status {
+  /** 0 idle, 1 connecting, 2 connected, 3 failed and retrying. */
+  state: Int;
+  /** Why the last attempt failed: 0 not failed, 1 most often a wrong password, 2 not in range, 3 another reason. */
+  fail: Int;
+  /** The network it is on or joining, empty when idle. */
+  ssid: string;
+}
+
+/** Wi-Fi: scan for networks, join one, and the network time and time zone the clock shows. */
+export interface Wifi {
+  /** Starts a scan, which `network` and `scanDone` bring. */
+  scan(): boolean;
+  /** Joins a network, saved once it connects. False when an argument is out of range. */
+  connect(ssid: string, password: string): boolean;
+  /** Leaves the network and deletes the saved one. */
+  forget(): boolean;
+  /** Applies and saves a POSIX TZ string, such as "PST8PDT,M3.2.0,M11.1.0". */
+  setTimeZone(zone: string): boolean;
+  /** The saved time zone as a POSIX TZ string, "UTC0" until one is set. */
+  timeZone(): string;
+  /** The current state, for an app that loads after the last `statusChanged`. */
+  status(): Status;
+  /** Whether the clock has synced over the network since boot, so `Date.now()` is the real time. */
+  timeKnown(): boolean;
+  /** The time zone's offset from UTC in seconds, daylight saving included: local time is `Date.now()` plus it. */
+  utcOffsetSeconds(): Int;
+  events: {
+    /** One per network a scan found, since a method can't return a list. */
+    network(network: Network): void;
+    /** Posted after the last `network`, with how many there were. */
+    scanDone(count: Int): void;
+    statusChanged(status: Status): void;
+  };
+}
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Export Native Modules
+ ---------------------------------------------------------------------------------------------------------------------*/
+
 export const Chip = nativeModule<Chip>('chip', 1);
 export const Thermometer = nativeModule.optional<Thermometer>('thermometer', 1);
 export const Motion = nativeModule.optional<Motion>('motion', 1);
+export const Wifi = nativeModule.optional<Wifi>('wifi', 1);

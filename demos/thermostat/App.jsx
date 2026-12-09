@@ -15,8 +15,13 @@
  */
 
 import {useState, useCallback} from 'react';
-import {View, Text, Pressable, Image, Modal, Dial} from 'embedded-react';
+import {View, Text, Pressable, Image, Dial} from 'embedded-react';
 import cogIcon from './assets/cog.png';
+import {Wifi} from 'example-device';
+import {HeaderClock} from './components/clock-flow-b.jsx';
+import {WeatherPanel} from './components/weather.jsx';
+import {CompactSettings, WideSettings} from './components/settings-flow-b.jsx';
+import {THEMES} from './theme.js';
 import {
   ARC_ROW_HEIGHT,
   BOX_HEIGHT,
@@ -30,7 +35,6 @@ import {
   DIAL_SIZE,
   DIAL_START_ANGLE,
   FONT_SIZES,
-  FORECAST,
   HEADER_HEIGHT,
   INSIDE_FAHRENHEIT,
   LANDSCAPE,
@@ -40,7 +44,6 @@ import {
   MODES,
   MODE_COLUMN_WIDTH,
   MODE_ROW_HEIGHT,
-  OVERLAY,
   RANGE_GAP,
   ROOT_PADDING,
   ROW_GAP,
@@ -51,14 +54,15 @@ import {
   SWEEP_ANGLE,
   THERMOSTAT_OUTER_HEIGHT,
   THERMOSTAT_OUTER_WIDTH,
+  WEATHER_BAR_WIDTH,
   WEATHER_OUTER_HEIGHT,
   WEATHER_OUTER_WIDTH,
 } from './layout.js';
 
 // Thermostat — one app, three layouts chosen from the panel size:
 //
-//   split   ≥760 px wide and landscape (wall tablet 1280×800, dash panel 1024×600, the 800×480 ESP32-S3
-//           panel): the arc dial and a weather card side by side.
+//   split   ≥760 px wide and landscape (wall tablet 1280×800, the 1024×600 ESP32-P4 panel, the 800×480
+//           ESP32-S3 panel): the arc dial and the 14-day weather panel side by side.
 //   stack   tall and at least 330 px wide (a 480×800 phone-shaped panel): the two cards stacked.
 //   solo    everything smaller (the 240×320 no-PSRAM CYD): the dial alone.
 //
@@ -71,8 +75,25 @@ import {
 // literals, and dynamic shapes expressed with <Dial>/<Arc> rather than a state-driven <Path d>. The Flow B
 // compiler follows the import and compiles the two as one app. One package holds a layout for each
 // of the three, and the panel picks at boot. A Flow A build shows RichApp.jsx on the split and stack panels,
-// with the imperative drag dial, the 14-day weather panel and the theme switch. See the README for the full
-// list of what differs.
+// with the imperative drag dial, the theme switch and the hand-set clock. See the README for the full list of
+// what differs.
+
+// The cog and the two steppers, as Flow A draws them; solo keeps them smaller to fund the dial.
+const COG_SIZE = SOLO ? 24 : 30;
+const STEP_SIZE = SOLO ? 44 : 52;
+
+/** The settings cog. */
+function CogButton({onPress}) {
+  return (
+    <Pressable onPress={onPress}>
+      <Image
+        source={cogIcon}
+        resizeMode="contain"
+        style={{width: COG_SIZE, height: COG_SIZE}}
+      />
+    </Pressable>
+  );
+}
 
 // ----------------------------------------------------------------------------------------------------
 // App
@@ -140,7 +161,7 @@ export function App() {
           backgroundColor: '#131517',
           borderWidth: 1,
           borderColor: '#ffffff1a',
-          borderRadius: 14,
+          borderRadius: 18,
           padding: CARD_PADDING,
           gap: ROW_GAP,
         }}>
@@ -151,21 +172,45 @@ export function App() {
             alignItems: 'center',
             justifyContent: 'space-between',
           }}>
-          <Text
-            style={{
-              fontSize: FONT_SIZES.room,
-              fontWeight: '600',
-              color: '#f2f3f4',
-            }}>
-            LIVING ROOM
-          </Text>
-          <Pressable onPress={() => setSettings(true)}>
-            <Image
-              source={cogIcon}
-              resizeMode="contain"
-              style={{width: 24, height: 24}}
-            />
-          </Pressable>
+          <View style={{gap: 3}}>
+            <Text
+              style={{
+                fontSize: FONT_SIZES.room,
+                fontWeight: '600',
+                letterSpacing: 1,
+                color: '#f2f3f4',
+              }}>
+              LIVING ROOM
+            </Text>
+            {/* What the equipment is doing: it runs until the room reaches the target. Solo's header has no
+                room for it. */}
+            {SOLO ? null : (
+              <Text style={{fontSize: 10, letterSpacing: 1, color: '#7d7e7f'}}>
+                {(
+                  mode === 'cool'
+                    ? INSIDE_FAHRENHEIT > coolSetpoint
+                    : mode === 'heat'
+                      ? INSIDE_FAHRENHEIT < heatSetpoint
+                      : mode === 'auto'
+                        ? INSIDE_FAHRENHEIT > high || INSIDE_FAHRENHEIT < low
+                        : false
+                )
+                  ? 'RUNNING • FAN AUTO'
+                  : 'IDLE • FAN AUTO'}
+              </Text>
+            )}
+          </View>
+          {/* Solo's header has no room for the clock, and the clock needs the board's network time. */}
+          {SOLO ? (
+            <CogButton onPress={() => setSettings(true)} />
+          ) : (
+            <View style={{flexDirection: 'row', alignItems: 'center', gap: 16}}>
+              {Wifi.available ? (
+                <HeaderClock onPress={() => setSettings(true)} />
+              ) : null}
+              <CogButton onPress={() => setSettings(true)} />
+            </View>
+          )}
         </View>
 
         {/* Dial + modes. Portrait stacks them; landscape sets them side by side so the dial can use
@@ -374,16 +419,19 @@ export function App() {
               style={{
                 position: 'absolute',
                 left: 0,
-                top: BOX_HEIGHT - 46,
-                width: 44,
-                height: 44,
-                borderRadius: 22,
+                top: BOX_HEIGHT - STEP_SIZE - (SOLO ? 2 : 0),
+                width: STEP_SIZE,
+                height: STEP_SIZE,
+                borderRadius: STEP_SIZE / 2,
                 borderWidth: 1,
                 borderColor: '#ffffff1a',
+                backgroundColor: '#131517',
                 alignItems: 'center',
                 justifyContent: 'center',
               }}>
-              <Text style={{fontSize: 20, color: '#f2f3f4'}}>−</Text>
+              <View
+                style={{width: 16, height: 2, backgroundColor: '#f2f3f4'}}
+              />
             </Pressable>
 
             {/* Step up. Parked in the dial's empty bottom: the sweep runs 8 o'clock to 4 o'clock, so
@@ -422,13 +470,14 @@ export function App() {
               }}
               style={{
                 position: 'absolute',
-                left: BOX_WIDTH - 44,
-                top: BOX_HEIGHT - 46,
-                width: 44,
-                height: 44,
-                borderRadius: 22,
+                left: BOX_WIDTH - STEP_SIZE,
+                top: BOX_HEIGHT - STEP_SIZE - (SOLO ? 2 : 0),
+                width: STEP_SIZE,
+                height: STEP_SIZE,
+                borderRadius: STEP_SIZE / 2,
                 borderWidth: 1,
                 borderColor: '#ffffff1a',
+                backgroundColor: '#131517',
                 alignItems: 'center',
                 justifyContent: 'center',
               }}>
@@ -469,6 +518,7 @@ export function App() {
                 <Text
                   style={{
                     fontSize: FONT_SIZES.mode,
+                    letterSpacing: SOLO ? 0 : 1,
                     color: mode === item.key ? item.accent : '#7d7e7f',
                   }}>
                   {item.label}
@@ -480,109 +530,41 @@ export function App() {
       </View>
 
       {SOLO ? null : (
-        <View
+        <WeatherPanel
+          theme={THEMES.dark}
+          unit={unit}
+          barWidth={WEATHER_BAR_WIDTH}
           style={{
             width: WEATHER_OUTER_WIDTH,
             height: WEATHER_OUTER_HEIGHT,
             backgroundColor: '#131517',
             borderWidth: 1,
             borderColor: '#ffffff1a',
-            borderRadius: 14,
+            borderRadius: 18,
             padding: CARD_PADDING,
-            gap: 12,
-          }}>
-          <Text style={{fontSize: 12, letterSpacing: 1, color: '#7d7e7f'}}>
-            OUTSIDE
-          </Text>
-          <Text style={{fontSize: 48, color: '#f2f3f4'}}>61°</Text>
-          {FORECAST.map(day => (
-            <View
-              key={day.key}
-              style={{flexDirection: 'row', justifyContent: 'space-between'}}>
-              <Text style={{fontSize: 16, color: '#7d7e7f'}}>{day.day}</Text>
-              <Text style={{fontSize: 16, color: '#f2f3f4'}}>{day.temps}</Text>
-            </View>
-          ))}
-        </View>
+            gap: 14,
+          }}
+        />
       )}
 
-      {/* Settings — units only. The theme is baked at build time. */}
-      <Modal visible={settings} backdropColor="#000000" style={OVERLAY}>
-        <View
-          style={{
-            width: Math.min(SCREEN_WIDTH - 40, 340),
-            backgroundColor: '#131517',
-            borderWidth: 1,
-            borderColor: '#ffffff1a',
-            borderRadius: 16,
-            padding: 16,
-            gap: 14,
-          }}>
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}>
-            <Text style={{fontSize: 12, fontWeight: '600', color: '#f2f3f4'}}>
-              SETTINGS
-            </Text>
-            {/* Sized for a fingertip, not for the glyph — see CLOSE_HIT. Inline rather than shared
-                with it because this branch compiles ahead of time and takes literals only. */}
-            <Pressable
-              onPress={() => setSettings(false)}
-              style={{
-                width: 34,
-                height: 34,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}>
-              <Text style={{fontSize: 24, color: '#7d7e7f'}}>×</Text>
-            </Pressable>
-          </View>
-          <Text style={{fontSize: 10, letterSpacing: 2, color: '#7d7e7f'}}>
-            UNITS
-          </Text>
-          <View style={{flexDirection: 'row', gap: 4}}>
-            <Pressable
-              onPress={() => setUnit('F')}
-              style={{
-                flex: 1,
-                height: 44,
-                borderRadius: 9,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: unit === 'F' ? '#f2f3f4' : '#26282a',
-              }}>
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: unit === 'F' ? '#131517' : '#7d7e7f',
-                }}>
-                °F
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setUnit('C')}
-              style={{
-                flex: 1,
-                height: 44,
-                borderRadius: 9,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: unit === 'C' ? '#f2f3f4' : '#26282a',
-              }}>
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: unit === 'C' ? '#131517' : '#7d7e7f',
-                }}>
-                °C
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+      {/* Settings. The theme is baked at build time; a wide panel adds the Wi-Fi and time-zone pages. */}
+      {LAYOUT === 'split' ? (
+        <WideSettings
+          visible={settings}
+          unit={unit}
+          onFahrenheit={() => setUnit('F')}
+          onCelsius={() => setUnit('C')}
+          onClose={() => setSettings(false)}
+        />
+      ) : (
+        <CompactSettings
+          visible={settings}
+          unit={unit}
+          onFahrenheit={() => setUnit('F')}
+          onCelsius={() => setUnit('C')}
+          onClose={() => setSettings(false)}
+        />
+      )}
     </View>
   );
 }

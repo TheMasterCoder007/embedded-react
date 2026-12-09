@@ -21,6 +21,15 @@
       "port": 3334
     },
     {
+      "name": "thermostat-aot-sim",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd demos/thermostat && exec node ../../packages/embedded-react/cli.mts dev --aot --port 3335 --screen 1024x600"
+      ],
+      "port": 3335
+    },
+    {
       "name": "thermostat-websim",
       "runtimeExecutable": "node",
       "runtimeArgs": [

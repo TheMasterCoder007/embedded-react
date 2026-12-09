@@ -108,7 +108,7 @@ Usage:
                                                  --aot --release  → a package without its debug
                                                            table
                                                  --aot writes app.erdbg beside the package in every
-                                                           build: the source lines, state names and
+                                                           build: the source lines, state names, and
                                                            node lines, for host tools
                                                  --aot --bake  → app.erpkg.c (the package as a const
                                                            array, for a board with no spare partition)
@@ -144,7 +144,7 @@ Usage:
                                                  or a .ts file declares: its records, where each argument
                                                  starts, and an entry for the firmware's table.
 
-  board   esp32-2432s028r, esp32-s3 or rp2040-touch-lcd-1.69
+  board   esp32-2432s028r, esp32-s3, esp32-p4, or rp2040-touch-lcd-1.69
   package defaults to dist/app.erpkg
 
   entry   dev/export/build use ./index.jsx, ./src/index.jsx, or package.json "main";

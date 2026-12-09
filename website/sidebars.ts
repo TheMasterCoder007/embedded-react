@@ -37,6 +37,7 @@ const sidebars: SidebarsConfig = {
           label: 'Boards',
           items: [
             'guides/boards/esp32-s3',
+            'guides/boards/esp32-p4',
             'guides/boards/esp32-cyd',
             'guides/boards/rp2040',
             'guides/boards/stm32h7',

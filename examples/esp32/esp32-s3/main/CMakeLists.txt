@@ -32,7 +32,7 @@ endif()
 # WiFi"; off by default). The WiFi stack links in only with these sources, so a build without them pays
 # none of its RAM.
 if(CONFIG_ER_WIFI)
-    list(APPEND host_srcs "network.c" "network_js.c")
+    list(APPEND host_srcs "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common/network.c" "network_js.c")
 endif()
 
 # The Flow B build (sdkconfig.defaults.flow-b): loads a compiled package from a slot, in place of the QuickJS host

@@ -77,14 +77,15 @@ Or try it with nothing installed in the [playground](https://embedded-react.dev/
 Beta. The engine, both flows, the hardware backends and the simulators are built and verified; from
 here the work is fixes and features, tracked in [`ROADMAP.md`](ROADMAP.md).
 
-| Board                                                  | Flow    | Status                                      | Guide                                                             |
-| ------------------------------------------------------ | ------- | ------------------------------------------- | ----------------------------------------------------------------- |
-| Waveshare ESP32-S3-Touch-LCD-7 (800×480 RGB)           | A       | Verified on hardware                        | [ESP32-S3](https://embedded-react.dev/guides/boards/esp32-s3)     |
-| ESP32-2432S028R "Cheap Yellow Display" (no PSRAM, SPI) | B       | Verified on hardware                        | [ESP32 CYD](https://embedded-react.dev/guides/boards/esp32-cyd)   |
-| Waveshare RP2040-Touch-LCD-1.69 (240×280 SPI)          | B       | Verified on hardware                        | [RP2040](https://embedded-react.dev/guides/boards/rp2040)         |
-| Linux / macOS / Windows desktop (SDL)                  | A and B | Working                                     | [Linux](https://embedded-react.dev/guides/boards/linux)           |
-| Browser (WebAssembly simulator)                        | A       | Working                                     | [Simulator](https://embedded-react.dev/getting-started/simulator) |
-| STM32H7 with SDRAM (Chrom-ART backend)                 | A       | Running on hardware; public example planned | [STM32H7](https://embedded-react.dev/guides/boards/stm32h7)       |
+| Board                                                     | Flow    | Status                                      | Guide                                                             |
+| --------------------------------------------------------- | ------- | ------------------------------------------- | ----------------------------------------------------------------- |
+| Waveshare ESP32-S3-Touch-LCD-7 (800×480 RGB)              | A       | Verified on hardware                        | [ESP32-S3](https://embedded-react.dev/guides/boards/esp32-s3)     |
+| Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (1024×600 MIPI-DSI) | B       | Verified on hardware                        | [ESP32-P4](https://embedded-react.dev/guides/boards/esp32-p4)     |
+| ESP32-2432S028R "Cheap Yellow Display" (no PSRAM, SPI)    | B       | Verified on hardware                        | [ESP32 CYD](https://embedded-react.dev/guides/boards/esp32-cyd)   |
+| Waveshare RP2040-Touch-LCD-1.69 (240×280 SPI)             | B       | Verified on hardware                        | [RP2040](https://embedded-react.dev/guides/boards/rp2040)         |
+| Linux / macOS / Windows desktop (SDL)                     | A and B | Working                                     | [Linux](https://embedded-react.dev/guides/boards/linux)           |
+| Browser (WebAssembly simulator)                           | A       | Working                                     | [Simulator](https://embedded-react.dev/getting-started/simulator) |
+| STM32H7 with SDRAM (Chrom-ART backend)                    | A       | Running on hardware; public example planned | [STM32H7](https://embedded-react.dev/guides/boards/stm32h7)       |
 
 ## Documentation
 
