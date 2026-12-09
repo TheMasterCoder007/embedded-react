@@ -324,13 +324,13 @@ const ELEMENTS: Record<string, ElementSpec> = {
       'cursorColor',
       'editable',
       'secureTextEntry',
+      'keyboardType',
     ],
     [...LAYOUT_STYLE, ...TEXT_INPUT_STYLE],
     'none',
     Object.fromEntries(
       [
         'autoFocus',
-        'keyboardType',
         'maxLength',
         'multiline',
         'autoCapitalize',

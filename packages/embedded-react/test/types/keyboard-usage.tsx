@@ -15,7 +15,11 @@
  */
 
 // A type-level fixture, compiled by `npm run typecheck`: Keyboard used the way an app uses it.
-import {Keyboard} from '../../src/embedded-react/index';
+import {
+  Keyboard,
+  TextInput,
+  setKeyboardConfig,
+} from '../../src/embedded-react/index';
 import type {KeyboardEvent} from '../../src/embedded-react/index';
 
 const heights: number[] = [];
@@ -40,3 +44,18 @@ export function watchKeyboard() {
 
   return visible ? top : undefined;
 }
+
+// Layouts by name, and inputs that pick one.
+setKeyboardConfig({
+  layers: [[[{char: 'a'}]]],
+  layouts: {hex: [[[{char: 'f'}, {done: true}]]]},
+});
+// @ts-expect-error layouts go by name
+setKeyboardConfig({layouts: [[[[{char: 'f'}]]]]});
+
+export const inputs = [
+  <TextInput keyboardType="numeric" />,
+  <TextInput keyboardType="hex" />,
+  // @ts-expect-error a layout's name
+  <TextInput keyboardType={2} />,
+];

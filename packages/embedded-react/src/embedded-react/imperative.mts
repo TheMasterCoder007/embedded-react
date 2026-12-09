@@ -21,6 +21,7 @@
 // a ref and push updates directly here: it skips React entirely and, for vectors, skips the d-string
 // parser too. Commit back to React state when the gesture ends so the declarative tree re-syncs.
 import {NativeUI} from '../native-ui.mts';
+import {setKeyboardLayoutNames} from '../keyboard-types.mts';
 import {
   shapesToVector,
   warnVectorCaps,
@@ -99,8 +100,15 @@ export function scrollTo(
  * Key shapes: { char } types it; { char: ' ', span } a space bar; { label, layer } switches layer;
  * { label, backspace } / { label, done }; { label, cursorLeft } / { label, cursorRight } move the cursor;
  * optional `span` (grid columns) and `highlight` (lit on its layer).
+ * `layouts` names more layouts, each a `layers` array, for a <TextInput keyboardType> to pick:
+ * `layouts: {hex: [...]}` with `<TextInput keyboardType="hex" />`. Call it before the first render.
  * Pass nothing/null to restore the default.
  */
 export function setKeyboardConfig(config?: KeyboardConfig | null): void {
-  NativeUI.setKeyboardConfig(config || null);
+  // The engine takes the layouts in order; an input's keyboardType is resolved against their names.
+  const layouts = config?.layouts ?? {};
+  setKeyboardLayoutNames(Object.keys(layouts));
+  NativeUI.setKeyboardConfig(
+    config ? {...config, layouts: Object.values(layouts)} : null,
+  );
 }

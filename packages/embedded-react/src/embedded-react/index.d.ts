@@ -556,6 +556,11 @@ export interface TextInputProps extends TouchEventProps {
   placeholderTextColor?: string;
   editable?: boolean;
   secureTextEntry?: boolean;
+  /**
+   * The on-screen keyboard layout the input brings up: `default`, `numeric` (a number pad), or the name of a
+   * layout registered with `setKeyboardConfig({layouts})`.
+   */
+  keyboardType?: KeyboardType;
   visible?: boolean;
   onChangeText?: (text: string) => void;
   onSubmitEditing?: (event: NativeEvent<'submitEditing'>) => void;
@@ -1536,6 +1541,9 @@ export interface KeyboardKey {
   highlight?: boolean;
 }
 
+/** A `<TextInput keyboardType>`: a built-in layout, or the name of one of `setKeyboardConfig`'s `layouts`. */
+export type KeyboardType = 'default' | 'numeric' | (string & {});
+
 /** A keyboard layout: layers of rows of keys. Omit `layers` to keep the built-in QWERTY. */
 export interface KeyboardConfig {
   panelColor?: string;
@@ -1554,6 +1562,11 @@ export interface KeyboardConfig {
   /** Milliseconds between repeats after that (default 80). */
   keyRepeatInterval?: number;
   layers?: KeyboardKey[][][];
+  /**
+   * More layouts by name, each its own layers, for a `<TextInput keyboardType>` to pick. One named `numeric`
+   * replaces the built-in number pad. The look above is shared.
+   */
+  layouts?: Record<string, KeyboardKey[][][]>;
 }
 
 /**

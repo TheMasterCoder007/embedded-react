@@ -919,6 +919,26 @@ static TKeyboard* keyboard(void)
     return layout;
 }
 
+/** @brief That keyboard with two named layouts after its one layer: one of two layers, one of one. Each layer is a
+ *         row of one key. */
+static TKeyboard* keyboard_layouts(void)
+{
+    TKeyboard* layout = keyboard();
+    layout->rows[0] = (TGroup){0, 1};
+    for (uint32_t index = 1; index < 4; index++)
+    {
+        layout->layers[index] = (TGroup){(uint16_t)index, 1};
+        layout->rows[index] = (TGroup){(uint16_t)index, 1};
+        layout->keys[index] = layout->keys[0];
+    }
+    layout->layer_count = layout->row_count = layout->key_count = 4;
+    layout->layouts[0] = (TGroup){1, 2};
+    layout->layouts[1] = (TGroup){3, 1};
+    layout->layout_count = 2;
+    layout->layout_layer_count = 3;
+    return layout;
+}
+
 static void test_keyboard(void)
 {
     keyboard();
@@ -932,6 +952,9 @@ static void test_keyboard(void)
     keyboard();
     base()->minor = ERB_FORMAT_MINOR_KEY_REPEAT - 1u;
     EXPECT(ERB_OK, "a keyboard from before key repeat");
+    keyboard();
+    base()->minor = ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS - 1u;
+    EXPECT(ERB_OK, "a keyboard from before named layouts");
     keyboard()->key_count = 3;
     EXPECT(ERB_ERROR_TABLE, "a keyboard table that isn't whole records");
     keyboard()->rows[0].first = 1;
@@ -952,6 +975,25 @@ static void test_keyboard(void)
     EXPECT(ERB_OK, "a layer key");
     keyboard()->keys[1] = (TKey){STRING_OFF, ERB_NONE, ER_KEYBOARD_KEY_LAYER, 1, 1, 0xFFu};
     EXPECT(ERB_ERROR_TABLE, "a layer key switching to a layer that isn't there");
+    keyboard_layouts();
+    EXPECT(ERB_OK, "named layouts");
+    keyboard_layouts()->layer_count = 2;
+    EXPECT(ERB_ERROR_TABLE, "a keyboard table that isn't whole layouts");
+    keyboard_layouts()->layouts[0].first = 0;
+    EXPECT(ERB_ERROR_TABLE, "a named layout that starts in the default layout's layers");
+    keyboard_layouts()->layouts[1].first = 2;
+    EXPECT(ERB_ERROR_TABLE, "a named layout that doesn't start after the one before it");
+    keyboard_layouts()->layouts[1].count = 0;
+    EXPECT(ERB_ERROR_TABLE, "a named layout with no layers");
+    keyboard_layouts()->keys[2] = (TKey){STRING_OFF, ERB_NONE, ER_KEYBOARD_KEY_LAYER, 1, 1, 0xFFu};
+    EXPECT(ERB_OK, "a layer key switching within its named layout");
+    keyboard_layouts()->keys[2] = (TKey){STRING_OFF, ERB_NONE, ER_KEYBOARD_KEY_LAYER, 2, 1, 0xFFu};
+    EXPECT(ERB_ERROR_TABLE, "a layer key switching to another layout's layer");
+    keyboard_layouts()->keys[0] = (TKey){STRING_OFF, ERB_NONE, ER_KEYBOARD_KEY_LAYER, 1, 1, 0xFFu};
+    EXPECT(ERB_ERROR_TABLE, "a default layout's layer key switching to a named layout's layer");
+    layout = keyboard_layouts();
+    layout->layout_count = ERB_MAX_KEYBOARD_LAYOUTS + 1u;
+    EXPECT(ERB_ERROR_TOO_BIG, "more named layouts than the firmware holds");
     layout = keyboard();
     for (uint32_t index = 0; index <= ERB_MAX_KEYBOARD_LAYERS; index++)
     {

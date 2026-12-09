@@ -2005,10 +2005,12 @@ static bool check_inputs(ErbProgram* program, ErbError* error)
     return true;
 }
 
-/** @brief Whether a keyboard group array (layers or rows) names consecutive runs of the next level, in order. */
-static bool keyboard_groups(const uint8_t* groups, uint32_t count, uint32_t next_count, uint32_t max_each)
+/** @brief Whether a keyboard group array (layouts, layers or rows) names consecutive runs of the next level, in
+ *         order, from @p first to the last of them. */
+static bool
+keyboard_groups(const uint8_t* groups, uint32_t count, uint32_t first, uint32_t next_count, uint32_t max_each)
 {
-    uint32_t next = 0;
+    uint32_t next = first;
     for (uint32_t index = 0; index < count; index++)
     {
         const uint8_t* group = groups + index * ERB_KEYBOARD_GROUP_SIZE;
@@ -2020,6 +2022,18 @@ static bool keyboard_groups(const uint8_t* groups, uint32_t count, uint32_t next
         next += size;
     }
     return next == next_count;
+}
+
+/** @brief The first key of a layer, or the key count for the layer past the last. The groups must have passed
+ *         keyboard_groups(). */
+static uint32_t keyboard_layer_first_key(const ErbKeyboardTable* keyboard, uint32_t layer)
+{
+    if (layer >= keyboard->layers)
+    {
+        return keyboard->keys;
+    }
+    const uint16_t row = erb_u16(keyboard->layer_groups + layer * ERB_KEYBOARD_GROUP_SIZE + ERB_KEYBOARD_FIRST_AT);
+    return erb_u16(keyboard->row_groups + row * ERB_KEYBOARD_GROUP_SIZE + ERB_KEYBOARD_FIRST_AT);
 }
 
 static bool check_keyboard(ErbProgram* program, ErbError* error)
@@ -2035,37 +2049,57 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
     {
         return fail(error, ERB_ERROR_TABLE, "keyboard header");
     }
-    const uint16_t layers = erb_u16(table + ERB_KEYBOARD_LAYER_COUNT_AT);
-    const uint16_t rows = erb_u16(table + ERB_KEYBOARD_ROW_COUNT_AT);
-    const uint16_t keys = erb_u16(table + ERB_KEYBOARD_KEY_COUNT_AT);
+    const ErbKeyboardTable keyboard = erb_keyboard_table(program, table);
     if (length
-        != header_size + ((uint32_t)layers + rows) * ERB_KEYBOARD_GROUP_SIZE + (uint32_t)keys * ERB_KEYBOARD_KEY_SIZE)
+        != header_size + (keyboard.layouts + keyboard.layers + keyboard.rows) * ERB_KEYBOARD_GROUP_SIZE
+               + (uint32_t)keyboard.keys * ERB_KEYBOARD_KEY_SIZE)
     {
         return fail(error, ERB_ERROR_TABLE, "keyboard table not whole records");
     }
-    if (layers > ERB_MAX_KEYBOARD_LAYERS || rows > ERB_MAX_KEYBOARD_ROWS || keys > ERB_MAX_KEYBOARD_KEYS)
+    if (keyboard.layouts > ERB_MAX_KEYBOARD_LAYOUTS || keyboard.layers > ERB_MAX_KEYBOARD_LAYERS
+        || keyboard.rows > ERB_MAX_KEYBOARD_ROWS || keyboard.keys > ERB_MAX_KEYBOARD_KEYS)
     {
         return fail(error, ERB_ERROR_TOO_BIG, "keyboard layout larger than the firmware holds");
     }
-    /* The engine counts a layer's rows and a row's keys in a byte. */
-    const uint8_t* layer_groups = table + header_size;
-    const uint8_t* row_groups = layer_groups + layers * ERB_KEYBOARD_GROUP_SIZE;
-    if (!keyboard_groups(layer_groups, layers, rows, UINT8_MAX) || !keyboard_groups(row_groups, rows, keys, UINT8_MAX))
+    /* The engine counts a layout's layers, a layer's rows and a row's keys in a byte. */
+    if (!keyboard_groups(keyboard.layout_groups, keyboard.layouts, keyboard.default_layers, keyboard.layers, UINT8_MAX)
+        || !keyboard_groups(keyboard.layer_groups, keyboard.layers, 0u, keyboard.rows, UINT8_MAX)
+        || !keyboard_groups(keyboard.row_groups, keyboard.rows, 0u, keyboard.keys, UINT8_MAX))
     {
-        return fail(error, ERB_ERROR_TABLE, "keyboard layers or rows");
+        return fail(error, ERB_ERROR_TABLE, "keyboard layouts, layers or rows");
     }
-    const uint8_t* key_records = row_groups + rows * ERB_KEYBOARD_GROUP_SIZE;
-    for (uint32_t index = 0; index < keys; index++)
+    for (uint32_t index = 0; index < keyboard.keys; index++)
     {
-        const uint8_t* key = key_records + index * ERB_KEYBOARD_KEY_SIZE;
+        const uint8_t* key = keyboard.key_records + index * ERB_KEYBOARD_KEY_SIZE;
         const uint16_t label = erb_u16(key + ERB_KEY_LABEL_AT);
         const uint16_t text = erb_u16(key + ERB_KEY_TEXT_AT);
         const uint8_t type = key[ERB_KEY_TYPE_AT];
         if ((label != ERB_NONE && label >= program->string_count) || (text != ERB_NONE && text >= program->string_count)
-            || type > ER_KEYBOARD_KEY_CURSOR_RIGHT || (type == ER_KEYBOARD_KEY_CHAR && text == ERB_NONE)
-            || (type == ER_KEYBOARD_KEY_LAYER && key[ERB_KEY_LAYER_AT] >= layers))
+            || type > ER_KEYBOARD_KEY_CURSOR_RIGHT || (type == ER_KEYBOARD_KEY_CHAR && text == ERB_NONE))
         {
             return fail(error, ERB_ERROR_TABLE, "keyboard key");
+        }
+    }
+    /* A layer key switches within its own layout: the default one, then each named one. */
+    for (uint32_t layout = 0; layout <= keyboard.layouts; layout++)
+    {
+        uint32_t first_layer = 0u;
+        uint32_t layer_count = keyboard.default_layers;
+        if (layout > 0u)
+        {
+            const uint8_t* group = keyboard.layout_groups + (layout - 1u) * ERB_KEYBOARD_GROUP_SIZE;
+            first_layer = erb_u16(group + ERB_KEYBOARD_FIRST_AT);
+            layer_count = erb_u16(group + ERB_KEYBOARD_COUNT_AT);
+        }
+        const uint32_t first_key = keyboard_layer_first_key(&keyboard, first_layer);
+        const uint32_t end_key = keyboard_layer_first_key(&keyboard, first_layer + layer_count);
+        for (uint32_t index = first_key; index < end_key; index++)
+        {
+            const uint8_t* key = keyboard.key_records + index * ERB_KEYBOARD_KEY_SIZE;
+            if (key[ERB_KEY_TYPE_AT] == ER_KEYBOARD_KEY_LAYER && key[ERB_KEY_LAYER_AT] >= layer_count)
+            {
+                return fail(error, ERB_ERROR_TABLE, "keyboard key");
+            }
         }
     }
     program->keyboard = table;

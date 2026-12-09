@@ -1586,6 +1586,133 @@ static void test_keyboard_listener(void)
     printf("PASS: test_keyboard_listener\n");
 }
 
+#if ERUI_ONSCREEN_KEYBOARD
+#define LAYOUT_ROW_HEIGHT 24
+#define LAYOUT_PANEL_COLOR 0xFF334455U
+#define LAYOUT_BACKDROP_COLOR 0xFF000000U
+
+/** @brief Sets a TextInput's keyboard type, keeping the props append_text_input() gave it. */
+static void set_keyboard_type(ERNode* text_input, uint8_t keyboard_type)
+{
+    ERProps props = props_auto();
+    props.width = 200;
+    props.height = 36;
+    props.editable = 1;
+    props.keyboard_type = keyboard_type;
+    er_node_set_props(text_input, &props);
+}
+
+/** @brief Taps the on-screen keyboard. */
+static void tap_key(int x, int y)
+{
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, x, y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, x, y);
+}
+
+/** @brief Commits, then checks the keyboard strip is @p row_count rows tall, with the scene showing above it. */
+static void commit_shows_rows(int row_count, const char* step)
+{
+    er_commit();
+    const int strip_top = SCREEN_HEIGHT - row_count * LAYOUT_ROW_HEIGHT;
+    ERRect frame;
+    if (!er_keyboard_get_frame(&frame) || frame.y != strip_top || frame.height != row_count * LAYOUT_ROW_HEIGHT)
+    {
+        printf("FAIL: %s: the strip is not %d rows tall\n", step, row_count);
+        assert(false);
+    }
+    if (s_framebuffer[strip_top * SCREEN_WIDTH] != LAYOUT_PANEL_COLOR
+        || s_framebuffer[(strip_top - 1) * SCREEN_WIDTH] != LAYOUT_BACKDROP_COLOR)
+    {
+        printf("FAIL: %s: the strip is not drawn from row %d down\n", step, strip_top);
+        assert(false);
+    }
+}
+
+/**
+ * @brief Each input brings up the layout its keyboard type names: the config's own, the built-in number pad or one
+ *        of the config's layouts. The strip is as tall as the layout, and the listener is told when it changes.
+ */
+static void test_keyboard_layout_per_input(void)
+{
+    static const ERKeyboardKey k_default_keys[] = {{"a", "a", ER_KEYBOARD_KEY_CHAR, 0, 20, 0xFFU}};
+    static const ERKeyboardRow k_default_rows[] = {{k_default_keys, 1}, {k_default_keys, 1}};
+    static const ERKeyboardLayer k_default_layers[] = {{k_default_rows, 2}};
+    static const ERKeyboardKey k_custom_keys[] = {
+        {"x", "x", ER_KEYBOARD_KEY_CHAR, 0, 10, 0xFFU},
+        {"y", "y", ER_KEYBOARD_KEY_CHAR, 0, 10, 0xFFU},
+    };
+    static const ERKeyboardRow k_custom_rows[] = {{k_custom_keys, 2}};
+    static const ERKeyboardLayer k_custom_layers[] = {{k_custom_rows, 1}};
+    static const ERKeyboardLayout k_layouts[] = {{k_custom_layers, 1}};
+    static const ERKeyboardConfig k_config = {
+        .layers = k_default_layers,
+        .layer_count = 1,
+        .row_height_px = LAYOUT_ROW_HEIGHT,
+        .panel_color = LAYOUT_PANEL_COLOR,
+        .layouts = k_layouts,
+        .layout_count = 1,
+    };
+    init_backend();
+    er_reset();
+    er_keyboard_set_config(&k_config);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    props.background_color = LAYOUT_BACKDROP_COLOR;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    ERNode* default_input = append_text_input(root);
+    ERNode* numeric_input = append_text_input(root);
+    ERNode* custom_input = append_text_input(root);
+    set_keyboard_type(numeric_input, ER_KEYBOARD_TYPE_NUMERIC);
+    set_keyboard_type(custom_input, ER_KEYBOARD_TYPE_CUSTOM);
+    er_commit();
+    er_commit();
+
+    memset(s_keyboard_calls, 0, sizeof(s_keyboard_calls));
+    er_keyboard_set_listener(on_keyboard_shown, NULL);
+
+    er_text_input_focus(default_input);
+    commit_shows_rows(2, "the config's layers");
+    tap_key(160, 230);
+    assert(strcmp(default_input->input_text, "a") == 0 && "The default layout must type");
+
+    /* The pad: 80 px keys, the digits in three columns, a wide 0 under them. */
+    er_text_input_focus(numeric_input);
+    commit_shows_rows(4, "the number pad");
+    tap_key(40, 150);
+    tap_key(120, 230);
+    assert(strcmp(numeric_input->input_text, "10") == 0 && "The number pad must type its digits");
+
+    /* A shorter layout: the taller strip is erased. */
+    er_text_input_focus(custom_input);
+    commit_shows_rows(1, "a layout of the config");
+    tap_key(240, 230);
+    assert(strcmp(custom_input->input_text, "y") == 0 && "A layout of the config must type");
+
+    /* The focused input changes its type: the keyboard follows. */
+    set_keyboard_type(custom_input, ER_KEYBOARD_TYPE_NUMERIC);
+    commit_shows_rows(4, "a new type on the focused input");
+    tap_key(120, 150);
+    assert(strcmp(custom_input->input_text, "y2") == 0 && "The focused input's new layout must type");
+
+    /* A type with no layout behind it shows the default. */
+    set_keyboard_type(custom_input, ER_KEYBOARD_TYPE_CUSTOM + 1U);
+    commit_shows_rows(2, "a type the config has no layout for");
+
+    er_text_input_blur();
+    er_commit();
+    assert(s_framebuffer[(SCREEN_HEIGHT - 1) * SCREEN_WIDTH] == LAYOUT_BACKDROP_COLOR && "The keyboard must be erased");
+    assert(strcmp(s_keyboard_calls, "sssh") == 0 && "A call per show, per new height on a focus move, and per hide");
+
+    er_keyboard_set_listener(NULL, NULL);
+    er_keyboard_set_config(NULL);
+    printf("PASS: test_keyboard_layout_per_input\n");
+}
+#endif
+
 int main(void)
 {
     test_activity_indicator_renders();
@@ -1608,6 +1735,7 @@ int main(void)
     test_keyboard_pressed_key();
     test_keyboard_key_repeat();
     test_keyboard_cursor_keys();
+    test_keyboard_layout_per_input();
 #endif
     test_modal_visible();
     test_flatlist_scrolls();

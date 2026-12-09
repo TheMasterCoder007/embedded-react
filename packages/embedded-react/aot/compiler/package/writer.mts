@@ -226,9 +226,10 @@ export interface ProgramKey {
   highlight: number;
 }
 
-/** The on-screen keyboard's look, and its layout (no layers keeps the engine's own). */
+/** The on-screen keyboard's look, its layout (no layers keeps the engine's own) and its named layouts, in order. */
 export interface ProgramKeyboard {
   layers: ProgramKey[][][];
+  layouts: ProgramKey[][][][];
   rowHeight: number;
   gridColumns: number;
   keyGap: number;
@@ -809,14 +810,17 @@ function tapesTable(tapes: ProgramTape[]): Uint8Array {
 }
 
 /**
- * The keyboard table: its look, then its layers, rows and keys, each group's after the one before it.
+ * The keyboard table: its look, then its layouts, layers, rows and keys, each group's after the one before it.
+ * The default layout's layers come first, then each named layout's.
  *
  * @param keyboard  The keyboard.
  *
  * @returns The table's bytes.
  */
 function keyboardTable(keyboard: ProgramKeyboard): Uint8Array {
-  const rows = keyboard.layers.flat();
+  const layoutLayers = keyboard.layouts.flat();
+  const layers = [...keyboard.layers, ...layoutLayers];
+  const rows = layers.flat();
   const keys = rows.flat();
   const writer = new ByteWriter();
   writer.u16(keyboard.layers.length);
@@ -834,15 +838,20 @@ function keyboardTable(keyboard: ProgramKeyboard): Uint8Array {
   writer.u32(keyboard.keyPressedColor);
   writer.u16(keyboard.keyRepeatDelay);
   writer.u16(keyboard.keyRepeatInterval);
-  const groups = (sizes: number[]): void => {
-    let first = 0;
+  writer.u16(keyboard.layouts.length);
+  writer.u16(layoutLayers.length);
+  const groups = (sizes: number[], first = 0): void => {
     for (const size of sizes) {
       writer.u16(first);
       writer.u16(size);
       first += size;
     }
   };
-  groups(keyboard.layers.map(layer => layer.length));
+  groups(
+    keyboard.layouts.map(layout => layout.length),
+    keyboard.layers.length,
+  );
+  groups(layers.map(layer => layer.length));
   groups(rows.map(row => row.length));
   for (const key of keys) {
     writer.u16(key.label);

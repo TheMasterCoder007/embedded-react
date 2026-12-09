@@ -33,13 +33,15 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `TextInput` has a cursor, in both flows: typing and backspace act at it, and a tap in the text moves it.
 - `setKeyboardConfig` keys take `cursorLeft` and `cursorRight`.
 - `embedded_renderer_key()` takes `ER_KEY_LEFT`, `ER_KEY_RIGHT`, `ER_KEY_HOME` and `ER_KEY_END`.
+- `TextInput` takes `keyboardType`, in both flows: `numeric` brings up a built-in number pad, and any other name a
+  layout from `setKeyboardConfig`'s new `layouts`.
 
 ### Changed
 
 - `er_esp32_lcd_backend_init()` takes the panel's pixel format: pass `ER_LCD_PIXEL_RGB565` to keep what you had.
 
 - `ER_KEY_DELETE` removes the character after the cursor. It used to act as backspace.
-- Flow B packages are now format minor 24 and engine ABI 5. Firmware built before this version does not load
+- Flow B packages are now format minor 25 and engine ABI 6. Firmware built before this version does not load
   them.
 - The watch-face demo's pager is a `pagingEnabled` ScrollView.
 

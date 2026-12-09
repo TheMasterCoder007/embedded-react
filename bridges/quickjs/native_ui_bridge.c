@@ -1233,6 +1233,7 @@ typedef enum
     PROP_CURSOR_COLOR,
     PROP_EDITABLE,
     PROP_SECURE_TEXT_ENTRY,
+    PROP_KEYBOARD_TYPE,
     PROP_VISIBLE,
     PROP_BACKDROP_COLOR,
     PROP_MIN,
@@ -1360,6 +1361,7 @@ static const char* const k_prop_names[PROP_COUNT_] = {
     [PROP_CURSOR_COLOR] = "cursorColor",
     [PROP_EDITABLE] = "editable",
     [PROP_SECURE_TEXT_ENTRY] = "secureTextEntry",
+    [PROP_KEYBOARD_TYPE] = "keyboardType",
     [PROP_VISIBLE] = "visible",
     [PROP_BACKDROP_COLOR] = "backdropColor",
     [PROP_MIN] = "min",
@@ -2437,6 +2439,7 @@ static void apply_props(JSContext* ctx, ERNode* node, JSValueConst object)
     ER_COL(PROP_CURSOR_COLOR, cursor_color);
     ER_U8(PROP_EDITABLE, editable);
     ER_U8(PROP_SECURE_TEXT_ENTRY, secure_text_entry);
+    ER_U8(PROP_KEYBOARD_TYPE, keyboard_type);
 
     /* Modal. */
     ER_U8(PROP_VISIBLE, modal_visible);
@@ -3636,18 +3639,22 @@ ER_BRIDGE_MARSHAL_FN(js_set_text_spans)
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
- - On-screen keyboard config (Flow A): setKeyboardConfig({ ...colours/sizes, layers? }) → ERKeyboardConfig.
+ - On-screen keyboard config (Flow A): setKeyboardConfig({ ...colours/sizes, layers?, layouts? }) → ERKeyboardConfig.
  - er_keyboard_set_config keeps the POINTER, so the parsed structs live in persistent static pools (the JS
  - objects/strings are transient). Re-config overwrites the pools. No-op unless ERUI_ONSCREEN_KEYBOARD=1.
+ - The pools hold every layout's layers, rows and keys together.
  ---------------------------------------------------------------------------------------------------------------------*/
-#define KBD_MAX_KEYS 160
-#define KBD_MAX_ROWS 28
-#define KBD_MAX_LAYERS 6
-#define KBD_STRING_POOL_BYTES 1536
+#define KBD_MAX_KEYS 256
+#define KBD_MAX_ROWS 48
+#define KBD_MAX_LAYERS 12
+#define KBD_MAX_LAYOUTS 8
+#define KBD_STRING_POOL_BYTES 2048
 #define KBD_NO_HIGHLIGHT 0xFFU
 static ERKeyboardKey s_kbd_keys[KBD_MAX_KEYS];
 static ERKeyboardRow s_kbd_rows[KBD_MAX_ROWS];
 static ERKeyboardLayer s_kbd_layers[KBD_MAX_LAYERS];
+static ERKeyboardLayout s_kbd_layouts[KBD_MAX_LAYOUTS];
+static int s_kbd_key_count, s_kbd_row_count, s_kbd_layer_count;
 static ERKeyboardConfig s_kbd_config;
 static char s_kbd_strings[KBD_STRING_POOL_BYTES];
 static int s_kbd_strings_used;
@@ -3740,6 +3747,93 @@ static bool kbd_color(JSContext* ctx, JSValueConst object, const char* name, uin
     return valid;
 }
 
+/**
+ * @brief Parses one layout's `layers` array into the pools, after what they already hold.
+ *
+ * @param[in]  ctx     The JS context.
+ * @param[in]  layers  The array of layers, each an array of rows of keys.
+ * @param[out] count   How many layers were taken.
+ *
+ * @return The first of them.
+ */
+static const ERKeyboardLayer* kbd_parse_layers(JSContext* ctx, JSValueConst layers, uint8_t* count)
+{
+    const int layer_start = s_kbd_layer_count;
+    int number = 0;
+    const int layer_total = arr_len(ctx, layers);
+    for (int layer_index = 0; layer_index < layer_total && s_kbd_layer_count < KBD_MAX_LAYERS; layer_index++)
+    {
+        JSValue layer = JS_GetPropertyUint32(ctx, layers, (uint32_t)layer_index);
+        const int row_start = s_kbd_row_count;
+        const int row_total = arr_len(ctx, layer);
+        for (int row_index = 0; row_index < row_total && s_kbd_row_count < KBD_MAX_ROWS; row_index++)
+        {
+            JSValue row = JS_GetPropertyUint32(ctx, layer, (uint32_t)row_index);
+            const int key_start = s_kbd_key_count;
+            const int key_total = arr_len(ctx, row);
+            for (int key_index = 0; key_index < key_total && s_kbd_key_count < KBD_MAX_KEYS; key_index++)
+            {
+                JSValue key = JS_GetPropertyUint32(ctx, row, (uint32_t)key_index);
+                ERKeyboardKey* keyboard_key = &s_kbd_keys[s_kbd_key_count++];
+                memset(keyboard_key, 0, sizeof(*keyboard_key));
+                keyboard_key->span = 1;
+                keyboard_key->highlight_layer = KBD_NO_HIGHLIGHT;
+                const char* label = kbd_intern_prop(ctx, key, "label");
+                int layer_target = 0;
+                if (kbd_bool(ctx, key, "backspace"))
+                {
+                    keyboard_key->type = ER_KEYBOARD_KEY_BACKSPACE;
+                    keyboard_key->label = label ? label : "<";
+                }
+                else if (kbd_bool(ctx, key, "done"))
+                {
+                    keyboard_key->type = ER_KEYBOARD_KEY_DONE;
+                    keyboard_key->label = label ? label : "OK";
+                }
+                else if (kbd_bool(ctx, key, "cursorLeft"))
+                {
+                    keyboard_key->type = ER_KEYBOARD_KEY_CURSOR_LEFT;
+                    keyboard_key->label = label ? label : "<-";
+                }
+                else if (kbd_bool(ctx, key, "cursorRight"))
+                {
+                    keyboard_key->type = ER_KEYBOARD_KEY_CURSOR_RIGHT;
+                    keyboard_key->label = label ? label : "->";
+                }
+                else if (kbd_int(ctx, key, "layer", &layer_target))
+                {
+                    keyboard_key->type = ER_KEYBOARD_KEY_LAYER;
+                    keyboard_key->layer = (uint8_t)layer_target;
+                    keyboard_key->label = label;
+                }
+                else
+                {
+                    const char* character = kbd_intern_prop(ctx, key, "char");
+                    keyboard_key->type = ER_KEYBOARD_KEY_CHAR;
+                    keyboard_key->text = character;
+                    keyboard_key->label =
+                        label ? label : ((character && character[0] == ' ') ? NULL : character); /* blank space bar */
+                }
+                if (kbd_int(ctx, key, "span", &number))
+                    keyboard_key->span = (uint8_t)(number > 0 ? number : 1);
+                if (kbd_bool(ctx, key, "highlight"))
+                    keyboard_key->highlight_layer = (uint8_t)layer_index;
+                JS_FreeValue(ctx, key);
+            }
+            ERKeyboardRow* keyboard_row = &s_kbd_rows[s_kbd_row_count++];
+            keyboard_row->keys = &s_kbd_keys[key_start];
+            keyboard_row->count = (uint8_t)(s_kbd_key_count - key_start);
+            JS_FreeValue(ctx, row);
+        }
+        ERKeyboardLayer* keyboard_layer = &s_kbd_layers[s_kbd_layer_count++];
+        keyboard_layer->rows = &s_kbd_rows[row_start];
+        keyboard_layer->count = (uint8_t)(s_kbd_row_count - row_start);
+        JS_FreeValue(ctx, layer);
+    }
+    *count = (uint8_t)(s_kbd_layer_count - layer_start);
+    return &s_kbd_layers[layer_start];
+}
+
 /** @brief JS `setKeyboardConfig(config)` — applies a custom on-screen-keyboard layout/appearance. */
 static JSValue js_set_keyboard_config(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
 {
@@ -3753,7 +3847,8 @@ static JSValue js_set_keyboard_config(JSContext* ctx, JSValueConst this_val, int
     ERKeyboardConfig* config = &s_kbd_config;
     memset(config, 0, sizeof(*config));
     s_kbd_strings_used = 0;
-    int key_count = 0, row_count = 0, layer_count = 0, number = 0;
+    s_kbd_key_count = s_kbd_row_count = s_kbd_layer_count = 0;
+    int number = 0;
 
     kbd_color(ctx, config_object, "panelColor", &config->panel_color);
     kbd_color(ctx, config_object, "keyColor", &config->key_color);
@@ -3777,82 +3872,26 @@ static JSValue js_set_keyboard_config(JSContext* ctx, JSValueConst this_val, int
 
     JSValue layers = JS_GetPropertyStr(ctx, config_object, "layers");
     if (JS_IsArray(layers))
-    {
-        const int layer_total = arr_len(ctx, layers);
-        for (int layer_index = 0; layer_index < layer_total && layer_count < KBD_MAX_LAYERS; layer_index++)
-        {
-            JSValue layer = JS_GetPropertyUint32(ctx, layers, (uint32_t)layer_index);
-            const int row_start = row_count;
-            const int row_total = arr_len(ctx, layer);
-            for (int row_index = 0; row_index < row_total && row_count < KBD_MAX_ROWS; row_index++)
-            {
-                JSValue row = JS_GetPropertyUint32(ctx, layer, (uint32_t)row_index);
-                const int key_start = key_count;
-                const int key_total = arr_len(ctx, row);
-                for (int key_index = 0; key_index < key_total && key_count < KBD_MAX_KEYS; key_index++)
-                {
-                    JSValue key = JS_GetPropertyUint32(ctx, row, (uint32_t)key_index);
-                    ERKeyboardKey* keyboard_key = &s_kbd_keys[key_count++];
-                    memset(keyboard_key, 0, sizeof(*keyboard_key));
-                    keyboard_key->span = 1;
-                    keyboard_key->highlight_layer = KBD_NO_HIGHLIGHT;
-                    const char* label = kbd_intern_prop(ctx, key, "label");
-                    int layer_target = 0;
-                    if (kbd_bool(ctx, key, "backspace"))
-                    {
-                        keyboard_key->type = ER_KEYBOARD_KEY_BACKSPACE;
-                        keyboard_key->label = label ? label : "<";
-                    }
-                    else if (kbd_bool(ctx, key, "done"))
-                    {
-                        keyboard_key->type = ER_KEYBOARD_KEY_DONE;
-                        keyboard_key->label = label ? label : "OK";
-                    }
-                    else if (kbd_bool(ctx, key, "cursorLeft"))
-                    {
-                        keyboard_key->type = ER_KEYBOARD_KEY_CURSOR_LEFT;
-                        keyboard_key->label = label ? label : "<-";
-                    }
-                    else if (kbd_bool(ctx, key, "cursorRight"))
-                    {
-                        keyboard_key->type = ER_KEYBOARD_KEY_CURSOR_RIGHT;
-                        keyboard_key->label = label ? label : "->";
-                    }
-                    else if (kbd_int(ctx, key, "layer", &layer_target))
-                    {
-                        keyboard_key->type = ER_KEYBOARD_KEY_LAYER;
-                        keyboard_key->layer = (uint8_t)layer_target;
-                        keyboard_key->label = label;
-                    }
-                    else
-                    {
-                        const char* character = kbd_intern_prop(ctx, key, "char");
-                        keyboard_key->type = ER_KEYBOARD_KEY_CHAR;
-                        keyboard_key->text = character;
-                        keyboard_key->label =
-                            label ? label
-                                  : ((character && character[0] == ' ') ? NULL : character); /* blank space bar */
-                    }
-                    if (kbd_int(ctx, key, "span", &number))
-                        keyboard_key->span = (uint8_t)(number > 0 ? number : 1);
-                    if (kbd_bool(ctx, key, "highlight"))
-                        keyboard_key->highlight_layer = (uint8_t)layer_index;
-                    JS_FreeValue(ctx, key);
-                }
-                ERKeyboardRow* keyboard_row = &s_kbd_rows[row_count++];
-                keyboard_row->keys = &s_kbd_keys[key_start];
-                keyboard_row->count = (uint8_t)(key_count - key_start);
-                JS_FreeValue(ctx, row);
-            }
-            ERKeyboardLayer* keyboard_layer = &s_kbd_layers[layer_count++];
-            keyboard_layer->rows = &s_kbd_rows[row_start];
-            keyboard_layer->count = (uint8_t)(row_count - row_start);
-            JS_FreeValue(ctx, layer);
-        }
-        config->layers = s_kbd_layers;
-        config->layer_count = (uint8_t)layer_count;
-    }
+        config->layers = kbd_parse_layers(ctx, layers, &config->layer_count);
     JS_FreeValue(ctx, layers);
+
+    /* More layouts, in the order the JS side numbers them. */
+    JSValue layouts = JS_GetPropertyStr(ctx, config_object, "layouts");
+    const int layout_total = arr_len(ctx, layouts);
+    int layout_count = 0;
+    for (; layout_count < layout_total && layout_count < KBD_MAX_LAYOUTS; layout_count++)
+    {
+        JSValue layout = JS_GetPropertyUint32(ctx, layouts, (uint32_t)layout_count);
+        ERKeyboardLayout* keyboard_layout = &s_kbd_layouts[layout_count];
+        keyboard_layout->layers = kbd_parse_layers(ctx, layout, &keyboard_layout->layer_count);
+        JS_FreeValue(ctx, layout);
+    }
+    JS_FreeValue(ctx, layouts);
+    if (layout_count > 0)
+    {
+        config->layouts = s_kbd_layouts;
+        config->layout_count = (uint8_t)layout_count;
+    }
 
     er_keyboard_set_config(config);
     return JS_UNDEFINED;

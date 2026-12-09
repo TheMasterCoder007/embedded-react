@@ -290,15 +290,23 @@ commits with `VCOMMITP`, which keeps them:
 
 ### The keyboard
 
-The `keyboard` table is `setKeyboardConfig`: a 36-byte header, `layer_count u16`, `row_count u16`,
+The `keyboard` table is `setKeyboardConfig`: a 40-byte header, `layer_count u16`, `row_count u16`,
 `key_count u16`, `row_height u16`, `grid_columns u8`, `key_gap u8`, `key_radius u8`, `font_size u8`, then the
-panel, key, active key, label and pressed key colors (`u32` each), and `key_repeat_delay u16` and
-`key_repeat_interval u16` in milliseconds. Before minor 24 the header is 32 bytes, with no key repeat times, and
-before minor 23 it is 28 bytes, with no pressed key color either. A 0 size, color or time is the engine's default, and no
-layers keeps its built-in layout. Then `layer_count` layers and `row_count` rows, each `first u16`,
-`count u16` naming a run of the rows or keys after the ones before it, and `key_count` 8-byte keys:
+panel, key, active key, label and pressed key colors (`u32` each), `key_repeat_delay u16` and
+`key_repeat_interval u16` in milliseconds, and `layout_count u16` and `layout_layer_count u16`. Before minor 25
+the header is 36 bytes, with no named layouts; before minor 24 it is 32 bytes, with no key repeat times either,
+and before minor 23 it is 28 bytes, with no pressed key color. A 0 size, color or time is the engine's default.
+
+`layer_count` is the default layout's layers, and 0 keeps the engine's built-in layout. `layout_count` is the
+named layouts, in `setKeyboardConfig`'s order, and `layout_layer_count` the layers they have in all. After the
+header come `layout_count` layouts, `layer_count + layout_layer_count` layers and `row_count` rows, each
+`first u16`, `count u16` naming a run of the layers, rows or keys after the ones before it: the default layout's
+layers are first, so the first named layout starts at `layer_count`. Then `key_count` 8-byte keys:
 `label u16` and `text u16` (strings, or `0xFFFF` for none), `type u8` (the engine's `ERKeyboardKeyType`),
-`layer u8`, `span u8` and `highlight u8` (`0xFF` for never).
+`layer u8` (counted within the key's own layout), `span u8` and `highlight u8` (`0xFF` for never).
+
+A `<TextInput keyboardType>` is the input's `keyboard_type` prop: 0 for the default layout, 1 for the engine's
+number pad, and 2 on for the named layouts in order.
 
 The runtime copies the layout into the engine's structs, the strings left in place, and hands it to
 `er_keyboard_set_config()` once the root is built. It hands the
@@ -741,8 +749,8 @@ build a package that breaks one rule and check it is rejected with that reason.
 | Imports   | Every import resolves to a native function the firmware registered with the same name, version and signature, unless it names an optional module, below `ERB_MAX_OPTIONAL_MODULES`                                                                                             | missing native module _name_       |
 | Events    | Every native event handler is a native event function whose parameters are its event's, and the event resolves to one the firmware registered (with no callback) with the same name, version and signature. Only an optional module's event has no handler, or may be missing  | missing native module _name_       |
 | Inputs    | Unique names, sorted, each on a slot of a type the host can set                                                                                                                                                                                                                | bad input                          |
-| Keyboard  | Whole records; each layer and row names the runs after the ones before it, with 1 to 255 rows or keys; every key a known type with valid strings, and one that types something has its text                                                                                    | malformed table                    |
-| Keyboard  | No more layers, rows and keys than `ERB_MAX_KEYBOARD_LAYERS`, `ERB_MAX_KEYBOARD_ROWS` and `ERB_MAX_KEYBOARD_KEYS`                                                                                                                                                              | needs more than firmware reserves  |
+| Keyboard  | Whole records; each layout, layer and row names the runs after the ones before it, with 1 to 255 layers, rows or keys; every key a known type with valid strings, one that types something has its text, and one that switches layer stays in its layout                       | malformed table                    |
+| Keyboard  | No more layouts, layers, rows and keys than `ERB_MAX_KEYBOARD_LAYOUTS`, `ERB_MAX_KEYBOARD_LAYERS`, `ERB_MAX_KEYBOARD_ROWS` and `ERB_MAX_KEYBOARD_KEYS`                                                                                                                         | needs more than firmware reserves  |
 | Debug     | Each table for a declared panel or all; one at most for this panel. Its `build_id` matches; parts in order, not overlapping; `function_count` is the program's; entries sorted, each on an instruction; each `file` and name an index into its strings, checked like `strings` | debug table does not match         |
 | Assets    | The pack passes the check-only pass (images have a size and word-aligned pixels, fonts are drawable, with word-aligned glyph tables); its fonts fit the firmware's font storage and the font registry                                                                          | asset pack failed to load          |
 

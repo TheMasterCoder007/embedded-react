@@ -35,7 +35,7 @@
 #define ERB_FORMAT_MAJOR 1u
 
 /** @brief Additions within the major. A package's minor may be at most this. */
-#define ERB_FORMAT_MINOR 24u
+#define ERB_FORMAT_MINOR 25u
 
 /** @brief The minor whose table directory names each table's panel. Before it, every table is every panel's. */
 #define ERB_FORMAT_MINOR_PANELS 4u
@@ -83,6 +83,10 @@
 /** @brief The minor whose keyboard table header ends with the key repeat delay and interval. Before it, the header
  *         is 32 bytes. */
 #define ERB_FORMAT_MINOR_KEY_REPEAT 24u
+
+/** @brief The minor whose keyboard table holds named layouts: its header ends with their counts, and their groups
+ *         follow it. Before it, the header is 36 bytes. */
+#define ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS 25u
 
 /** @brief The container tag of a Flow B package. */
 #define ERB_TAG "erb"
@@ -210,7 +214,8 @@ enum
 #define ERB_NATIVE_EVENT_SIZE 12u
 #define ERB_INPUT_SIZE 4u
 #define ERB_INTERPOLATION_SIZE 72u
-#define ERB_KEYBOARD_HEADER_SIZE 36u
+#define ERB_KEYBOARD_HEADER_SIZE 40u
+#define ERB_KEYBOARD_HEADER_SIZE_BEFORE_LAYOUTS 36u
 #define ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_REPEAT 32u
 #define ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_PRESSED 28u
 #define ERB_KEYBOARD_GROUP_SIZE 4u
@@ -365,9 +370,11 @@ enum
     ERB_VECTOR_GRADIENT_STOPS = 8,
 };
 
-/** @brief The keyboard table (since minor 3): a header, then its layers, its rows and its keys. A layer names its
- *         rows and a row its keys as `first u16`, `count u16`; each group follows the one before it. */
-#define ERB_KEYBOARD_LAYER_COUNT_AT 0u /**< 0 keeps the engine's built-in layout. */
+/** @brief The keyboard table (since minor 3): a header, then its named layouts (since minor 25), its layers, its
+ *         rows and its keys. A layout names its layers, a layer its rows and a row its keys as `first u16`,
+ *         `count u16`; each group follows the one before it. The default layout's layers come first, then the
+ *         named layouts'. */
+#define ERB_KEYBOARD_LAYER_COUNT_AT 0u /**< The default layout's; 0 keeps the engine's built-in layout. */
 #define ERB_KEYBOARD_ROW_COUNT_AT 2u
 #define ERB_KEYBOARD_KEY_COUNT_AT 4u
 #define ERB_KEYBOARD_ROW_HEIGHT_AT 6u
@@ -382,6 +389,8 @@ enum
 #define ERB_KEYBOARD_KEY_PRESSED_COLOR_AT 28u   /**< Since minor 23. */
 #define ERB_KEYBOARD_KEY_REPEAT_DELAY_AT 32u    /**< Milliseconds, since minor 24. */
 #define ERB_KEYBOARD_KEY_REPEAT_INTERVAL_AT 34u /**< Milliseconds, since minor 24. */
+#define ERB_KEYBOARD_LAYOUT_COUNT_AT 36u        /**< Named layouts, since minor 25. */
+#define ERB_KEYBOARD_LAYOUT_LAYER_COUNT_AT 38u  /**< The layers they have in all, since minor 25. */
 #define ERB_KEYBOARD_FIRST_AT 0u
 #define ERB_KEYBOARD_COUNT_AT 2u
 #define ERB_KEY_LABEL_AT 0u /**< A string, or ERB_NONE for none. */

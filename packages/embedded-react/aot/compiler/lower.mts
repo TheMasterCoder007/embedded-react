@@ -547,6 +547,7 @@ function lowerProgram(
   output.optionalModules = optionalModulesOf(nativeModules);
   output.alertState = activeAlert;
   const keyboard = lowerKeyboardConfig(ast.program); // a module-level setKeyboardConfig({...})
+  output.keyboardLayouts = keyboard?.layouts.map(layout => layout.name) ?? [];
   const root = emitNode(rootJSX, scope, output, environment, state);
 
   // Emit registered only the images it reached; a dynamic source can't be enumerated, so bake every import.

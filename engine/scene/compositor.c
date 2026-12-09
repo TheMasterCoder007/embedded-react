@@ -267,6 +267,7 @@ static ERKeyboardPress s_keyboard_presses[ER_MAX_TOUCHES]; /**< By finger. */
 static ERRect s_keyboard_press_rects[ER_KEYBOARD_PRESS_RECTS_MAX];
 static uint8_t s_keyboard_press_rect_count = 0;
 static uint32_t s_keyboard_release_count = 0; /**< Times every key was released at once. */
+static ERRect s_keyboard_painted_strip;       /**< The strip the last commit left on screen; no height for none. */
 
 /** @brief Forgets every pressed key, for when the strip repaints whole. */
 static void keyboard_release_keys(void)
@@ -278,7 +279,8 @@ static void keyboard_release_keys(void)
 #endif
 static ERKeyboardListener s_keyboard_listener = NULL; /**< Told when the keyboard shows or hides. */
 static void* s_keyboard_listener_data = NULL;
-static bool s_keyboard_shown = false; /**< What the listener was last told. */
+static bool s_keyboard_shown = false;  /**< What the listener was last told. */
+static int s_keyboard_told_height = 0; /**< The strip height it was last told of; 0 while hidden. */
 static int s_focus_changes = 0; /**< er_text_input_focus() calls under way; the listener is told after the outermost. */
 static void keyboard_notify(void);
 static int s_keyboard_avoid_y = 0; /**< Pixels the whole scene is shifted UP so a focused input clears the keyboard
@@ -4634,6 +4636,19 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.text_input.cursor_color = props->cursor_color;
             node->props.text_input.editable = props->editable ? 1U : 0U;
             node->props.text_input.secure = props->secure_text_entry ? 1U : 0U;
+            if (node->props.text_input.keyboard_type != props->keyboard_type)
+            {
+                node->props.text_input.keyboard_type = props->keyboard_type;
+                if (node->tag == s_focused_input_tag)
+                {
+                    /* The keyboard on screen is this input's: swap its layout. */
+                    s_keyboard_dirty = true;
+                    s_keyboard_layer = 0;
+#if ERUI_ONSCREEN_KEYBOARD
+                    keyboard_release_keys();
+#endif
+                }
+            }
             /* If 'text' is provided, set it as the current input value. */
             if (props->text[0] != '\0')
                 er_text_input_set_text(node, props->text);
@@ -4739,13 +4754,16 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
  *
  * @param[in] node  TextInput node to focus, or NULL to blur the current input.
  */
-/** @brief Tells the listener when the keyboard has shown or hidden since it was last told. */
+/** @brief Tells the listener when the keyboard has shown, hidden or changed height since it was last told. */
 static void keyboard_notify(void)
 {
+    ERRect strip = {0};
     const bool shown = er_keyboard_active();
-    if (s_focus_changes > 0 || shown == s_keyboard_shown)
+    er_keyboard_get_frame(&strip);
+    if (s_focus_changes > 0 || (shown == s_keyboard_shown && strip.height == s_keyboard_told_height))
         return;
     s_keyboard_shown = shown;
+    s_keyboard_told_height = strip.height;
     if (s_keyboard_listener)
         s_keyboard_listener(shown, s_keyboard_listener_data);
 }
@@ -4763,7 +4781,7 @@ void er_text_input_focus(ERNode* node)
 
     s_focus_changes++;
     s_keyboard_dirty = true; /* focus is changing → repaint the on-screen keyboard strip (show or hide) */
-    s_keyboard_layer = 0;    /* a freshly focused input starts on the lowercase layer */
+    s_keyboard_layer = 0;    /* a freshly focused input starts on its layout's first layer */
 #if ERUI_ONSCREEN_KEYBOARD
     keyboard_release_keys();
 #endif
@@ -5646,6 +5664,18 @@ static const ERKeyboardKey s_symbol_row2[] = {KEY_SWITCH_ROW2("123", 2, 0xFFU),
 static const ERKeyboardRow s_symbol_rows[] = {
     {s_symbol_row0, 10}, {s_symbol_row1, 8}, {s_symbol_row2, 7}, {s_symbols_row3, 3}};
 
+/* ---- Built-in number pad (ER_KEYBOARD_TYPE_NUMERIC): three columns of digits and one of actions. ---- */
+#define KEY_PAD(text) {(text), (text), ER_KEYBOARD_KEY_CHAR, 0, 5, 0xFFU}
+static const ERKeyboardKey s_pad_row0[] = {
+    KEY_PAD("1"), KEY_PAD("2"), KEY_PAD("3"), {"<", NULL, ER_KEYBOARD_KEY_BACKSPACE, 0, 5, 0xFFU}};
+static const ERKeyboardKey s_pad_row1[] = {KEY_PAD("4"), KEY_PAD("5"), KEY_PAD("6"), KEY_PAD("-")};
+static const ERKeyboardKey s_pad_row2[] = {KEY_PAD("7"), KEY_PAD("8"), KEY_PAD("9"), KEY_PAD(".")};
+static const ERKeyboardKey s_pad_row3[] = {{"0", "0", ER_KEYBOARD_KEY_CHAR, 0, 15, 0xFFU},
+                                           {"OK", NULL, ER_KEYBOARD_KEY_DONE, 0, 5, 0xFFU}};
+static const ERKeyboardRow s_pad_rows[] = {{s_pad_row0, 4}, {s_pad_row1, 4}, {s_pad_row2, 4}, {s_pad_row3, 2}};
+static const ERKeyboardLayer s_keyboard_numeric_layers[1] = {{s_pad_rows, 4}};
+#undef KEY_PAD
+
 #undef KEY_CHAR
 #undef KEY_SPACE
 #undef KEY_BACKSPACE
@@ -5664,11 +5694,28 @@ static const ERKeyboardConfig* er_kbd_cfg(void)
     return s_keyboard_config ? s_keyboard_config : &s_keyboard_default_config;
 }
 
-/** @brief The active layout — falls back to the built-in QWERTY when a config leaves `layers` NULL, so an
- *         app can override only colours/sizes and keep the default keys. Returns the layer array + count. */
+/** @brief The focused input's layout — falls back to the built-in QWERTY when a config leaves `layers` NULL, so
+ *         an app can override only colours/sizes and keep the default keys. Returns the layer array + count. */
 static const ERKeyboardLayer* er_kbd_layers(uint8_t* count)
 {
     const ERKeyboardConfig* config = er_kbd_cfg();
+    const ERNode* input = er_get_node(s_focused_input_tag);
+    const uint8_t type = input ? input->props.text_input.keyboard_type : ER_KEYBOARD_TYPE_DEFAULT;
+    if (type >= ER_KEYBOARD_TYPE_CUSTOM)
+    {
+        const uint8_t layout_index = (uint8_t)(type - ER_KEYBOARD_TYPE_CUSTOM);
+        if (config->layouts && layout_index < config->layout_count && config->layouts[layout_index].layers
+            && config->layouts[layout_index].layer_count)
+        {
+            *count = config->layouts[layout_index].layer_count;
+            return config->layouts[layout_index].layers;
+        }
+    }
+    else if (type == ER_KEYBOARD_TYPE_NUMERIC)
+    {
+        *count = 1;
+        return s_keyboard_numeric_layers;
+    }
     if (config->layers && config->layer_count)
     {
         *count = config->layer_count;
@@ -5691,7 +5738,7 @@ bool er_keyboard_active(void)
     return s_focused_input_tag != ER_INVALID_TAG;
 }
 
-/** @brief Largest row count across the config's layers (so the strip rect is stable across layer switches). */
+/** @brief Largest row count across the layout's layers (so the strip rect is stable across layer switches). */
 static int er_kbd_rows(void)
 {
     uint8_t layer_count;
@@ -6275,9 +6322,11 @@ void er_reset(void)
     s_root_tag = ER_INVALID_TAG;
     s_focused_input_tag = ER_INVALID_TAG;
     s_keyboard_shown = false; /* the old scene's listener is not told */
+    s_keyboard_told_height = 0;
 #if ERUI_ONSCREEN_KEYBOARD
     keyboard_release_keys();
     s_keyboard_press_rect_count = 0;
+    s_keyboard_painted_strip = (ERRect){0};
 #endif
     s_last_cursor_phase = ER_CURSOR_PHASE_UNKNOWN;
 
@@ -6688,17 +6737,33 @@ void er_commit(void)
         /* On-screen keyboard show/hide/layer-switch: repaint its bottom strip once (then GRAM retains it). */
         if (s_keyboard_dirty)
         {
-            ERRect strip;
-            er_keyboard_rect((int)root->computed.width, (int)root->computed.height, &strip);
-            add_damage(&damage,
-                       strip.x,
-                       strip.y,
-                       strip.width,
-                       strip.height,
-                       render_left,
-                       render_top,
-                       render_right,
-                       render_bottom);
+            /* The strip on screen too: the layout that drew it may have been taller. */
+            ERRect strips[2] = {s_keyboard_painted_strip, {0}};
+            if (er_keyboard_active())
+                er_keyboard_rect((int)root->computed.width, (int)root->computed.height, &strips[1]);
+            for (int strip_index = 0; strip_index < 2; strip_index++)
+            {
+                const ERRect* strip = &strips[strip_index];
+                if (strip->height <= 0)
+                    continue;
+                add_damage(&damage,
+                           strip->x,
+                           strip->y,
+                           strip->width,
+                           strip->height,
+                           render_left,
+                           render_top,
+                           render_right,
+                           render_bottom);
+                report_repaint_clamped(strip->x,
+                                       strip->y,
+                                       strip->width,
+                                       strip->height,
+                                       render_left,
+                                       render_top,
+                                       render_right,
+                                       render_bottom);
+            }
         }
         /* A press or release repaints its key alone. Reported too, since no node is dirty for it. */
         for (uint8_t rect_index = 0U; !s_keyboard_dirty && rect_index < s_keyboard_press_rect_count; rect_index++)
@@ -7635,6 +7700,9 @@ void er_commit(void)
     s_keyboard_dirty = false; /* the keyboard strip (if any) was repainted this commit */
 #if ERUI_ONSCREEN_KEYBOARD
     s_keyboard_press_rect_count = 0;
+    s_keyboard_painted_strip = (ERRect){0};
+    if (er_keyboard_active())
+        er_keyboard_rect((int)root->computed.width, (int)root->computed.height, &s_keyboard_painted_strip);
 #endif
     er_damage_set_clear(&s_removed_set); /* consumed (or covered by a full repaint) this commit */
 

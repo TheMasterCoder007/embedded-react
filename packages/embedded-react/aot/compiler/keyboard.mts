@@ -22,7 +22,11 @@ import {parseColor} from '../../src/embedded-react/svg-ops.mts';
 import {aotError, withLoc} from './diagnostics.mts';
 import {evalStatic} from './static-eval.mts';
 import type * as t from '@babel/types';
-import type {IrKeyboard, IrKeyboardKey} from './ir/keyboard.mts';
+import type {
+  IrKeyboard,
+  IrKeyboardKey,
+  IrKeyboardLayout,
+} from './ir/keyboard.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
@@ -112,6 +116,62 @@ function lowerKey(
 }
 
 /**
+ * Lowers one layout: its layers, each rows of keys.
+ *
+ * @param layers  The layout's `layers` array.
+ * @param what  The array's name in the config, for errors.
+ *
+ * @returns The layers.
+ */
+function lowerLayers(layers: unknown[], what: string): IrKeyboardKey[][][] {
+  if (!layers.length) {
+    throw aotError(
+      `AOT: setKeyboardConfig \`${what}\` needs at least one layer`,
+      what === 'layers' ? 'omit `layers` to keep the built-in QWERTY.' : '',
+    );
+  }
+
+  const lowered = layers.map((layer, layerIndex) => {
+    if (!Array.isArray(layer)) {
+      throw aotError(
+        `AOT: setKeyboardConfig \`${what}[i]\` must be an array of rows`,
+      );
+    }
+
+    if (!layer.length) {
+      throw aotError(
+        `AOT: setKeyboardConfig \`${what}[${layerIndex}]\` needs at least one row`,
+      );
+    }
+
+    return layer.map(row => {
+      if (!Array.isArray(row) || !row.length) {
+        throw aotError(
+          'AOT: each keyboard row must be a non-empty array of keys',
+        );
+      }
+
+      return row.map(key => lowerKey(key, layerIndex));
+    });
+  });
+
+  // A layer key switching to a layer that isn't there would leave the keyboard with no keys.
+  const layerCount = lowered.length;
+  for (const key of lowered.flat(2)) {
+    if (
+      key.kind === 'layer' &&
+      !(Number.isInteger(key.layer) && key.layer >= 0 && key.layer < layerCount)
+    ) {
+      throw aotError(
+        `AOT: a setKeyboardConfig layer key switches to layer ${key.layer}, but there are only ${layerCount}`,
+        `use a layer from 0 to ${layerCount - 1}.`,
+      );
+    }
+  }
+  return lowered;
+}
+
+/**
  * Lowers the argument of a `setKeyboardConfig(...)` call, its AOT errors located at it.
  *
  * @param configArg  The call's config argument.
@@ -127,7 +187,7 @@ const lowerConfig = withLoc((configArgument: t.Node): IrKeyboard => {
   } catch {
     throw aotError(
       'AOT: setKeyboardConfig(...) needs a statically-foldable config object',
-      'pass an object literal of colors/sizes (+ an optional `layers` array) — no state or runtime values.',
+      'pass an object literal of colors/sizes (+ optional `layers` and `layouts`) — no state or runtime values.',
     );
   }
 
@@ -135,61 +195,36 @@ const lowerConfig = withLoc((configArgument: t.Node): IrKeyboard => {
     throw aotError('AOT: setKeyboardConfig(...) needs a config object');
   }
 
-  // Lower the layout when the app gives one, layer by layer and row by row; an empty table holds nothing.
-  let layers: IrKeyboardKey[][][] | null = null;
-  if (Array.isArray(config.layers)) {
-    if (!config.layers.length) {
+  // Lower the layout when the app gives one; an empty table holds nothing.
+  const layers = Array.isArray(config.layers)
+    ? lowerLayers(config.layers, 'layers')
+    : null;
+
+  // The named layouts, in the config's order: an input's keyboardType counts along them.
+  const layouts: IrKeyboardLayout[] = [];
+  if (config.layouts != null) {
+    if (typeof config.layouts !== 'object' || Array.isArray(config.layouts)) {
       throw aotError(
-        'AOT: setKeyboardConfig `layers` needs at least one layer',
-        'omit `layers` to keep the built-in QWERTY.',
+        'AOT: setKeyboardConfig `layouts` must be an object of layouts by name',
+        'e.g. layouts: { hex: [[[{ char: "a" }, { done: true }]]] }',
       );
     }
-
-    layers = config.layers.map((layer, layerIndex) => {
-      if (!Array.isArray(layer)) {
+    for (const [name, layoutLayers] of Object.entries(config.layouts)) {
+      if (!Array.isArray(layoutLayers)) {
         throw aotError(
-          'AOT: setKeyboardConfig `layers[i]` must be an array of rows',
+          `AOT: setKeyboardConfig \`layouts.${name}\` must be an array of layers`,
         );
       }
-
-      if (!layer.length) {
-        throw aotError(
-          `AOT: setKeyboardConfig \`layers[${layerIndex}]\` needs at least one row`,
-        );
-      }
-
-      return layer.map(row => {
-        if (!Array.isArray(row) || !row.length) {
-          throw aotError(
-            'AOT: each keyboard row must be a non-empty array of keys',
-          );
-        }
-
-        return row.map(key => lowerKey(key, layerIndex));
+      layouts.push({
+        name,
+        layers: lowerLayers(layoutLayers, `layouts.${name}`),
       });
-    });
-
-    // A layer key switching to a layer that isn't there would leave the keyboard with no keys.
-    const layerCount = layers.length;
-    for (const key of layers.flat(2)) {
-      if (
-        key.kind === 'layer' &&
-        !(
-          Number.isInteger(key.layer) &&
-          key.layer >= 0 &&
-          key.layer < layerCount
-        )
-      ) {
-        throw aotError(
-          `AOT: a setKeyboardConfig layer key switches to layer ${key.layer}, but there are only ${layerCount}`,
-          `use a layer from 0 to ${layerCount - 1}.`,
-        );
-      }
     }
   }
 
   return {
     layers,
+    layouts,
     gridColumns: kbdSize(config.gridColumns),
     rowHeight: kbdSize(config.rowHeight),
     keyGap: kbdSize(config.keyGap),

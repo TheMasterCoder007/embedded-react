@@ -18,6 +18,10 @@
  - Imports
  ---------------------------------------------------------------------------------------------------------------------*/
 
+import {
+  BUILT_IN_KEYBOARD_TYPES,
+  keyboardTypeNumber,
+} from '../../../src/keyboard-types.mts';
 import {parseColorValue} from '../../style-map.mts';
 import {
   aotError,
@@ -58,6 +62,41 @@ const INPUT_EVENTS: Record<string, string> = {
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
  ---------------------------------------------------------------------------------------------------------------------*/
+
+/**
+ * A `keyboardType` as the engine's number for it: a built-in layout, or one setKeyboardConfig's `layouts` names.
+ *
+ * @param node  The prop's value.
+ * @param scope  Compile-time constants in reach.
+ * @param output  Everything emitted so far.
+ *
+ * @returns The number.
+ */
+function lowerKeyboardType(node: t.Node, scope: Scope, output: Out): number {
+  let name: unknown;
+  try {
+    name = evalStatic(node, scope);
+  } catch {
+    throw aotError(
+      'AOT: <TextInput keyboardType> must be a constant',
+      'e.g. keyboardType="numeric". To switch layouts, render one input or the other.',
+    );
+  }
+
+  const keyboardType = keyboardTypeNumber(String(name), output.keyboardLayouts);
+  if (keyboardType === undefined) {
+    const known = [
+      ...Object.keys(BUILT_IN_KEYBOARD_TYPES),
+      ...output.keyboardLayouts,
+    ];
+    throw aotError(
+      `AOT: no keyboard layout is named "${String(name)}"`,
+      `use one of ${known.join(', ')}, or name it in setKeyboardConfig's \`layouts\`.`,
+    );
+  }
+
+  return keyboardType;
+}
 
 /**
  * <TextInput value={text} onChangeText={(t) => setText(t)} placeholder="…" placeholderTextColor=… style=… />
@@ -152,6 +191,11 @@ export function emitTextInput(
           },
         });
       }
+    } else if (name === 'keyboardType') {
+      staticAssigns.push({
+        field: 'keyboard_type',
+        value: lowerKeyboardType(node, scope, output),
+      });
     } else if (Object.hasOwn(INPUT_EVENTS, name)) {
       events.push(attribute);
     } else {
