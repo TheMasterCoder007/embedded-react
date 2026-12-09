@@ -929,6 +929,9 @@ static void test_keyboard(void)
     keyboard();
     base()->minor = ERB_FORMAT_MINOR_KEY_PRESSED - 1u;
     EXPECT(ERB_OK, "a keyboard from before the pressed key's color");
+    keyboard();
+    base()->minor = ERB_FORMAT_MINOR_KEY_REPEAT - 1u;
+    EXPECT(ERB_OK, "a keyboard from before key repeat");
     keyboard()->key_count = 3;
     EXPECT(ERB_ERROR_TABLE, "a keyboard table that isn't whole records");
     keyboard()->rows[0].first = 1;

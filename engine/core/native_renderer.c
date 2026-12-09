@@ -790,6 +790,7 @@ void embedded_renderer_tick(uint32_t delta_ms)
     er_animation_tick(delta_ms);
     er_layout_animation_tick(delta_ms);
     er_input_tick(delta_ms);
+    er_keyboard_tick(delta_ms);
     er_tick(delta_ms);
 }
 

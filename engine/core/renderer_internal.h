@@ -662,6 +662,9 @@ void er_keyboard_draw(int screen_width, int screen_height);
  *         until that finger lifts or leaves it; otherwise false. */
 bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y);
 
+/** @brief Repeats the character or backspace key a finger holds: after the config's delay, then at its interval. */
+void er_keyboard_tick(uint32_t delta_ms);
+
 /** @brief Pixels the scene is shifted up for keyboard avoidance (0 when none); add to a touch Y for hit-testing. */
 int er_keyboard_avoid_offset(void);
 

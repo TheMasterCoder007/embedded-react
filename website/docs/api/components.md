@@ -875,8 +875,9 @@ updateVector(
 - **`setKeyboardConfig(config?)`** replaces the on-screen keyboard's layout and colours
   (`panelColor`, `keyColor`, `keyActiveColor`, `keyPressedColor`, `labelColor`, `fontSize`, `rowHeight`, `keyGap`,
   `keyRadius`, `gridColumns`, and `layers` as rows of keys with `char`, `label`, `layer`, `backspace`,
-  `done`, `span`, `highlight`). Pass nothing to restore the built-in QWERTY. A no-op in builds without
-  the keyboard.
+  `done`, `span`, `highlight`). A held character or backspace key repeats after `keyRepeatDelay` ms (default 500),
+  then every `keyRepeatInterval` ms (default 80). Pass nothing to restore the built-in QWERTY. A no-op in builds
+  without the keyboard.
 
 Measured on the ESP32-S3, an imperative `updateVector` cut the JavaScript cost of a dial drag by
 about 98% compared with a render per move. See [Performance](../guides/performance.md).
