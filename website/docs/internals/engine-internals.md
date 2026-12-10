@@ -218,8 +218,8 @@ plus about 36 KB of per-node storage and 170 KB of edge cache.
 | `ERUI_VECTOR_MAX_SUBPATHS`  | 8     | 256         | 1024      | Contours or holes in one shape                                                             |
 | `ERUI_VECTOR_MAX_ROW`       | 240   | 1024        | 4096      | The widest vector node, in pixels                                                          |
 | `ERUI_VECTOR_MASK_EDGES`    | 64    | 512         | 512       | Edges of the clips and masks on one shape; 0 compiles them out                             |
-| `ERUI_VECTOR_GRAD_LUT`      | 256   | 256         | 256       | Gradient colour-ramp entries; 64 to 128 is fine on a tight board                           |
 | `ERUI_VECTOR_CACHE_NODES`   | 0     | 2           | 2         | Static `<Svg>`s whose edges are cached at once, about 85 KB each; 0 compiles the cache out |
+| `ERUI_VECTOR_GRAD_LUT`      | 256   | 256         | 256       | Gradient colour-ramp entries; 64 to 128 is fine on a tight board                           |
 | `ERUI_VECTOR_CACHE_EDGES`   | 4096  | 4096        | 4096      | Cached edges per node, summed over its passes                                              |
 
 The last two are the same for every profile.

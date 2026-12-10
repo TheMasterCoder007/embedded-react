@@ -120,6 +120,17 @@ if (NOT ERUI_PROFILE MATCHES "^(MCU|MCU_PSRAM|DESKTOP)$")
     message(FATAL_ERROR "Set ERUI_PROFILE to MCU, MCU_PSRAM or DESKTOP (got '${ERUI_PROFILE}'): it picks the engine's pool sizes. See include/er_pools.h.")
 endif ()
 
+# A build directory configured before the profiles holds every pool's old default in its cache, which
+# would override the profile without a word. Those entries carry the old help strings.
+get_property(legacy_nodes_help CACHE ERUI_MAX_NODES PROPERTY HELPSTRING)
+get_property(legacy_edge_cache_help CACHE ERUI_VECTOR_EDGE_CACHE PROPERTY HELPSTRING)
+if (legacy_nodes_help STREQUAL "Scene graph node pool size"
+        OR legacy_edge_cache_help STREQUAL "Cache built edge lists for static vector nodes (RAM: see vector pools table)")
+    message(FATAL_ERROR "This build directory was configured before ERUI_PROFILE: its cache holds the old pool "
+            "defaults, which would override the profile. Delete the build directory (or its CMakeCache.txt) and "
+            "configure again.")
+endif ()
+
 # Read by the public headers, so a consumer must see the same values.
 set(ERUI_PUBLIC_POOLS
         ERUI_MAX_NODES ERUI_MAX_ANIMATIONS ERUI_MAX_OPACITY_DEPTH ER_DAMAGE_RECTS_MAX ERUI_IMAGE_REGISTRY_MAX
