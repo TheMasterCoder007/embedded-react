@@ -308,6 +308,87 @@ static ERNode* new_scene(void)
     return root;
 }
 
+#if ERUI_ONSCREEN_KEYBOARD
+#define POISON_COLOR 0x12345678U
+#define BANNER_COLOR 0xFFB91C1CU
+#define BANNER_TOP 2
+#define BANNER_HEIGHT 8
+
+/**
+ * @brief Focuses an input the keyboard covers, so the scene shift pushes a view above it off the screen.
+ *
+ * @return NULL when the idle commits that follow paint nothing and the view comes back with the keyboard gone,
+ *         else what went wrong.
+ */
+static const char* keyboard_shift_idle(void)
+{
+    static const ERKeyboardKey k_keys[] = {{"a", "a", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU}};
+    static const ERKeyboardRow k_rows[] = {{k_keys, 1}};
+    static const ERKeyboardLayer k_layers[] = {{k_rows, 1}};
+    static const ERKeyboardConfig k_config = {
+        .slide_duration_ms = ER_KEYBOARD_NO_SLIDE,
+        .layers = k_layers,
+        .layer_count = 1,
+        .grid_columns = 1,
+        .row_height_px = 24,
+    };
+    static const ERKeyboardConfig k_default_config = {0};
+    er_keyboard_set_config(&k_config);
+    er_set_display_buffer_count(2); /* a stale buffer is repainted over all its damage, dirty nodes or not */
+
+    ERNode* root = new_scene();
+    ERNode* banner = er_node_create(ER_NODE_VIEW);
+    ERProps banner_props = auto_props();
+    banner_props.position = ER_POSITION_ABSOLUTE;
+    banner_props.left = 4;
+    banner_props.top = BANNER_TOP;
+    banner_props.width = 40;
+    banner_props.height = BANNER_HEIGHT;
+    banner_props.background_color = BANNER_COLOR;
+    er_node_set_props(banner, &banner_props);
+    er_tree_append_child(root, banner);
+
+    ERNode* text_input = er_node_create(ER_NODE_TEXT_INPUT);
+    ERProps input_props = auto_props();
+    input_props.position = ER_POSITION_ABSOLUTE;
+    input_props.left = 4;
+    input_props.top = 50;
+    input_props.width = 40;
+    input_props.height = 12;
+    input_props.editable = 1;
+    er_node_set_props(text_input, &input_props);
+    er_tree_append_child(root, text_input);
+    er_commit();
+
+    const char* failure = NULL;
+    const size_t banner_pixel = (size_t)(BANNER_TOP + BANNER_HEIGHT / 2) * FRAMEBUFFER_WIDTH + 20U;
+    er_text_input_focus(text_input);
+    er_commit(); /* the shift, a full repaint */
+    if (er_keyboard_avoid_offset() < BANNER_TOP + BANNER_HEIGHT)
+        failure = "keyboard: the shift must push the banner off the screen, or the scenario proves nothing";
+    else if (s_framebuffer[banner_pixel] == BANNER_COLOR)
+        failure = "keyboard: the banner is still drawn where it was before the shift";
+
+    er_commit(); /* may erase the banner's old rect, once */
+    for (size_t pixel = 0U; pixel < sizeof(s_framebuffer) / sizeof(s_framebuffer[0]); pixel++)
+        s_framebuffer[pixel] = POISON_COLOR;
+    er_commit();
+    er_commit();
+    for (size_t pixel = 0U; !failure && pixel < sizeof(s_framebuffer) / sizeof(s_framebuffer[0]); pixel++)
+        if (s_framebuffer[pixel] != POISON_COLOR)
+            failure = "keyboard: an idle commit painted with a covered input focused";
+
+    er_text_input_blur();
+    er_commit();
+    if (!failure && s_framebuffer[banner_pixel] != BANNER_COLOR)
+        failure = "keyboard: the banner did not come back when the keyboard hid";
+
+    er_keyboard_set_config(&k_default_config);
+    er_set_display_buffer_count(1);
+    return failure;
+}
+#endif
+
 #endif /* ERUI_RENDER_WORKERS > 1 */
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -509,6 +590,24 @@ int main(void)
         if (er_parallel_frames() != forks + 1)
             return fail("reset: a scene without an Arc still rendered single-core after a reset from one with");
     }
+
+#if ERUI_ONSCREEN_KEYBOARD
+    /* ---- A view the keyboard shift pushes off the screen leaves idle commits idle, sliced or not. ---- */
+    {
+        const uint32_t forks = er_parallel_frames();
+        const char* failure = keyboard_shift_idle();
+        if (failure)
+            return fail(failure);
+        if (er_parallel_frames() == forks)
+            return fail("keyboard: the shift did not take the parallel fork");
+
+        embedded_renderer_set_workers(NULL);
+        failure = keyboard_shift_idle();
+        embedded_renderer_set_workers(&hooks);
+        if (failure)
+            return fail(failure);
+    }
+#endif
 
     /* ---- Uninstall: back to the exact single-core path. ---- */
     embedded_renderer_set_workers(NULL);
