@@ -20,66 +20,25 @@
 /*----------------------------------------------------------------------------------------------------------------------
  - Build-time pool and buffer sizes that more than one module must agree on.
  *
- * The engine CMake (and each board component) defines these on the command line; the #ifndef fallbacks here
- * are what a consumer compiling the sources directly gets. They live in one header because the modules that
- * read them index the SAME arrays: a value written per-file drifts silently the moment one copy is bumped —
- * layout stops covering the upper node range, or a shadow renders into a scratch slot sized by someone else.
+ * Their values come from the build's profile, in er_pools.h (included through er_scene.h). They are listed
+ * here because the modules that read them index the SAME arrays: a value set per-file would drift silently
+ * the moment one copy is bumped.
  *
- * Per-module knobs stay with their module (the vector pools in vector.c, the arc span cache in arc.c).
+ * - ERUI_MAX_NODES: the node pool (scene/compositor.c), the layout scratch arrays (layout/layout_engine.c) and
+ *   the hit-test walks (scene/hit_test.c) all index nodes by tag over the same range.
+ * - ERUI_SCRATCH_WIDTH / _HEIGHT: the opacity-composite scratch (rendering/scratch_pool.c owns it), the widest
+ *   node that can be captured offscreen; rendering/shadow.c and rendering/transform.c size their working
+ *   buffers to match and refuse anything larger.
+ * - ERUI_SCRATCH_BAND_HEIGHT: the strip height; smaller trades RAM for extra banded passes over a tall subtree.
+ * - ERUI_MAX_OPACITY_DEPTH: nested offscreen-composite layers the scratch pool holds at once.
+ * - ERUI_TRANSFORM_WIDTH / _HEIGHT: the transform source, the largest node that can rotate or scale.
+ * - ERUI_MAX_IMAGE_ROW_PIXELS: the row buffer rendering/image_scaler.c and rendering/gradient.c assemble one
+ *   row in; both draw a wider row a buffer at a time, so it sizes scratch memory and not what can be drawn.
+ *
+ * Every width is in the app's (logical) frame, which is the panel's height on a panel mounted at 90 or 270.
  ---------------------------------------------------------------------------------------------------------------------*/
 
-/*
- * ERUI_MAX_NODES, the scene-graph node pool size, is in er_scene.h: a compiled app checks against it. It is
- * shared by the pool itself (scene/compositor.c), the layout scratch arrays (layout/layout_engine.c) and the
- * hit-test walks (scene/hit_test.c) — all three index nodes by tag over the same range.
- */
 #include "er_scene.h"
-
-/**
- * @brief Opacity-composite scratch width in pixels (the widest node that can be captured offscreen).
- *
- * rendering/scratch_pool.c owns the allocation; rendering/shadow.c and rendering/transform.c size their own
- * working buffers to match and refuse anything larger. Like every width here, it is in the app's (logical)
- * frame, which is the panel's height on a panel mounted at 90 or 270.
- */
-#ifndef ERUI_SCRATCH_WIDTH
-#define ERUI_SCRATCH_WIDTH 240
-#endif
-
-/** @brief Scratch height in pixels; also the default for the band strip and the transform source. */
-#ifndef ERUI_SCRATCH_HEIGHT
-#define ERUI_SCRATCH_HEIGHT 240
-#endif
-
-/** @brief Opacity-composite strip height; smaller trades RAM for extra banded passes over a tall subtree. */
-#ifndef ERUI_SCRATCH_BAND_HEIGHT
-#define ERUI_SCRATCH_BAND_HEIGHT ERUI_SCRATCH_HEIGHT
-#endif
-
-/** @brief Nested offscreen-composite layers the scratch pool can hold at once. */
-#ifndef ERUI_MAX_OPACITY_DEPTH
-#define ERUI_MAX_OPACITY_DEPTH 4
-#endif
-
-/* The transform source defaults to the scratch dims so a consumer that sizes only ERUI_SCRATCH_WIDTH and
- * ERUI_SCRATCH_HEIGHT keeps its old transform budget; set ERUI_TRANSFORM_WIDTH and ERUI_TRANSFORM_HEIGHT to decouple
- * them (useful when the strips are screen-wide). */
-#ifndef ERUI_TRANSFORM_WIDTH
-#define ERUI_TRANSFORM_WIDTH ERUI_SCRATCH_WIDTH
-#endif
-#ifndef ERUI_TRANSFORM_HEIGHT
-#define ERUI_TRANSFORM_HEIGHT ERUI_SCRATCH_HEIGHT
-#endif
-
-/**
- * @brief Static row-buffer width for the per-row rasterizers.
- *
- * rendering/image_scaler.c and rendering/gradient.c both assemble one row here, and both draw a wider row a
- * buffer at a time, so this sizes scratch memory and not what can be drawn. A logical width, as above.
- */
-#ifndef ERUI_MAX_IMAGE_ROW_PIXELS
-#define ERUI_MAX_IMAGE_ROW_PIXELS 800
-#endif
 
 /**
  * @brief How far from the origin a recorded paint or damage rect reaches, in pixels.

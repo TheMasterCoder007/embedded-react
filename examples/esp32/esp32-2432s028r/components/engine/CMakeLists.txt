@@ -1,7 +1,8 @@
 # embedded-react engine as an ESP-IDF component for the no-PSRAM CYD (ESP32-WROOM-32).
 #
 # Unlike the ESP32-S3 example, there is NO linker_psram.lf and NO PSRAM: every static pool must fit
-# internal DRAM alongside the 150 KB RGB565 framebuffer. So the RAM-driving flags are turned DOWN:
+# internal DRAM alongside the 150 KB RGB565 framebuffer. It takes the MCU profile
+# (engine/include/er_pools.h), and these flags matter most:
 #   - ERUI_MAX_NODES sizes the node pool (sizeof(ERNode) is over 1 KB — the dominant cost). Must cover
 #     the thermostat (41 with the root). It is the tightest budget on any supported board: until app_main,
 #     FreeRTOS allocates its first tasks from the DRAM that static data leaves, and too little of it
@@ -58,7 +59,8 @@ idf_component_register(
         "${E}/font"
 )
 
-# RAM-tuned feature flags. PUBLIC so dependents (main) agree on struct layout (er_scene.h)
+# Feature flags, the MCU profile and the pools this board sizes past it. PUBLIC so dependents (main) agree on
+# struct layout (er_scene.h)
 target_compile_definitions(${COMPONENT_LIB} PUBLIC
     ERUI_SHADOWS=0
     ERUI_BORDER_AA=1
@@ -69,26 +71,14 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
     ERUI_GRADIENT_CONIC=1
     ERUI_ONSCREEN_KEYBOARD=1
     ERUI_TRANSFORMS_TRANSLATE_ONLY=1
+    ERUI_PROFILE_MCU=1
     ERUI_MAX_NODES=42           # the thermostat's 41 and one spare; each slot is ~1.4 KB of .bss
-    ERUI_MAX_OPACITY_DEPTH=1
-    ERUI_SCRATCH_WIDTH=8
-    ERUI_SCRATCH_HEIGHT=8
-    ERUI_FONT_POOL_BYTES=0
-    ERUI_MAX_IMAGE_ROW_PIXELS=240
-    ERUI_IMAGE_REGISTRY_MAX=16  # the engine default (128) is sized for icon-heavy apps at ~80 B/slot;
-                                # ~10 KB of .bss does not fit beside the 150 KB framebuffer here
-    ER_DAMAGE_RECTS_MAX=4       # the engine default (16) buys tight clips on screens full of scattered
-                                # updaters; this one is a single dial, so it would spend ~1.2 KB of .bss
-                                # (6 rect sets) on rects it can never fill. DRAM here is 93% full.
-    ERUI_MAX_ANIMATIONS=16      # the thermostat runs none; the defaults (64 animations, 32 values, 8 groups)
-    ERUI_MAX_ANIMATION_VALUES=8 # cost ~18 KB of .bss, and the Flow B runtime needs that room. A package that
-    ERUI_MAX_ANIMATION_GROUPS=4 # needs more is rejected at load, saying which
+    ERUI_IMAGE_REGISTRY_MAX=16  # ~80 B a slot; DRAM here is 93% full
 )
 
-# The SVG/vector rasterizer's static pools
+# The SVG/vector rasterizer's static pools, past the profile's for the thermostat's arcs
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     ERUI_VECTOR_MAX_POINTS=512   # flattened vertices per shape (a 270° wide-stroke arc bakes to cubics → ~200+ pts)
-    ERUI_VECTOR_MAX_SUBPATHS=8
     ERUI_VECTOR_MAX_EDGES=1376   # stroke-outline edges for the largest single shape. A wide-stroke 240° arc
                                  # tessellates to >600, and 600 truncated on HW (ERUI_VECTOR_MAX_EDGES
                                  # exhausted warning), so keep this well clear of the arc's edge count.
@@ -97,19 +87,6 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
                                  # ERUI_VECTOR_MAX_EDGES above (1536 before), since this board boot-loops
                                  # with any more static data. The keyboard's key colors and icons took
                                  # another 32 edges
-    ERUI_MAX_VECTOR_NODES=2      # the dial is a native <Dial> now and uses NO vector node; this whole
-                                 # pool is spare headroom for an app that adds an <Svg>
-    ERUI_VECTOR_EDGE_CACHE=0     # cached edge lists for static <Svg> nodes: ~85 KB/node of .bss this
-                                 # board does not have; the thermostat's dial is a native <Dial> anyway
-)
-
-# The per-node STORAGE caps are PUBLIC, unlike the rasterizer scratch above: er_scene.h documents them as
-# the sizes a CALLER marshals into, so anything linking the engine has to see the values this board was
-# actually built with rather than the header's defaults.
-target_compile_definitions(${COMPONENT_LIB} PUBLIC
-    ERUI_VECTOR_TAPE_MAX=256     # op-tape floats per node (the dial is ~45)
-    ERUI_VECTOR_PAINTS_MAX=16    # paints per node (the dial uses 4)
-    ERUI_VECTOR_GRADIENTS_MAX=2  # gradient entries per node (the dial uses none; default 8 → trim RAM)
 )
 
 # Perf overlay off (saves code/RAM); the host doesn't gather metrics either.

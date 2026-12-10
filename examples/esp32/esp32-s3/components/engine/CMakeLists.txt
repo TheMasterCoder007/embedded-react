@@ -51,11 +51,11 @@ idf_component_register(
     LDFRAGMENTS "linker_psram.lf"
 )
 
-# Feature flags — PUBLIC so dependents (bridge, main) agree on struct layout.
+# Feature flags and the pool profile — PUBLIC so dependents (bridge, main) agree on struct layout.
 #
-# ERUI_SCRATCH_WIDTH and ERUI_SCRATCH_BAND_HEIGHT size the opacity-compositing strip pool (kept in
-# internal DRAM, see linker_psram.lf); ERUI_TRANSFORM_WIDTH and ERUI_TRANSFORM_HEIGHT cap the largest
-# node that can be rotated or scaled. See engine/README.md "Scratch buffers" for what each controls.
+# The MCU_PSRAM profile (engine/include/er_pools.h) sizes the pools for this board: 512 nodes, 800-wide
+# compositing strips 10 rows tall (kept in internal DRAM, see linker_psram.lf) and a 240x240 transform
+# source. The fade cache below is this board's own, in PSRAM.
 # ERUI_TRANSFORMS=FULL enables the 2D affine path (scale/rotate) the starter's
 # Animated.timing(scale) logo pulse needs; under TRANSLATE_ONLY that pulse silently does
 # nothing.
@@ -68,18 +68,10 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
     ERUI_GRADIENT_RADIAL=0
     ERUI_GRADIENT_CONIC=1
     ERUI_TRANSFORMS_FULL=1
-    ERUI_MAX_NODES=512
-    ERUI_MAX_OPACITY_DEPTH=2
+    ERUI_PROFILE_MCU_PSRAM=1
     ERUI_RENDER_WORKERS=2
-    ERUI_SCRATCH_WIDTH=800
-    ERUI_SCRATCH_HEIGHT=240
-    ERUI_SCRATCH_BAND_HEIGHT=10
-    ERUI_TRANSFORM_WIDTH=240
-    ERUI_TRANSFORM_HEIGHT=240
     ERUI_FADE_CACHE_WIDTH=800
     ERUI_FADE_CACHE_HEIGHT=480
-    ERUI_FONT_POOL_BYTES=0
-    ERUI_MAX_IMAGE_ROW_PIXELS=800
     ERUI_ONSCREEN_KEYBOARD=1
 )
 
@@ -89,15 +81,14 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
 # into, and the bridge component stages an <Svg> against them — set here they would leave the bridge sized
 # to the header defaults, truncating the op-tape before the engine ever saw it. The
 # per-node op-tape STORAGE pool (vector_store.o) is mapped to PSRAM by linker_psram.lf, so
-# ERUI_MAX_VECTOR_NODES can be raised well past the internal-RAM-bound default of 8 — handy for icon- or
-# vector-heavy screens. The hot rasterize scratch (vector.o) stays in internal DRAM, so its caps
-# (MAX_PTS / MAX_EDGES / MAX_ROW) keep the engine defaults.
+# ERUI_MAX_VECTOR_NODES can be raised well past the profile's 8 — handy for icon- or vector-heavy
+# screens. The hot rasterize scratch (vector.o) stays in internal DRAM, so its caps
+# (MAX_PTS / MAX_EDGES / MAX_ROW) keep the profile's sizes. The profile turns the edge cache on.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     ERUI_MAX_VECTOR_NODES=32   # storage lives in PSRAM (see linker_psram.lf); raise as needed for many <Svg> nodes
     # Edge cache (vector_cache.c): cached rasterizer geometry so a static <Svg> repainted under a moving
     # sibling's damage skips re-tessellation. The pool also lives in PSRAM (linker_psram.lf) — replay
     # reads edges through the PSRAM cache, still far cheaper than rebuilding them. ~85 KB per node.
-    ERUI_VECTOR_EDGE_CACHE=1
     ERUI_VECTOR_CACHE_NODES=2
     # ER_PROF=1                # uncomment for on-device compositor phase profiling (prints ERPROF lines)
 )

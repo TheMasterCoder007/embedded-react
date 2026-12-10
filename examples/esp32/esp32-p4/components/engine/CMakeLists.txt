@@ -48,7 +48,8 @@ idf_component_register(
         LDFRAGMENTS "linker_psram.lf"
 )
 
-# Feature flags — PUBLIC so dependents (bridge, main) agree on struct layout.
+# Feature flags, the MCU_PSRAM profile (engine/include/er_pools.h) and the pools this board's 1024x600 panel
+# sizes past it — PUBLIC so dependents (bridge, main) agree on struct layout.
 target_compile_definitions(${COMPONENT_LIB} PUBLIC
         ERUI_SHADOWS=1
         ERUI_BORDER_AA=1
@@ -58,17 +59,14 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
         ERUI_GRADIENT_RADIAL=1
         ERUI_GRADIENT_CONIC=1
         ERUI_TRANSFORMS_FULL=1
+        ERUI_PROFILE_MCU_PSRAM=1
         ERUI_MAX_NODES=1024
-        ERUI_MAX_OPACITY_DEPTH=2
         ERUI_RENDER_WORKERS=2
         ERUI_SCRATCH_WIDTH=1024
-        ERUI_SCRATCH_HEIGHT=240
-        ERUI_SCRATCH_BAND_HEIGHT=10
         ERUI_TRANSFORM_WIDTH=500
         ERUI_TRANSFORM_HEIGHT=500
         ERUI_FADE_CACHE_WIDTH=1024
         ERUI_FADE_CACHE_HEIGHT=600
-        ERUI_FONT_POOL_BYTES=0
         ERUI_MAX_IMAGE_ROW_PIXELS=1024
         ERUI_ONSCREEN_KEYBOARD=1
 )
@@ -79,12 +77,11 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
 # and if you add them they must go in the PUBLIC block above:
 #
 # The per-node op-tape STORAGE pool (vector_store.o) is mapped to PSRAM by linker_psram.lf, so
-# ERUI_MAX_VECTOR_NODES can be raised well past the internal-RAM-bound default of 8 — handy for icon- or
-# vector-heavy screens. The hot rasterize scratch (vector.o) stays in internal DRAM, so its caps
-# (MAX_PTS / MAX_EDGES / MAX_ROW) keep the engine defaults.
+# ERUI_MAX_VECTOR_NODES can be raised well past the profile's 8 — handy for icon- or vector-heavy
+# screens. The hot rasterize scratch (vector.o) stays in internal DRAM, so its caps
+# (MAX_PTS / MAX_EDGES / MAX_ROW) keep the profile's sizes. The profile turns the edge cache on.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
         ERUI_MAX_VECTOR_NODES=50   # storage lives in PSRAM (see linker_psram.lf); raise as needed for many <Svg> nodes
-        ERUI_VECTOR_EDGE_CACHE=1
         ERUI_VECTOR_CACHE_NODES=2
         # ER_PROF=1                # uncomment for on-device compositor phase profiling (prints ERPROF lines)
 )

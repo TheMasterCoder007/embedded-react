@@ -22,7 +22,7 @@ from [Engine and backends](../concepts/engine-and-backends.md) and the
 | `tests/`     | The CTest suites. See [Testing](./testing.md)                                                                                                                                                                              |
 
 ```bash
-cmake -S engine -B build -DBUILD_TESTING=ON
+cmake -S engine -B build -DBUILD_TESTING=ON -DERUI_PROFILE=DESKTOP
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
@@ -171,54 +171,58 @@ compile to stubs and the overlay stays blank.
 ## Compile-time flags
 
 Set these in CMake before `FetchContent_MakeAvailable`, or with
-`idf_build_set_property(COMPILE_DEFINITIONS "ERUI_MAX_NODES=256" APPEND)` in an ESP-IDF project.
-The pool and buffer sizes default desktop-sized; the optional features default off.
-[Memory](../guides/memory.md) walks through sizing them for a board.
+`idf_build_set_property(COMPILE_DEFINITIONS "ERUI_PROFILE_MCU_PSRAM=1;ERUI_MAX_NODES=256" APPEND)` in an
+ESP-IDF project. `ERUI_PROFILE` (`MCU`, `MCU_PSRAM` or `DESKTOP`) is required and sizes every pool; a pool
+flag you set wins over it. The optional features default off. [Memory](../guides/memory.md) lists each
+profile's sizes and walks through sizing them for a board.
 
-| Flag                                 | Default               | Effect                                                                                                                                                                                                                                         |
-| ------------------------------------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ERUI_MAX_NODES`                     | 512                   | Scene-graph node pool                                                                                                                                                                                                                          |
-| `ERUI_SCRATCH_WIDTH`, `_H`           | 240, 240              | Strip width and transform-source height: the largest node that can fade, rotate or scale                                                                                                                                                       |
-| `ERUI_SCRATCH_BAND_HEIGHT`           | `ERUI_SCRATCH_HEIGHT` | Opacity strip height; shrink to trade band passes for RAM                                                                                                                                                                                      |
-| `ERUI_TRANSFORM_WIDTH`, `_H`         | scratch size          | Transform-source size, when it should differ from the strips                                                                                                                                                                                   |
-| `ERUI_MAX_OPACITY_DEPTH`             | 4                     | Nested opacity strips                                                                                                                                                                                                                          |
-| `ERUI_FADE_CACHE_WIDTH`, `_H`        | 0                     | The fade cache; 0 disables                                                                                                                                                                                                                     |
-| `ER_DAMAGE_RECTS_MAX`                | 16                    | Disjoint dirty rectangles per commit                                                                                                                                                                                                           |
-| `ERUI_IMAGE_REGISTRY_MAX`            | 128                   | Registered images, about 80 bytes each. Past it an image is refused and does not draw, so keep it at or above the asset count                                                                                                                  |
-| `ERUI_FONT_POOL_BYTES`               | 0                     | Pool for fonts loaded at runtime; 0 disables `er_font_load`                                                                                                                                                                                    |
-| `ERUI_SHADOWS`                       | 0                     | Box shadows                                                                                                                                                                                                                                    |
-| `ERUI_3D_TRANSFORMS`                 | 0                     | `rotateX`/`rotateY`/`perspective`; needs `ERUI_TRANSFORMS=FULL`                                                                                                                                                                                |
-| `ERUI_TRANSFORMS`                    | `TRANSLATE_ONLY`      | `FULL` adds scale and rotate (the resampling paths); translate-only builds leave them out                                                                                                                                                      |
-| `ERUI_GRADIENT`, `_RADIAL`, `_CONIC` | 0, 0, 0               | Linear gradients; radial and conic (vector) gradients on top of `ERUI_GRADIENT`                                                                                                                                                                |
-| `ERUI_BILINEAR_SCALE`                | 0                     | Bilinear image scaling (versus nearest-neighbour)                                                                                                                                                                                              |
-| `ERUI_BORDER_AA`                     | 1                     | Anti-aliased border-radius edges                                                                                                                                                                                                               |
-| `ERUI_OCCLUSION_CULLING`             | 1                     | Skip layers a fully opaque node covers                                                                                                                                                                                                         |
-| `ERUI_PERF_STATS`                    | `OFF`                 | CMake option: `ON` compiles in the frame instrumentation (`ER_PERF_STATS=1`) without the overlay. Otherwise `ER_PERF_STATS` follows `ER_PERF_OVERLAY`                                                                                          |
-| `ERUI_ONSCREEN_KEYBOARD`             | 0                     | The built-in on-screen keyboard for `TextInput`, for touch-only devices                                                                                                                                                                        |
-| `ERUI_MAX_ANIMATION_VALUES`          | 16                    | Standalone `Animated.Value`s on the native driver                                                                                                                                                                                              |
-| `ERUI_RENDER_WORKERS`                | 1                     | Render workers for multi-core rendering: the repaint region is sliced per core. The opacity strips are split between workers and each extra worker costs a transform-source buffer; scenes with vector, arc or shadow nodes render single-core |
-| `ERUI_DIAGNOSTICS`                   | 1 or 2                | One-shot developer warnings: `0` none (no `<stdio.h>`), `1` only failures that leave no trace on the panel, `2` everything. Defaults to 1 under `NDEBUG`                                                                                       |
+| Flag                                 | Default          | Effect                                                                                                                                                                                                                                         |
+| ------------------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERUI_PROFILE`                       | required         | `MCU`, `MCU_PSRAM` or `DESKTOP`: the size of every pool not set below                                                                                                                                                                          |
+| `ERUI_MAX_NODES`                     | profile          | Scene-graph node pool                                                                                                                                                                                                                          |
+| `ERUI_SCRATCH_WIDTH`, `_H`           | profile          | Strip width and transform-source height: the largest node that can fade, rotate or scale                                                                                                                                                       |
+| `ERUI_SCRATCH_BAND_HEIGHT`           | profile          | Opacity strip height; shrink to trade band passes for RAM                                                                                                                                                                                      |
+| `ERUI_TRANSFORM_WIDTH`, `_H`         | profile          | Transform-source size, when it should differ from the strips                                                                                                                                                                                   |
+| `ERUI_MAX_OPACITY_DEPTH`             | profile          | Nested opacity strips                                                                                                                                                                                                                          |
+| `ERUI_FADE_CACHE_WIDTH`, `_H`        | 0                | The fade cache; 0 disables                                                                                                                                                                                                                     |
+| `ER_DAMAGE_RECTS_MAX`                | profile          | Disjoint dirty rectangles per commit                                                                                                                                                                                                           |
+| `ERUI_IMAGE_REGISTRY_MAX`            | profile          | Registered images, about 80 bytes each. Past it an image is refused and does not draw, so keep it at or above the asset count                                                                                                                  |
+| `ERUI_FONT_POOL_BYTES`               | profile          | Pool for fonts loaded at runtime; 0 disables `er_font_load`                                                                                                                                                                                    |
+| `ERUI_SHADOWS`                       | 0                | Box shadows                                                                                                                                                                                                                                    |
+| `ERUI_3D_TRANSFORMS`                 | 0                | `rotateX`/`rotateY`/`perspective`; needs `ERUI_TRANSFORMS=FULL`                                                                                                                                                                                |
+| `ERUI_TRANSFORMS`                    | `TRANSLATE_ONLY` | `FULL` adds scale and rotate (the resampling paths); translate-only builds leave them out                                                                                                                                                      |
+| `ERUI_GRADIENT`, `_RADIAL`, `_CONIC` | 0, 0, 0          | Linear gradients; radial and conic (vector) gradients on top of `ERUI_GRADIENT`                                                                                                                                                                |
+| `ERUI_BILINEAR_SCALE`                | 0                | Bilinear image scaling (versus nearest-neighbour)                                                                                                                                                                                              |
+| `ERUI_BORDER_AA`                     | 1                | Anti-aliased border-radius edges                                                                                                                                                                                                               |
+| `ERUI_OCCLUSION_CULLING`             | 1                | Skip layers a fully opaque node covers                                                                                                                                                                                                         |
+| `ERUI_PERF_STATS`                    | `OFF`            | CMake option: `ON` compiles in the frame instrumentation (`ER_PERF_STATS=1`) without the overlay. Otherwise `ER_PERF_STATS` follows `ER_PERF_OVERLAY`                                                                                          |
+| `ERUI_ONSCREEN_KEYBOARD`             | 0                | The built-in on-screen keyboard for `TextInput`, for touch-only devices                                                                                                                                                                        |
+| `ERUI_MAX_ANIMATION_VALUES`          | profile          | Standalone `Animated.Value`s on the native driver                                                                                                                                                                                              |
+| `ERUI_RENDER_WORKERS`                | 1                | Render workers for multi-core rendering: the repaint region is sliced per core. The opacity strips are split between workers and each extra worker costs a transform-source buffer; scenes with vector, arc or shadow nodes render single-core |
+| `ERUI_DIAGNOSTICS`                   | 1 or 2           | One-shot developer warnings: `0` none (no `<stdio.h>`), `1` only failures that leave no trace on the panel, `2` everything. Defaults to 1 under `NDEBUG`                                                                                       |
 
 ### Vector pools
 
 The vector rasterizer's buffers stay in **internal RAM** on a PSRAM board (the scanline loops touch
-them per pixel), so they are sized to fit there: about 100 KB of scanline scratch at the defaults,
+them per pixel), so they are sized to fit there: with `MCU_PSRAM`, about 100 KB of scanline scratch,
 plus about 36 KB of per-node storage and 170 KB of edge cache.
 
-| Flag                       | Default | Bounds                                                           |
-| -------------------------- | ------- | ---------------------------------------------------------------- |
-| `ERUI_MAX_VECTOR_NODES`    | 8       | `<Svg>` nodes with geometry at once                              |
-| `ERUI_VECTOR_PAINTS_MAX`   | 16      | Shapes per `<Svg>`                                               |
-| `ERUI_VECTOR_TAPE_MAX`     | 1024    | Op-tape floats stored per node                                   |
-| `ERUI_VECTOR_MAX_POINTS`   | 2048    | Flattened vertices in one shape                                  |
-| `ERUI_VECTOR_MAX_EDGES`    | 2048    | Edges in one rasterise pass (about 32 bytes each)                |
-| `ERUI_VECTOR_MAX_SUBPATHS` | 256     | Contours or holes in one shape                                   |
-| `ERUI_VECTOR_MAX_ROW`      | 1024    | The widest vector node, in pixels                                |
-| `ERUI_VECTOR_MASK_EDGES`   | 512     | Edges of the clips and masks on one shape; 0 compiles them out   |
-| `ERUI_VECTOR_GRAD_LUT`     | 256     | Gradient colour-ramp entries; 64 to 128 is fine on a tight board |
-| `ERUI_VECTOR_EDGE_CACHE`   | 1       | The edge cache; 0 compiles it out                                |
-| `ERUI_VECTOR_CACHE_NODES`  | 2       | Nodes with cached geometry at once                               |
-| `ERUI_VECTOR_CACHE_EDGES`  | 4096    | Cached edges per node, summed over its passes                    |
+| Flag                        | `MCU` | `MCU_PSRAM` | `DESKTOP` | Bounds                                                                                     |
+| --------------------------- | ----- | ----------- | --------- | ------------------------------------------------------------------------------------------ |
+| `ERUI_MAX_VECTOR_NODES`     | 2     | 8           | 64        | `<Svg>` nodes with geometry at once                                                        |
+| `ERUI_VECTOR_PAINTS_MAX`    | 16    | 16          | 128       | Shapes per `<Svg>`                                                                         |
+| `ERUI_VECTOR_GRADIENTS_MAX` | 2     | 8           | 128       | Gradients per `<Svg>`                                                                      |
+| `ERUI_VECTOR_TAPE_MAX`      | 256   | 1024        | 8192      | Op-tape floats stored per node                                                             |
+| `ERUI_VECTOR_MAX_POINTS`    | 256   | 2048        | 4096      | Flattened vertices in one shape                                                            |
+| `ERUI_VECTOR_MAX_EDGES`     | 512   | 2048        | 4096      | Edges in one rasterise pass (about 32 bytes each)                                          |
+| `ERUI_VECTOR_MAX_SUBPATHS`  | 8     | 256         | 1024      | Contours or holes in one shape                                                             |
+| `ERUI_VECTOR_MAX_ROW`       | 240   | 1024        | 4096      | The widest vector node, in pixels                                                          |
+| `ERUI_VECTOR_MASK_EDGES`    | 64    | 512         | 512       | Edges of the clips and masks on one shape; 0 compiles them out                             |
+| `ERUI_VECTOR_CACHE_NODES`   | 0     | 2           | 2         | Static `<Svg>`s whose edges are cached at once, about 85 KB each; 0 compiles the cache out |
+| `ERUI_VECTOR_GRAD_LUT`      | 256   | 256         | 256       | Gradient colour-ramp entries; 64 to 128 is fine on a tight board                           |
+| `ERUI_VECTOR_CACHE_EDGES`   | 4096  | 4096        | 4096      | Cached edges per node, summed over its passes                                              |
+
+The last two are the same for every profile.
 
 The **edge cache** keeps a static `<Svg>`'s built geometry so repainting it unchanged (a moving
 sibling's damage crossing it, or a multi-buffer replay) skips the tape parse, flattening and stroke

@@ -30,9 +30,6 @@
  - Tunables
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#ifndef ERUI_VECTOR_CACHE_NODES
-#define ERUI_VECTOR_CACHE_NODES 2 /**< Nodes whose geometry is cached at once (LRU across vector nodes). */
-#endif
 #ifndef ERUI_VECTOR_CACHE_EDGES
 #define ERUI_VECTOR_CACHE_EDGES                                                                                        \
     4096 /**< Edges cached per node — the SUM over all its fill+stroke passes, so                                    \

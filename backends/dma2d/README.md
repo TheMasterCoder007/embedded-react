@@ -125,6 +125,7 @@ Either way, touch drivers pass panel points to `embedded_renderer_touch()` as th
 ## Build
 
 ```cmake
+set(ERUI_PROFILE MCU_PSRAM) # the engine's pool sizes: MCU, MCU_PSRAM or DESKTOP
 add_subdirectory(path/to/embedded-react/engine   ${CMAKE_BINARY_DIR}/embedded-react)
 add_subdirectory(path/to/embedded-react/backends/dma2d ${CMAKE_BINARY_DIR}/backends/dma2d)
 target_link_libraries(my_firmware PRIVATE er-backend-dma2d)

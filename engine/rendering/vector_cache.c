@@ -15,7 +15,7 @@
  */
 
 /*
- * Per-node EDGE CACHE for ER_NODE_VECTOR nodes — the pool behind ERUI_VECTOR_EDGE_CACHE. A static
+ * Per-node EDGE CACHE for ER_NODE_VECTOR nodes — the pool ERUI_VECTOR_CACHE_NODES sizes. A static
  * <Svg> that keeps getting repainted (a moving sibling's damage rect crossing it, or the same damage
  * replayed into each buffer of a multi-buffer display) used to re-parse, re-flatten and re-stroke its
  * whole tape every time; this pool keeps the finished edge lists so those repaints go straight to the
@@ -29,7 +29,7 @@
  * re-tessellating, but a target with the internal RAM to spare should keep this pool there.
  *
  * Footprint: ERUI_VECTOR_CACHE_NODES x (ERUI_VECTOR_CACHE_EDGES x sizeof(ERVecEdge)
- *            + ERUI_VECTOR_CACHE_PASSES x sizeof(ERVecPass)); zero when ERUI_VECTOR_EDGE_CACHE=0.
+ *            + ERUI_VECTOR_CACHE_PASSES x sizeof(ERVecPass)); zero when ERUI_VECTOR_CACHE_NODES=0.
  *
  * Invalidation is eager and lives with the store's mutators: er_vector_store()/er_vector_free() call
  * er_vector_cache_invalidate_slot(), er_vector_reset() calls er_vector_cache_reset(). An entry is
@@ -42,7 +42,7 @@
 
 #include <stdbool.h>
 
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
 
 static ERVecCache s_entries[ERUI_VECTOR_CACHE_NODES];
 
@@ -235,7 +235,7 @@ void er_vector_cache_stats_reset(void)
     s_builds = 0;
 }
 
-#else /* !ERUI_VECTOR_EDGE_CACHE — no pool, no state; every call is a cheap no-op */
+#else /* ERUI_VECTOR_CACHE_NODES == 0 — no pool, no state; every call is a cheap no-op */
 
 const ERVecCache* er_vector_cache_lookup(int slot, int origin_x, int origin_y, int detail)
 {
@@ -284,4 +284,4 @@ void er_vector_cache_stats_reset(void)
 {
 }
 
-#endif /* ERUI_VECTOR_EDGE_CACHE */
+#endif /* ERUI_VECTOR_CACHE_NODES > 0 */

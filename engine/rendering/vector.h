@@ -23,10 +23,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#ifndef ERUI_MAX_VECTOR_NODES
-#define ERUI_MAX_VECTOR_NODES 8 /**< Concurrent vector nodes that can hold geometry. */
-#endif
-
 /*
  * Vector rasterizer + the engine-owned op-tape/paint storage pool for ER_NODE_VECTOR nodes.
  * The op-tape/paint encoding is the public contract in er_scene.h; this header is internal to the
@@ -54,12 +50,10 @@
 
 /* Cache a static node's built rasterizer geometry (flattened + stroked edge lists) so repainting it —
  * e.g. every frame, under a moving sibling's damage rect — skips the tape parse, bezier/arc flattening
- * and stroke outlining and goes straight to the scanline rasterize. Set to 0 to compile the cache out
- * entirely (no pool, no record/replay code). The pool sizes (ERUI_VECTOR_CACHE_NODES / _EDGES /
- * _PASSES) and the entry layout are private to the engine — see vector_cache.h. */
-#ifndef ERUI_VECTOR_EDGE_CACHE
-#define ERUI_VECTOR_EDGE_CACHE 1
-#endif
+ * and stroke outlining and goes straight to the scanline rasterize. How many nodes it holds,
+ * ERUI_VECTOR_CACHE_NODES, comes from the profile (er_pools.h); 0 compiles the cache out entirely (no pool,
+ * no record/replay code). Its other sizes (_EDGES / _PASSES) and the entry layout are private to the
+ * engine — see vector_cache.h. */
 
 /* Opaque to the compositor and to tests: the layout depends on the private pool-size macros, so only
  * the two TUs that share it (vector.c / vector_cache.c, via vector_cache.h) may see it. */
@@ -176,7 +170,7 @@ void er_vector_dash_offset(float offset);
  * The compositor's entry point for ER_NODE_VECTOR. Same painting contract as er_vector_render() with
  * the slot's stored tape/paints/gradients — but with the slot identity in hand it can cache the built
  * edge lists: a repaint of an unchanged node (same tape, same origin) replays the cached geometry
- * instead of re-flattening and re-stroking the tape. See ERUI_VECTOR_EDGE_CACHE; with the cache
+ * instead of re-flattening and re-stroking the tape. See ERUI_VECTOR_CACHE_NODES; with the cache
  * compiled out (or on a miss) this renders exactly like er_vector_render().
  *
  * With a transform the geometry is built in layout space and its edges take the matrix, so strokes and

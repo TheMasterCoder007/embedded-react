@@ -54,12 +54,10 @@ set(EMBEDDED_REACT_SOURCES
 
 # ---------------------------------------------------------------------------
 # ESP-IDF component mode: when built inside ESP-IDF (ESP_PLATFORM is set), register as a component and STOP.
-# The engine compiles with its built-in #ifndef defaults (desktop-sized: 512 nodes / 240x240 scratch), so a
-# RAM-constrained consumer MUST shrink the ERUI_* flags from their own project build, e.g. in the app's
-# CMakeLists.txt:
-#     idf_build_set_property(COMPILE_DEFINITIONS "ERUI_MAX_NODES=48;ERUI_SCRATCH_WIDTH=8;ERUI_SCRATCH_HEIGHT=8;ERUI_VECTOR_EDGE_CACHE=0" APPEND)
-# (A Kconfig / menuconfig front-end for these knobs is a planned follow-up.) libm is part of the IDF toolchain,
-# so no extra link is needed here.
+# The consumer picks a profile (include/er_pools.h) and any pool overrides from their own project build, e.g. in
+# the app's CMakeLists.txt:
+#     idf_build_set_property(COMPILE_DEFINITIONS "ERUI_PROFILE_MCU_PSRAM=1;ERUI_MAX_NODES=256" APPEND)
+# libm is part of the IDF toolchain, so no extra link is needed here.
 # ---------------------------------------------------------------------------
 if (ESP_PLATFORM)
     idf_component_register(
@@ -86,9 +84,8 @@ set(CMAKE_C_EXTENSIONS OFF)
 # Feature flags ("Compile-time feature flags" — see engine/README.md)
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-# Defaults are tuned for resource-constrained MCUs (minimum flash / RAM).
-# You build should override these as needed — see examples/linux/CMakeLists.txt
-# for a reference configuration that enables everything.
+# Features default off (minimum flash / RAM); see examples/linux/CMakeLists.txt
+# for a configuration that enables everything.
 # ---------------------------------------------------------------------------
 option(ERUI_SHADOWS "Enable box shadow rasterizer (significant flash + scratch RAM)" OFF)
 option(ERUI_BORDER_AA "Anti-aliased corner edges on rounded rects" ON)
@@ -105,43 +102,55 @@ option(ERUI_PERF_STATS "Force-enable per-frame timing split + resource counters 
 # FULL: full 2D affine (scale/rotate/shear) via scratch-buffer back-projection.
 # Set to FULL on desktop or any target that can afford the scratch RAM.
 set(ERUI_TRANSFORMS "TRANSLATE_ONLY" CACHE STRING "FULL or TRANSLATE_ONLY")
-set(ERUI_MAX_NODES "512" CACHE STRING "Scene graph node pool size")
-set(ERUI_MAX_OPACITY_DEPTH "4" CACHE STRING "Maximum nested offscreen-composite layers")
 set(ERUI_RENDER_WORKERS "1" CACHE STRING "Max render workers for multi-core rendering; each worker above 1 adds per-worker buffers, and the host must install workers to use them")
-set(ERUI_SCRATCH_WIDTH "240" CACHE STRING "Scratch buffer width in pixels (max compositable node width)")
-set(ERUI_SCRATCH_HEIGHT "240" CACHE STRING "Transform-source scratch height in pixels (max transformable node height)")
-set(ERUI_SCRATCH_BAND_HEIGHT "${ERUI_SCRATCH_HEIGHT}" CACHE STRING "Opacity-composite strip height; smaller = less RAM, taller fades render in multiple band passes")
-set(ERUI_TRANSFORM_WIDTH "${ERUI_SCRATCH_WIDTH}" CACHE STRING "Transform-source width (max rotatable/scalable node width); decouple from ERUI_SCRATCH_WIDTH when strips are screen-wide")
-set(ERUI_TRANSFORM_HEIGHT "${ERUI_SCRATCH_HEIGHT}" CACHE STRING "Transform-source height (max rotatable/scalable node height)")
 set(ERUI_FADE_CACHE_WIDTH "0" CACHE STRING "Fade-cache width: composited-subtree cache reused across frames of an opacity animation; 0 disables")
 set(ERUI_FADE_CACHE_HEIGHT "0" CACHE STRING "Fade-cache height; 0 disables")
-set(ERUI_FONT_POOL_BYTES "0" CACHE STRING "Static pool for runtime-loaded fonts (bytes); 0 disables er_font_load")
-set(ERUI_MAX_IMAGE_ROW_PIXELS "800" CACHE STRING "Static row buffer width for nearest-neighbor image scaling")
-set(ERUI_IMAGE_REGISTRY_MAX "128" CACHE STRING "Concurrently registered images (~80 B/slot; images past it never draw)")
-set(ERUI_MAX_ANIMATION_VALUES "16" CACHE STRING "Pool size for standalone Animated.Values (useNativeDriver)")
-set(ERUI_MAX_VALUE_BINDINGS "4" CACHE STRING "Max node-property bindings per Animated.Value")
-
-# Vector (SVG / <Svg>) rasterizer static pools — see engine/README.md "Vector pools". The rasterizer's own
-# scratch is internal to rendering/vector.c (it does NOT affect public struct layout), so those are PRIVATE
-# below; the three per-node STORAGE caps go out PUBLIC because callers marshal into them. Overflow is
-# silently truncated; build a debug config (or -DERUI_DIAGNOSTICS=2) to get a stderr warning that
-# names the pool to raise.
-set(ERUI_VECTOR_MAX_POINTS "2048" CACHE STRING "Vector: flattened vertices per shape")
-set(ERUI_VECTOR_MAX_SUBPATHS "256" CACHE STRING "Vector: subpaths (contours/holes) per shape")
-set(ERUI_VECTOR_MAX_EDGES "2048" CACHE STRING "Vector: edges submitted to one rasterize pass")
-set(ERUI_VECTOR_MAX_ROW "1024" CACHE STRING "Vector: max vector-node width in px (coverage row)")
-set(ERUI_VECTOR_MASK_EDGES "512" CACHE STRING "Vector: edges of the clips and masks in force at once (0 compiles them out)")
-set(ERUI_MAX_VECTOR_NODES "8" CACHE STRING "Vector: concurrent vector nodes holding geometry")
-set(ERUI_VECTOR_TAPE_MAX "1024" CACHE STRING "Vector: op-tape floats stored per node")
-set(ERUI_VECTOR_PAINTS_MAX "16" CACHE STRING "Vector: paint entries stored per node")
-set(ERUI_VECTOR_GRADIENTS_MAX "8" CACHE STRING "Vector: gradient entries stored per node (ERUI_GRADIENT)")
 set(ERUI_VECTOR_GRAD_LUT "256" CACHE STRING "Vector: gradient colour-LUT entries (ERUI_GRADIENT; 1KB internal at 256)")
 
-# Vector edge cache (vector_cache.c): cached rasterizer geometry for static <Svg> nodes, so repainting
-# one under a moving sibling's damage skips the tape parse / flatten / stroke-outline every frame.
-# ~NODES x (EDGES x 20 + PASSES x 52) B of .bss; set ERUI_VECTOR_EDGE_CACHE=0 to compile it out.
-option(ERUI_VECTOR_EDGE_CACHE "Cache built edge lists for static vector nodes (RAM: see vector pools table)" ON)
-set(ERUI_VECTOR_CACHE_NODES "2" CACHE STRING "Vector cache: nodes cached at once (LRU)")
+# ---------------------------------------------------------------------------
+# Pool sizes. ERUI_PROFILE picks a set of them (include/er_pools.h); each option
+# below left empty takes its profile's value. A parent project may set them as
+# plain variables, so the cache entries are only made when nothing set them.
+# ---------------------------------------------------------------------------
+if (NOT DEFINED ERUI_PROFILE)
+    set(ERUI_PROFILE "" CACHE STRING "Pool sizes: MCU, MCU_PSRAM or DESKTOP")
+    set_property(CACHE ERUI_PROFILE PROPERTY STRINGS MCU MCU_PSRAM DESKTOP)
+endif ()
+if (NOT ERUI_PROFILE MATCHES "^(MCU|MCU_PSRAM|DESKTOP)$")
+    message(FATAL_ERROR "Set ERUI_PROFILE to MCU, MCU_PSRAM or DESKTOP (got '${ERUI_PROFILE}'): it picks the engine's pool sizes. See include/er_pools.h.")
+endif ()
+
+# A build directory configured before the profiles holds every pool's old default in its cache, which
+# would override the profile without a word. Those entries carry the old help strings.
+get_property(legacy_nodes_help CACHE ERUI_MAX_NODES PROPERTY HELPSTRING)
+get_property(legacy_edge_cache_help CACHE ERUI_VECTOR_EDGE_CACHE PROPERTY HELPSTRING)
+if (legacy_nodes_help STREQUAL "Scene graph node pool size"
+        OR legacy_edge_cache_help STREQUAL "Cache built edge lists for static vector nodes (RAM: see vector pools table)")
+    message(FATAL_ERROR "This build directory was configured before ERUI_PROFILE: its cache holds the old pool "
+            "defaults, which would override the profile. Delete the build directory (or its CMakeCache.txt) and "
+            "configure again.")
+endif ()
+
+# Read by the public headers, so a consumer must see the same values.
+set(ERUI_PUBLIC_POOLS
+        ERUI_MAX_NODES ERUI_MAX_ANIMATIONS ERUI_MAX_OPACITY_DEPTH ER_DAMAGE_RECTS_MAX ERUI_IMAGE_REGISTRY_MAX
+        ERUI_SCRATCH_WIDTH ERUI_SCRATCH_HEIGHT ERUI_SCRATCH_BAND_HEIGHT ERUI_TRANSFORM_WIDTH ERUI_TRANSFORM_HEIGHT
+        ERUI_VECTOR_TAPE_MAX ERUI_VECTOR_PAINTS_MAX ERUI_VECTOR_GRADIENTS_MAX ERUI_VECTOR_CACHE_NODES)
+set(ERUI_PRIVATE_POOLS
+        ERUI_MAX_IMAGE_ROW_PIXELS ERUI_FONT_POOL_BYTES
+        ERUI_MAX_ANIMATION_VALUES ERUI_MAX_ANIMATION_GROUPS ERUI_MAX_VALUE_BINDINGS
+        ERUI_MAX_VECTOR_NODES ERUI_VECTOR_MAX_POINTS ERUI_VECTOR_MAX_SUBPATHS ERUI_VECTOR_MAX_EDGES
+        ERUI_VECTOR_MAX_ROW ERUI_VECTOR_MASK_EDGES)
+foreach (pool IN LISTS ERUI_PUBLIC_POOLS ERUI_PRIVATE_POOLS)
+    if (NOT DEFINED ${pool})
+        set(${pool} "" CACHE STRING "Empty: the profile's size (include/er_pools.h)")
+    endif ()
+endforeach ()
+
+# Vector edge cache (vector_cache.c): keeps rasterizer geometry for static <Svg> nodes so repainting one
+# under a moving sibling's damage skips the tape parse / flatten / stroke-outline every frame. How many
+# nodes it holds, ERUI_VECTOR_CACHE_NODES, is a profile pool (0 compiles it out); these size each entry.
+# ~NODES x (EDGES x 20 + PASSES x 52) B of .bss.
 set(ERUI_VECTOR_CACHE_EDGES "4096" CACHE STRING "Vector cache: edges per cached node (sum over its passes)")
 set(ERUI_VECTOR_CACHE_PASSES "48" CACHE STRING "Vector cache: rasterize passes per cached node")
 
@@ -181,38 +190,27 @@ target_compile_definitions(embedded-react PUBLIC
         ERUI_GRADIENT_RADIAL=$<BOOL:${ERUI_GRADIENT_RADIAL}>
         ERUI_GRADIENT_CONIC=$<BOOL:${ERUI_GRADIENT_CONIC}>
         ERUI_ONSCREEN_KEYBOARD=$<BOOL:${ERUI_ONSCREEN_KEYBOARD}>
-        ERUI_VECTOR_EDGE_CACHE=$<BOOL:${ERUI_VECTOR_EDGE_CACHE}>
         ERUI_TRANSFORMS_${ERUI_TRANSFORMS}=1
-        ERUI_MAX_NODES=${ERUI_MAX_NODES}
-        ERUI_MAX_OPACITY_DEPTH=${ERUI_MAX_OPACITY_DEPTH}
+        ERUI_PROFILE_${ERUI_PROFILE}=1
         ERUI_RENDER_WORKERS=${ERUI_RENDER_WORKERS}
-        ERUI_SCRATCH_WIDTH=${ERUI_SCRATCH_WIDTH}
-        ERUI_SCRATCH_HEIGHT=${ERUI_SCRATCH_HEIGHT}
-        ERUI_SCRATCH_BAND_HEIGHT=${ERUI_SCRATCH_BAND_HEIGHT}
-        ERUI_TRANSFORM_WIDTH=${ERUI_TRANSFORM_WIDTH}
-        ERUI_TRANSFORM_HEIGHT=${ERUI_TRANSFORM_HEIGHT}
         ERUI_FADE_CACHE_WIDTH=${ERUI_FADE_CACHE_WIDTH}
         ERUI_FADE_CACHE_HEIGHT=${ERUI_FADE_CACHE_HEIGHT}
-        ERUI_IMAGE_REGISTRY_MAX=${ERUI_IMAGE_REGISTRY_MAX}
-        ERUI_VECTOR_TAPE_MAX=${ERUI_VECTOR_TAPE_MAX}
-        ERUI_VECTOR_PAINTS_MAX=${ERUI_VECTOR_PAINTS_MAX}
-        ERUI_VECTOR_GRADIENTS_MAX=${ERUI_VECTOR_GRADIENTS_MAX}
         $<$<BOOL:${ERUI_PERF_STATS}>:ER_PERF_STATS=1>
 )
 
+foreach (pool IN LISTS ERUI_PUBLIC_POOLS)
+    if (NOT "${${pool}}" STREQUAL "")
+        target_compile_definitions(embedded-react PUBLIC ${pool}=${${pool}})
+    endif ()
+endforeach ()
+foreach (pool IN LISTS ERUI_PRIVATE_POOLS)
+    if (NOT "${${pool}}" STREQUAL "")
+        target_compile_definitions(embedded-react PRIVATE ${pool}=${${pool}})
+    endif ()
+endforeach ()
+
 target_compile_definitions(embedded-react PRIVATE
-        ERUI_FONT_POOL_BYTES=${ERUI_FONT_POOL_BYTES}
-        ERUI_MAX_IMAGE_ROW_PIXELS=${ERUI_MAX_IMAGE_ROW_PIXELS}
-        ERUI_MAX_ANIMATION_VALUES=${ERUI_MAX_ANIMATION_VALUES}
-        ERUI_MAX_VALUE_BINDINGS=${ERUI_MAX_VALUE_BINDINGS}
-        ERUI_VECTOR_MAX_POINTS=${ERUI_VECTOR_MAX_POINTS}
-        ERUI_VECTOR_MAX_SUBPATHS=${ERUI_VECTOR_MAX_SUBPATHS}
-        ERUI_VECTOR_MAX_EDGES=${ERUI_VECTOR_MAX_EDGES}
-        ERUI_VECTOR_MAX_ROW=${ERUI_VECTOR_MAX_ROW}
-        ERUI_VECTOR_MASK_EDGES=${ERUI_VECTOR_MASK_EDGES}
-        ERUI_MAX_VECTOR_NODES=${ERUI_MAX_VECTOR_NODES}
         ERUI_VECTOR_GRAD_LUT=${ERUI_VECTOR_GRAD_LUT}
-        ERUI_VECTOR_CACHE_NODES=${ERUI_VECTOR_CACHE_NODES}
         ERUI_VECTOR_CACHE_EDGES=${ERUI_VECTOR_CACHE_EDGES}
         ERUI_VECTOR_CACHE_PASSES=${ERUI_VECTOR_CACHE_PASSES}
         ERUI_ARC_SPAN_CACHE=${ERUI_ARC_SPAN_CACHE}

@@ -52,7 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S engine -B engine/build-ci
+        run: cmake -S engine -B engine/build-ci -DERUI_PROFILE=DESKTOP
       - name: Build
         run: cmake --build engine/build-ci
       - name: Test
@@ -63,7 +63,7 @@ jobs:
       # regressions like the resolve_grad early-return that made every vector gradient transparent.
       - name: Configure (gradients enabled)
         run: >
-          cmake -S engine -B engine/build-ci-grad
+          cmake -S engine -B engine/build-ci-grad -DERUI_PROFILE=DESKTOP
           -DERUI_GRADIENT=ON -DERUI_GRADIENT_RADIAL=ON -DERUI_GRADIENT_CONIC=ON
       - name: Build (gradients enabled)
         run: cmake --build engine/build-ci-grad
@@ -73,7 +73,7 @@ jobs:
       # chunks.
       - name: Configure (gradients, narrow row buffer)
         run: >
-          cmake -S engine -B engine/build-ci-grad-narrow
+          cmake -S engine -B engine/build-ci-grad-narrow -DERUI_PROFILE=DESKTOP
           -DERUI_GRADIENT=ON -DERUI_GRADIENT_RADIAL=ON -DERUI_MAX_IMAGE_ROW_PIXELS=48
       - name: Build (gradients, narrow row buffer)
         run: cmake --build engine/build-ci-grad-narrow --target test_gradient test_content_padding test_image
@@ -92,7 +92,7 @@ jobs:
       # transforms + keyboard is the configuration the ESP32-S3 example actually ships.
       - name: Configure (2 render workers)
         run: >
-          cmake -S engine -B engine/build-ci-mt
+          cmake -S engine -B engine/build-ci-mt -DERUI_PROFILE=DESKTOP
           -DERUI_RENDER_WORKERS=2 -DERUI_TRANSFORMS=FULL -DERUI_PERF_STATS=ON -DERUI_ONSCREEN_KEYBOARD=ON
       - name: Build (2 render workers)
         run: cmake --build engine/build-ci-mt
@@ -103,7 +103,7 @@ jobs:
       # paint" and "must look identical" check unguarded — but the flag defaults ON, so without this
       # pass the fallback build is never actually compiled and the guards protect nothing.
       - name: Configure (occlusion culling off)
-        run: cmake -S engine -B engine/build-ci-noocc -DERUI_OCCLUSION_CULLING=OFF
+        run: cmake -S engine -B engine/build-ci-noocc -DERUI_PROFILE=DESKTOP -DERUI_OCCLUSION_CULLING=OFF
       - name: Build (occlusion culling off)
         run: cmake --build engine/build-ci-noocc
       - name: Test (occlusion culling off)
@@ -114,7 +114,7 @@ jobs:
       # it in tests/rendering/test_transform.c and test_transform_damage.c never ran. It implies
       # ERUI_TRANSFORMS=FULL (the 3D code lives inside the affine path).
       - name: Configure (3D transforms)
-        run: cmake -S engine -B engine/build-ci-3d -DERUI_TRANSFORMS=FULL -DERUI_3D_TRANSFORMS=ON
+        run: cmake -S engine -B engine/build-ci-3d -DERUI_PROFILE=DESKTOP -DERUI_TRANSFORMS=FULL -DERUI_3D_TRANSFORMS=ON
       - name: Build (3D transforms)
         run: cmake --build engine/build-ci-3d
       - name: Test (3D transforms)
@@ -133,7 +133,7 @@ jobs:
       #     transform-fallback half).
       - name: Configure (shadows, decoupled transform scratch)
         run: >
-          cmake -S engine -B engine/build-ci-shadow
+          cmake -S engine -B engine/build-ci-shadow -DERUI_PROFILE=DESKTOP
           -DERUI_TRANSFORMS=FULL -DERUI_SHADOWS=ON -DERUI_TRANSFORM_WIDTH=120 -DERUI_TRANSFORM_HEIGHT=120
       - name: Build (shadows, decoupled transform scratch)
         run: cmake --build engine/build-ci-shadow

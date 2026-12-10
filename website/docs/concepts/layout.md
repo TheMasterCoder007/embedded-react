@@ -55,8 +55,8 @@ was not baked measures at the nearest size that was. See [Assets](./assets.md).
 - **`ScrollView` scrolls whichever axis overflows.** There is no `horizontal` prop; lay the content
   out with `flexDirection: 'row'` and it scrolls sideways. `FlatList` is a thin wrapper over
   `ScrollView`, not a virtualized list: every row is a real node that stays mounted.
-- **A fixed node pool.** The engine allocates `ERUI_MAX_NODES` nodes at compile time (512 by
-  default) and never more. A long list has to fit; the [Memory](../guides/memory.md) guide covers
+- **A fixed node pool.** The engine allocates `ERUI_MAX_NODES` nodes at compile time (32 to
+  1024, by the build's profile) and never more. A long list has to fit; the [Memory](../guides/memory.md) guide covers
   choosing the number.
 - **`display: 'none'` keeps the subtree.** A hidden node and everything under it drops out of
   layout, rendering and hit-testing, but its nodes, props and React state survive. Its computed

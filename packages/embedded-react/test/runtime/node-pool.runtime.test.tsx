@@ -36,9 +36,10 @@ for (
 ) {
   handles.push(handle);
 }
+const poolSize = handles.length;
 check(
-  handles.length > 0,
-  `nodes are created until the pool is full (got ${handles.length})`,
+  poolSize > 0,
+  `nodes are created until the pool is full (got ${poolSize})`,
 );
 check(
   NativeUI.createNode('View') === 0,
@@ -56,7 +57,7 @@ handles.forEach(handle => NativeUI.destroyNode(handle));
 // --- a render far past the limit logs one line, not one per dropped node (third line) ---------
 root.render(
   <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>
-    {Array.from({length: 600}, (_, index) => (
+    {Array.from({length: poolSize + 100}, (_, index) => (
       <View key={index} style={{width: 4, height: 4}} />
     ))}
   </View>,

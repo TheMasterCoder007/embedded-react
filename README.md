@@ -109,6 +109,7 @@ npm install embedded-react react@18.3.1     # embedded-react pins React to 18.3.
 **CMake / FetchContent** — the C engine as a source (you add a backend and your app):
 
 ```cmake
+set(ERUI_PROFILE MCU_PSRAM) # the engine's pool sizes: MCU, MCU_PSRAM or DESKTOP
 include(FetchContent)
 FetchContent_Declare(embedded-react
   GIT_REPOSITORY https://github.com/TheMasterCoder007/embedded-react.git

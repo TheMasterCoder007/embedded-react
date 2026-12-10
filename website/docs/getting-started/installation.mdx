@@ -126,6 +126,7 @@ the same version number through the channels below. You only need this once you 
   <TabItem value="cmake" label="CMake" default>
 
 ```cmake
+set(ERUI_PROFILE MCU_PSRAM) # MCU, MCU_PSRAM or DESKTOP: see Memory
 include(FetchContent)
 FetchContent_Declare(embedded-react
   GIT_REPOSITORY https://github.com/TheMasterCoder007/embedded-react.git
@@ -161,13 +162,13 @@ The engine on its own is a separate component:
 idf.py add-dependency "TheMasterCoder007/embedded-react^0.27.0"
 ```
 
-Neither includes a display backend, so you supply your own. The engine's default pools are sized for a desktop and won't
-fit in an ESP32's RAM, so set smaller ones in your project's `CMakeLists.txt`, after the `include` of `project.cmake` and
-before `project()`. This example leaves the runtime's `ERB_*` limits at their defaults; set those the same way to change
-them:
+Neither includes a display backend, so you supply your own. The engine needs a pool profile, `MCU` for an ESP32 with no
+PSRAM or `MCU_PSRAM` for one with it ([Memory](../guides/memory.md) lists them). Set it in your project's
+`CMakeLists.txt`, after the `include` of `project.cmake` and before `project()`, with any pool you size yourself. This
+example leaves the runtime's `ERB_*` limits at their defaults; set those the same way to change them:
 
 ```cmake
-idf_build_set_property(COMPILE_DEFINITIONS "ERUI_MAX_NODES=48;ERUI_SCRATCH_WIDTH=8;ERUI_SCRATCH_HEIGHT=8;ERUI_VECTOR_EDGE_CACHE=0" APPEND)
+idf_build_set_property(COMPILE_DEFINITIONS "ERUI_PROFILE_MCU=1;ERUI_MAX_NODES=48" APPEND)
 ```
 
   </TabItem>
@@ -180,10 +181,11 @@ lib_deps = https://github.com/TheMasterCoder007/embedded-react.git#v0.27.0
 This installs the engine and the Flow B runtime as one library, so `erb_load` is ready to link. The QuickJS bridge isn't
 in the library yet, so Flow A goes through the ESP-IDF examples.
 
-The engine's default pools are sized for a desktop, so on an ESP32 set smaller ones in `platformio.ini`:
+The engine needs a pool profile ([Memory](../guides/memory.md) lists them); on an ESP32 with no PSRAM, set `MCU` in
+`platformio.ini`, with any pool you size yourself:
 
 ```ini
-build_flags = -DERUI_MAX_NODES=48 -DERUI_SCRATCH_WIDTH=8 -DERUI_SCRATCH_HEIGHT=8 -DERUI_VECTOR_EDGE_CACHE=0
+build_flags = -DERUI_PROFILE_MCU=1 -DERUI_MAX_NODES=48
 ```
 
   </TabItem>

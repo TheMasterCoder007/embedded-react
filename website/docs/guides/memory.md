@@ -9,34 +9,58 @@ choose rather than a thing you discover under load. This page is the list.
 
 ## The engine's pools
 
-Set these as CMake options before the engine is added (or at the ESP-IDF component level). The
-defaults are desktop-sized.
+Set these as CMake options before the engine is added (or as compile definitions at the ESP-IDF
+component level). Every build picks a **profile**, which sizes every pool for a class of board;
+a build that names none stops with an error listing them. Any flag you set yourself wins over the
+profile's value.
 
-| Flag                                                                         | Default               | What it sizes                                                                                                                                       |
-| ---------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ERUI_MAX_NODES`                                                             | 512                   | The scene-graph node pool. Every `<View>`, `<Text>` and shape is one node, and a hidden page keeps its nodes                                        |
-| `ERUI_SCRATCH_WIDTH`, `ERUI_SCRATCH_HEIGHT`                                  | 240, 240              | The offscreen buffer for opacity groups, transforms and shadows: the largest node that can fade or rotate. `W × H × 4` bytes per strip              |
-| `ERUI_MAX_OPACITY_DEPTH`                                                     | 4                     | Nested translucent groups, one strip each                                                                                                           |
-| `ERUI_SCRATCH_BAND_HEIGHT`                                                   | `ERUI_SCRATCH_HEIGHT` | Shrink to render tall fades in more, smaller passes                                                                                                 |
-| `ERUI_TRANSFORM_WIDTH`, `ERUI_TRANSFORM_HEIGHT`                              | scratch size          | The transform source, which cannot be banded; decouple it when only small widgets rotate. Most `<Svg>` and `<Image>` nodes skip it                  |
-| `ERUI_FADE_CACHE_WIDTH`, `ERUI_FADE_CACHE_HEIGHT`                            | 0 (off)               | Caches a translucent subtree during a pure opacity animation, roughly doubling fade frame rates; put it in external RAM                             |
-| `ER_DAMAGE_RECTS_MAX`                                                        | 16                    | Disjoint dirty rectangles per commit; 4 → 16 costs about 1.1 KB of `.bss`. A compile definition, not a CMake option                                 |
-| `ERUI_MAX_VALUE_BINDINGS`                                                    | 4                     | Node properties one animated value drives at once, 88 bytes each for every value in the pool. Past it a binding is refused and its node stays still |
-| `ERUI_IMAGE_REGISTRY_MAX`                                                    | 128                   | Registered images, about 80 bytes each. Past the limit an image is refused and does not draw, so keep it at or above the asset count                |
-| `ERUI_FONT_POOL_BYTES`                                                       | 0                     | A static pool for fonts loaded at runtime; 0 disables `er_font_load`                                                                                |
-| `ERUI_SHADOWS`, `ERUI_3D_TRANSFORMS`, `ERUI_GRADIENT`, `ERUI_BILINEAR_SCALE` | varies                | Features that cost code and scratch; off is free                                                                                                    |
+| Profile     | For                                                               | Select with                                               | Static RAM, features off | With `ERUI_TRANSFORMS=FULL` |
+| ----------- | ----------------------------------------------------------------- | --------------------------------------------------------- | ------------------------ | --------------------------- |
+| `MCU`       | Boards with no external RAM: RP2040, a plain ESP32                | `-DERUI_PROFILE=MCU`, or `ERUI_PROFILE_MCU=1`             | 92 KB                    | 92 KB                       |
+| `MCU_PSRAM` | External RAM for the big pools: ESP32-S3, ESP32-P4, STM32 + SDRAM | `-DERUI_PROFILE=MCU_PSRAM`, or `ERUI_PROFILE_MCU_PSRAM=1` | 1.1 MB                   | 1.3 MB                      |
+| `DESKTOP`   | The simulators, Linux and Raspberry Pi-class boards               | `-DERUI_PROFILE=DESKTOP`, or `ERUI_PROFILE_DESKTOP=1`     | 13.1 MB                  | 14.1 MB                     |
+
+The RAM figures are the engine's `.bss` on a 32-bit Arm build, before the framebuffer, the
+runtime and your app. On `MCU` most of it is the node pool (about 1.4 KB a node) and the vector
+rasterizer's scratch. A profile sets pool sizes only: features such as shadows, gradients and
+full transforms stay off until you turn them on. `engine/include/er_pools.h` holds the values.
+
+| Flag                                                            | `MCU`    | `MCU_PSRAM` | `DESKTOP` | What it sizes                                                                                                                                       |
+| --------------------------------------------------------------- | -------- | ----------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERUI_MAX_NODES`                                                | 32       | 512         | 1024      | The scene-graph node pool. Every `<View>`, `<Text>` and shape is one node, and a hidden page keeps its nodes                                        |
+| `ERUI_SCRATCH_WIDTH`, `ERUI_SCRATCH_HEIGHT`                     | 8, 8     | 800, 240    | 512, 512  | The offscreen buffer for opacity groups, transforms and shadows: the largest node that can fade or rotate. `W × H × 4` bytes per strip              |
+| `ERUI_MAX_OPACITY_DEPTH`                                        | 1        | 2           | 8         | Nested translucent groups, one strip each                                                                                                           |
+| `ERUI_SCRATCH_BAND_HEIGHT`                                      | 8        | 10          | 512       | Strip height; shrink it to render tall fades in more, smaller passes                                                                                |
+| `ERUI_TRANSFORM_WIDTH`, `ERUI_TRANSFORM_HEIGHT`                 | 8, 8     | 240, 240    | 512, 512  | The transform source, which cannot be banded; only `ERUI_TRANSFORMS=FULL` uses it. Most `<Svg>` and `<Image>` nodes skip it                         |
+| `ERUI_MAX_IMAGE_ROW_PIXELS`                                     | 240      | 800         | 4096      | The row buffer images and gradients are drawn through; a wider row takes more passes                                                                |
+| `ER_DAMAGE_RECTS_MAX`                                           | 4        | 16          | 16        | Disjoint dirty rectangles per commit; 4 → 16 costs about 1.1 KB                                                                                     |
+| `ERUI_MAX_ANIMATIONS`, `_ANIMATION_VALUES`, `_ANIMATION_GROUPS` | 16, 8, 4 | 64, 16, 8   | 64, 64, 8 | Running animations, animated values and parallel or sequence groups                                                                                 |
+| `ERUI_MAX_VALUE_BINDINGS`                                       | 4        | 4           | 16        | Node properties one animated value drives at once, 88 bytes each for every value in the pool. Past it a binding is refused and its node stays still |
+| `ERUI_IMAGE_REGISTRY_MAX`                                       | 8        | 128         | 128       | Registered images, about 80 bytes each. Past the limit an image is refused and does not draw, so keep it at or above the asset count                |
+| `ERUI_FONT_POOL_BYTES`                                          | 0        | 0           | 1 MB      | A static pool for fonts loaded at runtime; 0 disables `er_font_load`                                                                                |
+
+Flags no profile sets:
+
+| Flag                                                                         | Default | What it sizes                                                                                                           |
+| ---------------------------------------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `ERUI_FADE_CACHE_WIDTH`, `ERUI_FADE_CACHE_HEIGHT`                            | 0 (off) | Caches a translucent subtree during a pure opacity animation, roughly doubling fade frame rates; put it in external RAM |
+| `ERUI_SHADOWS`, `ERUI_3D_TRANSFORMS`, `ERUI_GRADIENT`, `ERUI_BILINEAR_SCALE` | off     | Features that cost code and scratch; off is free                                                                        |
 
 The vector rasterize has its own pools, and unlike the pixel scratch they must live in **internal
 RAM** on a PSRAM board, because the scanline loops touch them per pixel:
 
-| Flag                                              | Default | Bounds                                                         |
-| ------------------------------------------------- | ------- | -------------------------------------------------------------- |
-| `ERUI_MAX_VECTOR_NODES`                           | 8       | `<Svg>` nodes with geometry at once                            |
-| `ERUI_VECTOR_PAINTS_MAX`                          | 16      | Shapes per `<Svg>`                                             |
-| `ERUI_VECTOR_MAX_POINTS`, `ERUI_VECTOR_MAX_EDGES` | 2048    | Flattened points, and edges, in one shape                      |
-| `ERUI_VECTOR_MAX_ROW`                             | 1024    | The widest vector node, in pixels                              |
-| `ERUI_VECTOR_MASK_EDGES`                          | 512     | Edges of the clips and masks on one shape; 0 compiles them out |
-| `ERUI_ARC_MAX_RADIUS`, `ERUI_ARC_SPAN_CACHE`      | 255, 8  | The arc widget's shared span cache, about 4 KB at the defaults |
+| Flag                                              | `MCU`    | `MCU_PSRAM` | `DESKTOP`  | Bounds                                                                                           |
+| ------------------------------------------------- | -------- | ----------- | ---------- | ------------------------------------------------------------------------------------------------ |
+| `ERUI_MAX_VECTOR_NODES`                           | 2        | 8           | 64         | `<Svg>` nodes with geometry at once                                                              |
+| `ERUI_VECTOR_PAINTS_MAX`                          | 16       | 16          | 128        | Shapes per `<Svg>`                                                                               |
+| `ERUI_VECTOR_TAPE_MAX`                            | 256      | 1024        | 8192       | Drawing instructions stored per `<Svg>`, in floats                                               |
+| `ERUI_VECTOR_GRADIENTS_MAX`                       | 2        | 8           | 128        | Gradients per `<Svg>`                                                                            |
+| `ERUI_VECTOR_MAX_POINTS`, `ERUI_VECTOR_MAX_EDGES` | 256, 512 | 2048, 2048  | 4096, 4096 | Flattened points, and edges, in one shape                                                        |
+| `ERUI_VECTOR_MAX_SUBPATHS`                        | 8        | 256         | 1024       | Contours and holes in one shape                                                                  |
+| `ERUI_VECTOR_MAX_ROW`                             | 240      | 1024        | 4096       | The widest vector node, in pixels                                                                |
+| `ERUI_VECTOR_MASK_EDGES`                          | 64       | 512         | 512        | Edges of the clips and masks on one shape; 0 compiles them out                                   |
+| `ERUI_VECTOR_CACHE_NODES`                         | 0        | 2           | 2          | Static `<Svg>`s that keep their edges between frames, about 85 KB each; 0 compiles the cache out |
+| `ERUI_ARC_MAX_RADIUS`, `ERUI_ARC_SPAN_CACHE`      | 255, 8   | 255, 8      | 255, 8     | The arc widget's shared span cache, about 4 KB                                                   |
 
 Widths are in the app's frame. On a panel mounted at 90 or 270 (`er_set_display_rotation()`), a
 screen-wide node is as wide as the panel is tall. A board that rotates while the app runs sizes
@@ -91,19 +115,20 @@ are 22 KB, which sit in PSRAM at no measurable cost. Flow B has none of this.
 | ------------------ | ---------------------------------- | ----------------------------------------------------- | ----------------------------------- |
 | RAM                | 512 KB internal + 8 MB PSRAM       | ~208 KB free at boot, largest block ~110 KB; no PSRAM | 264 KB SRAM                         |
 | Flow               | A                                  | B                                                     | B                                   |
+| Profile            | `MCU_PSRAM`                        | `MCU`                                                 | `MCU`                               |
 | Framebuffer        | 800×480 in PSRAM                   | Two 40-row RGB565 bands, ~37 KB                       | 240×280 RGB565 in SRAM, 131 KB      |
 | JS heap            | In PSRAM                           | none                                                  | none                                |
-| Node pool          | default                            | lowered                                               | sized to the watch face             |
+| Node pool          | 512, the profile's                 | 42, the thermostat and a spare                        | 46, the watch face pages            |
 | Flow B arena       | 32 KB in its Flow B build          | 2 KB                                                  | 4 KB                                |
-| Animation pools    | default                            | 16 animations, 8 values, 4 groups                     | 16 animations, 8 values, 4 groups   |
-| Image registry     | default                            | 16                                                    | 8                                   |
+| Animation pools    | the profile's                      | the profile's                                         | the profile's                       |
+| Image registry     | the profile's                      | 16                                                    | 8, the profile's                    |
 | Damage rectangles  | 16                                 | 4                                                     | 4                                   |
 | Stack              | 64 KB main task (36 KB with Wi-Fi) | 20 KB main task                                       | 8 KB, both scratch banks, guarded   |
 | Shadows, gradients | shadows off                        | shadows off                                           | shadows, gradients and keyboard off |
 | Free after boot    | logged at boot                     | ~165 KB internal                                      | fits with the framebuffer           |
 
 The CYD logs free RAM at boot and again after start-up, the ESP32-S3 once after boot and in every
-`alive:` line; watch the later number as you add features. The three `CMakeLists.txt` files are the worked examples of the flags above.
+`alive:` line; watch the later number as you add features. The three `CMakeLists.txt` files are the worked examples of a profile plus a board's own overrides.
 
 ## Symptoms and causes
 

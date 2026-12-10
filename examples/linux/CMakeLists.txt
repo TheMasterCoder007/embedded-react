@@ -24,8 +24,8 @@ project(embedded-react-desktop C)
 find_package(SDL2 REQUIRED)
 
 # ---------------------------------------------------------------------------
-# Desktop demo — enable every engine feature and use a large scratch buffer
-# so that panel-sized nodes work with shadows, opacity, and 3D transforms.
+# Desktop demo — enable every engine feature; the desktop profile's scratch
+# lets panel-sized nodes work with shadows, opacity, and 3D transforms.
 # ---------------------------------------------------------------------------
 set(ERUI_SHADOWS           ON             CACHE BOOL   "Enable box shadow rasterizer"               FORCE)
 set(ERUI_BORDER_AA         ON             CACHE BOOL   "Anti-aliased corner edges"                  FORCE)
@@ -36,8 +36,7 @@ set(ERUI_GRADIENT_RADIAL   ON             CACHE BOOL   "Enable radial gradients"
 set(ERUI_GRADIENT_CONIC    ON             CACHE BOOL   "Enable conic/angular vector gradients"      FORCE)
 set(ERUI_ONSCREEN_KEYBOARD ON             CACHE BOOL   "Built-in on-screen software keyboard"        FORCE)
 set(ERUI_TRANSFORMS        "FULL"         CACHE STRING "FULL 2D affine transform path"              FORCE)
-set(ERUI_SCRATCH_WIDTH     "512"          CACHE STRING "Scratch buffer width in pixels"             FORCE)
-set(ERUI_SCRATCH_HEIGHT    "512"          CACHE STRING "Scratch buffer height in pixels"            FORCE)
+set(ERUI_PROFILE           "DESKTOP"      CACHE STRING "Engine pool sizes"                          FORCE)
 
 add_subdirectory(
         ${CMAKE_CURRENT_SOURCE_DIR}/../../engine

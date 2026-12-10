@@ -90,7 +90,7 @@ static int fail(const char* message)
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * @brief Exercises the vector edge cache (ERUI_VECTOR_EDGE_CACHE) through er_vector_render_slot().
+ * @brief Exercises the vector edge cache (ERUI_VECTOR_CACHE_NODES > 0) through er_vector_render_slot().
  *
  * Verifies that:
  *   - The FIRST render of a static tape does not record (two-touch promotion), the second records, and
@@ -182,7 +182,7 @@ int main(void)
     const uint32_t arcs_per_render = er_vector_analytic_arc_count();
     if (arcs_per_render == 0)
         return fail("setup: circle did not take the analytic arc route");
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     if (er_vector_cache_builds() != 0 || er_vector_cache_hits() != 0)
         return fail("render #1 must neither record nor hit (two-touch)");
 #endif
@@ -192,7 +192,7 @@ int main(void)
     er_vector_render_slot(slot, 0, 0, NULL, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT);
     if (memcmp(framebuffer, reference, sizeof(framebuffer)) != 0)
         return fail("recording render differs from the reference frame");
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     if (er_vector_cache_builds() != 1)
         return fail("render #2 did not record");
     if (er_vector_cache_hits() != 0)
@@ -204,7 +204,7 @@ int main(void)
     er_vector_render_slot(slot, 0, 0, NULL, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT);
     if (memcmp(framebuffer, reference, sizeof(framebuffer)) != 0)
         return fail("replayed render differs from the reference frame");
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     if (er_vector_cache_hits() != 1)
         return fail("render #3 did not replay from the cache");
     if (er_vector_analytic_arc_count() != 3 * arcs_per_render)
@@ -246,7 +246,7 @@ int main(void)
                                120,
                                ER_VECTOR_OP_CLOSE};
         const ERVectorPaint red_paint = {0xFFFF0000u, 0, 0.0f, 0.0f, 0, 0, ER_VECTOR_FILL_NONZERO, 0, 0};
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
         const uint32_t builds_before = er_vector_cache_builds();
         const uint32_t hits_before = er_vector_cache_hits();
 #endif
@@ -275,7 +275,7 @@ int main(void)
             else if (memcmp(framebuffer, reference, sizeof(framebuffer)) != 0)
                 return fail("post-store render of the original tape differs from the reference");
         }
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
         if (er_vector_cache_builds() != builds_before)
             return fail("an every-render tape update recorded (two-touch failed to protect it)");
         if (er_vector_cache_hits() != hits_before)
@@ -366,7 +366,7 @@ int main(void)
         const int big_slot = er_vector_store(-1, big, big_count, &big_paint, 1, NULL, 0);
         if (big_slot < 0)
             return fail("no slot for the overflow test");
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
         const uint32_t builds_before = er_vector_cache_builds();
 #endif
         static uint32_t first[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
@@ -380,7 +380,7 @@ int main(void)
             if (memcmp(framebuffer, first, sizeof(framebuffer)) != 0)
                 return fail("overflowing node renders inconsistently across frames");
         }
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
         if (er_vector_cache_builds() != builds_before)
             return fail("overflowing node published a cache entry");
 #endif
