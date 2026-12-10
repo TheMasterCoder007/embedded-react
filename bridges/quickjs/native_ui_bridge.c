@@ -31,17 +31,13 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * @brief Capacity of the JS→ERNode* handle table.
- *
- * Should be >= the engine's ERUI_MAX_NODES so a handle exists for every node the engine
- * can allocate. Slot 0 is reserved as the invalid sentinel; usable slots are [1, N).
+ * @brief Capacity of the JS→ERNode* handle table: one handle per node the engine can hold, plus slot 0, the
+ *        invalid sentinel. A handle is freed with its node, so the table never fills before the node pool.
  */
-#ifndef ER_BRIDGE_MAX_HANDLES
-#define ER_BRIDGE_MAX_HANDLES 1024
-#endif
+#define ER_BRIDGE_MAX_HANDLES (ERUI_MAX_NODES + 1)
 
-#if ER_BRIDGE_MAX_HANDLES > 65536
-#error "ER_BRIDGE_MAX_HANDLES must fit a handle (generation * ER_BRIDGE_MAX_HANDLES + slot) in a positive int32"
+#if ERUI_MAX_NODES + 1 > 65536
+#error "ERUI_MAX_NODES is too big for a bridge handle (generation * ER_BRIDGE_MAX_HANDLES + slot) to fit a positive int32"
 #endif
 
 /** @brief Invalid handle sentinel returned by createNode on failure, and the slot no handle is bound to. */
@@ -161,14 +157,10 @@ static int32_t s_next_timer_id = 1;
 static JSValue s_timer_handlers;
 
 /**
- * @brief Max concurrently-pending Animated `.start(cb)` completion callbacks.
- *
- * Should be >= the engine's concurrent-animation cap so every value animation can carry a JS
- * completion callback. Excess animations still run; they just don't notify JS on completion.
+ * @brief Max concurrently-pending Animated `.start(cb)` completion callbacks: one per animation the engine can run,
+ *        plus one, because a new animation takes its slot before the one it replaces lets go of its own.
  */
-#ifndef ER_BRIDGE_MAX_ANIM_COMPLETIONS
-#define ER_BRIDGE_MAX_ANIM_COMPLETIONS 64
-#endif
+#define ER_BRIDGE_MAX_ANIM_COMPLETIONS (ERUI_MAX_ANIMATIONS + 1)
 
 /** @brief Per-slot "in use" flags for pending animation-completion callbacks. */
 static bool s_anim_complete_active[ER_BRIDGE_MAX_ANIM_COMPLETIONS];
@@ -3273,7 +3265,7 @@ ER_BRIDGE_MARSHAL_FN(js_create_node)
         er_node_destroy(node);
         if (!s_create_failure_logged)
         {
-            fprintf(stderr, "createNode: handle table full (%d), raise ER_BRIDGE_MAX_HANDLES\n", ER_BRIDGE_MAX_HANDLES);
+            fprintf(stderr, "createNode: handle table full (%d)\n", ER_BRIDGE_MAX_HANDLES);
             s_create_failure_logged = true;
         }
         return JS_NewInt32(ctx, ER_BRIDGE_HANDLE_INVALID);

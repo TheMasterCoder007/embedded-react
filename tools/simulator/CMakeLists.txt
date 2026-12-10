@@ -58,14 +58,9 @@ add_subdirectory(${ER_ROOT}/backends/sdl ${CMAKE_CURRENT_BINARY_DIR}/backends/sd
 set(ER_BRIDGE_QUICKJS_SMOKE OFF CACHE BOOL "" FORCE)
 add_subdirectory(${ER_ROOT}/bridges/quickjs ${CMAKE_CURRENT_BINARY_DIR}/bridges/quickjs)
 
-# Match the engine's raised caps on the bridge side. The bridge keeps its OWN fixed-size pools (node-handle
-# table, animation-completion slots, timers, and a copy of the JS vector op-tape) that gate JS-side creation
-# independently of the engine, so each must be >= its engine counterpart or the simulator silently caps below
-# the engine limit (e.g. handles < ERUI_MAX_NODES truncates node creation; completions < ERUI_MAX_ANIMATION_VALUES
-# drops callbacks; a small op-tape buffer truncates large SVGs first).
+# Raise the bridge's own fixed pools to match. Its node handles and animation completions follow the engine's
+# pools by themselves; timers and its copy of the vector op-tape are set here.
 target_compile_definitions(er-bridge-quickjs PRIVATE
-        ER_BRIDGE_MAX_HANDLES=8192            # >= ERUI_MAX_NODES (4096)
-        ER_BRIDGE_MAX_ANIM_COMPLETIONS=256    # >= ERUI_MAX_ANIMATION_VALUES (256)
         ER_BRIDGE_MAX_TIMERS=256
         VEC_BRIDGE_MAX_OPS=8192               # >= ERUI_VECTOR_TAPE_MAX
         VEC_BRIDGE_MAX_PAINTS=1024            # >= ERUI_VECTOR_PAINTS_MAX

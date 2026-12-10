@@ -185,9 +185,8 @@
 
 #else /* ERUI_PROFILE_DESKTOP */
 
-/* Well under the QuickJS bridge's default 1024 handles, so the node pool fills first. */
 #ifndef ERUI_MAX_NODES
-#define ERUI_MAX_NODES 512
+#define ERUI_MAX_NODES 1024
 #endif
 #ifndef ERUI_MAX_OPACITY_DEPTH
 #define ERUI_MAX_OPACITY_DEPTH 8
@@ -210,7 +209,6 @@
 #ifndef ERUI_MAX_ANIMATIONS
 #define ERUI_MAX_ANIMATIONS 64
 #endif
-/* 64 values keeps within the QuickJS bridge's default 64 completions. */
 #ifndef ERUI_MAX_ANIMATION_VALUES
 #define ERUI_MAX_ANIMATION_VALUES 64
 #endif

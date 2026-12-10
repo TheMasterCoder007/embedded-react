@@ -18,7 +18,7 @@ profile's value.
 | ----------- | ----------------------------------------------------------------- | --------------------------------------------------------- | ------------------------ | --------------------------- |
 | `MCU`       | Boards with no external RAM: RP2040, a plain ESP32                | `-DERUI_PROFILE=MCU`, or `ERUI_PROFILE_MCU=1`             | 92 KB                    | 92 KB                       |
 | `MCU_PSRAM` | External RAM for the big pools: ESP32-S3, ESP32-P4, STM32 + SDRAM | `-DERUI_PROFILE=MCU_PSRAM`, or `ERUI_PROFILE_MCU_PSRAM=1` | 1.1 MB                   | 1.3 MB                      |
-| `DESKTOP`   | The simulators, Linux and Raspberry Pi-class boards               | `-DERUI_PROFILE=DESKTOP`, or `ERUI_PROFILE_DESKTOP=1`     | 12.4 MB                  | 13.4 MB                     |
+| `DESKTOP`   | The simulators, Linux and Raspberry Pi-class boards               | `-DERUI_PROFILE=DESKTOP`, or `ERUI_PROFILE_DESKTOP=1`     | 13.1 MB                  | 14.1 MB                     |
 
 The RAM figures are the engine's `.bss` on a 32-bit Arm build, before the framebuffer, the
 runtime and your app. On `MCU` most of it is the node pool (about 1.4 KB a node) and the vector
@@ -27,7 +27,7 @@ full transforms stay off until you turn them on. `engine/include/er_pools.h` hol
 
 | Flag                                                            | `MCU`    | `MCU_PSRAM` | `DESKTOP` | What it sizes                                                                                                                                       |
 | --------------------------------------------------------------- | -------- | ----------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ERUI_MAX_NODES`                                                | 32       | 512         | 512       | The scene-graph node pool. Every `<View>`, `<Text>` and shape is one node, and a hidden page keeps its nodes                                        |
+| `ERUI_MAX_NODES`                                                | 32       | 512         | 1024      | The scene-graph node pool. Every `<View>`, `<Text>` and shape is one node, and a hidden page keeps its nodes                                        |
 | `ERUI_SCRATCH_WIDTH`, `ERUI_SCRATCH_HEIGHT`                     | 8, 8     | 800, 240    | 512, 512  | The offscreen buffer for opacity groups, transforms and shadows: the largest node that can fade or rotate. `W × H × 4` bytes per strip              |
 | `ERUI_MAX_OPACITY_DEPTH`                                        | 1        | 2           | 8         | Nested translucent groups, one strip each                                                                                                           |
 | `ERUI_SCRATCH_BAND_HEIGHT`                                      | 8        | 10          | 512       | Strip height; shrink it to render tall fades in more, smaller passes                                                                                |
