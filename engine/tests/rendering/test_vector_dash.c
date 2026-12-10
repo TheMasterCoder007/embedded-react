@@ -432,7 +432,7 @@ static int check_bands_cache_arcs(void)
     if (memcmp(s_framebuffer, reference, sizeof(reference)) != 0)
         return fail("a dashed drawing differs when drawn a row at a time");
 
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     /* Dashes that stay put are cached like any stroke. */
     er_vector_reset();
     er_vector_cache_stats_reset();

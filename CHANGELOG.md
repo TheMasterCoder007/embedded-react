@@ -56,6 +56,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   build must now set. Pools you set yourself still win.
 - The QuickJS bridge's node handles and animation completions follow the engine's pools; `ER_BRIDGE_MAX_HANDLES`
   and `ER_BRIDGE_MAX_ANIM_COMPLETIONS` are gone.
+- `ERUI_VECTOR_EDGE_CACHE` is gone: `ERUI_VECTOR_CACHE_NODES=0` compiles the edge cache out.
 
 ### Fixed
 

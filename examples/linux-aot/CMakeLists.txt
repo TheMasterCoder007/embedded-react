@@ -27,6 +27,10 @@ set(ERUI_GRADIENT_CONIC  ON     CACHE BOOL   "" FORCE)
 set(ERUI_ONSCREEN_KEYBOARD ON   CACHE BOOL   "" FORCE)
 set(ERUI_TRANSFORMS      "FULL" CACHE STRING "" FORCE)
 set(ERUI_PROFILE      "DESKTOP" CACHE STRING "" FORCE)
+# A Flow B package with more paints than the firmware allows fails to load, so take a baked <Svg source>
+# with many shapes. Gradients stay at 8 so a vector node's storage stays under 64 KB.
+set(ERUI_VECTOR_PAINTS_MAX    "1024" CACHE STRING "" FORCE)
+set(ERUI_VECTOR_GRADIENTS_MAX "8"    CACHE STRING "" FORCE)
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../engine       ${CMAKE_CURRENT_BINARY_DIR}/engine)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../backends/sdl ${CMAKE_CURRENT_BINARY_DIR}/backends/sdl)

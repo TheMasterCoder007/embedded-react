@@ -3813,7 +3813,7 @@ static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width
                 }
                 clip_to_damage(&clip_left, &clip_top, &clip_right, &clip_bottom);
                 /* Slot-keyed entry: an unchanged node replays its cached edge lists instead of
-                 * re-tessellating the tape (ERUI_VECTOR_EDGE_CACHE). */
+                 * re-tessellating the tape (ERUI_VECTOR_CACHE_NODES). */
                 er_vector_dash_offset(node->vector_dash_offset);
                 er_vector_render_slot(
                     node->vector_slot, vector_x, vector_y, transform, clip_left, clip_top, clip_right, clip_bottom);

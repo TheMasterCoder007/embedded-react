@@ -124,22 +124,22 @@ endif ()
 set(ERUI_PUBLIC_POOLS
         ERUI_MAX_NODES ERUI_MAX_ANIMATIONS ERUI_MAX_OPACITY_DEPTH ER_DAMAGE_RECTS_MAX ERUI_IMAGE_REGISTRY_MAX
         ERUI_SCRATCH_WIDTH ERUI_SCRATCH_HEIGHT ERUI_SCRATCH_BAND_HEIGHT ERUI_TRANSFORM_WIDTH ERUI_TRANSFORM_HEIGHT
-        ERUI_VECTOR_TAPE_MAX ERUI_VECTOR_PAINTS_MAX ERUI_VECTOR_GRADIENTS_MAX)
+        ERUI_VECTOR_TAPE_MAX ERUI_VECTOR_PAINTS_MAX ERUI_VECTOR_GRADIENTS_MAX ERUI_VECTOR_CACHE_NODES)
 set(ERUI_PRIVATE_POOLS
         ERUI_MAX_IMAGE_ROW_PIXELS ERUI_FONT_POOL_BYTES
         ERUI_MAX_ANIMATION_VALUES ERUI_MAX_ANIMATION_GROUPS ERUI_MAX_VALUE_BINDINGS
         ERUI_MAX_VECTOR_NODES ERUI_VECTOR_MAX_POINTS ERUI_VECTOR_MAX_SUBPATHS ERUI_VECTOR_MAX_EDGES
-        ERUI_VECTOR_MAX_ROW ERUI_VECTOR_MASK_EDGES ERUI_VECTOR_EDGE_CACHE)
+        ERUI_VECTOR_MAX_ROW ERUI_VECTOR_MASK_EDGES)
 foreach (pool IN LISTS ERUI_PUBLIC_POOLS ERUI_PRIVATE_POOLS)
     if (NOT DEFINED ${pool})
         set(${pool} "" CACHE STRING "Empty: the profile's size (include/er_pools.h)")
     endif ()
 endforeach ()
 
-# Vector edge cache (vector_cache.c): sizes of the cache ERUI_VECTOR_EDGE_CACHE turns on, which keeps
-# rasterizer geometry for static <Svg> nodes so repainting one under a moving sibling's damage skips the
-# tape parse / flatten / stroke-outline every frame. ~NODES x (EDGES x 20 + PASSES x 52) B of .bss.
-set(ERUI_VECTOR_CACHE_NODES "2" CACHE STRING "Vector cache: nodes cached at once (LRU)")
+# Vector edge cache (vector_cache.c): keeps rasterizer geometry for static <Svg> nodes so repainting one
+# under a moving sibling's damage skips the tape parse / flatten / stroke-outline every frame. How many
+# nodes it holds, ERUI_VECTOR_CACHE_NODES, is a profile pool (0 compiles it out); these size each entry.
+# ~NODES x (EDGES x 20 + PASSES x 52) B of .bss.
 set(ERUI_VECTOR_CACHE_EDGES "4096" CACHE STRING "Vector cache: edges per cached node (sum over its passes)")
 set(ERUI_VECTOR_CACHE_PASSES "48" CACHE STRING "Vector cache: rasterize passes per cached node")
 
@@ -193,17 +193,13 @@ foreach (pool IN LISTS ERUI_PUBLIC_POOLS)
     endif ()
 endforeach ()
 foreach (pool IN LISTS ERUI_PRIVATE_POOLS)
-    if ("${${pool}}" STREQUAL "")
-    elseif (pool STREQUAL "ERUI_VECTOR_EDGE_CACHE")
-        target_compile_definitions(embedded-react PRIVATE ${pool}=$<BOOL:${${pool}}>)
-    else ()
+    if (NOT "${${pool}}" STREQUAL "")
         target_compile_definitions(embedded-react PRIVATE ${pool}=${${pool}})
     endif ()
 endforeach ()
 
 target_compile_definitions(embedded-react PRIVATE
         ERUI_VECTOR_GRAD_LUT=${ERUI_VECTOR_GRAD_LUT}
-        ERUI_VECTOR_CACHE_NODES=${ERUI_VECTOR_CACHE_NODES}
         ERUI_VECTOR_CACHE_EDGES=${ERUI_VECTOR_CACHE_EDGES}
         ERUI_VECTOR_CACHE_PASSES=${ERUI_VECTOR_CACHE_PASSES}
         ERUI_ARC_SPAN_CACHE=${ERUI_ARC_SPAN_CACHE}

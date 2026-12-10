@@ -264,7 +264,7 @@ static int s_mask_group_count; /**< Masks in force; 0 draws unmasked. */
 static int s_mask_shape_count; /**< Shapes across them. */
 static bool s_mask_failed;     /**< A mask did not fit: shapes draw unmasked until the masks are lifted. */
 
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
 /* Edge-cache recording state. Non-NULL while er_vector_render_slot is recording a render into a cache
  * entry (vector_cache.c owns the pool). While recording, edge builds run UNCLIPPED (the cache must
  * hold the node's whole geometry, not just this clip's slice) and the per-shape clip reject is off —
@@ -1282,7 +1282,7 @@ static void rasterize(const ERVecEdge* edges,
  - Fill + stroke
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
 /**
  * @brief Appends the just-built edge list (s_edges) to the recording entry as one replay pass.
  *
@@ -1332,9 +1332,9 @@ static bool record_pass(uint8_t kind, int paint_index)
     entry->edge_count += s_edge_count;
     return true;
 }
-#endif /* ERUI_VECTOR_EDGE_CACHE */
+#endif /* ERUI_VECTOR_CACHE_NODES > 0 */
 
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
 /** @brief Maps a just-recorded layout-space edge list (s_edges) to the screen in place, ready to rasterize. */
 static void recorded_edges_to_screen(void)
 {
@@ -1356,7 +1356,7 @@ static void recorded_edges_to_screen(void)
         }
     }
 }
-#endif /* ERUI_VECTOR_EDGE_CACHE */
+#endif /* ERUI_VECTOR_CACHE_NODES > 0 */
 
 /** @brief Adds closed fill edges from every subpath to s_edges, honoring s_edge_y_top/s_edge_y_bottom. */
 static void fill_edges(void)
@@ -1397,7 +1397,7 @@ static void fill_shape(uint32_t color,
                        int clip_x1,
                        int clip_y1)
 {
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     if (VEC_RECORDING())
     {
         /* Record mode: build the FULL edge list (no clip-row drop) so any later clip can replay it. */
@@ -2099,7 +2099,7 @@ static void stroke_shape(uint32_t color,
 {
     if (stroke_width <= 0.0f)
         return;
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     if (VEC_RECORDING())
     {
         /* Record mode: full edge list, no clip-row drop — see fill_shape for the overflow contract. */
@@ -2514,7 +2514,7 @@ static void arc_run_draw(const VecArcRun* arc,
 
 static uint32_t s_analytic_arcs = 0U;
 
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
 /**
  * @brief Records a matched analytic-arc run as a replay pass (no edges — the sector core re-derives
  *        its geometry from these few parameters, and is already cheap under a small clip).
@@ -2548,7 +2548,7 @@ static bool record_arc(const VecArcRun* arc, int paint_index, const ERVectorPain
     pass->arc_full = arc->full;
     return true;
 }
-#endif /* ERUI_VECTOR_EDGE_CACHE */
+#endif /* ERUI_VECTOR_CACHE_NODES > 0 */
 
 #endif /* ERUI_VECTOR_ANALYTIC_ARC */
 
@@ -2916,7 +2916,7 @@ static int image_draw(const float* ops,
         return op_count;
     const float* arguments = ops + op_index + 1;
     op_index += VEC_IMAGE_OP_SIZE;
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     /* A replay has no tape to find the image in. */
     if (s_recording)
         s_recording_failed = true;
@@ -3500,7 +3500,7 @@ static int repeat_draw(const float* ops,
         return op_count;
     const float* arguments = ops + op_index + 1;
     op_index += VEC_REPEAT_OP_SIZE;
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     /* Its copies are not recorded: a replay has no tape to repeat. */
     if (s_recording)
         s_recording_failed = true;
@@ -3577,7 +3577,7 @@ static void render_tape(const float* ops,
     {
         if (ops[op_index] == ER_VECTOR_OP_MASK)
         {
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
             /* A masked node is not cached: a replay has no tape to find the mask in. */
             if (s_recording)
                 s_recording_failed = true;
@@ -3681,7 +3681,7 @@ static void render_tape(const float* ops,
             }
             if (analytic)
             {
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
                 if (VEC_RECORDING() && !record_arc(&arc_run, paint_index, shape_paint))
                     s_recording_failed = true;
 #endif
@@ -3762,7 +3762,7 @@ void er_vector_render(const float* ops,
                 clip_y1);
 }
 
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
 /**
  * @brief Paints a cache entry: replays each recorded pass whose ink bounds reach the clip.
  *
@@ -3893,14 +3893,14 @@ static bool replay_cache(const ERVecCache* entry,
     }
     return true;
 }
-#endif /* ERUI_VECTOR_EDGE_CACHE */
+#endif /* ERUI_VECTOR_CACHE_NODES > 0 */
 
 void er_vector_dash_offset(float offset)
 {
     s_node_dash_offset = offset;
 }
 
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
 /**
  * @brief Whether a tape draws something a cached edge list cannot: a dashed shape that follows the node's dash
  *        offset, an image or a repeated tile.
@@ -3962,7 +3962,7 @@ void er_vector_render_slot(int slot,
         s_detail = (float)detail;
         box_corners_update();
     }
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     /* A drawing whose dashes move with the node's offset, or that has an image, is rebuilt each time. */
     const bool follows_offset = tape_skips_cache(ops, op_count);
     const ERVecCache* hit = follows_offset ? 0 : er_vector_cache_lookup(slot, origin_x, origin_y, detail);

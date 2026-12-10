@@ -100,8 +100,9 @@
 #ifndef ERUI_VECTOR_GRADIENTS_MAX
 #define ERUI_VECTOR_GRADIENTS_MAX 2
 #endif
-#ifndef ERUI_VECTOR_EDGE_CACHE
-#define ERUI_VECTOR_EDGE_CACHE 0
+/* 0 compiles the edge cache out: each cached node costs about 85 KB. */
+#ifndef ERUI_VECTOR_CACHE_NODES
+#define ERUI_VECTOR_CACHE_NODES 0
 #endif
 
 #elif defined(ERUI_PROFILE_MCU_PSRAM)
@@ -179,8 +180,8 @@
 #ifndef ERUI_VECTOR_GRADIENTS_MAX
 #define ERUI_VECTOR_GRADIENTS_MAX 8
 #endif
-#ifndef ERUI_VECTOR_EDGE_CACHE
-#define ERUI_VECTOR_EDGE_CACHE 1
+#ifndef ERUI_VECTOR_CACHE_NODES
+#define ERUI_VECTOR_CACHE_NODES 2
 #endif
 
 #else /* ERUI_PROFILE_DESKTOP */
@@ -250,8 +251,8 @@
 #ifndef ERUI_VECTOR_GRADIENTS_MAX
 #define ERUI_VECTOR_GRADIENTS_MAX 128
 #endif
-#ifndef ERUI_VECTOR_EDGE_CACHE
-#define ERUI_VECTOR_EDGE_CACHE 1
+#ifndef ERUI_VECTOR_CACHE_NODES
+#define ERUI_VECTOR_CACHE_NODES 2
 #endif
 
 #endif

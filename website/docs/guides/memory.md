@@ -49,18 +49,18 @@ Flags no profile sets:
 The vector rasterize has its own pools, and unlike the pixel scratch they must live in **internal
 RAM** on a PSRAM board, because the scanline loops touch them per pixel:
 
-| Flag                                              | `MCU`    | `MCU_PSRAM` | `DESKTOP`  | Bounds                                                         |
-| ------------------------------------------------- | -------- | ----------- | ---------- | -------------------------------------------------------------- |
-| `ERUI_MAX_VECTOR_NODES`                           | 2        | 8           | 64         | `<Svg>` nodes with geometry at once                            |
-| `ERUI_VECTOR_PAINTS_MAX`                          | 16       | 16          | 128        | Shapes per `<Svg>`                                             |
-| `ERUI_VECTOR_TAPE_MAX`                            | 256      | 1024        | 8192       | Drawing instructions stored per `<Svg>`, in floats             |
-| `ERUI_VECTOR_GRADIENTS_MAX`                       | 2        | 8           | 128        | Gradients per `<Svg>`                                          |
-| `ERUI_VECTOR_MAX_POINTS`, `ERUI_VECTOR_MAX_EDGES` | 256, 512 | 2048, 2048  | 4096, 4096 | Flattened points, and edges, in one shape                      |
-| `ERUI_VECTOR_MAX_SUBPATHS`                        | 8        | 256         | 1024       | Contours and holes in one shape                                |
-| `ERUI_VECTOR_MAX_ROW`                             | 240      | 1024        | 4096       | The widest vector node, in pixels                              |
-| `ERUI_VECTOR_MASK_EDGES`                          | 64       | 512         | 512        | Edges of the clips and masks on one shape; 0 compiles them out |
-| `ERUI_VECTOR_EDGE_CACHE`                          | off      | on          | on         | Keeps a static `<Svg>`'s edges between frames                  |
-| `ERUI_ARC_MAX_RADIUS`, `ERUI_ARC_SPAN_CACHE`      | 255, 8   | 255, 8      | 255, 8     | The arc widget's shared span cache, about 4 KB                 |
+| Flag                                              | `MCU`    | `MCU_PSRAM` | `DESKTOP`  | Bounds                                                                                           |
+| ------------------------------------------------- | -------- | ----------- | ---------- | ------------------------------------------------------------------------------------------------ |
+| `ERUI_MAX_VECTOR_NODES`                           | 2        | 8           | 64         | `<Svg>` nodes with geometry at once                                                              |
+| `ERUI_VECTOR_PAINTS_MAX`                          | 16       | 16          | 128        | Shapes per `<Svg>`                                                                               |
+| `ERUI_VECTOR_TAPE_MAX`                            | 256      | 1024        | 8192       | Drawing instructions stored per `<Svg>`, in floats                                               |
+| `ERUI_VECTOR_GRADIENTS_MAX`                       | 2        | 8           | 128        | Gradients per `<Svg>`                                                                            |
+| `ERUI_VECTOR_MAX_POINTS`, `ERUI_VECTOR_MAX_EDGES` | 256, 512 | 2048, 2048  | 4096, 4096 | Flattened points, and edges, in one shape                                                        |
+| `ERUI_VECTOR_MAX_SUBPATHS`                        | 8        | 256         | 1024       | Contours and holes in one shape                                                                  |
+| `ERUI_VECTOR_MAX_ROW`                             | 240      | 1024        | 4096       | The widest vector node, in pixels                                                                |
+| `ERUI_VECTOR_MASK_EDGES`                          | 64       | 512         | 512        | Edges of the clips and masks on one shape; 0 compiles them out                                   |
+| `ERUI_VECTOR_CACHE_NODES`                         | 0        | 2           | 2          | Static `<Svg>`s that keep their edges between frames, about 85 KB each; 0 compiles the cache out |
+| `ERUI_ARC_MAX_RADIUS`, `ERUI_ARC_SPAN_CACHE`      | 255, 8   | 255, 8      | 255, 8     | The arc widget's shared span cache, about 4 KB                                                   |
 
 Widths are in the app's frame. On a panel mounted at 90 or 270 (`er_set_display_rotation()`), a
 screen-wide node is as wide as the panel is tall. A board that rotates while the app runs sizes

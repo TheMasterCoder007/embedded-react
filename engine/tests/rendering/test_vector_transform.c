@@ -368,7 +368,7 @@ static int check_cache_replay(void)
     render(cached, 0, 0, &first); /* records */
     if (memcmp(s_framebuffer, reference, sizeof(reference)) != 0)
         return fail("the recording render differs from the one before it");
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     if (er_vector_cache_builds() != 1U || er_vector_cache_hits() != 0U)
         return fail("a transformed node did not record on its second render");
 #endif
@@ -387,7 +387,7 @@ static int check_cache_replay(void)
         if (memcmp(s_framebuffer, reference, sizeof(reference)) != 0)
             return fail("a replay through a new matrix differs from an uncached render");
     }
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     if (er_vector_cache_builds() != 1U || er_vector_cache_hits() != 3U)
         return fail("a new matrix did not replay the recording");
 #endif
@@ -404,7 +404,7 @@ static int check_cache_replay(void)
     render(cached, 5, 3, &moved);
     if (frame_difference(s_framebuffer, reference, RASTER_SIDE * RASTER_SIDE) > 3)
         return fail("a replay at a new origin differs from an uncached render");
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     if (er_vector_cache_hits() != 4U)
         return fail("a moved transformed node did not replay the recording");
 #endif
@@ -412,7 +412,7 @@ static int check_cache_replay(void)
     /* Without a transform the node is a different key: screen-space edges, recorded afresh. */
     render(cached, 0, 0, NULL);
     render(cached, 0, 0, NULL);
-#if ERUI_VECTOR_EDGE_CACHE
+#if ERUI_VECTOR_CACHE_NODES > 0
     if (er_vector_cache_builds() != 2U)
         return fail("dropping the transform did not record the node again");
 #endif
