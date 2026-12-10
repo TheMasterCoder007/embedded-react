@@ -565,6 +565,16 @@ export interface TextInputProps extends TouchEventProps {
   maxLength?: number;
   /** What the keyboard's done key reads while the input has the focus. `default` keeps the key's own label. */
   returnKeyType?: ReturnKeyType;
+  /**
+   * Wraps the text in the input's width and takes line breaks. With no height set the input grows with its
+   * lines; with one it scrolls to the cursor, and under a finger. A `secureTextEntry` input stays on one line.
+   */
+  multiline?: boolean;
+  /**
+   * What the keyboard's done key does. A multiline input adds a line break unless this says otherwise; any
+   * other input submits and blurs.
+   */
+  submitBehavior?: SubmitBehavior;
   visible?: boolean;
   onChangeText?: (text: string) => void;
   onSubmitEditing?: (event: NativeEvent<'submitEditing'>) => void;
@@ -1562,6 +1572,12 @@ export type KeyboardType = 'default' | 'numeric' | (string & {});
 /** A `<TextInput returnKeyType>`: the label of the keyboard's done key. */
 export type ReturnKeyType =
   'default' | 'done' | 'go' | 'next' | 'search' | 'send';
+
+/**
+ * A `<TextInput submitBehavior>`: `submit` fires `onSubmitEditing` and keeps the focus, `blurAndSubmit` gives
+ * the focus up after it, and `newline` adds a line break to a multiline input.
+ */
+export type SubmitBehavior = 'submit' | 'blurAndSubmit' | 'newline';
 
 /** A keyboard layout: layers of rows of keys. Omit `layers` to keep the built-in QWERTY. */
 export interface KeyboardConfig {

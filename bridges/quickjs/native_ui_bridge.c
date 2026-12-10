@@ -1236,6 +1236,8 @@ typedef enum
     PROP_KEYBOARD_TYPE,
     PROP_MAX_LENGTH,
     PROP_RETURN_KEY_TYPE,
+    PROP_MULTILINE,
+    PROP_SUBMIT_BEHAVIOR,
     PROP_VISIBLE,
     PROP_BACKDROP_COLOR,
     PROP_MIN,
@@ -1366,6 +1368,8 @@ static const char* const k_prop_names[PROP_COUNT_] = {
     [PROP_KEYBOARD_TYPE] = "keyboardType",
     [PROP_MAX_LENGTH] = "maxLength",
     [PROP_RETURN_KEY_TYPE] = "returnKeyType",
+    [PROP_MULTILINE] = "multiline",
+    [PROP_SUBMIT_BEHAVIOR] = "submitBehavior",
     [PROP_VISIBLE] = "visible",
     [PROP_BACKDROP_COLOR] = "backdropColor",
     [PROP_MIN] = "min",
@@ -2445,6 +2449,8 @@ static void apply_props(JSContext* ctx, ERNode* node, JSValueConst object)
     ER_U8(PROP_SECURE_TEXT_ENTRY, secure_text_entry);
     ER_U8(PROP_KEYBOARD_TYPE, keyboard_type);
     ER_U8(PROP_RETURN_KEY_TYPE, return_key_type);
+    ER_U8(PROP_MULTILINE, multiline);
+    ER_U8(PROP_SUBMIT_BEHAVIOR, submit_behavior);
     {
         JSValueConst value = s_prop_slots[PROP_MAX_LENGTH];
         /* Capped as a double: a count past 32 bits must not wrap to no limit. */

@@ -16,7 +16,7 @@
 
 // A <TextInput keyboardType> as the number the engine knows it by (ER_KEYBOARD_TYPE_* in er_scene.h): the
 // built-in layouts, then the layouts setKeyboardConfig registered, in the order it gave them. Both flows
-// number them here. A returnKeyType is numbered here too.
+// number them here. A returnKeyType and a submitBehavior are numbered here too.
 
 /** The engine's built-in layouts. */
 export const BUILT_IN_KEYBOARD_TYPES: Record<string, number> = {
@@ -99,4 +99,30 @@ export function resolveReturnKeyType(returnKeyType: unknown): number {
     );
   }
   return RETURN_KEY_TYPES.default;
+}
+
+/** A `<TextInput submitBehavior>` as the engine's number for it (ER_SUBMIT_BEHAVIOR_* in er_scene.h). */
+export const SUBMIT_BEHAVIORS: Record<string, number> = {
+  submit: 1,
+  blurAndSubmit: 2,
+  newline: 3,
+};
+
+const warnedSubmitBehaviors = new Set<string>();
+
+/**
+ * The engine's number for a `submitBehavior` prop. One the engine doesn't have leaves the input its default
+ * and gets one warning.
+ */
+export function resolveSubmitBehavior(submitBehavior: unknown): number {
+  const name = String(submitBehavior);
+  if (Object.hasOwn(SUBMIT_BEHAVIORS, name)) return SUBMIT_BEHAVIORS[name];
+  if (!warnedSubmitBehaviors.has(name)) {
+    warnedSubmitBehaviors.add(name);
+    console.warn(
+      `embedded-react: <TextInput submitBehavior="${name}"> is not supported. ` +
+        `Use one of ${Object.keys(SUBMIT_BEHAVIORS).join(', ')}.`,
+    );
+  }
+  return 0;
 }

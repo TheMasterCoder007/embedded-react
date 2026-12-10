@@ -21,6 +21,7 @@
 import {
   BUILT_IN_KEYBOARD_TYPES,
   RETURN_KEY_TYPES,
+  SUBMIT_BEHAVIORS,
   keyboardTypeNumber,
 } from '../../../src/keyboard-types.mts';
 import {parseColorValue} from '../../style-map.mts';
@@ -166,6 +167,42 @@ function lowerReturnKeyType(node: t.Node, scope: Scope): number {
 }
 
 /**
+ * A `submitBehavior` as the engine's number for it.
+ *
+ * @param node  The prop's value.
+ * @param scope  Compile-time constants in reach.
+ *
+ * @returns The number.
+ */
+function lowerSubmitBehavior(node: t.Node, scope: Scope): number {
+  let name: unknown;
+  try {
+    name = evalStatic(node, scope);
+  } catch {
+    throw aotError(
+      'AOT: <TextInput submitBehavior> must be a constant',
+      'e.g. submitBehavior="submit".',
+    );
+  }
+
+  if (!Object.hasOwn(SUBMIT_BEHAVIORS, String(name))) {
+    throw aotError(
+      `AOT: <TextInput submitBehavior="${String(name)}"> is not supported`,
+      `use one of ${Object.keys(SUBMIT_BEHAVIORS).join(', ')}.`,
+    );
+  }
+
+  return SUBMIT_BEHAVIORS[String(name)];
+}
+
+/** The props that are on or off, by the engine field each sets. */
+const FLAG_FIELDS: Record<string, string> = {
+  editable: 'editable',
+  secureTextEntry: 'secure_text_entry',
+  multiline: 'multiline',
+};
+
+/**
  * <TextInput value={text} onChangeText={(t) => setText(t)} placeholder="…" placeholderTextColor=… style=… />
  * → ER_NODE_TEXT_INPUT. The engine autofocuses on tap (hit_test) and edits its own buffer, firing
  * ER_EVENT_CHANGE_TEXT with the new text — bound to the handler's param via `data->changed_text` (a string).
@@ -239,8 +276,8 @@ export function emitTextInput(
         field: 'cursor_color',
         value: parseColorValue(String(evalStatic(node, scope))),
       });
-    } else if (name === 'editable' || name === 'secureTextEntry') {
-      const field = name === 'editable' ? 'editable' : 'secure_text_entry';
+    } else if (Object.hasOwn(FLAG_FIELDS, name)) {
+      const field = FLAG_FIELDS[name];
       try {
         staticAssigns.push({
           field,
@@ -272,6 +309,11 @@ export function emitTextInput(
       staticAssigns.push({
         field: 'return_key_type',
         value: lowerReturnKeyType(node, scope),
+      });
+    } else if (name === 'submitBehavior') {
+      staticAssigns.push({
+        field: 'submit_behavior',
+        value: lowerSubmitBehavior(node, scope),
       });
     } else if (Object.hasOwn(INPUT_EVENTS, name)) {
       events.push(attribute);

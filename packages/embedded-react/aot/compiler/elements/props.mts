@@ -327,11 +327,13 @@ const ELEMENTS: Record<string, ElementSpec> = {
       'keyboardType',
       'maxLength',
       'returnKeyType',
+      'multiline',
+      'submitBehavior',
     ],
     [...LAYOUT_STYLE, ...TEXT_INPUT_STYLE],
     'none',
     Object.fromEntries(
-      ['autoFocus', 'multiline', 'autoCapitalize', 'autoCorrect'].map(name => [
+      ['autoFocus', 'autoCapitalize', 'autoCorrect'].map(name => [
         name,
         NO_TEXT_INPUT_FIELD,
       ]),

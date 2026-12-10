@@ -652,8 +652,19 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char);
  *
  * @param[in] node  The focused TextInput.
  * @param[in] x     The point's x in the space the node's computed box is in.
+ * @param[in] y     The point's y in that space: it picks the line of a multiline input.
  */
-void er_text_input_set_cursor_at(ERNode* node, int x);
+void er_text_input_set_cursor_at(ERNode* node, int x, int y);
+
+/**
+ * @brief Scrolls the focused multiline TextInput with the finger that pressed it.
+ *
+ * @param[in] node     The node the finger pressed.
+ * @param[in] delta_y  How far the finger has moved down since it pressed, in pixels.
+ *
+ * @return true when the input took the move: it has more lines than it shows and the finger has moved far enough.
+ */
+bool er_text_input_drag(ERNode* node, int delta_y);
 
 /** @brief Fingers tracked at once. */
 #define ER_MAX_TOUCHES 5U

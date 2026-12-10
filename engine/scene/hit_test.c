@@ -1661,7 +1661,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                 ERNode* focused_input = er_node_deref(touch->press_target);
                 int local_x = 0, local_y = 0;
                 if (focused_input && map_point_through_ancestors(focused_input, x, y, &local_x, &local_y))
-                    er_text_input_set_cursor_at(focused_input, local_x);
+                    er_text_input_set_cursor_at(focused_input, local_x, local_y);
             }
             else
                 er_text_input_blur();
@@ -1751,6 +1751,11 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                     break;
                 }
             }
+
+            /* A multiline TextInput with more lines than it shows scrolls under the finger, ahead of any
+             * ScrollView around it. */
+            if (er_text_input_drag(er_node_deref(touch->press_target), delta_y))
+                break;
 
             /* Move-should-set negotiation: any node in the chain may claim the responder */
             ERNode* touch_target = er_node_deref(touch->touch_target);

@@ -350,10 +350,12 @@ typedef struct
     uint32_t placeholder_color;
     uint32_t cursor_color;
     uint8_t editable;
-    uint8_t secure;        /**< Draw a dot per character (secureTextEntry). */
-    uint8_t keyboard_type; /**< An ER_KEYBOARD_TYPE_* value. */
-    uint8_t return_key;    /**< An ER_RETURN_KEY_* value. */
-    uint16_t max_length;   /**< Most characters typing may leave; 0 = no limit. */
+    uint8_t secure;          /**< Draw a dot per character (secureTextEntry). */
+    uint8_t keyboard_type;   /**< An ER_KEYBOARD_TYPE_* value. */
+    uint8_t return_key;      /**< An ER_RETURN_KEY_* value. */
+    uint16_t max_length;     /**< Most characters typing may leave; 0 = no limit. */
+    uint8_t multiline;       /**< Wrap the text in the input's width. */
+    uint8_t submit_behavior; /**< An ER_SUBMIT_BEHAVIOR_* value. */
 } ERTextInputProps;
 
 /**
@@ -640,5 +642,22 @@ void er_request_layout_pass(void);
  * wasted but the cached bounds and their prune flag are stale.
  */
 void er_request_subtree_bounds_pass(void);
+
+/**
+ * @brief Whether a node is a TextInput whose height, left unset, follows its lines of text.
+ *
+ * @param[in] node  Any node.
+ */
+bool er_text_input_grows(const ERNode* node);
+
+/**
+ * @brief The height a multiline TextInput needs to show every line of its text.
+ *
+ * @param[in] node       The TextInput.
+ * @param[in] box_width  The width of its box, or 0 when unknown: lines then break at line breaks alone.
+ *
+ * @return The height in pixels, its border and padding included.
+ */
+int er_text_input_content_height(const ERNode* node, int box_width);
 
 #endif

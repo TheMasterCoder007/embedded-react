@@ -293,6 +293,8 @@ it takes no children.
 | `keyboardType`                                 | `string`         | The keyboard layout the input brings up: `default`, `numeric`, or a named one. See below |
 | `maxLength`                                    | `number`         | The most characters the keyboard may type into it                                        |
 | `returnKeyType`                                | `string`         | What the keyboard's done key reads: `default`, `done`, `go`, `next`, `search` or `send`  |
+| `multiline`                                    | `boolean`        | Wraps the text and takes line breaks. See below                                          |
+| `submitBehavior`                               | `string`         | What the done key does: `submit`, `blurAndSubmit` or `newline`                           |
 | `onChangeText`                                 | `(text) => void` |                                                                                          |
 | `onSubmitEditing`, `onFocus`, `onBlur`         | `(e) => void`    |                                                                                          |
 
@@ -333,8 +335,28 @@ a key too narrow for that clips it, as it would its own label.
 <TextInput maxLength={4} returnKeyType="search" onSubmitEditing={search} />
 ```
 
-**Flow B:** `keyboardType`, `maxLength` and `returnKeyType` must be constants, and a `keyboardType` that isn't
-registered is a build error.
+`multiline` wraps the text in the input's width, at words where it can. With no `height` the input grows a line
+at a time, up to its `maxHeight`; with one it scrolls to keep the cursor in sight, a finger dragged over it scrolls it,
+and a bar on its right edge shows where the lines in sight are. It shows its first lines again once it loses the
+focus. A tap puts the cursor on the line under it. The whole text is at most
+255 bytes, line breaks included. A `secureTextEntry` input stays on one line.
+
+In a multiline input the keyboard's done key adds a line break and shows a return arrow, unless the input has a
+`returnKeyType`. `submitBehavior` changes what the key does: `submit` calls `onSubmitEditing` and keeps the
+focus, `blurAndSubmit` calls it and takes the focus away, as in a single-line input, and `newline` is the
+multiline default. With no key left to put the keyboard away, a tap outside the input does it.
+
+```jsx
+<TextInput
+  multiline
+  style={{maxHeight: 120}}
+  value={note}
+  onChangeText={setNote}
+/>
+```
+
+**Flow B:** `keyboardType`, `maxLength`, `returnKeyType` and `submitBehavior` must be constants, and a
+`keyboardType` that isn't registered is a build error.
 
 ## Switch
 
