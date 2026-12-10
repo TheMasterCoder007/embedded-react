@@ -2447,10 +2447,11 @@ static void apply_props(JSContext* ctx, ERNode* node, JSValueConst object)
     ER_U8(PROP_RETURN_KEY_TYPE, return_key_type);
     {
         JSValueConst value = s_prop_slots[PROP_MAX_LENGTH];
-        int32_t max_length;
-        if (!JS_IsUndefined(value) && JS_ToInt32(ctx, &max_length, value) == 0)
+        /* Capped as a double: a count past 32 bits must not wrap to no limit. */
+        double max_length = 0.0;
+        if (!JS_IsUndefined(value) && JS_ToFloat64(ctx, &max_length, value) == 0 && max_length >= 1.0)
         {
-            props.max_length = (uint16_t)(max_length < 0 ? 0 : (max_length > UINT16_MAX ? UINT16_MAX : max_length));
+            props.max_length = max_length >= (double)UINT16_MAX ? UINT16_MAX : (uint16_t)max_length;
         }
     }
 

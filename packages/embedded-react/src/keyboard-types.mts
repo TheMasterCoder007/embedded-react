@@ -85,8 +85,8 @@ export const RETURN_KEY_TYPES: Record<string, number> = {
 const warnedReturnKeyTypes = new Set<string>();
 
 /**
- * The engine's number for a `returnKeyType` prop. One the engine doesn't have keeps the key's own label and gets
- * one warning.
+ * The engine's number for a `returnKeyType` prop. A type the engine doesn't have keeps the key's own label and
+ * gets one warning.
  */
 export function resolveReturnKeyType(returnKeyType: unknown): number {
   const name = String(returnKeyType);

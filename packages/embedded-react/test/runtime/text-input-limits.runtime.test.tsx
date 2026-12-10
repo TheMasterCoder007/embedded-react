@@ -53,6 +53,13 @@ root.render(
         submits++;
       }}
     />
+    <TextInput
+      style={{width: 100, height: 30}}
+      maxLength={2 ** 32 + 2}
+      onChangeText={text => {
+        typed.huge = text;
+      }}
+    />
   </View>,
 );
 
@@ -94,6 +101,14 @@ if (Keyboard.isVisible()) {
   check(
     doneKey() === ownLabel,
     'an input with no returnKeyType gives the key its own label back',
+  );
+
+  // A count past 32 bits is capped, not wrapped to a small one.
+  tap(50, 75);
+  for (let press = 0; press < 3; press++) tap(CHARACTER_X, KEY_Y);
+  check(
+    typed.huge === 'ééé',
+    `a maxLength past 32 bits is not a small limit (${typed.huge})`,
   );
 
   tap(50, 45);

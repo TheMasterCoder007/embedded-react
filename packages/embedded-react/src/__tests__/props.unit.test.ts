@@ -147,7 +147,7 @@ describe('buildProps', () => {
     ).toEqual([0, 1, 2, 3, 4, 5]);
     expect(warn).not.toHaveBeenCalled();
 
-    // One the engine doesn't have: the key's own label, and one warning.
+    // A type the engine doesn't have: the key's own label, and one warning.
     expect([typeOf('route'), typeOf('route')]).toEqual([0, 0]);
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
