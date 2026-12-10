@@ -30,14 +30,15 @@ The engine is a CMake static library named `embedded-react`. It pulls in nothing
 repository root:
 
 ```
-cmake -S engine -B build -DBUILD_TESTING=ON
+cmake -S engine -B build -DBUILD_TESTING=ON -DERUI_PROFILE=DESKTOP
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Feature and pool sizes are `ERUI_*` CMake options: pools default desktop-sized (a board turns them
-down) and optional features default off. [Memory](https://embedded-react.dev/guides/memory) walks
-through sizing them.
+Feature and pool sizes are `ERUI_*` CMake options. `ERUI_PROFILE` (`MCU`, `MCU_PSRAM` or `DESKTOP`)
+is required and sizes every pool (`include/er_pools.h`); a pool you set yourself wins over it.
+Optional features default off. [Memory](https://embedded-react.dev/guides/memory) lists each
+profile's sizes and walks through sizing them.
 
 ## Rules
 

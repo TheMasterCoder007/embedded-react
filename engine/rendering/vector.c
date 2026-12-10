@@ -69,23 +69,8 @@
 /* These back STATIC working buffers that the rasterizer touches per-pixel/per-scanline, so on a
  * PSRAM-bss target (ESP32) they must stay in INTERNAL RAM (see the engine component's linker fragment)
  * — sized to fit there. Raise them (and the internal-RAM budget) for very complex paths. */
-#ifndef ERUI_VECTOR_MAX_POINTS
-#define ERUI_VECTOR_MAX_POINTS 2048 /**< Flattened polyline vertices per shape. */
-#endif
-#ifndef ERUI_VECTOR_MAX_SUBPATHS
-#define ERUI_VECTOR_MAX_SUBPATHS 256
-#endif
-#ifndef ERUI_VECTOR_MAX_EDGES
-#define ERUI_VECTOR_MAX_EDGES 2048 /**< Edges submitted to one rasterize pass. */
-#endif
-#ifndef ERUI_VECTOR_MAX_ROW
-#define ERUI_VECTOR_MAX_ROW 1024 /**< Max node width in logical px (coverage row buffer). */
-#endif
-/* Edges of the clips and masks in force at once (ER_VECTOR_OP_MASK). 0 compiles masks out: their shapes
- * are skipped and the rest draws unmasked. */
-#ifndef ERUI_VECTOR_MASK_EDGES
-#define ERUI_VECTOR_MASK_EDGES 512
-#endif
+/* ERUI_VECTOR_MAX_POINTS, _SUBPATHS, _EDGES, _ROW and _MASK_EDGES come from the profile (er_pools.h). A mask
+ * edge count of 0 compiles masks out: their shapes are skipped and the rest draws unmasked. */
 #if ERUI_VECTOR_MASK_EDGES > ERUI_VECTOR_MAX_EDGES
 #undef ERUI_VECTOR_MASK_EDGES
 #define ERUI_VECTOR_MASK_EDGES ERUI_VECTOR_MAX_EDGES /* a mask row shares the crossing lists */

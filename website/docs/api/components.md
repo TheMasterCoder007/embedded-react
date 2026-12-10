@@ -213,7 +213,8 @@ headers, footers, or separators use a `ScrollView` with `.map` directly.
 
 | Config                 | `ERUI_MAX_NODES` |
 | ---------------------- | ---------------- |
-| Engine default         | 512              |
+| `MCU` profile          | 32               |
+| `MCU_PSRAM`, `DESKTOP` | 512              |
 | ESP32-S3 (800×480)     | 512              |
 | ESP32 CYD              | 44               |
 | RP2040-Touch-LCD 1.69" | 46               |

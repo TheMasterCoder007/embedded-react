@@ -52,6 +52,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   them.
 - The watch-face demo's pager is a `pagingEnabled` ScrollView.
 - The built-in keyboard's shift is upper case for one letter.
+- The engine's pool sizes come from a build profile, `ERUI_PROFILE` (`MCU`, `MCU_PSRAM` or `DESKTOP`), which every
+  build must now set. Pools you set yourself still win.
 
 ## [0.27.0] - 2026-12-02
 ### Changed

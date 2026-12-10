@@ -14,14 +14,11 @@
  * limitations under the License.
  */
 
+#include "er_pools.h"
 #include "font_blob.h"
 #include "font_registry.h"
 #include <stdint.h>
 #include <string.h>
-
-#ifndef ERUI_FONT_POOL_BYTES
-#define ERUI_FONT_POOL_BYTES 0
-#endif
 
 /** @brief Pool blocks are 4-byte aligned: this mask rounds a size up to the next boundary. */
 #define FONT_BLOB_ALIGN_MASK 3U

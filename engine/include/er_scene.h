@@ -26,6 +26,9 @@
  * analog of the premultiplied-ARGB8888 buffer er_image_load() takes. */
 #include "font_bitmap.h"
 
+/* The pool sizes: ERUI_MAX_NODES, ER_DAMAGE_RECTS_MAX and the per-node vector storage caps below among them. */
+#include "er_pools.h"
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -85,25 +88,13 @@ extern "C"
  * gracefully toward a single bounding box — coverage is never dropped. Saturation is what turns a
  * screen of small scattered updates (a grid of dials, each damaging only its swept sub-arc) into a
  * near-full repaint, because the merged box then also becomes the clip a vector node rasterizes
- * against. The current default is 16, but raise it if your project is even more demanding (many small
- * independent widgets that could each draw at the same time). For projects that have very tight
- * resources, lower it — the engine keeps 2 + ER_DISPLAY_BUFFERS_MAX sets, so each rect of budget costs
- * 6 * sizeof(ERRect) of .bss.
- */
-#ifndef ER_DAMAGE_RECTS_MAX
-#define ER_DAMAGE_RECTS_MAX 16
-#endif
-
-/**
- * @brief Scene-graph node pool size.
+ * against. Raise it for many small independent widgets that could each draw at the same time; lower it
+ * on a tight board — the engine keeps 2 + ER_DISPLAY_BUFFERS_MAX sets, so each rect of budget costs
+ * 6 * sizeof(ERRect) of .bss. Its default comes from the profile (er_pools.h).
  *
- * Part of the ABI rather than an engine detail because a caller sizes against it: a compiled (Flow B) app
- * checks its node count against it at build time. The engine CMake publishes the value that build was
- * configured with; this fallback is what a direct-source build (no CMake) gets.
+ * ERUI_MAX_NODES, the scene-graph node pool size, is part of the ABI too: a compiled (Flow B) app checks its
+ * node count against it at build time.
  */
-#ifndef ERUI_MAX_NODES
-#define ERUI_MAX_NODES 512
-#endif
 
 /**
  * @brief The engine ABI level a Flow B package is checked against, and the oldest one this engine still runs.
@@ -497,19 +488,10 @@ extern "C"
  * past them is truncated (with a diagnostics warning naming the pool). They are part of the ABI rather
  * than an engine detail because a caller marshals into them: a bridge or a language binding sizes its own
  * staging buffers from these, and one that stages LESS truncates the op-tape before the engine ever sees
- * it — a shape silently missing from the drawing, with the engine's own cap never reached. The engine
- * CMake publishes whatever values that build was configured with, so a consumer derives rather than
- * guesses; these fallbacks are what a direct-source build (no CMake) gets.
+ * it — a shape silently missing from the drawing, with the engine's own cap never reached. They are
+ * ERUI_VECTOR_TAPE_MAX, ERUI_VECTOR_PAINTS_MAX and ERUI_VECTOR_GRADIENTS_MAX, sized by the profile
+ * (er_pools.h), so a consumer derives rather than guesses.
  */
-#ifndef ERUI_VECTOR_TAPE_MAX
-#define ERUI_VECTOR_TAPE_MAX 1024 /**< Op-tape floats stored per vector node. */
-#endif
-#ifndef ERUI_VECTOR_PAINTS_MAX
-#define ERUI_VECTOR_PAINTS_MAX 16 /**< Paint entries (shapes) stored per vector node. */
-#endif
-#ifndef ERUI_VECTOR_GRADIENTS_MAX
-#define ERUI_VECTOR_GRADIENTS_MAX 8 /**< Gradient entries stored per vector node (ERUI_GRADIENT only). */
-#endif
 
     /**
      * @brief Type of gradient fill applied to a View-family node background.

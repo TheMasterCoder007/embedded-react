@@ -9,7 +9,7 @@ JavaScript host, a C compiler, a packed npm package. Pick the tier by what the c
 ## The engine: CTest
 
 ```bash
-cmake -S engine -B build -DBUILD_TESTING=ON
+cmake -S engine -B build -DBUILD_TESTING=ON -DERUI_PROFILE=DESKTOP
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```

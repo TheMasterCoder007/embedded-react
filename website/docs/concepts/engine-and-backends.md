@@ -20,15 +20,15 @@ language; the engine has no opinion about who calls it.
 
 What it owns:
 
-| Area        | What lives there                                                                                                             |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Scene graph | A fixed pool of nodes (`ERUI_MAX_NODES`, 512 by default), the parent/child tree, props, dirty tracking, hit-testing          |
-| Layout      | A Yoga-compatible flexbox solver. See [Layout](./layout.md)                                                                  |
-| Rendering   | Rounded rectangles, borders, shadows, gradients, images, 2D and 3D transforms, opacity groups, vector shapes, the arc widget |
-| Text        | A UTF-8 decoder, glyph rendering from pre-rasterised bitmap fonts, multi-line layout, inline spans                           |
-| Animation   | The `Animated.Value` engine: timing, spring and decay curves, driven natively without per-frame JavaScript                   |
-| Input       | Multitouch hit-testing that respects `zIndex`, the gesture responder system, scroll momentum                                 |
-| Damage      | Which pixels changed this frame, so a backend repaints only those. See [Rendering pipeline](./rendering-pipeline.md)         |
+| Area        | What lives there                                                                                                                  |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Scene graph | A fixed pool of nodes (`ERUI_MAX_NODES`, sized by the build's profile), the parent/child tree, props, dirty tracking, hit-testing |
+| Layout      | A Yoga-compatible flexbox solver. See [Layout](./layout.md)                                                                       |
+| Rendering   | Rounded rectangles, borders, shadows, gradients, images, 2D and 3D transforms, opacity groups, vector shapes, the arc widget      |
+| Text        | A UTF-8 decoder, glyph rendering from pre-rasterised bitmap fonts, multi-line layout, inline spans                                |
+| Animation   | The `Animated.Value` engine: timing, spring and decay curves, driven natively without per-frame JavaScript                        |
+| Input       | Multitouch hit-testing that respects `zIndex`, the gesture responder system, scroll momentum                                      |
+| Damage      | Which pixels changed this frame, so a backend repaints only those. See [Rendering pipeline](./rendering-pipeline.md)              |
 
 Two design rules run through all of it:
 

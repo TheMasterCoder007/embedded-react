@@ -79,7 +79,7 @@ jobs:
         run: npm ci && npx vitest run
       - name: Engine ctests
         run: |
-          cmake -S engine -B engine/build-ci
+          cmake -S engine -B engine/build-ci -DERUI_PROFILE=DESKTOP
           cmake --build engine/build-ci
           ctest --test-dir engine/build-ci --output-on-failure
       # Builds each test app as a package and runs it in the Flow B runtime.

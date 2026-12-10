@@ -48,6 +48,7 @@ set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 if (NOT TARGET embedded-react)
+    set(ERUI_PROFILE DESKTOP CACHE STRING "Engine pool sizes")
     add_subdirectory(
             ${CMAKE_CURRENT_SOURCE_DIR}/../engine
             ${CMAKE_CURRENT_BINARY_DIR}/engine

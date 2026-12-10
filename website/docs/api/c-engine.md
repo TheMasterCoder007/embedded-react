@@ -195,7 +195,7 @@ it as a line of hex for `embedded-react decode-fault` to trace on the host. On a
 ## Building the engine
 
 ```bash
-cmake -S engine -B build -DBUILD_TESTING=ON
+cmake -S engine -B build -DBUILD_TESTING=ON -DERUI_PROFILE=DESKTOP
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```

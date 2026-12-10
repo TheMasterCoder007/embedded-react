@@ -29,24 +29,8 @@
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#ifndef ERUI_MAX_ANIMATIONS
-#define ERUI_MAX_ANIMATIONS 64
-#endif
-
-#ifndef ERUI_MAX_ANIMATION_GROUPS
-#define ERUI_MAX_ANIMATION_GROUPS 8
-#endif
-
 #ifndef ERUI_MAX_GROUP_ENTRIES
 #define ERUI_MAX_GROUP_ENTRIES 8
-#endif
-
-#ifndef ERUI_MAX_ANIMATION_VALUES
-#define ERUI_MAX_ANIMATION_VALUES 16
-#endif
-
-#ifndef ERUI_MAX_VALUE_BINDINGS
-#define ERUI_MAX_VALUE_BINDINGS 4
 #endif
 
 /** @brief Spring state considered settled when both |displacement| and |velocity| are below these thresholds. */

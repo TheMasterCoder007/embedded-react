@@ -29,6 +29,7 @@ if (NOT TARGET embedded-react)
         set(ERUI_GRADIENT ON CACHE BOOL "" FORCE)
         set(ERUI_GRADIENT_RADIAL ON CACHE BOOL "" FORCE)
     endif ()
+    set(ERUI_PROFILE DESKTOP CACHE STRING "Engine pool sizes")
     add_subdirectory(
             ${CMAKE_CURRENT_SOURCE_DIR}/../../engine
             ${CMAKE_CURRENT_BINARY_DIR}/engine
