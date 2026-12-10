@@ -237,6 +237,8 @@ const SAMPLES = {
       editable: 'editable={false}',
       secureTextEntry: 'secureTextEntry',
       keyboardType: 'keyboardType="numeric"',
+      maxLength: 'maxLength={8}',
+      returnKeyType: 'returnKeyType="next"',
     },
   },
   ActivityIndicator: {

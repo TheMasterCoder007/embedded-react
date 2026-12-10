@@ -81,4 +81,9 @@ export const inputs = [
   <TextInput keyboardType="hex" />,
   // @ts-expect-error a layout's name
   <TextInput keyboardType={2} />,
+  <TextInput maxLength={8} returnKeyType="next" />,
+  // @ts-expect-error a number of characters
+  <TextInput maxLength="8" />,
+  // @ts-expect-error one of the engine's labels
+  <TextInput returnKeyType="route" />,
 ];

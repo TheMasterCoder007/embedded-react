@@ -274,6 +274,7 @@ static uint32_t s_keyboard_release_count = 0; /**< Times every key was released 
 static ERRect s_keyboard_painted_strip;
 static const ERKeyboardLayer* s_keyboard_painted_layers = NULL;
 static uint8_t s_keyboard_painted_layer = 0;
+static uint8_t s_keyboard_painted_return_key = ER_RETURN_KEY_DEFAULT;
 static uint32_t s_keyboard_slide_ms = 0; /**< Time into the slide: 0 hidden, the slide's duration fully up. */
 static int s_keyboard_avoid_full = 0;    /**< The scene shift once the keyboard is fully up. */
 
@@ -293,6 +294,8 @@ static void keyboard_release_keys(void)
 #endif
 /** The focused input's keyboard type, kept after a blur for the keyboard to slide away with. */
 static uint8_t s_keyboard_type = ER_KEYBOARD_TYPE_DEFAULT;
+/** Its return key type, kept the same way. */
+static uint8_t s_keyboard_return_key = ER_RETURN_KEY_DEFAULT;
 static ERKeyboardListener s_keyboard_listener = NULL; /**< Told when the keyboard shows or hides. */
 static void* s_keyboard_listener_data = NULL;
 static bool s_keyboard_shown = false;  /**< What the listener was last told. */
@@ -2706,6 +2709,18 @@ static inline bool utf8_continues(char byte)
     return ((unsigned char)byte & 0xC0U) == 0x80U;
 }
 
+/** @brief How many characters a UTF-8 string holds. */
+static size_t utf8_character_count(const char* text)
+{
+    size_t count = 0U;
+    for (; *text != '\0'; text++)
+    {
+        if (!utf8_continues(*text))
+            count++;
+    }
+    return count;
+}
+
 /** @brief The offset of the character that ends at @p offset in @p text, or 0 at the start. */
 static size_t utf8_previous(const char* text, size_t offset)
 {
@@ -4666,6 +4681,11 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
 #endif
                 }
             }
+            node->props.text_input.max_length = props->max_length;
+            node->props.text_input.return_key = props->return_key_type;
+            /* The done keys on screen are this input's: the next commit repaints them. */
+            if (node->tag == s_focused_input_tag)
+                s_keyboard_return_key = props->return_key_type;
             /* If 'text' is provided, set it as the current input value. */
             if (props->text[0] != '\0')
                 er_text_input_set_text(node, props->text);
@@ -4840,6 +4860,7 @@ void er_text_input_focus(ERNode* node)
     node->is_focused = true;
     s_focused_input_tag = node->tag;
     s_keyboard_type = node->props.text_input.keyboard_type;
+    s_keyboard_return_key = node->props.text_input.return_key;
     s_input_cursor = (uint16_t)strlen(node->input_text);
     er_mark_dirty_upward(node);
 
@@ -5510,9 +5531,12 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
     }
     else if (utf8_char && utf8_char[0] != '\0')
     {
-        /* Insert the UTF-8 character at the cursor if there is room. */
+        /* Insert the UTF-8 character at the cursor if there is room, and the input's limit allows it. */
         const size_t char_length = strlen(utf8_char);
-        if (length + char_length < ER_TEXT_MAX)
+        const uint16_t max_length = node->props.text_input.max_length;
+        const bool within_limit =
+            max_length == 0U || utf8_character_count(text) + utf8_character_count(utf8_char) <= max_length;
+        if (within_limit && length + char_length < ER_TEXT_MAX)
         {
             memmove(text + cursor + char_length, text + cursor, length - cursor + 1U);
             memcpy(text + cursor, utf8_char, char_length);
@@ -5790,6 +5814,8 @@ static int er_kbd_rows(void)
 #define ER_KEYBOARD_KEY_GAP 2
 #define ER_KEYBOARD_KEY_RADIUS 5
 #define ER_KEYBOARD_FONT_SIZE 16
+/** @brief The smallest a return key type's label is drawn to fit its key. */
+#define ER_KEYBOARD_RETURN_FONT_SIZE_MIN 8
 #define ER_KEYBOARD_KEY_COLOR 0xFF2A3340U
 #define ER_KEYBOARD_KEY_ACTIVE_COLOR 0xFF4A6488U
 #define ER_KEYBOARD_KEY_PRESSED_COLOR 0xFF6F8FBCU
@@ -5945,9 +5971,33 @@ static void er_kbd_foreach(int screen_width, int screen_height, er_kbd_key_fn ca
     er_kbd_foreach_in_layer(s_keyboard_layer, screen_width, screen_height, callback, user_data);
 }
 
+/** @brief What a done key reads for the focused input's return key type, or NULL for the key's own label. */
+static const char* er_kbd_return_label(const ERKeyboardKey* key)
+{
+    static const char* const k_labels[] = {
+        [ER_RETURN_KEY_DONE] = "done",
+        [ER_RETURN_KEY_GO] = "go",
+        [ER_RETURN_KEY_NEXT] = "next",
+        [ER_RETURN_KEY_SEARCH] = "search",
+        [ER_RETURN_KEY_SEND] = "send",
+    };
+    if (key->type != ER_KEYBOARD_KEY_DONE || s_keyboard_return_key >= sizeof(k_labels) / sizeof(k_labels[0]))
+        return NULL;
+    return k_labels[s_keyboard_return_key];
+}
+
+/** @brief The icon a key shows, none where a return key type gives it a label. */
+static uint8_t er_kbd_icon(const ERKeyboardKey* key)
+{
+    return er_kbd_return_label(key) ? ER_KEYBOARD_ICON_NONE : key->icon;
+}
+
 /** @brief The label a key shows. */
 static const char* er_kbd_label(const ERKeyboardKey* key)
 {
+    const char* return_label = er_kbd_return_label(key);
+    if (return_label)
+        return return_label;
     const char* label = key->label ? key->label : key->text;
     return label ? label : "";
 }
@@ -5967,7 +6017,7 @@ static void er_kbd_match_one(const ERKbdHit1* hit, void* user_data)
     if (match->found || hit->x != wanted->x || hit->y != wanted->y || hit->width != wanted->width
         || hit->height != wanted->height)
         return;
-    match->found = hit->highlight == wanted->highlight && hit->key->icon == wanted->key->icon
+    match->found = hit->highlight == wanted->highlight && er_kbd_icon(hit->key) == er_kbd_icon(wanted->key)
                    && hit->key->fill_color == wanted->key->fill_color
                    && hit->key->label_color == wanted->key->label_color
                    && strcmp(er_kbd_label(hit->key), er_kbd_label(wanted->key)) == 0;
@@ -6003,6 +6053,25 @@ static void er_kbd_diff_one(const ERKbdHit1* hit, void* user_data)
         hit->x, hit->y, hit->width, hit->height, diff->root_left, diff->root_top, diff->root_right, diff->root_bottom);
 }
 
+/** Damages a done key, for when the return key type changes what it reads. */
+static void er_kbd_damage_done_one(const ERKbdHit1* hit, void* user_data)
+{
+    const ERKbdLayerDiff* diff = (const ERKbdLayerDiff*)user_data;
+    if (hit->key->type != ER_KEYBOARD_KEY_DONE)
+        return;
+    add_damage(diff->damage,
+               hit->x,
+               hit->y,
+               hit->width,
+               hit->height,
+               diff->root_left,
+               diff->root_top,
+               diff->root_right,
+               diff->root_bottom);
+    report_repaint_clamped(
+        hit->x, hit->y, hit->width, hit->height, diff->root_left, diff->root_top, diff->root_right, diff->root_bottom);
+}
+
 /* The key icons, as stroked lines on a 24-unit square: each run is a point count, then that many x, y pairs. A
  * negative count closes the run. A 0 ends the icon. */
 static const int8_t s_keyboard_icon_backspace[] = {-5, 9,  5, 21, 5,  21, 19, 9, 19, 3,  12,
@@ -6023,7 +6092,7 @@ static const int8_t* const s_keyboard_icons[] = {
  *         draws nothing. */
 static void er_kbd_draw_icon(const ERKbdHit1* hit, uint32_t color, int font_size)
 {
-    const uint8_t icon = hit->key->icon;
+    const uint8_t icon = er_kbd_icon(hit->key);
     if (icon >= sizeof(s_keyboard_icons) / sizeof(s_keyboard_icons[0]) || !s_keyboard_icons[icon])
         return;
     int size = font_size + font_size / 4;
@@ -6104,7 +6173,7 @@ static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
     const int font_size = config->font_size_px ? (int)config->font_size_px : ER_KEYBOARD_FONT_SIZE;
     er_rrect_fill_bordered(fill_color, 0xFF000000U, 0, hit->x, hit->y, hit->width, hit->height, radius);
     const char* label = er_kbd_label(hit->key);
-    if (hit->key->icon != ER_KEYBOARD_ICON_NONE)
+    if (er_kbd_icon(hit->key) != ER_KEYBOARD_ICON_NONE)
     {
         er_kbd_draw_icon(hit, label_color, font_size);
     }
@@ -6113,13 +6182,26 @@ static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
         ERTextRenderParams params;
         memset(&params, 0, sizeof(params));
         params.text = label;
+        params.font_family = (config->font_family && config->font_family[0]) ? config->font_family : NULL;
+        /* A return key type's label is not the layout's: on a narrow key it steps down to a size that fits, or
+         * to the smallest the text renderer draws. */
+        int label_size = font_size;
+        if (er_kbd_return_label(hit->key))
+        {
+            for (; label_size > ER_KEYBOARD_RETURN_FONT_SIZE_MIN; label_size--)
+            {
+                int label_width = 0;
+                er_text_measure(label, (uint8_t)label_size, params.font_family, 0, 0, &label_width, NULL);
+                if (label_width <= hit->width)
+                    break;
+            }
+        }
         /* Keep the glyph top where it reads centred, but extend the clip to the key's bottom edge so
          * descenders (p g q y j) are not cut. */
-        const int top = hit->y + (hit->height - font_size) / 2;
+        const int top = hit->y + (hit->height - label_size) / 2;
         params.clip = (ERRect){hit->x, top, hit->width, (hit->y + hit->height) - top};
         params.color = label_color;
-        params.font_size = (uint16_t)font_size;
-        params.font_family = (config->font_family && config->font_family[0]) ? config->font_family : NULL;
+        params.font_size = (uint16_t)label_size;
         params.text_align = ER_TEXT_ALIGN_CENTER;
         params.number_of_lines = 1;
         er_text_render(&params);
@@ -7050,6 +7132,20 @@ void er_commit(void)
             diff.other_layer = s_keyboard_layer;
             er_kbd_foreach_in_layer(
                 s_keyboard_painted_layer, diff.screen_width, diff.screen_height, er_kbd_diff_one, &diff);
+        }
+        /* A new return key type repaints the done keys alone. */
+        if (!s_keyboard_dirty && keyboard_layers && s_keyboard_return_key != s_keyboard_painted_return_key)
+        {
+            ERKbdLayerDiff diff = {s_keyboard_layer,
+                                   (int)root->computed.width,
+                                   (int)root->computed.height,
+                                   &damage,
+                                   render_left,
+                                   render_top,
+                                   render_right,
+                                   render_bottom};
+            er_kbd_foreach_in_layer(
+                s_keyboard_layer, diff.screen_width, diff.screen_height, er_kbd_damage_done_one, &diff);
         }
         /* A press or release repaints its key alone. Reported too, since no node is dirty for it. */
         for (uint8_t rect_index = 0U; !s_keyboard_dirty && rect_index < s_keyboard_press_rect_count; rect_index++)
@@ -7989,6 +8085,7 @@ void er_commit(void)
     uint8_t painted_layer_count = 0U;
     s_keyboard_painted_layers = s_keyboard_painted_strip.height > 0 ? er_kbd_layers(&painted_layer_count) : NULL;
     s_keyboard_painted_layer = s_keyboard_layer;
+    s_keyboard_painted_return_key = s_keyboard_return_key;
 #endif
     er_damage_set_clear(&s_removed_set); /* consumed (or covered by a full repaint) this commit */
 

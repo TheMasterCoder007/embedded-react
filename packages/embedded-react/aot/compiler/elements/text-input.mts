@@ -20,6 +20,7 @@
 
 import {
   BUILT_IN_KEYBOARD_TYPES,
+  RETURN_KEY_TYPES,
   keyboardTypeNumber,
 } from '../../../src/keyboard-types.mts';
 import {parseColorValue} from '../../style-map.mts';
@@ -96,6 +97,72 @@ function lowerKeyboardType(node: t.Node, scope: Scope, output: Out): number {
   }
 
   return keyboardType;
+}
+
+/** The most a `maxLength` holds: the engine keeps it in 16 bits. */
+const MAX_LENGTH_LIMIT = 0xffff;
+
+/**
+ * A `maxLength` as the engine takes it: a character count, 0 for no limit.
+ *
+ * @param node  The prop's value.
+ * @param scope  Compile-time constants in reach.
+ *
+ * @returns The count.
+ */
+function lowerMaxLength(node: t.Node, scope: Scope): number {
+  let maxLength: unknown;
+  try {
+    maxLength = evalStatic(node, scope);
+  } catch {
+    throw aotError(
+      'AOT: <TextInput maxLength> must be a constant',
+      'e.g. maxLength={8}.',
+    );
+  }
+
+  if (
+    typeof maxLength !== 'number' ||
+    !Number.isInteger(maxLength) ||
+    maxLength < 0 ||
+    maxLength > MAX_LENGTH_LIMIT
+  ) {
+    throw aotError(
+      `AOT: <TextInput maxLength> must be a whole number from 0 to ${MAX_LENGTH_LIMIT}`,
+      'e.g. maxLength={8}.',
+    );
+  }
+
+  return maxLength;
+}
+
+/**
+ * A `returnKeyType` as the engine's number for it.
+ *
+ * @param node  The prop's value.
+ * @param scope  Compile-time constants in reach.
+ *
+ * @returns The number.
+ */
+function lowerReturnKeyType(node: t.Node, scope: Scope): number {
+  let name: unknown;
+  try {
+    name = evalStatic(node, scope);
+  } catch {
+    throw aotError(
+      'AOT: <TextInput returnKeyType> must be a constant',
+      'e.g. returnKeyType="next". To switch labels, render one input or the other.',
+    );
+  }
+
+  if (!Object.hasOwn(RETURN_KEY_TYPES, String(name))) {
+    throw aotError(
+      `AOT: <TextInput returnKeyType="${String(name)}"> is not supported`,
+      `use one of ${Object.keys(RETURN_KEY_TYPES).join(', ')}.`,
+    );
+  }
+
+  return RETURN_KEY_TYPES[String(name)];
 }
 
 /**
@@ -195,6 +262,16 @@ export function emitTextInput(
       staticAssigns.push({
         field: 'keyboard_type',
         value: lowerKeyboardType(node, scope, output),
+      });
+    } else if (name === 'maxLength') {
+      staticAssigns.push({
+        field: 'max_length',
+        value: lowerMaxLength(node, scope),
+      });
+    } else if (name === 'returnKeyType') {
+      staticAssigns.push({
+        field: 'return_key_type',
+        value: lowerReturnKeyType(node, scope),
       });
     } else if (Object.hasOwn(INPUT_EVENTS, name)) {
       events.push(attribute);

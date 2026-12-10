@@ -131,6 +131,28 @@ describe('buildProps', () => {
     ).toEqual({value: 'pw', secureTextEntry: true});
   });
 
+  it("forwards a <TextInput maxLength>, and a returnKeyType as the engine's number for it", () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(
+      buildProps('TextInput', {
+        style: {},
+        maxLength: 8,
+        returnKeyType: 'search',
+      }),
+    ).toEqual({maxLength: 8, returnKeyType: 4});
+    const typeOf = (returnKeyType: string) =>
+      buildProps('TextInput', {style: {}, returnKeyType}).returnKeyType;
+    expect(
+      ['default', 'done', 'go', 'next', 'search', 'send'].map(typeOf),
+    ).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(warn).not.toHaveBeenCalled();
+
+    // A type the engine doesn't have: the key's own label, and one warning.
+    expect([typeOf('route'), typeOf('route')]).toEqual([0, 0]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it("turns a <TextInput keyboardType> into the engine's number for it", () => {
     const typeOf = (keyboardType: string) =>
       buildProps('TextInput', {style: {}, keyboardType}).keyboardType;

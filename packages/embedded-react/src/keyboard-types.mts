@@ -16,7 +16,7 @@
 
 // A <TextInput keyboardType> as the number the engine knows it by (ER_KEYBOARD_TYPE_* in er_scene.h): the
 // built-in layouts, then the layouts setKeyboardConfig registered, in the order it gave them. Both flows
-// number them here.
+// number them here. A returnKeyType is numbered here too.
 
 /** The engine's built-in layouts. */
 export const BUILT_IN_KEYBOARD_TYPES: Record<string, number> = {
@@ -70,4 +70,33 @@ export function resolveKeyboardType(keyboardType: unknown): number {
     );
   }
   return BUILT_IN_KEYBOARD_TYPES.default;
+}
+
+/** A `<TextInput returnKeyType>` as the engine's number for it (ER_RETURN_KEY_* in er_scene.h). */
+export const RETURN_KEY_TYPES: Record<string, number> = {
+  default: 0,
+  done: 1,
+  go: 2,
+  next: 3,
+  search: 4,
+  send: 5,
+};
+
+const warnedReturnKeyTypes = new Set<string>();
+
+/**
+ * The engine's number for a `returnKeyType` prop. A type the engine doesn't have keeps the key's own label and
+ * gets one warning.
+ */
+export function resolveReturnKeyType(returnKeyType: unknown): number {
+  const name = String(returnKeyType);
+  if (Object.hasOwn(RETURN_KEY_TYPES, name)) return RETURN_KEY_TYPES[name];
+  if (!warnedReturnKeyTypes.has(name)) {
+    warnedReturnKeyTypes.add(name);
+    console.warn(
+      `embedded-react: <TextInput returnKeyType="${name}"> is not supported. ` +
+        `Use one of ${Object.keys(RETURN_KEY_TYPES).join(', ')}.`,
+    );
+  }
+  return RETURN_KEY_TYPES.default;
 }

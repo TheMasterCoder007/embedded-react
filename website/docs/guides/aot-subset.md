@@ -63,7 +63,8 @@ while the code that breaks it is still one line.
   wrap it in a `<View>` or `<Pressable>`.
 - `<TextInput>`, `<Switch>`, `<ActivityIndicator>`, `Animated.View`/`Text`/`Image` and a
   module-level `setKeyboardConfig({...})` also compile. A `<TextInput keyboardType>` must be a constant:
-  `default`, `numeric` or a name in the config's `layouts`.
+  `default`, `numeric` or a name in the config's `layouts`. Its `maxLength` and `returnKeyType` must be
+  constants too.
 - `<FlatList>` honours `data`, `renderItem`, `keyExtractor` and `style` only, and
   `renderItem` must destructure `({item, index})`. For anything more, use `<ScrollView>` with `.map`.
 - `<SectionList>` is unrolled at build time, so the number of sections is fixed: write `sections`

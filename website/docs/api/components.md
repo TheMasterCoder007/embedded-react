@@ -291,6 +291,8 @@ it takes no children.
 | `editable`                                     | `boolean`        |                                                                                          |
 | `secureTextEntry`                              | `boolean`        | Draws a dot per character                                                                |
 | `keyboardType`                                 | `string`         | The keyboard layout the input brings up: `default`, `numeric`, or a named one. See below |
+| `maxLength`                                    | `number`         | The most characters the keyboard may type into it                                        |
+| `returnKeyType`                                | `string`         | What the keyboard's done key reads: `default`, `done`, `go`, `next`, `search` or `send`  |
 | `onChangeText`                                 | `(text) => void` |                                                                                          |
 | `onSubmitEditing`, `onFocus`, `onBlur`         | `(e) => void`    |                                                                                          |
 
@@ -319,7 +321,20 @@ setKeyboardConfig({
 Every layout starts on its first layer, and the strip is as tall as the layout's own rows, so it can change
 height as the focus moves between inputs. A name that isn't registered shows the default layout, with a warning.
 
-**Flow B:** `keyboardType` must be a constant, and a name that isn't registered is a build error.
+`maxLength` counts characters, not bytes: an accented letter or an emoji is one. It limits what is typed, so a
+`value` set from code may be longer; the input then takes no more until it is cut back under the limit.
+
+`returnKeyType` relabels the keyboard's done key while this input has the focus, whatever layout is up.
+`default` leaves the key the label or icon its layout gave it. The key does the same thing under every label: it
+calls `onSubmitEditing`, then takes the focus away. On a narrow key the label is drawn smaller, down to 8 px;
+a key too narrow for that clips it, as it would its own label.
+
+```jsx
+<TextInput maxLength={4} returnKeyType="search" onSubmitEditing={search} />
+```
+
+**Flow B:** `keyboardType`, `maxLength` and `returnKeyType` must be constants, and a `keyboardType` that isn't
+registered is a build error.
 
 ## Switch
 
