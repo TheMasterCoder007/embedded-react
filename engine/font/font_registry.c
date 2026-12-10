@@ -192,6 +192,19 @@ const BitmapFont* font_registry_get(const char* name, uint8_t pixel_size)
     return pick_closest(g_inter_sizes, g_inter_sizes_count, pixel_size);
 }
 
+const char* er_font_family_name(const char* name)
+{
+    if (s_initialised && name && name[0] != '\0')
+    {
+        for (int family_index = 0; family_index < (int)FONT_REGISTRY_MAX; family_index++)
+        {
+            if (s_entries[family_index].in_use && strncmp(s_entries[family_index].name, name, FONT_NAME_MAX) == 0)
+                return s_entries[family_index].name;
+        }
+    }
+    return "";
+}
+
 void er_font_load(const char* name, const void* buffer, size_t length)
 {
     if (!name || !buffer || length == 0)

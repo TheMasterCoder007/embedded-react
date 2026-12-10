@@ -26,10 +26,10 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 export const FORMAT_MAJOR = 1;
-export const FORMAT_MINOR = 30;
+export const FORMAT_MINOR = 31;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
-export const ENGINE_ABI = 11;
+export const ENGINE_ABI = 12;
 
 export const PACKAGE_TAG = 'erb';
 
@@ -84,6 +84,7 @@ export const Resource = {
   images: 5,
   fonts: 6,
   valueBindings: 7,
+  textInputs: 8,
 } as const;
 
 /** Table ids. */
@@ -464,8 +465,8 @@ export const OPCODES: readonly OpcodeInfo[] = [
   ['FMTFX', 'abc', 1],
   ['FMTPAD', 'abc', 1],
   ['FMTSET', 'abx', 1],
-  ['FMTTEXT', 'abc', 1],
-  ['FMTSPAN', 'abc', 1],
+  ['FMTTEXT', 'abx', 1],
+  ['SPANTEXT', 'abx', 1],
   ['PROPS', 'abx', 1],
   ['PSETI', 'abx', 1],
   ['PSETF', 'abx', 1],

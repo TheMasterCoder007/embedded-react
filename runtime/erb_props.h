@@ -49,13 +49,19 @@ enum
 #define ERB_FONT_WEIGHT_BOLD 1u
 #define ERB_OPACITY_OPAQUE 255u /**< The engine's opacity byte at 1. */
 
+/** @brief ErbPropInfo::max of a STRING prop that points at its string, which the engine reads in place. */
+#define ERB_PROP_POINTER 0u
+
+/** @brief The one pointer prop code may set with PSETS: a text is set with FMTTEXT. */
+#define ERB_PROP_FONT_FAMILY 74u
+
 /** @brief One prop. */
 typedef struct
 {
     uint16_t offset;       /**< offsetof(ERProps, field). */
     uint8_t kind;          /**< ERB_PROP_KIND_ value kind. */
     int8_t animation_prop; /**< The ERAnimationProp that animates it, or ERB_NO_ANIMATION. */
-    uint16_t max;          /**< ENUM: largest value. STRING and IMAGE: cap in bytes. */
+    uint16_t max;          /**< ENUM: largest value. STRING and IMAGE: cap in bytes, or ERB_PROP_POINTER. */
 } ErbPropInfo;
 
 /**

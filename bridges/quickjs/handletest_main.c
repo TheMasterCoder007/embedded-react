@@ -24,6 +24,7 @@
 #include "er_scene.h"
 #include "host_harness.h"
 #include "native_renderer.h"
+#include "renderer_internal.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -31,6 +32,9 @@
 /** @brief Screen the test runtime is configured for. */
 #define TEST_SCREEN_WIDTH 320
 #define TEST_SCREEN_HEIGHT 240
+
+/** @brief Time that fires the test timer. */
+#define TIMER_MS 150
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Test helpers
@@ -105,6 +109,39 @@ static void test_handles_stay_valid_as_generations_wrap(void)
     CHECK(er_node_first_child(er_get_root_node()) != NULL, "and the last one is in the tree");
 }
 
+/* Destroying a focused input tells the keyboard listener, which may build a node in the slot just freed. */
+static void test_listener_reuses_a_destroyed_slot(void)
+{
+    const char* source = "const root = NativeUI.createNode('View');\n"
+                         "NativeUI.setRoot(root);\n"
+                         "const input = NativeUI.createNode('TextInput');\n"
+                         "NativeUI.setKeyboardListener((shown) => {\n"
+                         "  if (shown) return;\n"
+                         "  const label = NativeUI.createNode('Text');\n"
+                         "  NativeUI.setProps(label, { text: ['built', 'in', 'the', 'listener'].join(' ') });\n"
+                         "  NativeUI.appendChild(root, label);\n"
+                         "});\n"
+                         "NativeUI.appendChild(root, input);\n"
+                         "setTimeout(() => {\n"
+                         "  NativeUI.removeChild(root, input);\n"
+                         "  NativeUI.destroyNode(input);\n"
+                         "}, 100);\n";
+    CHECK(load(source), "the app loads");
+    er_text_input_focus(er_node_first_child(er_get_root_node()));
+    if (!er_keyboard_active())
+    {
+        printf("listener test skipped: this build has no on-screen keyboard\n");
+        return;
+    }
+    embedded_renderer_tick(TIMER_MS);
+    er_runtime_pump();
+    er_runtime_run_gc();
+
+    const ERNode* label = er_node_first_child(er_get_root_node());
+    CHECK(label != NULL && er_node_get_type(label) == ER_NODE_TEXT, "the listener's node took the input's place");
+    CHECK(label != NULL && strcmp(label->props.text.text, "built in the listener") == 0, "and kept its text");
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Main
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -126,6 +163,8 @@ int main(void)
     test_stale_handle_misses_the_new_node();
     CHECK(er_runtime_reset(), "the runtime resets");
     test_handles_stay_valid_as_generations_wrap();
+    CHECK(er_runtime_reset(), "the runtime resets again");
+    test_listener_reuses_a_destroyed_slot();
 
     er_runtime_shutdown();
     if (s_failed)

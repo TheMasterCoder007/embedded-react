@@ -40,6 +40,10 @@
 #ifndef ERUI_MAX_NODES
 #define ERUI_MAX_NODES 32
 #endif
+/* TextInput nodes at once: each holds its text, 256 B. */
+#ifndef ERUI_MAX_TEXT_INPUTS
+#define ERUI_MAX_TEXT_INPUTS 2
+#endif
 #ifndef ERUI_MAX_OPACITY_DEPTH
 #define ERUI_MAX_OPACITY_DEPTH 1
 #endif
@@ -109,6 +113,9 @@
 
 #ifndef ERUI_MAX_NODES
 #define ERUI_MAX_NODES 512
+#endif
+#ifndef ERUI_MAX_TEXT_INPUTS
+#define ERUI_MAX_TEXT_INPUTS 8
 #endif
 #ifndef ERUI_MAX_OPACITY_DEPTH
 #define ERUI_MAX_OPACITY_DEPTH 2
@@ -188,6 +195,9 @@
 
 #ifndef ERUI_MAX_NODES
 #define ERUI_MAX_NODES 1024
+#endif
+#ifndef ERUI_MAX_TEXT_INPUTS
+#define ERUI_MAX_TEXT_INPUTS 32
 #endif
 #ifndef ERUI_MAX_OPACITY_DEPTH
 #define ERUI_MAX_OPACITY_DEPTH 8

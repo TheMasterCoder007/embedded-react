@@ -224,7 +224,7 @@ int main(void)
     span_plain.font_style = 0xFFU;
     span_plain.text_decoration = 0xFFU;
     span_plain.letter_spacing = ER_LAYOUT_AUTO;
-    memcpy(span_plain.text, "Hello", 6);
+    span_plain.text = "Hello";
     int span_width = 0;
     er_text_measure_spans(&span_plain, 1, 14, NULL, 0, 0, &span_width, &dummy);
     if (span_width != unspaced_width)
@@ -239,8 +239,8 @@ int main(void)
 
     /* Two spans concatenate: "Hel" + "lo" must equal "Hello". */
     ERTextSpan two[2] = {span_plain, span_plain};
-    memcpy(two[0].text, "Hel", 4);
-    memcpy(two[1].text, "lo", 3);
+    two[0].text = "Hel";
+    two[1].text = "lo";
     int two_span_width = 0;
     er_text_measure_spans(two, 2, 14, NULL, 0, 0, &two_span_width, &dummy);
     if (two_span_width != unspaced_width)
@@ -280,8 +280,8 @@ int main(void)
 
         /* Spans break as one run: "Hello " + "world" breaks exactly like "Hello world". */
         ERTextSpan words[2] = {span_plain, span_plain};
-        memcpy(words[0].text, "Hello ", 7);
-        memcpy(words[1].text, "world", 6);
+        words[0].text = "Hello ";
+        words[1].text = "world";
         line_params.text = NULL;
         line_params.spans = words;
         line_params.span_count = 2;
@@ -587,13 +587,13 @@ int main(void)
         plain_spans[0].font_style = 0xFFU;
         plain_spans[0].text_decoration = 0xFFU;
         plain_spans[0].letter_spacing = ER_LAYOUT_AUTO;
-        strncpy(plain_spans[0].text, "Hello", ER_SPAN_TEXT_MAX);
+        plain_spans[0].text = "Hello";
 
         plain_spans[1].font_weight = 0xFFU;
         plain_spans[1].font_style = 0xFFU;
         plain_spans[1].text_decoration = 0xFFU;
         plain_spans[1].letter_spacing = ER_LAYOUT_AUTO;
-        strncpy(plain_spans[1].text, "World", ER_SPAN_TEXT_MAX);
+        plain_spans[1].text = "World";
 
         memset(&params, 0, sizeof(params));
         params.clip = (ERRect){0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
@@ -626,14 +626,14 @@ int main(void)
         color_spans[0].text_decoration = 0xFFU;
         color_spans[0].letter_spacing = ER_LAYOUT_AUTO;
         color_spans[0].color = 0xFFFF0000U; /* red */
-        strncpy(color_spans[0].text, "AB", ER_SPAN_TEXT_MAX);
+        color_spans[0].text = "AB";
 
         color_spans[1].font_weight = 0xFFU;
         color_spans[1].font_style = 0xFFU;
         color_spans[1].text_decoration = 0xFFU;
         color_spans[1].letter_spacing = ER_LAYOUT_AUTO;
         color_spans[1].color = 0xFF0000FFU; /* blue */
-        strncpy(color_spans[1].text, "CD", ER_SPAN_TEXT_MAX);
+        color_spans[1].text = "CD";
 
         ERTextRenderParams par2;
         memset(&par2, 0, sizeof(par2));
@@ -665,13 +665,13 @@ int main(void)
         bold_spans[0].font_style = 0xFFU;
         bold_spans[0].text_decoration = 0xFFU;
         bold_spans[0].letter_spacing = ER_LAYOUT_AUTO;
-        strncpy(bold_spans[0].text, "Normal", ER_SPAN_TEXT_MAX);
+        bold_spans[0].text = "Normal";
 
         bold_spans[1].font_weight = 1U; /* bold */
         bold_spans[1].font_style = 0xFFU;
         bold_spans[1].text_decoration = 0xFFU;
         bold_spans[1].letter_spacing = ER_LAYOUT_AUTO;
-        strncpy(bold_spans[1].text, "Bold", ER_SPAN_TEXT_MAX);
+        bold_spans[1].text = "Bold";
 
         ERTextRenderParams par3;
         memset(&par3, 0, sizeof(par3));
@@ -721,7 +721,7 @@ int main(void)
         bold_span.font_style = 0xFFU;
         bold_span.text_decoration = 0xFFU;
         bold_span.letter_spacing = ER_LAYOUT_AUTO;
-        strncpy(bold_span.text, "Hello World", ER_SPAN_TEXT_MAX);
+        bold_span.text = "Hello World";
 
         ctx_reset(&test_context);
         backend.context = &test_context;
@@ -750,8 +750,8 @@ int main(void)
             spaced_spans[span_index].text_decoration = 0xFFU;
             spaced_spans[span_index].letter_spacing = ER_LAYOUT_AUTO;
         }
-        strncpy(spaced_spans[0].text, "Hello ", ER_SPAN_TEXT_MAX);
-        strncpy(spaced_spans[1].text, "World", ER_SPAN_TEXT_MAX);
+        spaced_spans[0].text = "Hello ";
+        spaced_spans[1].text = "World";
         spaced_spans[1].letter_spacing = 2;
 
         int spaced_spans_width = 0, unused_height = 0;

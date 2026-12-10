@@ -3,7 +3,7 @@
 # Unlike the ESP32-S3 example, there is NO linker_psram.lf and NO PSRAM: every static pool must fit
 # internal DRAM alongside the 150 KB RGB565 framebuffer. It takes the MCU profile
 # (engine/include/er_pools.h), and these flags matter most:
-#   - ERUI_MAX_NODES sizes the node pool (sizeof(ERNode) is over 1 KB — the dominant cost). Must cover
+#   - ERUI_MAX_NODES sizes the node pool (sizeof(ERNode) is about 0.7 KB). Must cover
 #     the thermostat (41 with the root). It is the tightest budget on any supported board: until app_main,
 #     FreeRTOS allocates its first tasks from the DRAM that static data leaves, and too little of it
 #     boot-loops on `assert failed: vApplicationGetIdleTaskMemory`.
@@ -72,7 +72,7 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
     ERUI_ONSCREEN_KEYBOARD=1
     ERUI_TRANSFORMS_TRANSLATE_ONLY=1
     ERUI_PROFILE_MCU=1
-    ERUI_MAX_NODES=42           # the thermostat's 41 and one spare; each slot is ~1.4 KB of .bss
+    ERUI_MAX_NODES=78           # the thermostat uses 41; each slot is ~0.7 KB of .bss
     ERUI_IMAGE_REGISTRY_MAX=16  # ~80 B a slot; DRAM here is 93% full
 )
 

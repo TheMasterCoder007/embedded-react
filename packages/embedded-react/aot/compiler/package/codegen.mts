@@ -1344,7 +1344,7 @@ export class Codegen {
 
   /**
    * Builds a text in the format buffer, each part printed in turn. The caller puts it
-   * somewhere (FMTTEXT, FMTSET, or FMTSPAN), which empties the buffer.
+   * somewhere (FMTTEXT or FMTSET), which empties the buffer.
    *
    * @param parts  The text's parts.
    */

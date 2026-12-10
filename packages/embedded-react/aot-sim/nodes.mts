@@ -25,9 +25,10 @@ import type {
 import {App, DebugError, Target} from './values.mts';
 
 const ER_DEBUG_MAGIC = 0x45445245;
-const ER_DEBUG_VERSION = 3;
+const ER_DEBUG_VERSION = 4;
 const POINTER_BYTES = 4;
-const POOL_COUNT = 7;
+const POOL_COUNT = 8;
+const TEXT_INPUTS_POOL = 7;
 const NO_TAG = 0xffff;
 const HANDLE_BYTES = 8;
 const NO_LENGTH = -0x8000;
@@ -65,6 +66,8 @@ type PropKind =
   | 'opacity'
   | 'color'
   | 'text'
+  | 'string'
+  | 'input'
   | 'f32'
   | 'scale'
   | 'percent'
@@ -189,9 +192,9 @@ export const NODE_PROPS: [string, string, PropKind, string][] = [
   ['VIEW_ELEVATION', 'elevation', 'u8z', 'view'],
   ['MODAL_VISIBLE', 'visible', 'bool', 'modal'],
   ['MODAL_BACKDROP_COLOR', 'backdropColor', 'color', 'modal'],
-  ['TEXT_TEXT', 'text', 'text', 'text'],
+  ['TEXT_TEXT', 'text', 'string', 'text'],
   ['TEXT_COLOR', 'color', 'color', 'text'],
-  ['TEXT_FONT_FAMILY', 'fontFamily', 'text', 'text'],
+  ['TEXT_FONT_FAMILY', 'fontFamily', 'string', 'text'],
   ['TEXT_FONT_SIZE', 'fontSize', 'u8z', 'text'],
   ['TEXT_FONT_WEIGHT', 'fontWeight', [null, 'bold'], 'text'],
   ['TEXT_FONT_STYLE', 'fontStyle', [null, 'italic'], 'text'],
@@ -215,7 +218,7 @@ export const NODE_PROPS: [string, string, PropKind, string][] = [
   ],
   ['IMAGE_TINT_COLOR', 'tintColor', 'color', 'image'],
   ['IMAGE_OPACITY', 'opacity', 'opacity', 'image'],
-  ['INPUT_VALUE', 'value', 'text', 'text_input'],
+  ['INPUT_VALUE', 'value', 'input', 'text_input'],
   ['INPUT_PLACEHOLDER', 'placeholder', 'text', 'text_input'],
   ['INPUT_COLOR', 'color', 'color', 'text_input'],
   ['INPUT_FONT_FAMILY', 'fontFamily', 'text', 'text_input'],
@@ -280,18 +283,36 @@ const numberText = (value: number): string =>
  * @param kind  How it is read.
  * @param record  The node's record.
  * @param at  The prop's offset in it.
+ * @param stringAt  Reads the string a `string` prop points at, or an `input` prop's record starts with.
  *
  * @returns Its text, or null for one that isn't set.
  */
-function propText(kind: PropKind, record: DataView, at: number): string | null {
+function propText(
+  kind: PropKind,
+  record: DataView,
+  at: number,
+  stringAt: (kind: 'string' | 'input', value: number) => string,
+): string | null {
   if (Array.isArray(kind)) {
     return kind[record.getUint8(at)] ?? null;
   }
   switch (kind) {
+    case 'string':
+    case 'input':
     case 'text': {
-      const bytes = new Uint8Array(record.buffer, record.byteOffset + at);
-      const end = bytes.indexOf(0);
-      let text = decoder.decode(bytes.subarray(0, end < 0 ? undefined : end));
+      let text: string;
+      if (kind === 'text') {
+        const bytes = new Uint8Array(record.buffer, record.byteOffset + at);
+        const end = bytes.indexOf(0);
+        text = decoder.decode(bytes.subarray(0, end < 0 ? undefined : end));
+      } else {
+        text = stringAt(
+          kind,
+          kind === 'string'
+            ? record.getUint32(at, true)
+            : record.getInt16(at, true),
+        );
+      }
       if (text.length > LONGEST_PROP_TEXT) {
         text = `${text.slice(0, LONGEST_PROP_TEXT)}…`;
       }
@@ -417,6 +438,23 @@ export function nodeTree(app: App, engineAddress: number): TreeNode[] {
     count: target.u16(poolAddress + POOL.count),
     stride: target.u16(poolAddress + POOL.stride),
     usedAt: target.u16(poolAddress + POOL.usedAt),
+  };
+
+  const inputsAddress = target.u32(
+    engineAddress + ENGINE.pools + TEXT_INPUTS_POOL * POINTER_BYTES,
+  );
+  const inputs = {
+    records: target.u32(inputsAddress + POOL.records),
+    count: target.u16(inputsAddress + POOL.count),
+    stride: target.u16(inputsAddress + POOL.stride),
+  };
+  const stringAt = (kind: 'string' | 'input', value: number): string => {
+    if (kind === 'string') {
+      return target.string(value) ?? '';
+    }
+    return value >= 0 && value < inputs.count
+      ? (target.string(inputs.records + value * inputs.stride) ?? '')
+      : '';
   };
 
   // The nodes in use, by tag, read from the root down.
@@ -554,7 +592,7 @@ export function nodeTree(app: App, engineAddress: number): TreeNode[] {
     const props = new Map<string, string>();
     NODE_PROPS.forEach(([, name, kind, group], index) => {
       if (groups.includes(group)) {
-        const text = propText(kind, record, propOffsets[index]);
+        const text = propText(kind, record, propOffsets[index], stringAt);
         if (text !== null) {
           props.set(name, text);
         }

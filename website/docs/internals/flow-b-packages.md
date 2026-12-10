@@ -100,8 +100,8 @@ Then, in order:
 - **Needs**, 8 bytes each: `resource u16`, `panel u16`, `amount u32`. `panel` (since minor 6) is the panel
   the need is for, or `0xFFFF` for every panel, since only the chosen layout's needs have to fit. Before
   minor 6 it was reserved. The engine pools the package uses besides nodes: vector nodes (1), animation values (2), concurrent animations (3), animation
-  groups (4), registered images (5), fonts (6) and the most node properties one animated value drives at
-  once (7), each at most once.
+  groups (4), registered images (5), fonts (6), the most node properties one animated value drives at
+  once (7) and, since minor 31, TextInputs (8), each at most once.
   A firmware that doesn't know a resource id rejects the package, so a later pool can be added
   without a format change.
 - **Table directory**, 12 bytes each: `id u16`, `panel u16`, `offset u32`, `length u32`. `panel`
@@ -118,7 +118,7 @@ every id the package uses against the firmware's own tables.
 
 The package never encodes a struct layout from `er_scene.h`. Props are named by ABI id, and the
 runtime maps each id to its `ERProps` field with a table built from `offsetof`. So a firmware built
-with a different `ER_TEXT_MAX` or a reordered `ERProps` runs the same package.
+with a reordered `ERProps` runs the same package.
 
 ### Layout checks
 
@@ -520,7 +520,7 @@ extension word is never an instruction, and a branch into one is rejected. The f
 | Comparisons   | `EQ`, `LT`, `LE` per numeric type, `SEQ` for strings, `NOT`, giving a `bool`; since minor 7, `SHAS` (a string includes another); since minor 9, `SCMP` (two strings' order)                                                |
 | Control       | `JMP`, `JT`, `JF` (forward only), `JDIRTY` (any bit of a dirty set), `LOOPSET`, `LOOP` (the only backward branch), `RET`                                                                                                   |
 | Calls         | `CALL` a package function, `CALLN` a native import; since minor 12, `AVAIL` (whether an optional module is there); since minor 13, `CALLNS` (a native import whose string result it copies into a string slot)             |
-| Text          | `FMT` into a string buffer, a node's text or a span: literal, int, int64, float (as JS prints it), string, boolean word; `toFixed`, `padStart`; since minor 7, `slice` and `toUpperCase`                                   |
+| Text          | `FMT` into a string buffer or a text node's slot: literal, int, int64, float (as JS prints it), string, boolean word; `toFixed`, `padStart`; since minor 7, `slice` and `toUpperCase`                                      |
 | Logging       | `FMTLOG` (the text built so far, as one line to `ErbConfig::log`: a `console.*` call; since minor 15)                                                                                                                      |
 | Props         | `PROPS` (start the scratch from a constant prop set), `PSET` per value kind, `SPANS`, `COMMIT` (to a node)                                                                                                                 |
 | Nodes         | `BUILD` (a branch or row template), `DESTROY`, `SCROLL`, `FOCUS`, `BLUR`, `INPUT` (read a text input); since minor 16, `SCROLLAT` (a scroll position and its range); since minor 22, `SCROLLE` (a scroll that eases there) |
@@ -643,9 +643,17 @@ after the pass, as its own run with its own budget, before any other queued even
 A string register is 0 (the empty string), a constant's index plus 1, or the top bit and a buffer's offset
 in the arena; only the VM makes one, so it never points anywhere else. A string is a constant or a buffer.
 Building one (a template literal, `toFixed`, a text node's content)
-goes through `FMT` into a string buffer, a node's text, or a span, and each target has a cap. Past the cap
+goes through `FMT` into a string buffer, and each buffer has a cap. Past the cap
 the string is cut short and reported. A constant string is never copied:
 the engine gets a pointer to it in flash.
+
+The engine keeps no text of its own, so a node's text is one of two pointers (since minor 31). A constant
+text is a string prop, and the node points at it in the package. A text the update builds has a string slot
+of its own in the arena, sized by the compiler to the most it can hold: `FMTTEXT` writes it there and
+points the props at the slot. Each row of a list has its own. A span's text is constant, and `SPANTEXT`
+points the span at it. A register's string never becomes a node's text or a span's, since it would be gone
+before the engine draws; a font family set by code is looked up, and the node is given the font registry's
+own copy of the name.
 
 Floats print as JavaScript prints them where it matters: `Infinity`, `-Infinity`, `NaN`, and `0` for
 negative zero.
@@ -909,7 +917,7 @@ reads the magic once, so a link that drops unused data keeps them.
   frame's first three cells are its caller (-1 for none), where the caller resumes, and the caller's frame. Its
   `update` flag, set by a debugger after it writes state, has the next `erb_tick()` run the update.
 - `er_debug` points at the engine's pools (nodes, vector nodes, animations, animation groups, animated values,
-  images and font families), each an array of records with an in-use flag at an offset, the offsets of a node's
+  images, font families and TextInput texts), each an array of records with an in-use flag at an offset, the offsets of a node's
   fields, and the root's tag.
 
 Each also has a `halted` flag a debugger sets whenever the board halts. The next `erb_tick()` and

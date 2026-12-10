@@ -559,7 +559,10 @@ static void test_props(void)
     memset(long_text, 'a', sizeof(long_text) - 1u);
     base()->strings[STRING_BOOM] = long_text;
     s_package_spec.prop_entries[0].value = STRING_BOOM;
-    EXPECT(ERB_ERROR_PROP, "text past the firmware's cap");
+    EXPECT(ERB_OK, "a text of any length, which the engine reads in the package");
+    base()->strings[STRING_BOOM] = long_text;
+    s_package_spec.prop_entries[1] = (TPropEntry){110, ERB_PROP_KIND_STRING, STRING_BOOM}; /* placeholder */
+    EXPECT(ERB_ERROR_PROP, "a placeholder past the firmware's cap");
     base()->prop_entries[3].value = STRING_HELLO;
     EXPECT(ERB_ERROR_PROP, "an image the asset pack doesn't have");
     base()->prop_entries[0].value = 99u;
@@ -1264,6 +1267,40 @@ static void test_bytecode(void)
         base();
         set_code_types(FUNCTION_TIMER, types, 1, code, 2);
         EXPECT(ERB_ERROR_PROP, "an int set on a text prop");
+    }
+    {
+        const uint8_t types[] = {ERB_TYPE_STRING};
+        const uint32_t text_code[] = {OP_ABX(PSETS, 0, 73), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 1, text_code, 2);
+        EXPECT(ERB_ERROR_PROP, "a register's string set as a text, which the engine would read after it is gone");
+        const uint32_t family_code[] = {OP_ABX(PSETS, 0, ERB_PROP_FONT_FAMILY), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 1, family_code, 2);
+        EXPECT(ERB_OK, "a register's string set as a font family");
+    }
+    {
+        const uint8_t types[] = {ERB_TYPE_INT};
+        const uint32_t buffer_code[] = {OP_ABX(FMTTEXT, 0, SLOT_LABEL), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 1, buffer_code, 2);
+        EXPECT(ERB_OK, "a text built into a string slot");
+        const uint32_t count_code[] = {OP_ABX(FMTTEXT, 0, SLOT_COUNT), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 1, count_code, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a text built into a slot that holds no string");
+        const uint32_t span_code[] = {OP_ABX(SPANTEXT, ER_TEXT_MAX_SPANS - 1, STRING_HELLO), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 1, span_code, 2);
+        EXPECT(ERB_OK, "the last span's text");
+        const uint32_t past_code[] = {OP_ABX(SPANTEXT, ER_TEXT_MAX_SPANS, STRING_HELLO), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 1, past_code, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a span past the last");
+        const uint32_t string_code[] = {OP_ABX(SPANTEXT, 0, 999), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 1, string_code, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a span's text past the string table");
     }
     {
         const uint8_t types[] = {ERB_TYPE_FLOAT};

@@ -84,7 +84,7 @@ image is upside down, flip `BOARD_ROTATE_CW` in `main/board.c`.
 stays in flash. If the new one fails verification, the board shows the reason for a few seconds, then runs the
 last good one.
 
-The arena is 2 KB (`ERB_ARENA_BYTES` in `main/main.c`), and the thermostat needs under 1 KB. The build prints what
+The arena is 4 KB (`ERB_ARENA_BYTES` in `main/main.c`), and the thermostat needs under 1 KB. The build prints what
 a package needs. One that needs more than the firmware reserves is rejected at boot, with both amounts on the error
 screen.
 

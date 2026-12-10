@@ -34,7 +34,7 @@ extern "C"
 #define ER_DEBUG_MAGIC 0x45445245u
 
 /** @brief Raised when a field of ERDebug or ERDebugPool changes, or a prop of ERDebugProp. */
-#define ER_DEBUG_VERSION 3u
+#define ER_DEBUG_VERSION 4u
 
     /** @brief The engine's pools, in ERDebug::pools. */
     typedef enum
@@ -46,6 +46,7 @@ extern "C"
         ER_DEBUG_POOL_ANIMATION_VALUES,
         ER_DEBUG_POOL_IMAGES,
         ER_DEBUG_POOL_FONTS,
+        ER_DEBUG_POOL_TEXT_INPUTS, /**< Each record starts with a TextInput's text. */
         ER_DEBUG_POOL_COUNT_,
     } ERDebugPoolId;
 
@@ -61,8 +62,10 @@ extern "C"
 
     /**
      * @brief The props a debugger shows for a node, in ERDebugNodeFields::props. A LAYOUT_ prop is an int16_t,
-     *        ER_LAYOUT_AUTO when unset, or a uint8_t enum, and a _PERCENT one a float. The others are as their
-     *        field in the node is. VIEW_ props are those of a View, ScrollView, FlatList, Pressable and Modal.
+     *        ER_LAYOUT_AUTO when unset, or a uint8_t enum, and a _PERCENT one a float. TEXT_TEXT and
+     *        TEXT_FONT_FAMILY are pointers to a string, and INPUT_VALUE is an int16_t record index in
+     *        ER_DEBUG_POOL_TEXT_INPUTS. The others are as their field in the node is. VIEW_ props are those of
+     *        a View, ScrollView, FlatList, Pressable and Modal.
      */
     typedef enum
     {

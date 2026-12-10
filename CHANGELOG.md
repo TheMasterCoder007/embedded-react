@@ -48,8 +48,14 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `er_esp32_lcd_backend_init()` takes the panel's pixel format: pass `ER_LCD_PIXEL_RGB565` to keep what you had.
 
 - `ER_KEY_DELETE` removes the character after the cursor. It used to act as backspace.
-- Flow B packages are now format minor 30 and engine ABI 11. Firmware built before this version does not load
-  them.
+- Flow B packages are now format minor 31 and engine ABI 12. Firmware built before this version does not load
+  them, and this firmware does not load older packages.
+- A node is about half the size: 688 bytes on a 32-bit board, down from 1,396. Text is no longer stored in the
+  node.
+- `ERProps.text`, `ERProps.font_family` and `ERTextSpan.text` are pointers the engine keeps: the string must stay
+  valid while the node shows it. `er_drop_text()` lets go of one before it is freed.
+- A `<Text>` can be longer than 255 bytes.
+- TextInputs take their text from a pool of their own, `ERUI_MAX_TEXT_INPUTS`.
 - The watch-face demo's pager is a `pagingEnabled` ScrollView.
 - The built-in keyboard's shift is upper case for one letter.
 - The engine's pool sizes come from a build profile, `ERUI_PROFILE` (`MCU`, `MCU_PSRAM` or `DESKTOP`), which every

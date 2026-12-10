@@ -54,7 +54,7 @@ static const char* TAG = "embedded-react";
 
 /** @brief The app's mutable state. A package states what it needs, and the thermostat takes under 1 KB. */
 #ifndef ERB_ARENA_BYTES
-#define ERB_ARENA_BYTES (2 * 1024)
+#define ERB_ARENA_BYTES (4 * 1024)
 #endif
 
 static uint32_t s_arena[ERB_ARENA_BYTES / sizeof(uint32_t)];

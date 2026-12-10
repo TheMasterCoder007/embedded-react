@@ -1326,7 +1326,7 @@ export function collectTextSpans(
     letter_spacing: 'ER_LAYOUT_AUTO',
   });
 
-  // A span's text goes in a fixed engine buffer.
+  // The engine draws a text's spans from one fixed buffer, a share of it each.
   const spanText = (text: string): string => {
     checkEngineString(text, 'ER_SPAN_TEXT_MAX', 'a <Text> span');
     return text;

@@ -946,7 +946,7 @@ int main(void)
         text_props.top = 8;
         text_props.width = FRAMEBUFFER_WIDTH;
         text_props.height = 20;
-        strncpy(text_props.text, "MMMM", ER_TEXT_MAX);
+        text_props.text = "MMMM";
         text_props.color = 0xFF000000U;
         text_props.font_size = 16;
         text_props.opacity = 0U;

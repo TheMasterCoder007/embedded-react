@@ -733,7 +733,7 @@ static int test_press_order(void)
     props.height = 24;
     props.color = 0xFFFFFFFFU;
     props.font_size = 16;
-    strncpy(props.text, "Tap", ER_TEXT_MAX);
+    props.text = "Tap";
     er_node_set_props(label, &props);
 
     er_tree_append_child(pressable, label);

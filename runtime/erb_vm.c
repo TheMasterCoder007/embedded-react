@@ -1977,7 +1977,6 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 break;
             case ERB_OP_FMTSET:
             case ERB_OP_FMTTEXT:
-            case ERB_OP_FMTSPAN:
             case ERB_OP_FMTLOG:
             {
                 if (ERB_OP(word) == ERB_OP_FMTLOG)
@@ -1991,13 +1990,13 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                     const uint8_t* slot = erb_slot(program, operand_bx);
                     store_string(slot, (char*)slot_data(slot), erb_u16(slot + ERB_SLOT_CAP_AT), s_format, ERB_NONE, 0u);
                 }
-                else if (ERB_OP(word) == ERB_OP_FMTTEXT)
-                {
-                    s_format_cut |= !copy_capped(props->text, ER_TEXT_MAX, s_format);
-                }
                 else
                 {
-                    s_format_cut |= !copy_capped(props->spans[operand_a].text, ER_SPAN_TEXT_MAX, s_format);
+                    /* The node's own buffer, which the engine reads in place. */
+                    const uint8_t* slot = erb_slot(program, operand_bx);
+                    char* text = (char*)slot_data(slot);
+                    s_format_cut |= !copy_capped(text, erb_u16(slot + ERB_SLOT_CAP_AT), s_format);
+                    props->text = text;
                 }
                 if (s_format_cut)
                 {
@@ -2038,6 +2037,9 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 next = program_counter + 2u;
                 break;
             }
+            case ERB_OP_SPANTEXT:
+                props->spans[operand_a].text = erb_string(program, operand_bx);
+                break;
             case ERB_OP_SPANS:
                 props->span_count = operand_a;
                 break;

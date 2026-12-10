@@ -94,7 +94,7 @@ function linesOf(bytes: Uint8Array): string[][] {
       pieces.push(string(word >>> 16));
     } else if (name.startsWith('FMT')) {
       // Another FMT that ends a text starts the next one.
-      if (['FMTSET', 'FMTTEXT', 'FMTSPAN'].includes(name)) pieces = [];
+      if (['FMTSET', 'FMTTEXT'].includes(name)) pieces = [];
       else pieces.push(name);
     }
     at += OP[name as keyof typeof OP].words;

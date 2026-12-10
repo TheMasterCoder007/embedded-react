@@ -103,6 +103,8 @@ export interface StringCaps {
   state(state: ScalarState): number;
   field(list: ListState, key: string): number;
   local(name: string): number;
+  /** The most bytes a text can be, for the buffer the update builds it in. */
+  text(text: IrText): number;
   /** The most bytes a value can be, for a buffer it is copied into whole. */
   value(expression: IrExpr): number;
 }
@@ -630,6 +632,7 @@ export function stringCaps(
     state: state => capOf(states.get(state)),
     field: (list, key) => capOf(fields.get(list)?.get(key)),
     local: name => capOf(locals.get(name)),
+    text: text => Math.max(1, writtenBound(text).bytes),
     value: expression =>
       Math.max(1, Math.min(STRING_CAP_MAX, valueBound(expression).bytes)),
   };

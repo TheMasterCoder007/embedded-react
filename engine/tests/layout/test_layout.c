@@ -209,7 +209,7 @@ static ERNode* mk_text(ERProps props, const char* text, ERRect* out_rect)
 {
     ERNode* node = er_node_create(ER_NODE_TEXT);
     props.font_size = 14;
-    strncpy(props.text, text, ER_TEXT_MAX);
+    props.text = text;
     er_node_set_props(node, &props);
     *out_rect = (ERRect){-1, -1, -1, -1};
     er_event_set(node, ER_EVENT_LAYOUT, on_layout_rect, out_rect);
@@ -257,7 +257,7 @@ int main(void)
     one_props.font_size = 14;
     one_props.number_of_lines = 1;
     one_props.ellipsize_mode = ER_TEXT_ELLIPSIZE_TAIL;
-    strncpy(one_props.text, k_long, ER_TEXT_MAX);
+    one_props.text = k_long;
     er_node_set_props(one, &one_props);
     er_event_set(one, ER_EVENT_LAYOUT, on_layout, &s_one_line_height);
 
@@ -268,7 +268,7 @@ int main(void)
     two_props.font_size = 14;
     two_props.number_of_lines = 2;
     two_props.ellipsize_mode = ER_TEXT_ELLIPSIZE_TAIL;
-    strncpy(two_props.text, k_long, ER_TEXT_MAX);
+    two_props.text = k_long;
     er_node_set_props(two, &two_props);
     er_event_set(two, ER_EVENT_LAYOUT, on_layout, &s_two_line_height);
 
@@ -463,7 +463,7 @@ int main(void)
         ERRect bare_rect = {-1, -1, -1, -1};
         ERProps bare_text_props = props_default();
         bare_text_props.font_size = 14;
-        strncpy(bare_text_props.text, k_word, ER_TEXT_MAX);
+        bare_text_props.text = k_word;
         er_node_set_props(bare_text, &bare_text_props);
         er_event_set(bare_text, ER_EVENT_LAYOUT, on_layout_rect, &bare_rect);
 
@@ -473,7 +473,7 @@ int main(void)
         ERProps padded_text_props = props_default();
         padded_text_props.font_size = 14;
         padded_text_props.padding = 8;
-        strncpy(padded_text_props.text, k_word, ER_TEXT_MAX);
+        padded_text_props.text = k_word;
         er_node_set_props(padded_text, &padded_text_props);
         er_event_set(padded_text, ER_EVENT_LAYOUT, on_layout_rect, &padded_rect);
 
@@ -485,7 +485,7 @@ int main(void)
         edges_text_props.padding_horizontal = 10;
         edges_text_props.padding_top = 3;
         edges_text_props.padding_bottom = 7;
-        strncpy(edges_text_props.text, k_word, ER_TEXT_MAX);
+        edges_text_props.text = k_word;
         er_node_set_props(edges_text, &edges_text_props);
         er_event_set(edges_text, ER_EVENT_LAYOUT, on_layout_rect, &edges_rect);
 
@@ -497,7 +497,7 @@ int main(void)
         fixed_text_props.width = 100;
         fixed_text_props.height = 40;
         fixed_text_props.padding = 8;
-        strncpy(fixed_text_props.text, k_word, ER_TEXT_MAX);
+        fixed_text_props.text = k_word;
         er_node_set_props(fixed_text, &fixed_text_props);
         er_event_set(fixed_text, ER_EVENT_LAYOUT, on_layout_rect, &fixed_rect);
 
@@ -738,21 +738,21 @@ int main(void)
         ERTextSpan span;
         memset(&span, 0, sizeof(span));
 
-        strncpy(span.text, "72", ER_SPAN_TEXT_MAX);
+        span.text = "72";
         er_node_set_text_spans(spans_auto, &span, 1);
         uint32_t passes = er_layout_pass_count();
         er_commit();
         if (er_layout_pass_count() != passes + 1)
             return fail("text-spans: content-sized Text did not re-run layout");
 
-        strncpy(span.text, "68", ER_SPAN_TEXT_MAX);
+        span.text = "68";
         er_node_set_text_spans(spans_pinned, &span, 1);
         passes = er_layout_pass_count();
         er_commit();
         if (er_layout_pass_count() != passes)
             return fail("text-spans: pinned single-line Text forced a global layout pass");
 
-        strncpy(span.text, "a much longer string that has to wrap", ER_SPAN_TEXT_MAX);
+        span.text = "a much longer string that has to wrap";
         er_node_set_text_spans(spans_multi, &span, 1);
         passes = er_layout_pass_count();
         er_commit();
@@ -1007,7 +1007,7 @@ int main(void)
         ERNode* cache_text = er_node_create(ER_NODE_TEXT);
         ERProps cache_text_props = props_default(); /* width/height stay AUTO */
         cache_text_props.font_size = 16;
-        strncpy(cache_text_props.text, "measure me", ER_TEXT_MAX);
+        cache_text_props.text = "measure me";
         er_node_set_props(cache_text, &cache_text_props);
         er_tree_append_child(cache_parent, cache_text);
 
@@ -1068,7 +1068,7 @@ int main(void)
             wide_texts[text_index] = er_node_create(ER_NODE_TEXT);
             ERProps wide_texts_props = props_default(); /* width/height stay AUTO */
             wide_texts_props.font_size = 16;
-            strncpy(wide_texts_props.text, "sib", ER_TEXT_MAX);
+            wide_texts_props.text = "sib";
             er_node_set_props(wide_texts[text_index], &wide_texts_props);
             er_tree_append_child(wide_container, wide_texts[text_index]);
         }
@@ -1117,7 +1117,7 @@ int main(void)
         ERProps short_circuit_text_props = props_default();
         short_circuit_text_props.width = 60;
         short_circuit_text_props.height = 20;
-        strncpy(short_circuit_text_props.text, "fixed size, never measured", ER_TEXT_MAX);
+        short_circuit_text_props.text = "fixed size, never measured";
         er_node_set_props(short_circuit_text, &short_circuit_text_props);
         er_tree_append_child(short_circuit_mid, short_circuit_text);
         er_tree_set_root(short_circuit_root);
