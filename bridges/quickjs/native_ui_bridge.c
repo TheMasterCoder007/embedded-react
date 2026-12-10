@@ -37,7 +37,8 @@
 #define ER_BRIDGE_MAX_HANDLES (ERUI_MAX_NODES + 1)
 
 #if ERUI_MAX_NODES + 1 > 65536
-#error "ERUI_MAX_NODES is too big for a bridge handle (generation * ER_BRIDGE_MAX_HANDLES + slot) to fit a positive int32"
+#error                                                                                                                 \
+    "ERUI_MAX_NODES is too big for a bridge handle (generation * ER_BRIDGE_MAX_HANDLES + slot) to fit a positive int32"
 #endif
 
 /** @brief Invalid handle sentinel returned by createNode on failure, and the slot no handle is bound to. */
@@ -297,6 +298,17 @@ static void held_replace(const char** held, const char* replacement)
     *held = replacement;
 }
 
+/** @brief Lets go of every string in a set. Its node must no longer read them. */
+static void held_release(ERBridgeHeldText* held)
+{
+    held_replace(&held->text, NULL);
+    held_replace(&held->font_family, NULL);
+    for (int span_index = 0; span_index < ER_TEXT_MAX_SPANS; span_index++)
+    {
+        held_replace(&held->spans[span_index], NULL);
+    }
+}
+
 /** @brief Lets go of every string a slot holds. Its node must no longer read them. */
 static void held_release_slot(int32_t slot)
 {
@@ -304,13 +316,19 @@ static void held_release_slot(int32_t slot)
     {
         return;
     }
-    ERBridgeHeldText* held = &s_held_text[slot];
-    held_replace(&held->text, NULL);
-    held_replace(&held->font_family, NULL);
-    for (int span_index = 0; span_index < ER_TEXT_MAX_SPANS; span_index++)
+    held_release(&s_held_text[slot]);
+}
+
+/** @brief Empties a slot and gives back what it held, for release once its node is gone. */
+static ERBridgeHeldText held_take_slot(int32_t slot)
+{
+    ERBridgeHeldText taken = {0};
+    if (slot > 0 && slot < ER_BRIDGE_MAX_HANDLES)
     {
-        held_replace(&held->spans[span_index], NULL);
+        taken = s_held_text[slot];
+        memset(&s_held_text[slot], 0, sizeof(s_held_text[slot]));
     }
+    return taken;
 }
 
 /**
@@ -3408,9 +3426,11 @@ static void destroy_node_and_subtree(JSContext* ctx, ERNode* node)
         child = next;
     }
     const int32_t slot = slot_of_node(node);
+    /* Destroying a focused input can run JS that builds a node in this slot, so its strings leave the slot first. */
+    ERBridgeHeldText held = held_take_slot(slot);
     free_node_slot(ctx, slot);
     er_node_destroy(node);
-    held_release_slot(slot);
+    held_release(&held);
 }
 
 /**
