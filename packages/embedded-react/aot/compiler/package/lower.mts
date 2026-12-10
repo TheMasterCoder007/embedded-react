@@ -2956,6 +2956,9 @@ function keyboardTable(
   tables: ProgramTables,
 ): ProgramKeyboard {
   const byte = (value: number | null): number => (value ?? 0) & 0xff;
+  // The app's 0 is no slide, which the engine keeps as 0xffff; its own 0 is its default.
+  const slideDuration = (duration: number | null): number =>
+    duration == null ? 0 : duration <= 0 ? 0xffff : Math.min(duration, 0xfffe);
   const string = (text: string | null): number =>
     text == null ? NONE : tables.string(text);
   const programLayers = (layers: IrKeyboardKey[][][]): ProgramKey[][][] =>
@@ -2994,6 +2997,7 @@ function keyboardTable(
     keyPressedColor: keyboard.keyPressedColor ?? 0,
     keyRepeatDelay: (keyboard.keyRepeatDelay ?? 0) & 0xffff,
     keyRepeatInterval: (keyboard.keyRepeatInterval ?? 0) & 0xffff,
+    slideDuration: slideDuration(keyboard.slideDuration),
     fontFamily: string(keyboard.fontFamily),
   };
 }

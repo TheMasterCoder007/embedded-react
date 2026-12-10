@@ -249,6 +249,8 @@ export interface ProgramKeyboard {
   keyPressedColor: number;
   keyRepeatDelay: number;
   keyRepeatInterval: number;
+  /** Milliseconds, 0 for the engine's and 0xffff for no slide. */
+  slideDuration: number;
   /** The label font's family, a string index, or NONE for the built-in font. */
   fontFamily: number;
 }
@@ -850,7 +852,7 @@ function keyboardTable(keyboard: ProgramKeyboard): Uint8Array {
   writer.u16(keyboard.layouts.length);
   writer.u16(layoutLayers.length);
   writer.u16(keyboard.fontFamily);
-  writer.u16(0);
+  writer.u16(keyboard.slideDuration);
   const groups = (sizes: number[], first = 0): void => {
     for (const size of sizes) {
       writer.u16(first);

@@ -279,6 +279,7 @@ const lowerConfig = withLoc(
       fontFamily: kbdFontFamily(config.fontFamily),
       keyRepeatDelay: kbdSize(config.keyRepeatDelay),
       keyRepeatInterval: kbdSize(config.keyRepeatInterval),
+      slideDuration: kbdSize(config.slideDuration),
       panelColor: kbdColor(config.panelColor),
       keyColor: kbdColor(config.keyColor),
       keyActiveColor: kbdColor(config.keyActiveColor),

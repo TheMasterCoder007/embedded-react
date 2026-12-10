@@ -3167,6 +3167,7 @@ setKeyboardConfig({
   keyPressedColor: '#abc',
   keyRepeatDelay: 400,
   keyRepeatInterval: 60,
+  slideDuration: 0,
   fontFamily: 'Mono',
   layers: [
     [
@@ -3197,6 +3198,8 @@ export function App() {
     expect([u16(offset + 32), u16(offset + 34)]).toEqual([400, 60]);
     expect([u16(offset + 36), u16(offset + 38)]).toEqual([0, 0]);
     expect(u16(offset + 40)).not.toBe(NONE);
+    // No slide.
+    expect(u16(offset + 42)).toBe(0xffff);
     // Layers name their rows, rows their keys, each after the one before.
     const groups = Array.from({length: 5}, (_, index) => [
       u16(offset + 44 + index * 4),

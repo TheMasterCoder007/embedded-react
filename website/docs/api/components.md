@@ -908,7 +908,8 @@ updateVector(
   `labelColor` for that key, and its `icon` (`backspace`, `enter`, `shift` or `hide`) is drawn in place of its
   label, in the label colour: `{backspace: true, icon: 'backspace', color: '#46536a'}`. `fontFamily` names the label
   font, as a `<Text>`'s does. A held character, backspace or cursor key repeats after `keyRepeatDelay` ms (default 500),
-  then every `keyRepeatInterval` ms (default 80). `layouts` is an object of more layouts by name, each written as
+  then every `keyRepeatInterval` ms (default 80). The keyboard slides in and out over `slideDuration` ms (default 200),
+  and 0 shows and hides it in one frame. `layouts` is an object of more layouts by name, each written as
   `layers` is, for a [`<TextInput keyboardType>`](#textinput) to pick; they share the colours and sizes, and one
   named `numeric` replaces the built-in number pad. Call it before the first render, so every input finds its
   layout. Pass nothing to restore the built-in QWERTY. A no-op in builds without the keyboard.

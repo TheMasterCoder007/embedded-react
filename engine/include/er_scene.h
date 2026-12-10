@@ -111,7 +111,7 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 8
+#define ER_ABI 9
 #define ER_ABI_MIN 1
 
     /*----------------------------------------------------------------------------------------------------------------------
@@ -2104,6 +2104,9 @@ extern "C"
 #define ER_KEYBOARD_TYPE_NUMERIC 1U /**< the built-in number pad */
 #define ER_KEYBOARD_TYPE_CUSTOM 2U  /**< this plus n is the config's `layouts[n]` */
 
+/** @brief An ERKeyboardConfig.slide_duration_ms that shows and hides the keyboard in one frame. */
+#define ER_KEYBOARD_NO_SLIDE 0xFFFFU
+
     /** @brief Full keyboard description supplied by the app. Any color/size left 0 uses the engine default,
      *         so a caller can override just a few fields. `layers` NULL keeps the built-in QWERTY layout. */
     typedef struct ERKeyboardConfig
@@ -2124,7 +2127,8 @@ extern "C"
         uint16_t key_repeat_interval_ms; /**< time between repeats after that (0 = 80) */
         const ERKeyboardLayout* layouts; /**< more layouts, for inputs whose keyboard_type names one; NULL = none */
         uint8_t layout_count;
-        const char* font_family; /**< label font family; NULL or "" = built-in Inter */
+        const char* font_family;    /**< label font family; NULL or "" = built-in Inter */
+        uint16_t slide_duration_ms; /**< time to slide in or out (0 = 200, ER_KEYBOARD_NO_SLIDE = no slide) */
     } ERKeyboardConfig;
 
     /**

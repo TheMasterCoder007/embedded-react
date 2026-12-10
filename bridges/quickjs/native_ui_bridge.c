@@ -3902,6 +3902,11 @@ static JSValue js_set_keyboard_config(JSContext* ctx, JSValueConst this_val, int
         config->key_repeat_delay_ms = (uint16_t)number;
     if (kbd_int(ctx, config_object, "keyRepeatInterval", &number))
         config->key_repeat_interval_ms = (uint16_t)number;
+    /* A 0 from the app is no slide; the engine's 0 is its default. */
+    if (kbd_int(ctx, config_object, "slideDuration", &number))
+        config->slide_duration_ms = (uint16_t)(number <= 0                     ? ER_KEYBOARD_NO_SLIDE
+                                               : number < ER_KEYBOARD_NO_SLIDE ? number
+                                                                               : ER_KEYBOARD_NO_SLIDE - 1);
 
     JSValue layers = JS_GetPropertyStr(ctx, config_object, "layers");
     if (JS_IsArray(layers))

@@ -23,14 +23,16 @@
  *
  * taps is "x,y x,y ...": each is a press and release, with a 16 ms tick after each half. "x,y>x2,y2" is a drag
  * instead: a press at x,y, DRAG_STEPS moves to x2,y2 with a tick after each, and a release there. "x,y>x2,y2/N"
- * takes N moves, for a drag slower or faster than that. "x,y_" is a press that is never released. "@WxH" gives the
- * running app a new screen size, and the frame is then that size. The frame is written as width * height ARGB8888
- * words, little-endian, after the taps and a settle of settle_ms (SETTLE_MS when it is left out), so a scenario can
- * take its frame in the middle of an animation. Both flows get the same probe
- * native module, which the native-calls and native-events scenarios call. Its events are posted at the start of a
- * frame, as a board's frame loop posts them.
+ * takes N moves, for a drag slower or faster than that. "x,y_" is a press that is never released. "~N" runs the app
+ * for N ms. "#" starts a count of the pixels repainted from there to the final frame, printed as "damage N".
+ * "@WxH" gives the running app a new screen size, and the frame is then that size. The frame is written as width *
+ * height ARGB8888 words, little-endian, after the taps and a settle of settle_ms (SETTLE_MS when it is left out), so a
+ * scenario can take its frame in the middle of an animation. Both flows get the same probe native module, which the
+ * native-calls and native-events scenarios call. Its events are posted at the start of a frame, as a board's frame loop
+ * posts them.
  */
 
+#include "er_perf.h"
 #include "er_runtime.h"
 #include "er_scene.h"
 #include "erb_runtime.h"
@@ -369,9 +371,15 @@ static uint32_t* read_package(const char* path, size_t* package_bytes)
     return words;
 }
 
+/** @brief True once the taps ask for the damage count. */
+static bool s_damage_counted;
+/** @brief The pixels repainted since then. */
+static uint32_t s_damage_pixels;
+
 /** @brief One frame: the probe's events, the engine's clock and animations, the app's timers, then a commit. */
 static void frame(void)
 {
+    er_perf_frame_begin();
     probe_post_done();
     probe_post_named();
     probe_post_located();
@@ -386,6 +394,12 @@ static void frame(void)
         erb_tick(FRAME_MS);
     }
     er_commit();
+    er_perf_frame_end();
+    ERPerfFrame perf_frame;
+    if (s_damage_counted && er_perf_get_last(&perf_frame))
+    {
+        s_damage_pixels += perf_frame.dirty_pixels;
+    }
 }
 
 /** @brief Gives the framebuffer and the running app a new size. */
@@ -429,6 +443,23 @@ static void run_taps(const char* taps)
         {
             cursor += characters_read;
             resize(x, y);
+            continue;
+        }
+        if (sscanf(cursor, " ~%d%n", &x, &characters_read) == 1)
+        {
+            cursor += characters_read;
+            for (int elapsed_ms = 0; elapsed_ms < x; elapsed_ms += (int)FRAME_MS)
+            {
+                frame();
+            }
+            continue;
+        }
+        characters_read = 0;
+        if (sscanf(cursor, " #%n", &characters_read) == 0 && characters_read)
+        {
+            cursor += characters_read;
+            s_damage_counted = true;
+            s_damage_pixels = 0;
             continue;
         }
         characters_read = 0;
@@ -618,5 +649,9 @@ int main(int argc, char** argv)
     }
     fwrite(er_software_framebuffer(), sizeof(uint32_t), (size_t)s_width * (size_t)s_height, frame_file);
     fclose(frame_file);
+    if (s_damage_counted)
+    {
+        printf("damage %u\n", (unsigned)s_damage_pixels);
+    }
     return status;
 }

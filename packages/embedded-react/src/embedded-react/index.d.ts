@@ -1574,6 +1574,8 @@ export interface KeyboardConfig {
   keyRepeatDelay?: number;
   /** Milliseconds between repeats after that (default 80). */
   keyRepeatInterval?: number;
+  /** Milliseconds the keyboard takes to slide in or out (default 200). 0 shows and hides it in one frame. */
+  slideDuration?: number;
   layers?: KeyboardKey[][][];
   /**
    * More layouts by name, each its own layers, for a `<TextInput keyboardType>` to pick. One named `numeric`

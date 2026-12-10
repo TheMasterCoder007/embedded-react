@@ -270,16 +270,29 @@ static ERKeyboardPress s_keyboard_presses[ER_MAX_TOUCHES]; /**< By finger. */
 static ERRect s_keyboard_press_rects[ER_KEYBOARD_PRESS_RECTS_MAX];
 static uint8_t s_keyboard_press_rect_count = 0;
 static uint32_t s_keyboard_release_count = 0; /**< Times every key was released at once. */
-static ERRect s_keyboard_painted_strip;       /**< The strip the last commit left on screen; no height for none. */
+/* What the last commit left on screen: the part of the strip in view (no height for none), its layout and layer. */
+static ERRect s_keyboard_painted_strip;
+static const ERKeyboardLayer* s_keyboard_painted_layers = NULL;
+static uint8_t s_keyboard_painted_layer = 0;
+static uint32_t s_keyboard_slide_ms = 0; /**< Time into the slide: 0 hidden, the slide's duration fully up. */
+static int s_keyboard_avoid_full = 0;    /**< The scene shift once the keyboard is fully up. */
 
-/** @brief Forgets every pressed key, for when the strip repaints whole. */
+static void er_kbd_damage_key(const ERRect* rect);
+
+/** @brief Forgets every pressed key, repainting each. */
 static void keyboard_release_keys(void)
 {
     s_keyboard_release_count++;
     for (uint8_t finger_id = 0U; finger_id < ER_MAX_TOUCHES; finger_id++)
+    {
+        if (s_keyboard_presses[finger_id].key)
+            er_kbd_damage_key(&s_keyboard_presses[finger_id].rect);
         s_keyboard_presses[finger_id].key = NULL;
+    }
 }
 #endif
+/** The focused input's keyboard type, kept after a blur for the keyboard to slide away with. */
+static uint8_t s_keyboard_type = ER_KEYBOARD_TYPE_DEFAULT;
 static ERKeyboardListener s_keyboard_listener = NULL; /**< Told when the keyboard shows or hides. */
 static void* s_keyboard_listener_data = NULL;
 static bool s_keyboard_shown = false;  /**< What the listener was last told. */
@@ -4142,8 +4155,6 @@ void er_node_destroy(ERNode* node)
     if (was_focused)
     {
         s_focused_input_tag = ER_INVALID_TAG;
-        s_keyboard_dirty = true;
-        s_keyboard_layer = 0;
         s_keyboard_return_layer = ER_KEYBOARD_NO_RETURN_LAYER;
 #if ERUI_ONSCREEN_KEYBOARD
         keyboard_release_keys();
@@ -4646,6 +4657,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
                 if (node->tag == s_focused_input_tag)
                 {
                     /* The keyboard on screen is this input's: swap its layout. */
+                    s_keyboard_type = props->keyboard_type;
                     s_keyboard_dirty = true;
                     s_keyboard_layer = 0;
                     s_keyboard_return_layer = ER_KEYBOARD_NO_RETURN_LAYER;
@@ -4785,8 +4797,9 @@ void er_text_input_focus(ERNode* node)
         return;
 
     s_focus_changes++;
-    s_keyboard_dirty = true; /* focus is changing → repaint the on-screen keyboard strip (show or hide) */
-    s_keyboard_layer = 0;    /* a freshly focused input starts on its layout's first layer */
+    /* A freshly focused input starts on its layout's first layer. A blur keeps the layer, to slide away on. */
+    if (node)
+        s_keyboard_layer = 0;
     s_keyboard_return_layer = ER_KEYBOARD_NO_RETURN_LAYER;
 #if ERUI_ONSCREEN_KEYBOARD
     keyboard_release_keys();
@@ -4826,6 +4839,7 @@ void er_text_input_focus(ERNode* node)
 
     node->is_focused = true;
     s_focused_input_tag = node->tag;
+    s_keyboard_type = node->props.text_input.keyboard_type;
     s_input_cursor = (uint16_t)strlen(node->input_text);
     er_mark_dirty_upward(node);
 
@@ -5711,8 +5725,7 @@ static const ERKeyboardConfig* er_kbd_cfg(void)
 static const ERKeyboardLayer* er_kbd_layers(uint8_t* count)
 {
     const ERKeyboardConfig* config = er_kbd_cfg();
-    const ERNode* input = er_get_node(s_focused_input_tag);
-    const uint8_t type = input ? input->props.text_input.keyboard_type : ER_KEYBOARD_TYPE_DEFAULT;
+    const uint8_t type = s_keyboard_type;
     if (type >= ER_KEYBOARD_TYPE_CUSTOM)
     {
         const uint8_t layout_index = (uint8_t)(type - ER_KEYBOARD_TYPE_CUSTOM);
@@ -5784,6 +5797,7 @@ static int er_kbd_rows(void)
 #define ER_KEYBOARD_PANEL_COLOR 0xFF12181FU
 #define ER_KEYBOARD_REPEAT_DELAY_MS 500U
 #define ER_KEYBOARD_REPEAT_INTERVAL_MS 80U
+#define ER_KEYBOARD_SLIDE_DURATION_MS 200U
 /** @brief Repeats one tick types at most, so a long frame does not type a burst. */
 #define ER_KEYBOARD_REPEATS_PER_TICK 4U
 
@@ -5824,6 +5838,53 @@ bool er_keyboard_get_frame(ERRect* frame)
     return true;
 }
 
+/** @brief How long the keyboard takes to slide in or out, 0 for no slide. */
+static uint32_t er_kbd_slide_duration(void)
+{
+    const ERKeyboardConfig* config = er_kbd_cfg();
+    if (config->slide_duration_ms == ER_KEYBOARD_NO_SLIDE)
+        return 0U;
+    return config->slide_duration_ms ? config->slide_duration_ms : ER_KEYBOARD_SLIDE_DURATION_MS;
+}
+
+/** @brief How far up the keyboard is: 0 hidden, 1 fully up. Eased, fastest near hidden. */
+static float er_kbd_shown_fraction(void)
+{
+    const uint32_t duration_ms = er_kbd_slide_duration();
+    if (duration_ms == 0U)
+        return er_keyboard_active() ? 1.0f : 0.0f;
+    if (s_keyboard_slide_ms >= duration_ms)
+        return 1.0f;
+    const float left = 1.0f - (float)s_keyboard_slide_ms / (float)duration_ms;
+    return 1.0f - left * left * left;
+}
+
+/** @brief True while any of the keyboard is drawn: up, or sliding away. */
+static bool er_kbd_visible(void)
+{
+    return er_keyboard_active() || (er_kbd_slide_duration() != 0U && s_keyboard_slide_ms > 0U);
+}
+
+/** @brief Pixels the strip is drawn below its place while it slides. */
+static int er_kbd_slide_offset(int strip_height)
+{
+    return strip_height - (int)((float)strip_height * er_kbd_shown_fraction() + 0.5f);
+}
+
+/** @brief The part of the strip in view. No height when none is. */
+static void er_kbd_visible_rect(int screen_width, int screen_height, ERRect* out)
+{
+    *out = (ERRect){0};
+    if (!er_kbd_visible())
+        return;
+    er_keyboard_rect(screen_width, screen_height, out);
+    const int offset = er_kbd_slide_offset(out->height);
+    out->y += offset;
+    out->height -= offset;
+    if (out->height <= 0)
+        *out = (ERRect){0};
+}
+
 /** One laid-out key: its screen rect, the source key descriptor, and whether to draw it highlighted. */
 typedef struct
 {
@@ -5833,21 +5894,24 @@ typedef struct
 } ERKbdHit1;
 typedef void (*er_kbd_key_fn)(const ERKbdHit1* key, void* user_data);
 
-/** Invokes `fn` for every key of the active layer, positioned span-proportionally and centred per row. */
-static void er_kbd_foreach(int screen_width, int screen_height, er_kbd_key_fn callback, void* user_data)
+/** Invokes `fn` for every key of a layer, positioned span-proportionally and centred per row, where the slide
+ *  has them. */
+static void er_kbd_foreach_in_layer(
+    uint8_t layer_index, int screen_width, int screen_height, er_kbd_key_fn callback, void* user_data)
 {
     const ERKeyboardConfig* config = er_kbd_cfg();
     uint8_t layer_count;
     const ERKeyboardLayer* layers = er_kbd_layers(&layer_count);
-    if (s_keyboard_layer >= layer_count)
+    if (layer_index >= layer_count)
         return;
     ERRect strip;
     er_keyboard_rect(screen_width, screen_height, &strip);
+    strip.y += er_kbd_slide_offset(strip.height);
     const int grid = config->grid_columns ? (int)config->grid_columns : ER_KEYBOARD_GRID_COLUMNS;
     const int column_width = strip.width / grid;
     const int row_height = er_kbd_row_h(screen_height);
     const int gap = config->key_gap_px ? (int)config->key_gap_px : ER_KEYBOARD_KEY_GAP;
-    const ERKeyboardLayer* layer = &layers[s_keyboard_layer];
+    const ERKeyboardLayer* layer = &layers[layer_index];
 
     for (uint8_t row_index = 0; row_index < layer->count; row_index++)
     {
@@ -5868,11 +5932,75 @@ static void er_kbd_foreach(int screen_width, int screen_height, er_kbd_key_fn ca
             hit.width = span * column_width - 2 * gap;
             hit.height = row_height - 2 * gap;
             hit.key = key;
-            hit.highlight = (key->type == ER_KEYBOARD_KEY_LAYER && key->highlight_layer == s_keyboard_layer);
+            hit.highlight = (key->type == ER_KEYBOARD_KEY_LAYER && key->highlight_layer == layer_index);
             callback(&hit, user_data);
             column += span;
         }
     }
+}
+
+/** Invokes `fn` for every key of the active layer. */
+static void er_kbd_foreach(int screen_width, int screen_height, er_kbd_key_fn callback, void* user_data)
+{
+    er_kbd_foreach_in_layer(s_keyboard_layer, screen_width, screen_height, callback, user_data);
+}
+
+/** @brief The label a key shows. */
+static const char* er_kbd_label(const ERKeyboardKey* key)
+{
+    const char* label = key->label ? key->label : key->text;
+    return label ? label : "";
+}
+
+/** A key looked for in another layer. */
+typedef struct
+{
+    const ERKbdHit1* wanted;
+    bool found;
+} ERKbdMatch;
+
+/** Finds a key that draws the same pixels as the wanted one. */
+static void er_kbd_match_one(const ERKbdHit1* hit, void* user_data)
+{
+    ERKbdMatch* match = (ERKbdMatch*)user_data;
+    const ERKbdHit1* wanted = match->wanted;
+    if (match->found || hit->x != wanted->x || hit->y != wanted->y || hit->width != wanted->width
+        || hit->height != wanted->height)
+        return;
+    match->found = hit->highlight == wanted->highlight && hit->key->icon == wanted->key->icon
+                   && hit->key->fill_color == wanted->key->fill_color
+                   && hit->key->label_color == wanted->key->label_color
+                   && strcmp(er_kbd_label(hit->key), er_kbd_label(wanted->key)) == 0;
+}
+
+/** The layer a layer switch is compared with, and where its damage goes. */
+typedef struct
+{
+    uint8_t other_layer;
+    int screen_width, screen_height;
+    ERDamageSet* damage;
+    int root_left, root_top, root_right, root_bottom;
+} ERKbdLayerDiff;
+
+/** Damages a key the other layer does not draw the same. */
+static void er_kbd_diff_one(const ERKbdHit1* hit, void* user_data)
+{
+    const ERKbdLayerDiff* diff = (const ERKbdLayerDiff*)user_data;
+    ERKbdMatch match = {hit, false};
+    er_kbd_foreach_in_layer(diff->other_layer, diff->screen_width, diff->screen_height, er_kbd_match_one, &match);
+    if (match.found)
+        return;
+    add_damage(diff->damage,
+               hit->x,
+               hit->y,
+               hit->width,
+               hit->height,
+               diff->root_left,
+               diff->root_top,
+               diff->root_right,
+               diff->root_bottom);
+    report_repaint_clamped(
+        hit->x, hit->y, hit->width, hit->height, diff->root_left, diff->root_top, diff->root_right, diff->root_bottom);
 }
 
 /* The key icons, as stroked lines on a 24-unit square: each run is a point count, then that many x, y pairs. A
@@ -5975,12 +6103,12 @@ static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
     const int radius = config->key_radius_px ? (int)config->key_radius_px : ER_KEYBOARD_KEY_RADIUS;
     const int font_size = config->font_size_px ? (int)config->font_size_px : ER_KEYBOARD_FONT_SIZE;
     er_rrect_fill_bordered(fill_color, 0xFF000000U, 0, hit->x, hit->y, hit->width, hit->height, radius);
-    const char* label = hit->key->label ? hit->key->label : hit->key->text;
+    const char* label = er_kbd_label(hit->key);
     if (hit->key->icon != ER_KEYBOARD_ICON_NONE)
     {
         er_kbd_draw_icon(hit, label_color, font_size);
     }
-    else if (label && label[0] && label[0] != ' ') /* the space bar (text " ") stays blank */
+    else if (label[0] && label[0] != ' ') /* the space bar (text " ") stays blank */
     {
         ERTextRenderParams params;
         memset(&params, 0, sizeof(params));
@@ -6000,17 +6128,20 @@ static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
 
 void er_keyboard_draw(int screen_width, int screen_height)
 {
-    if (!er_keyboard_active())
-        return;
     const ERKeyboardConfig* config = er_kbd_cfg();
     ERRect strip;
-    er_keyboard_rect(screen_width, screen_height, &strip);
+    er_kbd_visible_rect(screen_width, screen_height, &strip);
+    if (strip.height <= 0)
+        return;
+    /* Clipped to the part in view: the keys of a sliding keyboard run off the screen. */
+    er_push_clip_rect(strip.x, strip.y, strip.width, strip.height);
     er_blit_fill(config->panel_color ? config->panel_color : ER_KEYBOARD_PANEL_COLOR,
                  strip.x,
                  strip.y,
                  strip.width,
                  strip.height);
     er_kbd_foreach(screen_width, screen_height, er_kbd_draw_key, (void*)config);
+    er_pop_clip_rect();
 }
 
 /** Hit-test accumulator: the first key under (x, y), and its rect. */
@@ -6080,6 +6211,15 @@ static void er_kbd_type_key(const ERKeyboardKey* key)
 void er_keyboard_tick(uint32_t delta_ms)
 {
     const ERKeyboardConfig* config = er_kbd_cfg();
+    const uint32_t slide_duration_ms = er_kbd_slide_duration();
+    if (s_keyboard_slide_ms > slide_duration_ms)
+        s_keyboard_slide_ms = slide_duration_ms;
+    if (!er_keyboard_active())
+        s_keyboard_slide_ms = s_keyboard_slide_ms > delta_ms ? s_keyboard_slide_ms - delta_ms : 0U;
+    else if (slide_duration_ms - s_keyboard_slide_ms > delta_ms)
+        s_keyboard_slide_ms += delta_ms;
+    else
+        s_keyboard_slide_ms = slide_duration_ms;
     const uint32_t delay_ms = config->key_repeat_delay_ms ? config->key_repeat_delay_ms : ER_KEYBOARD_REPEAT_DELAY_MS;
     const uint32_t interval_ms =
         config->key_repeat_interval_ms ? config->key_repeat_interval_ms : ER_KEYBOARD_REPEAT_INTERVAL_MS;
@@ -6121,7 +6261,7 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
     const int screen_width = (int)root->computed.width;
     const int screen_height = (int)root->computed.height;
     ERRect strip;
-    er_keyboard_rect(screen_width, screen_height, &strip);
+    er_kbd_visible_rect(screen_width, screen_height, &strip);
     if (x < strip.x || x >= strip.x + strip.width || y < strip.y || y >= strip.y + strip.height)
     {
         er_kbd_set_pressed(NULL, NULL, finger_id); /* the finger left the keyboard */
@@ -6141,8 +6281,7 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
             {
                 case ER_KEYBOARD_KEY_LAYER:
                     s_keyboard_return_layer = search.key->one_shot ? s_keyboard_layer : ER_KEYBOARD_NO_RETURN_LAYER;
-                    s_keyboard_layer = search.key->layer;
-                    s_keyboard_dirty = true; /* the whole keyboard relabels → repaint its strip next commit */
+                    s_keyboard_layer = search.key->layer; /* the next commit repaints the keys that change */
                     keyboard_release_keys();
                     break;
                 case ER_KEYBOARD_KEY_DONE:
@@ -6173,7 +6312,6 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
                         /* The character a one-shot layer key waited for. */
                         s_keyboard_layer = s_keyboard_return_layer;
                         s_keyboard_return_layer = ER_KEYBOARD_NO_RETURN_LAYER;
-                        s_keyboard_dirty = true;
                         keyboard_release_keys();
                     }
                     if (s_keyboard_release_count == release_count)
@@ -6433,6 +6571,9 @@ void er_reset(void)
     keyboard_release_keys();
     s_keyboard_press_rect_count = 0;
     s_keyboard_painted_strip = (ERRect){0};
+    s_keyboard_painted_layers = NULL;
+    s_keyboard_slide_ms = 0U;
+    s_keyboard_avoid_full = 0;
 #endif
     s_last_cursor_phase = ER_CURSOR_PHASE_UNKNOWN;
 
@@ -6696,13 +6837,14 @@ void er_commit(void)
 
 #if ERUI_ONSCREEN_KEYBOARD
     /* Keyboard avoidance: shift the whole scene UP just enough that the focused input clears the on-screen
-     * keyboard (0 when no input is focused or it is already above the strip). A change moves the whole scene,
+     * keyboard (0 when no input is focused or it is already above the strip), less while the keyboard slides.
+     * A change moves the whole scene,
      * so force a full repaint that frame; while stable, node_screen_rect applies the same offset so damage
      * tracking stays exact. */
     {
-        int avoid_y = 0;
         if (er_keyboard_active())
         {
+            s_keyboard_avoid_full = 0;
             ERNode* input = er_get_node(s_focused_input_tag);
             if (input)
             {
@@ -6712,9 +6854,15 @@ void er_commit(void)
                     (int)input->animated.y + (int)input->animated.height; /* unshifted layout pos */
                 const int needed = input_bottom + ER_KEYBOARD_INPUT_CLEARANCE - strip.y;
                 if (needed > 0)
-                    avoid_y = needed;
+                    s_keyboard_avoid_full = needed;
             }
         }
+        else if (!er_kbd_visible())
+        {
+            s_keyboard_avoid_full = 0;
+        }
+        /* The shift moves with the keyboard as it slides. */
+        const int avoid_y = (int)((float)s_keyboard_avoid_full * er_kbd_shown_fraction() + 0.5f);
         if (avoid_y != s_keyboard_avoid_y)
         {
             s_keyboard_avoid_y = avoid_y;
@@ -6840,13 +6988,29 @@ void er_commit(void)
                                    render_bottom);
         }
 #if ERUI_ONSCREEN_KEYBOARD
-        /* On-screen keyboard show/hide/layer-switch: repaint its bottom strip once (then GRAM retains it). */
+        /* The keyboard: its strip when it shows, hides, slides or changes layout, and on a layer switch the
+         * keys that change. The panel keeps the rest. */
+        uint8_t keyboard_layer_count = 0U;
+        ERRect keyboard_strip;
+        er_kbd_visible_rect((int)root->computed.width, (int)root->computed.height, &keyboard_strip);
+        const ERKeyboardLayer* keyboard_layers =
+            keyboard_strip.height > 0 ? er_kbd_layers(&keyboard_layer_count) : NULL;
+        if (keyboard_layers != s_keyboard_painted_layers
+            || memcmp(&keyboard_strip, &s_keyboard_painted_strip, sizeof(keyboard_strip)) != 0)
+            s_keyboard_dirty = true;
         if (s_keyboard_dirty)
         {
-            /* The strip on screen too: the layout that drew it may have been taller. */
-            ERRect strips[2] = {s_keyboard_painted_strip, {0}};
-            if (er_keyboard_active())
-                er_keyboard_rect((int)root->computed.width, (int)root->computed.height, &strips[1]);
+            /* The strip on screen too: it may have been taller, or higher up. */
+            const ERRect strips[2] = {s_keyboard_painted_strip, keyboard_strip};
+            /* The scene is repainted where the strip uncovers it. Under an opaque strip it is left alone. */
+            const uint32_t panel_color =
+                er_kbd_cfg()->panel_color ? er_kbd_cfg()->panel_color : ER_KEYBOARD_PANEL_COLOR;
+            const bool uncovers = s_keyboard_painted_strip.height > 0
+                                  && (keyboard_strip.height <= 0 || keyboard_strip.y > s_keyboard_painted_strip.y
+                                      || keyboard_strip.x != s_keyboard_painted_strip.x
+                                      || keyboard_strip.width != s_keyboard_painted_strip.width);
+            if (uncovers || (panel_color >> 24) != 0xFFU)
+                root->dirty = true;
             for (int strip_index = 0; strip_index < 2; strip_index++)
             {
                 const ERRect* strip = &strips[strip_index];
@@ -6870,6 +7034,22 @@ void er_commit(void)
                                        render_right,
                                        render_bottom);
             }
+        }
+        else if (keyboard_layers && s_keyboard_layer != s_keyboard_painted_layer)
+        {
+            /* Each layer's keys against the other's: the keys that went, and the keys that came. */
+            ERKbdLayerDiff diff = {s_keyboard_painted_layer,
+                                   (int)root->computed.width,
+                                   (int)root->computed.height,
+                                   &damage,
+                                   render_left,
+                                   render_top,
+                                   render_right,
+                                   render_bottom};
+            er_kbd_foreach_in_layer(s_keyboard_layer, diff.screen_width, diff.screen_height, er_kbd_diff_one, &diff);
+            diff.other_layer = s_keyboard_layer;
+            er_kbd_foreach_in_layer(
+                s_keyboard_painted_layer, diff.screen_width, diff.screen_height, er_kbd_diff_one, &diff);
         }
         /* A press or release repaints its key alone. Reported too, since no node is dirty for it. */
         for (uint8_t rect_index = 0U; !s_keyboard_dirty && rect_index < s_keyboard_press_rect_count; rect_index++)
@@ -7631,7 +7811,6 @@ void er_commit(void)
              * "do the bookkeeping, emit nothing": parent_dirty = false alone would not do it, since
              * the dirty chain reaches the ROOT and its background would repaint the whole screen. */
             render_tree(root, false, true, 0, s_keyboard_avoid_y);
-            er_keyboard_draw((int)root->computed.width, (int)root->computed.height);
         }
         else if (render_full)
         {
@@ -7806,9 +7985,10 @@ void er_commit(void)
     s_keyboard_dirty = false; /* the keyboard strip (if any) was repainted this commit */
 #if ERUI_ONSCREEN_KEYBOARD
     s_keyboard_press_rect_count = 0;
-    s_keyboard_painted_strip = (ERRect){0};
-    if (er_keyboard_active())
-        er_keyboard_rect((int)root->computed.width, (int)root->computed.height, &s_keyboard_painted_strip);
+    er_kbd_visible_rect((int)root->computed.width, (int)root->computed.height, &s_keyboard_painted_strip);
+    uint8_t painted_layer_count = 0U;
+    s_keyboard_painted_layers = s_keyboard_painted_strip.height > 0 ? er_kbd_layers(&painted_layer_count) : NULL;
+    s_keyboard_painted_layer = s_keyboard_layer;
 #endif
     er_damage_set_clear(&s_removed_set); /* consumed (or covered by a full repaint) this commit */
 

@@ -1000,6 +1000,11 @@ static void test_keyboard(void)
     keyboard()->keys[1].one_shot = 1;
     base()->minor = ERB_FORMAT_MINOR_KEY_ONE_SHOT - 1u;
     EXPECT(ERB_OK, "a keyboard from before one-shot layer keys");
+    base()->minor = ERB_FORMAT_MINOR;
+    keyboard()->keys[1].one_shot = 0;
+    keyboard()->slide_duration = 300;
+    EXPECT(ERB_OK, "a slide duration");
+    keyboard()->slide_duration = 0;
     keyboard_layouts();
     EXPECT(ERB_OK, "named layouts");
     keyboard_layouts()->layer_count = 2;
