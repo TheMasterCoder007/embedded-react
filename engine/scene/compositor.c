@@ -7902,8 +7902,12 @@ void er_commit(void)
                  * invisible — so the loop sustains itself until reboot.
                  *
                  * Scrolling it back into view still repaints it: er_mark_dirty_upward marks the scroller
-                 * source_dirty, so its viewport enters the damage and the walk reaches the child again. */
-                if (new_width <= 0 || new_height <= 0)
+                 * source_dirty, so its viewport enters the damage and the walk reaches the child again.
+                 *
+                 * The same holds for a node that is off the screen: a clipped walk never reaches it. */
+                const bool off_screen = new_x >= render_right || new_y >= render_bottom
+                                        || new_x + new_width <= render_left || new_y + new_height <= render_top;
+                if (new_width <= 0 || new_height <= 0 || off_screen)
                     node->has_last_paint = false;
             }
         }
