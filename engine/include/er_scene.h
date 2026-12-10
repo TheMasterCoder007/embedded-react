@@ -2110,7 +2110,7 @@ extern "C"
 
     /** @brief What the keyboard's done keys read while a TextInput has the focus (ERProps.return_key_type). Any but
      *         the default replaces the key's own label or icon. */
-#define ER_RETURN_KEY_DEFAULT 0U /**< the key's own label */
+#define ER_RETURN_KEY_DEFAULT 0U /**< the key's own label, or a return arrow while the key adds a line */
 #define ER_RETURN_KEY_DONE 1U
 #define ER_RETURN_KEY_GO 2U
 #define ER_RETURN_KEY_NEXT 3U
