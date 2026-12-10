@@ -69,8 +69,10 @@ interface Scenario {
   /** Build with no sizes named. */
   everySize?: boolean;
   listCap?: number;
-  /** Taps, drags and holds (`x,y`, `x,y>x2,y2`, `x,y>x2,y2/steps`, `x,y_`), resizes (`@WxH`) and wall clock sets (`!clock`), in order. */
+  /** Taps, drags and holds (`x,y`, `x,y>x2,y2`, `x,y>x2,y2/steps`, `x,y_`), waits (`~ms`), resizes (`@WxH`), wall clock sets (`!clock`) and the start of the damage count (`#`), in order. */
   taps?: string;
+  /** The most pixels the app may repaint from the `#` in its taps to its final frame. */
+  damage?: number;
   /** The size the taps leave the app at, when they resize it. */
   resized?: Size;
   /** The scenario whose golden image the frame must match, when it isn't its own. */
@@ -113,7 +115,7 @@ const everySize = (name: string, file: string, sizes: Size[]): Scenario[] =>
     everySize: true,
   }));
 
-// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag (of 8 moves, or of N with "/N" after it), "x,y_" is a press that is never released, and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
+// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag (of 8 moves, or of N with "/N" after it), "x,y_" is a press that is never released, "~N" runs the app for N ms, "#" starts the count of repainted pixels that `damage` limits, and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
 // takes the frame (500 when it is left out), so a scenario can sample an animation as it runs. `release` builds the
 // package for release, without its debug table.
 const SCENARIOS: Scenario[] = [
@@ -160,7 +162,7 @@ const SCENARIOS: Scenario[] = [
     name: 'inputs-typed',
     file: fixture('inputs'),
     screen: PORTRAIT,
-    taps: '36,103 120,30 140,247 177,217',
+    taps: '36,103 120,30 ~250 140,247 177,217',
   },
   {name: 'counter', file: fixture('counter'), screen: PORTRAIT},
   // Four presses of +, one of -, then the toggle.
@@ -1146,19 +1148,74 @@ const SCENARIOS: Scenario[] = [
     screen: PORTRAIT,
     taps: '120,30',
   },
+  // Part way through the slide in. Each frame repaints the strip in view.
+  {
+    name: 'keyboard-slide-in',
+    file: fixture('keyboard'),
+    screen: PORTRAIT,
+    taps: '# 120,30',
+    settle: 64,
+    damage: 88000,
+    flowA: true,
+  },
+  // "a", then done: part way through the slide out.
+  {
+    name: 'keyboard-slide-out',
+    file: fixture('keyboard'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 24,245 # 120,305',
+    settle: 64,
+    damage: 95000,
+    flowA: true,
+  },
+  // The shift layer: the space bar is the same on both layers, and is left alone. The whole strip is 21,600 pixels.
+  {
+    name: 'keyboard-layer-switch',
+    file: fixture('keyboard'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 # 24,275',
+    settle: 64,
+    damage: 17000,
+    flowA: true,
+  },
+  // An input the keyboard would cover: part way in, the scene has shifted part of the way.
+  {
+    name: 'keyboard-slide-shift',
+    file: fixture('keyboard-slide'),
+    screen: PORTRAIT,
+    taps: '120,246',
+    settle: 64,
+    flowA: true,
+  },
+  // And typed in once it is up.
+  {
+    name: 'keyboard-slide-shifted',
+    file: fixture('keyboard-slide'),
+    screen: PORTRAIT,
+    taps: '120,246 ~250 30,215',
+    flowA: true,
+  },
+  // No slide: the key tapped straight after the input types.
+  {
+    name: 'keyboard-no-slide',
+    file: fixture('keyboard-no-slide'),
+    screen: PORTRAIT,
+    taps: '120,30 30,215',
+    flowA: true,
+  },
   // "ab", the shift layer (its key lit), "C", a backspace, "E" and a space.
   {
     name: 'keyboard-typed',
     file: fixture('keyboard'),
     screen: PORTRAIT,
-    taps: '120,30 24,245 72,245 24,275 120,245 216,275 216,245 120,275',
+    taps: '120,30 ~250 24,245 72,245 24,275 120,245 216,275 216,245 120,275',
   },
   // "a" typed and let go, then a finger held on "b": that key alone draws pressed.
   {
     name: 'keyboard-pressed',
     file: fixture('keyboard'),
     screen: PORTRAIT,
-    taps: '120,30 24,245 72,245_',
+    taps: '120,30 ~250 24,245 72,245_',
     flowA: true,
   },
   // A finger held on "a": typed once, then four repeats.
@@ -1166,7 +1223,7 @@ const SCENARIOS: Scenario[] = [
     name: 'keyboard-repeat',
     file: fixture('keyboard'),
     screen: PORTRAIT,
-    taps: '120,30 24,245_',
+    taps: '120,30 ~250 24,245_',
     settle: 950,
     flowA: true,
   },
@@ -1175,7 +1232,7 @@ const SCENARIOS: Scenario[] = [
     name: 'keyboard-one-shot',
     file: fixture('keyboard-one-shot'),
     screen: PORTRAIT,
-    taps: '120,30 24,275 24,245 72,245',
+    taps: '120,30 ~250 24,275 24,245 72,245',
     flowA: true,
   },
   // Then done, which puts the keyboard away.
@@ -1183,7 +1240,7 @@ const SCENARIOS: Scenario[] = [
     name: 'keyboard-done',
     file: fixture('keyboard'),
     screen: PORTRAIT,
-    taps: '120,30 24,245 72,245 120,305',
+    taps: '120,30 ~250 24,245 72,245 120,305',
   },
   // "abcde", a tap between "b" and "c", "e", left twice, "d", right and a backspace: "adecde", the cursor after "ad".
   // The settle time ends the scenario while the cursor shows.
@@ -1191,7 +1248,7 @@ const SCENARIOS: Scenario[] = [
     name: 'keyboard-cursor',
     file: fixture('keyboard-cursor'),
     screen: PORTRAIT,
-    taps: '120,30 24,245 72,245 120,245 168,245 216,245 40,30 216,245 24,275 24,275 168,245 72,275 216,275',
+    taps: '120,30 ~250 24,245 72,245 120,245 168,245 216,245 40,30 216,245 24,275 24,275 168,245 72,275 216,275',
     settle: 750,
     flowA: true,
   },
@@ -1206,7 +1263,7 @@ const SCENARIOS: Scenario[] = [
     name: 'keyboard-key-look',
     file: fixture('keyboard-key-look'),
     screen: PORTRAIT,
-    taps: '120,30 24,235 216,235 216,269',
+    taps: '120,30 ~250 24,235 216,235 216,269',
     flowA: true,
   },
   // Its shift key, an icon, lit on the layer it switches to: "qA".
@@ -1214,7 +1271,7 @@ const SCENARIOS: Scenario[] = [
     name: 'keyboard-key-look-shift',
     file: fixture('keyboard-key-look'),
     screen: PORTRAIT,
-    taps: '120,30 24,235 24,269 72,269',
+    taps: '120,30 ~250 24,235 24,269 72,269',
     flowA: true,
   },
   // The second input brings up the engine's number pad: "120".
@@ -1222,7 +1279,7 @@ const SCENARIOS: Scenario[] = [
     name: 'keyboard-layouts-numeric',
     file: fixture('keyboard-layouts'),
     screen: PORTRAIT,
-    taps: '120,76 30,215 90,215 90,305',
+    taps: '120,76 ~250 30,215 90,215 90,305',
     flowA: true,
   },
   // Then the third, whose named layout is two rows: the strip shrinks. "c", its second layer, "E".
@@ -1230,7 +1287,7 @@ const SCENARIOS: Scenario[] = [
     name: 'keyboard-layouts-named',
     file: fixture('keyboard-layouts'),
     screen: PORTRAIT,
-    taps: '120,76 30,215 90,215 90,305 120,122 90,275 228,275 162,275',
+    taps: '120,76 ~250 30,215 90,215 90,305 120,122 90,275 228,275 162,275',
     flowA: true,
   },
   // Then the first, which names no layout: the app's default one. "yz".
@@ -1238,7 +1295,7 @@ const SCENARIOS: Scenario[] = [
     name: 'keyboard-layouts-default',
     file: fixture('keyboard-layouts'),
     screen: PORTRAIT,
-    taps: '120,76 30,215 90,215 90,305 120,122 90,275 228,275 162,275 120,30 180,245 60,275',
+    taps: '120,76 ~250 30,215 90,215 90,305 120,122 90,275 228,275 162,275 120,30 180,245 60,275',
     flowA: true,
   },
   // One package with named panels, at each of them.
@@ -1414,7 +1471,7 @@ const SCENARIOS: Scenario[] = [
     name: 'keyboard-dismiss-typing',
     file: fixture('keyboard-dismiss'),
     screen: PORTRAIT,
-    taps: '120,30 140,247',
+    taps: '120,30 ~250 140,247',
     flowA: true,
   },
   // then "i", whose onChangeText dismisses the keyboard: it hides, and onBlur runs.
@@ -1422,7 +1479,7 @@ const SCENARIOS: Scenario[] = [
     name: 'keyboard-dismiss',
     file: fixture('keyboard-dismiss'),
     screen: PORTRAIT,
-    taps: '120,30 140,247 177,217',
+    taps: '120,30 ~250 140,247 177,217',
     flowA: true,
   },
   // A scrollTo fires onScroll: the text and the indicator follow, and the header hides.
@@ -1540,7 +1597,7 @@ const SCENARIOS: Scenario[] = [
     name: 'controls-submit',
     file: fixture('controls'),
     screen: PORTRAIT,
-    taps: '120,84 215,307',
+    taps: '120,84 ~250 215,307',
   },
   {name: 'events', file: fixture('events'), screen: PORTRAIT},
   // A press held still past delayLongPress, then a drag across the touch box.
@@ -1898,7 +1955,13 @@ function compareScenario(
     String(scenario.settle ?? 500),
   ];
   if (scenario.fault === undefined) {
-    run(host(), hostArgs);
+    const {stdout} = run(host(), hostArgs);
+    if (scenario.damage !== undefined) {
+      const damage = Number(/^damage (\d+)$/m.exec(stdout)?.[1] ?? NaN);
+      if (!(damage <= scenario.damage)) {
+        return `repainted ${damage} pixels, over the ${scenario.damage} allowed`;
+      }
+    }
   } else {
     const stopped = spawnSync(host(), hostArgs, {encoding: 'utf8'});
     const expected = `the app stopped: ${scenario.fault}\n`;

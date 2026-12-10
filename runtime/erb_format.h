@@ -35,7 +35,7 @@
 #define ERB_FORMAT_MAJOR 1u
 
 /** @brief Additions within the major. A package's minor may be at most this. */
-#define ERB_FORMAT_MINOR 27u
+#define ERB_FORMAT_MINOR 28u
 
 /** @brief The minor whose table directory names each table's panel. Before it, every table is every panel's. */
 #define ERB_FORMAT_MINOR_PANELS 4u
@@ -94,6 +94,9 @@
 
 /** @brief The minor whose keyboard layer keys may be one-shot. Before it, the byte is padding. */
 #define ERB_FORMAT_MINOR_KEY_ONE_SHOT 27u
+
+/** @brief The minor whose keyboard table header holds the slide duration. Before it, the word is padding. */
+#define ERB_FORMAT_MINOR_KEYBOARD_SLIDE 28u
 
 /** @brief The container tag of a Flow B package. */
 #define ERB_TAG "erb"
@@ -401,6 +404,8 @@ enum
 #define ERB_KEYBOARD_LAYOUT_COUNT_AT 36u        /**< Named layouts, since minor 25. */
 #define ERB_KEYBOARD_LAYOUT_LAYER_COUNT_AT 38u  /**< The layers they have in all, since minor 25. */
 #define ERB_KEYBOARD_FONT_FAMILY_AT 40u         /**< A string, or ERB_NONE for the built-in font, since minor 26. */
+/** Milliseconds, 0 for the engine's and ER_KEYBOARD_NO_SLIDE for no slide, since minor 28. */
+#define ERB_KEYBOARD_SLIDE_DURATION_AT 42u
 #define ERB_KEYBOARD_FIRST_AT 0u
 #define ERB_KEYBOARD_COUNT_AT 2u
 #define ERB_KEY_LABEL_AT 0u /**< A string, or ERB_NONE for none. */

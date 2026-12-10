@@ -294,7 +294,8 @@ The `keyboard` table is `setKeyboardConfig`: a 44-byte header, `layer_count u16`
 `key_count u16`, `row_height u16`, `grid_columns u8`, `key_gap u8`, `key_radius u8`, `font_size u8`, then the
 panel, key, active key, label and pressed key colors (`u32` each), `key_repeat_delay u16` and
 `key_repeat_interval u16` in milliseconds, `layout_count u16` and `layout_layer_count u16`, and
-`font_family u16` (a string, or `0xFFFF` for the built-in font) with two bytes of padding. Before minor 26 the
+`font_family u16` (a string, or `0xFFFF` for the built-in font) and `slide_duration u16` in milliseconds
+(`0xFFFF` for no slide). Before minor 28 `slide_duration` is padding. Before minor 26 the
 header is 40 bytes, with no font family; before minor 25 it is 36 bytes, with no named layouts either; before
 minor 24 it is 32 bytes, with no key repeat times either,
 and before minor 23 it is 28 bytes, with no pressed key color. A 0 size, color or time is the engine's default.

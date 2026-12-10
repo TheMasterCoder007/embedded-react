@@ -2017,6 +2017,7 @@ static void apply_keyboard(void)
     const bool has_key_repeat = program->format_minor >= ERB_FORMAT_MINOR_KEY_REPEAT;
     const bool has_key_look = program->format_minor >= ERB_FORMAT_MINOR_KEY_LOOK;
     const bool has_one_shot = program->format_minor >= ERB_FORMAT_MINOR_KEY_ONE_SHOT;
+    const bool has_slide = program->format_minor >= ERB_FORMAT_MINOR_KEYBOARD_SLIDE;
     const uint16_t font_family = has_key_look ? erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT) : ERB_NONE;
     for (uint32_t index = 0; index < keyboard.keys; index++)
     {
@@ -2072,6 +2073,7 @@ static void apply_keyboard(void)
         .key_repeat_delay_ms = has_key_repeat ? erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_DELAY_AT) : 0u,
         .key_repeat_interval_ms = has_key_repeat ? erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_INTERVAL_AT) : 0u,
         .font_family = font_family == ERB_NONE ? NULL : erb_string(program, font_family),
+        .slide_duration_ms = has_slide ? erb_u16(table + ERB_KEYBOARD_SLIDE_DURATION_AT) : 0u,
     };
     er_keyboard_set_config(&s_keyboard);
 #endif

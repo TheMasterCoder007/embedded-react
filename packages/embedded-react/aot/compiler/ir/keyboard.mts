@@ -73,6 +73,8 @@ export interface IrKeyboard {
   /** Milliseconds. */
   keyRepeatDelay: number | null;
   keyRepeatInterval: number | null;
+  /** Milliseconds the keyboard takes to slide in or out: 0 for no slide, null for the engine's. */
+  slideDuration: number | null;
   /** ARGB colors. */
   panelColor: number | null;
   keyColor: number | null;

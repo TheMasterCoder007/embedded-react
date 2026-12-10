@@ -192,11 +192,12 @@ typedef struct
 {
     uint16_t row_height;
     uint8_t grid_columns, key_gap, key_radius, font_size;
-    uint32_t colors[5];     /**< Panel, key, active key, label and, since minor 23, pressed key. */
-    uint16_t key_repeat[2]; /**< Delay and interval, since minor 24. */
-    bool has_font_family;   /**< Since minor 26. */
-    uint16_t font_family;   /**< A string, when it has one. */
-    TGroup layouts[8];      /**< The named layouts, since minor 25. */
+    uint32_t colors[5];      /**< Panel, key, active key, label and, since minor 23, pressed key. */
+    uint16_t key_repeat[2];  /**< Delay and interval, since minor 24. */
+    bool has_font_family;    /**< Since minor 26. */
+    uint16_t font_family;    /**< A string, when it has one. */
+    uint16_t slide_duration; /**< Since minor 28. */
+    TGroup layouts[8];       /**< The named layouts, since minor 25. */
     uint32_t layout_count;
     uint32_t layout_layer_count; /**< How many of the layers, the last ones, are theirs. */
     TGroup layers[12];
@@ -707,7 +708,7 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
                 if (package->minor >= ERB_FORMAT_MINOR_KEY_LOOK)
                 {
                     tb_u16(buffer, keyboard->has_font_family ? keyboard->font_family : ERB_NONE);
-                    tb_u16(buffer, 0);
+                    tb_u16(buffer, package->minor >= ERB_FORMAT_MINOR_KEYBOARD_SLIDE ? keyboard->slide_duration : 0);
                 }
                 for (uint32_t index = 0; index < keyboard->layout_count; index++)
                 {

@@ -102,7 +102,7 @@ export function scrollTo(
  * optional `span` (grid columns) and `highlight` (lit on its layer). A layer key marked `oneShot` switches for
  * one character, then returns. A key may also take its own `color` and
  * `labelColor`, and an `icon` (backspace, enter, shift or hide) drawn in place of its label. `fontFamily` names
- * the label font.
+ * the label font. `slideDuration` is how long the keyboard takes to slide in or out, in ms; 0 turns the slide off.
  * `layouts` names more layouts, each a `layers` array, for a <TextInput keyboardType> to pick:
  * `layouts: {hex: [...]}` with `<TextInput keyboardType="hex" />`. Call it before the first render.
  * Pass nothing/null to restore the default.

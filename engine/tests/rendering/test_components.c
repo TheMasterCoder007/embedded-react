@@ -35,6 +35,8 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static uint32_t s_framebuffer[SCREEN_WIDTH * SCREEN_HEIGHT];
+/** @brief fb_fill() calls so far. */
+static uint32_t s_fill_count;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private — null backend
@@ -53,6 +55,7 @@ static uint32_t s_framebuffer[SCREEN_WIDTH * SCREEN_HEIGHT];
 static void fb_fill(uint32_t argb, int x, int y, int width, int height, void* ctx)
 {
     (void)ctx;
+    s_fill_count++;
     for (int row = y; row < y + height; row++)
         for (int column = x; column < x + width; column++)
             if (row >= 0 && row < SCREEN_HEIGHT && column >= 0 && column < SCREEN_WIDTH)
@@ -131,6 +134,9 @@ static ERProps props_auto(void)
     return props;
 }
 
+/** @brief The built-in keyboard, shown and hidden in one frame: what every test here but the slide's runs on. */
+static const ERKeyboardConfig k_no_slide = {.slide_duration_ms = ER_KEYBOARD_NO_SLIDE};
+
 /**
  * @brief Initialises the engine with the null framebuffer backend.
  */
@@ -143,6 +149,7 @@ static void init_backend(void)
     };
     memset(s_framebuffer, 0, sizeof(s_framebuffer));
     embedded_renderer_set_backend(&k_backend);
+    er_keyboard_set_config(&k_no_slide);
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -922,7 +929,8 @@ static void test_keyboard_pressed_key(void)
 {
     init_backend();
     er_reset();
-    static const ERKeyboardConfig k_config = {.key_pressed_color = PRESSED_COLOR};
+    static const ERKeyboardConfig k_config = {.key_pressed_color = PRESSED_COLOR,
+                                              .slide_duration_ms = ER_KEYBOARD_NO_SLIDE};
     er_keyboard_set_config(&k_config);
 
     ERNode* root = er_node_create(ER_NODE_VIEW);
@@ -997,7 +1005,7 @@ static void test_keyboard_pressed_key(void)
     assert(s_framebuffer[KEY_W_PROBE] == key_color && "The second finger's key must lift with it");
 
     er_text_input_blur();
-    er_keyboard_set_config(NULL);
+    er_keyboard_set_config(&k_no_slide);
     printf("PASS: test_keyboard_pressed_key\n");
 }
 
@@ -1049,6 +1057,7 @@ static void test_keyboard_key_repeat(void)
     static const ERKeyboardRow k_second_rows[] = {{k_second_keys, 4}};
     static const ERKeyboardLayer k_layers[] = {{k_first_rows, 1}, {k_second_rows, 1}};
     static const ERKeyboardConfig k_config = {
+        .slide_duration_ms = ER_KEYBOARD_NO_SLIDE,
         .layers = k_layers,
         .layer_count = 2,
         .grid_columns = 4,
@@ -1127,7 +1136,7 @@ static void test_keyboard_key_repeat(void)
     embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_A_X, REPEAT_KEY_Y);
     assert(strcmp(next_input->input_text, "") == 0 && "A key must not repeat into a newly focused input");
 
-    er_keyboard_set_config(NULL);
+    er_keyboard_set_config(&k_no_slide);
     printf("PASS: test_keyboard_key_repeat\n");
 }
 
@@ -1167,6 +1176,7 @@ static void test_keyboard_one_shot_layer(void)
     static const ERKeyboardRow k_second_rows[] = {{k_second_keys, 4}};
     static const ERKeyboardLayer k_layers[] = {{k_first_rows, 1}, {k_second_rows, 1}};
     static const ERKeyboardConfig k_config = {
+        .slide_duration_ms = ER_KEYBOARD_NO_SLIDE,
         .layers = k_layers,
         .layer_count = 2,
         .grid_columns = 4,
@@ -1232,7 +1242,7 @@ static void test_keyboard_one_shot_layer(void)
     assert(strcmp(text_input->input_text, "BaBBaBBBaa") == 0 && "A focus change must forget the one-shot layer");
 
     /* The built-in layout's shift is one: shift, a, b types "Ab". Rows 1 and 2 hold "a" and shift … "b". */
-    er_keyboard_set_config(NULL);
+    er_keyboard_set_config(&k_no_slide);
     er_text_input_set_text(text_input, "");
     er_commit();
     ERRect strip;
@@ -1594,6 +1604,7 @@ static void test_keyboard_cursor_keys(void)
     static const ERKeyboardRow k_rows[] = {{k_keys, 4}};
     static const ERKeyboardLayer k_layers[] = {{k_rows, 1}};
     static const ERKeyboardConfig k_config = {
+        .slide_duration_ms = ER_KEYBOARD_NO_SLIDE,
         .layers = k_layers,
         .layer_count = 1,
         .grid_columns = 4,
@@ -1633,7 +1644,7 @@ static void test_keyboard_cursor_keys(void)
     embedded_renderer_touch(0, ER_TOUCH_UP, key_a_x, REPEAT_KEY_Y);
     assert(strcmp(text_input->input_text, "012346a78a9") == 0 && "The right key must move the cursor");
 
-    er_keyboard_set_config(NULL);
+    er_keyboard_set_config(&k_no_slide);
     printf("PASS: test_keyboard_cursor_keys\n");
 }
 #endif
@@ -1769,6 +1780,7 @@ static void test_keyboard_layout_per_input(void)
     static const ERKeyboardLayer k_custom_layers[] = {{k_custom_rows, 1}};
     static const ERKeyboardLayout k_layouts[] = {{k_custom_layers, 1}};
     static const ERKeyboardConfig k_config = {
+        .slide_duration_ms = ER_KEYBOARD_NO_SLIDE,
         .layers = k_default_layers,
         .layer_count = 1,
         .row_height_px = LAYOUT_ROW_HEIGHT,
@@ -1832,7 +1844,7 @@ static void test_keyboard_layout_per_input(void)
     assert(strcmp(s_keyboard_calls, "sssh") == 0 && "A call per show, per new height on a focus move, and per hide");
 
     er_keyboard_set_listener(NULL, NULL);
-    er_keyboard_set_config(NULL);
+    er_keyboard_set_config(&k_no_slide);
     printf("PASS: test_keyboard_layout_per_input\n");
 }
 
@@ -1918,6 +1930,7 @@ static void test_keyboard_key_look(void)
     static const ERKeyboardRow k_rows[] = {{k_keys, 4}};
     static const ERKeyboardLayer k_layers[] = {{k_rows, 1}};
     static ERKeyboardConfig config = {
+        .slide_duration_ms = ER_KEYBOARD_NO_SLIDE,
         .layers = k_layers,
         .layer_count = 1,
         .row_height_px = 40,
@@ -1973,8 +1986,245 @@ static void test_keyboard_key_look(void)
     assert(look_key_pixels(2, LOOK_LABEL_COLOR, false) == icon_pixels && "The font must leave an icon alone");
 
     er_text_input_blur();
-    er_keyboard_set_config(NULL);
+    er_keyboard_set_config(&k_no_slide);
     printf("PASS: test_keyboard_key_look\n");
+}
+
+/* The built-in keyboard on this screen: four rows of 24, and its panel color. */
+#define SLIDE_STRIP_HEIGHT 96
+#define SLIDE_PANEL_COLOR 0xFF12181FU
+/* Halfway through the default 200 ms slide the eased keyboard is 7/8 up. */
+#define SLIDE_HALF_MS 100U
+#define SLIDE_HALF_TOP (KEYBOARD_TOP + SLIDE_STRIP_HEIGHT / 8)
+#define SLIDE_BACKGROUND 0xFF000000U
+
+/** @brief The top and bottom rows of the last commit's damage. */
+static void damage_rows(int* top, int* bottom)
+{
+    ERRect rects[ER_DAMAGE_RECTS_MAX];
+    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    *top = SCREEN_HEIGHT;
+    *bottom = 0;
+    for (int rect_index = 0; rect_index < rect_count; rect_index++)
+    {
+        if (rects[rect_index].y < *top)
+            *top = rects[rect_index].y;
+        if (rects[rect_index].y + rects[rect_index].height > *bottom)
+            *bottom = rects[rect_index].y + rects[rect_index].height;
+    }
+}
+
+/** @brief The keyboard slides in and out, each frame repainting the strip in view and no more, and an idle commit
+ *         paints nothing. */
+static void test_keyboard_slides(void)
+{
+    init_backend();
+    er_reset();
+    er_keyboard_set_config(NULL);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    props.background_color = SLIDE_BACKGROUND;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    ERNode* text_input = append_text_input(root);
+    er_commit();
+    er_text_input_focus(text_input);
+    er_commit();
+    assert(s_framebuffer[(SCREEN_HEIGHT - 1) * SCREEN_WIDTH] == SLIDE_BACKGROUND
+           && "The keyboard must start its slide off the screen");
+    ERRect frame = {0};
+    assert(er_keyboard_get_frame(&frame) && frame.y == KEYBOARD_TOP && "The frame is where the slide ends");
+
+    int top;
+    int bottom;
+    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_commit();
+    assert(s_framebuffer[(SLIDE_HALF_TOP - 1) * SCREEN_WIDTH] == SLIDE_BACKGROUND);
+    assert(s_framebuffer[SLIDE_HALF_TOP * SCREEN_WIDTH] == SLIDE_PANEL_COLOR && "Halfway in time is 7/8 of the way up");
+    /* The cursor's input, at the top of the screen, repaints as well. */
+    ERRect rects[ER_DAMAGE_RECTS_MAX];
+    int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    for (int rect_index = 0; rect_index < rect_count; rect_index++)
+        assert((rects[rect_index].y + rects[rect_index].height <= KEYBOARD_TOP
+                || rects[rect_index].y >= SLIDE_HALF_TOP - DAMAGE_MARGIN)
+               && "A slide frame must repaint the strip in view and no more");
+
+    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_commit();
+    assert(s_framebuffer[KEYBOARD_TOP * SCREEN_WIDTH] == SLIDE_PANEL_COLOR && "The slide must end fully up");
+    assert(s_framebuffer[(KEYBOARD_TOP - 1) * SCREEN_WIDTH] == SLIDE_BACKGROUND);
+
+    const uint32_t fill_count = s_fill_count;
+    er_commit();
+    assert(s_fill_count == fill_count && "A commit with nothing changed must not repaint the keyboard");
+
+    /* Away again: the scene under the strip comes back as it leaves. */
+    er_text_input_blur();
+    er_commit();
+    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_commit();
+    assert(s_framebuffer[(SLIDE_HALF_TOP - 1) * SCREEN_WIDTH] == SLIDE_BACKGROUND && "The scene must be repainted");
+    assert(s_framebuffer[SLIDE_HALF_TOP * SCREEN_WIDTH] == SLIDE_PANEL_COLOR);
+    damage_rows(&top, &bottom);
+    assert(top >= KEYBOARD_TOP - DAMAGE_MARGIN && bottom == SCREEN_HEIGHT);
+    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_commit();
+    assert(s_framebuffer[(SCREEN_HEIGHT - 1) * SCREEN_WIDTH] == SLIDE_BACKGROUND && "The slide must end hidden");
+    damage_rows(&top, &bottom);
+    assert(top >= SLIDE_HALF_TOP - DAMAGE_MARGIN && bottom == SCREEN_HEIGHT);
+
+    er_keyboard_set_config(&k_no_slide);
+    printf("PASS: test_keyboard_slides\n");
+}
+
+#define SHIFT_MARKER_HEIGHT 60
+#define SHIFT_MARKER_COLOR 0xFFCC2200U
+/* The input's bottom is 186 and it stops 8 above the strip at 144. */
+#define SHIFT_INPUT_TOP 150
+#define SHIFT_FULL 50
+#define SHIFT_HALF 44
+
+/** @brief The rows of the marker at the top of the scene still on screen. */
+static int shift_marker_rows(void)
+{
+    int rows = 0;
+    while (rows < SCREEN_HEIGHT && s_framebuffer[rows * SCREEN_WIDTH] == SHIFT_MARKER_COLOR)
+        rows++;
+    return rows;
+}
+
+/** @brief The scene shift for an input under the keyboard moves with the keyboard as it slides. */
+static void test_keyboard_slide_shifts_scene(void)
+{
+    init_backend();
+    er_reset();
+    er_keyboard_set_config(NULL);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    props.background_color = SLIDE_BACKGROUND;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    ERNode* marker = er_node_create(ER_NODE_VIEW);
+    props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SHIFT_MARKER_HEIGHT;
+    props.margin_bottom = SHIFT_INPUT_TOP - SHIFT_MARKER_HEIGHT;
+    props.background_color = SHIFT_MARKER_COLOR;
+    er_node_set_props(marker, &props);
+    er_tree_append_child(root, marker);
+    ERNode* text_input = append_text_input(root);
+    er_text_input_focus(text_input);
+    er_commit();
+    assert(shift_marker_rows() == SHIFT_MARKER_HEIGHT && "The scene must not shift before the keyboard moves");
+
+    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_commit();
+    assert(shift_marker_rows() == SHIFT_MARKER_HEIGHT - SHIFT_HALF && "The shift must keep pace with the keyboard");
+    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_commit();
+    assert(shift_marker_rows() == SHIFT_MARKER_HEIGHT - SHIFT_FULL);
+
+    er_text_input_blur();
+    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_commit();
+    assert(shift_marker_rows() == SHIFT_MARKER_HEIGHT - SHIFT_HALF && "The shift must leave with the keyboard");
+    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_commit();
+    assert(shift_marker_rows() == SHIFT_MARKER_HEIGHT);
+
+    er_keyboard_set_config(&k_no_slide);
+    printf("PASS: test_keyboard_slide_shifts_scene\n");
+}
+
+/* The layer switch layout: one row of four keys, each 80 wide in a 40 row, inset by the 2 px gap. */
+#define SWITCH_KEY_PITCH 80
+#define SWITCH_KEY_Y 202
+#define SWITCH_KEY_HEIGHT 36
+#define SWITCH_LOWER_COLOR 0xFF2244CCU
+#define SWITCH_UPPER_COLOR 0xFF22CC44U
+
+/** @brief A layer switch repaints the keys that draw differently on the new layer, and leaves the rest. */
+static void test_keyboard_layer_switch_damage(void)
+{
+    init_backend();
+    er_reset();
+    /* The first key changes its fill, the second nothing, the third lights up, and the fourth its label. */
+    static const ERKeyboardKey k_lower_keys[] = {
+        {"a", "a", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU, .fill_color = SWITCH_LOWER_COLOR},
+        {"-", "-", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+        {"^", NULL, ER_KEYBOARD_KEY_LAYER, 1, 1, 1U},
+        {"b", "b", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+    };
+    static const ERKeyboardKey k_upper_keys[] = {
+        {"a", "A", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU, .fill_color = SWITCH_UPPER_COLOR},
+        {"-", "_", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+        {"^", NULL, ER_KEYBOARD_KEY_LAYER, 0, 1, 1U},
+        {"B", "B", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+    };
+    static const ERKeyboardRow k_lower_rows[] = {{k_lower_keys, 4}};
+    static const ERKeyboardRow k_upper_rows[] = {{k_upper_keys, 4}};
+    static const ERKeyboardLayer k_layers[] = {{k_lower_rows, 1}, {k_upper_rows, 1}};
+    static const ERKeyboardConfig k_config = {
+        .slide_duration_ms = ER_KEYBOARD_NO_SLIDE,
+        .layers = k_layers,
+        .layer_count = 2,
+        .grid_columns = 4,
+        .row_height_px = 40,
+    };
+    er_keyboard_set_config(&k_config);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    props.background_color = SLIDE_BACKGROUND;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    ERNode* text_input = append_text_input(root);
+    er_text_input_focus(text_input);
+    er_commit();
+    er_commit();
+
+    for (int layer_index = 1; layer_index >= 0; layer_index--)
+    {
+        embedded_renderer_touch(0, ER_TOUCH_DOWN, 2 * SWITCH_KEY_PITCH + SWITCH_KEY_PITCH / 2, SWITCH_KEY_Y + 10);
+        embedded_renderer_touch(0, ER_TOUCH_UP, 2 * SWITCH_KEY_PITCH + SWITCH_KEY_PITCH / 2, SWITCH_KEY_Y + 10);
+        er_commit();
+        assert(s_framebuffer[(SWITCH_KEY_Y + 10) * SCREEN_WIDTH + SWITCH_KEY_PITCH / 2]
+                   == (layer_index ? SWITCH_UPPER_COLOR : SWITCH_LOWER_COLOR)
+               && "The layer must have switched");
+        ERRect rects[ER_DAMAGE_RECTS_MAX];
+        const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+        bool damaged[4] = {false, false, false, false};
+        for (int rect_index = 0; rect_index < rect_count; rect_index++)
+        {
+            const ERRect* rect = &rects[rect_index];
+            if (rect->y + rect->height <= SWITCH_KEY_Y - DAMAGE_MARGIN)
+                continue; /* the input */
+            assert(rect->y >= SWITCH_KEY_Y - DAMAGE_MARGIN
+                   && rect->y + rect->height <= SWITCH_KEY_Y + SWITCH_KEY_HEIGHT + DAMAGE_MARGIN
+                   && "A layer switch must not repaint the strip around its keys");
+            for (int key_index = 0; key_index < 4; key_index++)
+            {
+                const int key_left = key_index * SWITCH_KEY_PITCH + 2;
+                const int key_right = (key_index + 1) * SWITCH_KEY_PITCH - 2;
+                if (rect->x < key_right && rect->x + rect->width > key_left)
+                    damaged[key_index] = true;
+            }
+        }
+        assert(damaged[0] && damaged[2] && damaged[3] && "The keys that change must repaint");
+        assert(!damaged[1] && "A key that draws the same on both layers must be left alone");
+    }
+
+    er_text_input_blur();
+    er_keyboard_set_config(&k_no_slide);
+    printf("PASS: test_keyboard_layer_switch_damage\n");
 }
 #endif
 
@@ -2003,6 +2253,9 @@ int main(void)
     test_keyboard_cursor_keys();
     test_keyboard_layout_per_input();
     test_keyboard_key_look();
+    test_keyboard_slides();
+    test_keyboard_slide_shifts_scene();
+    test_keyboard_layer_switch_damage();
 #endif
     test_modal_visible();
     test_flatlist_scrolls();

@@ -73,6 +73,9 @@ setKeyboardConfig({
   layers: [[[{label: 'shift', layer: 1, oneShot: true}]], [[{char: 'A'}]]],
 });
 
+// No slide.
+setKeyboardConfig({slideDuration: 0});
+
 export const inputs = [
   <TextInput keyboardType="numeric" />,
   <TextInput keyboardType="hex" />,
