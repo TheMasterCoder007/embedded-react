@@ -326,7 +326,8 @@ height as the focus moves between inputs. A name that isn't registered shows the
 
 `returnKeyType` relabels the keyboard's done key while this input has the focus, whatever layout is up.
 `default` leaves the key the label or icon its layout gave it. The key does the same thing under every label: it
-calls `onSubmitEditing`, then takes the focus away. On a narrow key the label is drawn smaller to fit.
+calls `onSubmitEditing`, then takes the focus away. On a narrow key the label is drawn smaller, down to 8 px;
+a key too narrow for that clips it, as it would its own label.
 
 ```jsx
 <TextInput maxLength={4} returnKeyType="search" onSubmitEditing={search} />

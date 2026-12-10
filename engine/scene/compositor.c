@@ -6183,7 +6183,8 @@ static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
         memset(&params, 0, sizeof(params));
         params.text = label;
         params.font_family = (config->font_family && config->font_family[0]) ? config->font_family : NULL;
-        /* A return key type's label is not the layout's: on a narrow key it steps down to a size that fits. */
+        /* A return key type's label is not the layout's: on a narrow key it steps down to a size that fits, or
+         * to the smallest the text renderer draws. */
         int label_size = font_size;
         if (er_kbd_return_label(hit->key))
         {
