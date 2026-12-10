@@ -981,7 +981,8 @@ export function App() {
       {length: slots.length / SLOT_RECORD_BYTES},
       (_, index) => u16(slots.offset + index * SLOT_RECORD_BYTES),
     ).filter(word => !(word >> 8) && (word & 0xff) !== ValueType.node);
-    // The timeout's id, the armed flag and the copy of count, then the checks' waiting flag and the mount's next.
+    // The timeout's id, the armed flag and the copy of count, then the checks' waiting flag and the mount's next,
+    // and the buffer of the text that shows count.
     expect(untracked.map(word => word & 0xff).sort()).toEqual(
       [
         ValueType.int,
@@ -989,6 +990,7 @@ export function App() {
         ValueType.int,
         ValueType.bool,
         ValueType.int,
+        ValueType.string,
       ].sort(),
     );
   });

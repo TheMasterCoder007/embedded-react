@@ -273,6 +273,8 @@ interface Lowering {
   templates: ProgramTemplate[];
   /** The buffer a <TextInput>'s onChangeText reads its text into. */
   inputText: Slot | null;
+  /** The buffer each node with a text the update builds keeps it in: the engine reads it there. */
+  textBuffers: Map<IrNode, Slot>;
   /** Handlers by name and event, in function order. */
   handlers: Map<string, HandlerFunction>;
   bindings: ProgramBinding[];
@@ -736,6 +738,7 @@ function planSlots(
   | 'branchings'
   | 'places'
   | 'inputText'
+  | 'textBuffers'
   | 'requested'
   | 'once'
   | 'rowsPending'
@@ -1137,6 +1140,15 @@ function planSlots(
   const inputText = nodes.some(readsInput)
     ? arena.slot(ValueType.string, undefined, ENGINE_STRING_MAX.ER_TEXT_MAX)
     : null;
+  const textBuffers = new Map<IrNode, Slot>();
+  for (const node of nodes) {
+    if (node.text && constantText(node.text) === null) {
+      textBuffers.set(
+        node,
+        arena.slot(ValueType.string, undefined, stringCap.text(node.text)),
+      );
+    }
+  }
 
   // Each PanResponder's gesture state.
   for (const pan of output.panResponders) {
@@ -1212,6 +1224,7 @@ function planSlots(
     branchings,
     places,
     inputText,
+    textBuffers,
     requested,
     once,
     rowsPending,
@@ -1676,13 +1689,12 @@ function setNode(codegen: Codegen, node: IrNode, lowering: Lowering): void {
     const {parts} = node.text;
     codegen.scoped(() => {
       codegen.text(parts);
-      builder.abc('FMTTEXT');
+      builder.abx('FMTTEXT', 0, lowering.textBuffers.get(node)!.index);
     });
   }
-  spans?.forEach((span, index) => {
-    builder.abx('FMTK', 0, tables.string(span.text));
-    builder.abc('FMTSPAN', index);
-  });
+  spans?.forEach((span, index) =>
+    builder.abx('SPANTEXT', index, tables.string(span.text)),
+  );
   if (spans) {
     builder.abc('SPANS', spans.length);
   }
@@ -3089,6 +3101,9 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
   const vectorNodes = mostBuilt(app.root, node =>
     node.type === 'ER_NODE_VECTOR' ? 1 : 0,
   );
+  const textInputs = mostBuilt(app.root, node =>
+    node.type === 'ER_NODE_TEXT_INPUT' ? 1 : 0,
+  );
   const valueBindings = mostValueBindings(app, options.caps.maxValueBindings);
   if (nodeCount > MAX_U16) {
     throw aotError(
@@ -3259,6 +3274,9 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
         : []),
       ...(app.images.length
         ? [{resource: Resource.images, amount: app.images.length}]
+        : []),
+      ...(textInputs
+        ? [{resource: Resource.textInputs, amount: textInputs}]
         : []),
     ],
     strings: tables.strings,

@@ -98,7 +98,7 @@ target_compile_definitions(er_engine PUBLIC
     ERUI_ONSCREEN_KEYBOARD=0
     ERUI_TRANSFORMS_TRANSLATE_ONLY=1
     ERUI_PROFILE_MCU=1 # the pools for a board with no external RAM (engine/include/er_pools.h)
-    ERUI_MAX_NODES=46  # two-page pager (watch face + level page) is 38 nodes; each node is ~1.3 KB of .bss
+    ERUI_MAX_NODES=88  # two-page pager (watch face + level page) is 38 nodes; each node is ~0.7 KB of .bss
                        # (plus per-node layout work-arrays), so keep this trimmed to fit beside the framebuffer
 )
 # Vector rasterizer pools (internal to vector.c → PRIVATE), below the profile's. The current digital watch

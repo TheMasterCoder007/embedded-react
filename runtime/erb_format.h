@@ -35,7 +35,7 @@
 #define ERB_FORMAT_MAJOR 1u
 
 /** @brief Additions within the major. A package's minor may be at most this. */
-#define ERB_FORMAT_MINOR 30u
+#define ERB_FORMAT_MINOR 31u
 
 /** @brief The minor whose table directory names each table's panel. Before it, every table is every panel's. */
 #define ERB_FORMAT_MINOR_PANELS 4u
@@ -173,7 +173,8 @@ enum
     ERB_RESOURCE_IMAGES = 5,
     ERB_RESOURCE_FONTS = 6,
     ERB_RESOURCE_VALUE_BINDINGS = 7, /**< The most node properties one animated value drives at once. */
-    ERB_RESOURCE_COUNT_ = 8,
+    ERB_RESOURCE_TEXT_INPUTS = 8,
+    ERB_RESOURCE_COUNT_ = 9,
 };
 
 /** @brief Table ids. */
@@ -836,8 +837,8 @@ enum
     X(FMTFX,    ERB_F_ABC, 1, 0, ERBO_F, ERBO_K, ERBO_X)  /* toFixed(B) */                                             \
     X(FMTPAD,   ERB_F_ABC, 1, 0, ERBO_K, ERBO_K, ERBO_X)  /* padStart(A, char B) on the last piece */                  \
     X(FMTSET,   ERB_F_ABX, 1, 0, ERBO_X, ERBO_K, ERBO_X)  /* into string slot Bx */                                    \
-    X(FMTTEXT,  ERB_F_ABC, 1, 0, ERBO_X, ERBO_X, ERBO_X)  /* into the props scratch's text */                          \
-    X(FMTSPAN,  ERB_F_ABC, 1, 0, ERBO_K, ERBO_X, ERBO_X)  /* into span A's text */                                     \
+    X(FMTTEXT,  ERB_F_ABX, 1, 0, ERBO_X, ERBO_K, ERBO_X)  /* into string slot Bx, the props scratch's text */          \
+    X(SPANTEXT, ERB_F_ABX, 1, 0, ERBO_K, ERBO_K, ERBO_X)  /* span A's text = strings[Bx] */                            \
     /* Props */                                                                                                        \
     X(PROPS,    ERB_F_ABX, 1, 0, ERBO_X, ERBO_K, ERBO_X)  /* reset the scratch, then apply prop set Bx (or none) */    \
     X(PSETI,    ERB_F_ABX, 1, 0, ERBO_I, ERBO_K, ERBO_X)  /* prop Bx = A */                                            \

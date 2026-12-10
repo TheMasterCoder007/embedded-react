@@ -59,6 +59,12 @@ alignment, ellipsis), image (name, resize mode, tint), transform (`transform_tra
 `_scale_x/y`, `_rotate_z`, `_rotate_x/y`, `_perspective`, `_origin_x/y`), shadow, and the per-widget
 groups for activity indicator, switch, text input, modal, arc and gradient.
 
+The engine does not copy a text node's strings. `text`, `font_family` and each span's `text` are pointers it
+reads when it lays out and draws, so each must stay valid, and unchanged, until the node is given other props
+or destroyed. Change a string's contents only just before the `er_node_set_props()` that tells the engine about
+it. A string literal or a buffer that lives as long as the node needs nothing more; before freeing one a node
+may still show, call `er_drop_text(string)`. A TextInput copies its strings.
+
 Two calls set what a prop bag cannot hold: `er_node_set_text_spans(node, spans, count)` for
 per-run text styling, and
 `er_node_set_vector_ops(node, ops, n_ops, paints, n_paints, grads, n_grads)` for an `Svg` node's

@@ -91,6 +91,20 @@ static ERNode* s_node_by_handle[ER_BRIDGE_MAX_HANDLES];
 /** @brief Each slot's current generation, so a handle from before the slot was reused no longer matches. */
 static uint16_t s_handle_generation[ER_BRIDGE_MAX_HANDLES];
 
+/** @brief The strings a node's engine props point at, held until the node is given others or destroyed. */
+typedef struct
+{
+    const char* text;
+    const char* font_family;
+    const char* spans[ER_TEXT_MAX_SPANS];
+} ERBridgeHeldText;
+
+/** @brief Each slot's held strings; NULL where none is held. */
+static ERBridgeHeldText s_held_text[ER_BRIDGE_MAX_HANDLES];
+
+/** @brief The runtime the held strings belong to. */
+static JSRuntime* s_held_runtime = NULL;
+
 /** @brief Stack of freed slot indices available for reuse. */
 static int32_t s_free_stack[ER_BRIDGE_MAX_HANDLES];
 
@@ -271,6 +285,32 @@ static void slot_free(int32_t slot)
     }
     s_node_by_handle[slot] = NULL;
     s_free_stack[s_free_top++] = slot;
+}
+
+/** @brief Lets go of one held string and holds `replacement` (may be NULL) in its place. */
+static void held_replace(const char** held, const char* replacement)
+{
+    if (*held && s_held_runtime)
+    {
+        JS_FreeCStringRT(s_held_runtime, *held);
+    }
+    *held = replacement;
+}
+
+/** @brief Lets go of every string a slot holds. Its node must no longer read them. */
+static void held_release_slot(int32_t slot)
+{
+    if (slot <= 0 || slot >= ER_BRIDGE_MAX_HANDLES)
+    {
+        return;
+    }
+    ERBridgeHeldText* held = &s_held_text[slot];
+    held_replace(&held->text, NULL);
+    held_replace(&held->font_family, NULL);
+    for (int span_index = 0; span_index < ER_TEXT_MAX_SPANS; span_index++)
+    {
+        held_replace(&held->spans[span_index], NULL);
+    }
 }
 
 /**
@@ -1471,6 +1511,20 @@ void er_bridge_release_runtime(void)
     /* Forget, don't unref: every cached atom and string belongs to the runtime being torn down.
      * The next prop_atoms_init() re-interns and empties the caches. */
     s_prop_atoms_rt = NULL;
+
+    /* The held strings go with the runtime, so the nodes still up stop reading them first. */
+    for (int32_t slot = 1; slot < s_high_water; slot++)
+    {
+        const ERBridgeHeldText* held = &s_held_text[slot];
+        er_drop_text(held->text);
+        er_drop_text(held->font_family);
+        for (int span_index = 0; span_index < ER_TEXT_MAX_SPANS; span_index++)
+        {
+            er_drop_text(held->spans[span_index]);
+        }
+        held_release_slot(slot);
+    }
+    s_held_runtime = NULL;
 }
 
 /**
@@ -2235,11 +2289,12 @@ static void gather_prop_slots(JSContext* ctx, JSValueConst object)
  * legitimately feeds both the text `color` field and ActivityIndicator's `indicator_color`.
  *
  * @param[in] ctx     QuickJS context.
- * @param[in] node    Target node.
+ * @param[in] slot    Slot of the target node.
  * @param[in] object  Flat props object.
  */
-static void apply_props(JSContext* ctx, ERNode* node, JSValueConst object)
+static void apply_props(JSContext* ctx, int32_t slot, JSValueConst object)
 {
+    ERNode* node = s_node_by_handle[slot];
     ERProps props;
     props_init_defaults(&props);
 
@@ -2361,8 +2416,12 @@ static void apply_props(JSContext* ctx, ERNode* node, JSValueConst object)
     ER_DIM(PROP_Z_INDEX, z_index);
 
     /* Text. */
-    ER_STR(PROP_TEXT, text, ER_TEXT_MAX);
-    ER_STR(PROP_FONT_FAMILY, font_family, ER_FONT_FAMILY_MAX);
+    /* The engine reads these two where they are, so they are held past this call. */
+    const char* text = JS_IsUndefined(s_prop_slots[PROP_TEXT]) ? NULL : JS_ToCString(ctx, s_prop_slots[PROP_TEXT]);
+    const char* font_family =
+        JS_IsUndefined(s_prop_slots[PROP_FONT_FAMILY]) ? NULL : JS_ToCString(ctx, s_prop_slots[PROP_FONT_FAMILY]);
+    props.text = text;
+    props.font_family = font_family;
     ER_COL(PROP_COLOR, color);
     ER_U8(PROP_FONT_SIZE, font_size);
     apply_font_weight(ctx, s_prop_slots[PROP_FONT_WEIGHT], &props);
@@ -2461,6 +2520,10 @@ static void apply_props(JSContext* ctx, ERNode* node, JSValueConst object)
     ER_COL(PROP_BACKDROP_COLOR, backdrop_color);
 
     er_node_set_props(node, &props);
+
+    /* The node reads the new strings now, so the last ones can go. */
+    held_replace(&s_held_text[slot].text, text);
+    held_replace(&s_held_text[slot].font_family, font_family);
 
     for (int slot_index = 0; slot_index < PROP_COUNT_; slot_index++)
     {
@@ -3344,8 +3407,10 @@ static void destroy_node_and_subtree(JSContext* ctx, ERNode* node)
         destroy_node_and_subtree(ctx, child);
         child = next;
     }
-    free_node_slot(ctx, slot_of_node(node));
+    const int32_t slot = slot_of_node(node);
+    free_node_slot(ctx, slot);
     er_node_destroy(node);
+    held_release_slot(slot);
 }
 
 /**
@@ -3506,10 +3571,11 @@ ER_BRIDGE_MARSHAL_FN(js_set_props)
     {
         return JS_UNDEFINED;
     }
-    ERNode* node = node_arg(ctx, argv[0]);
-    if (node && JS_IsObject(argv[1]))
+    int32_t handle = 0;
+    const int32_t slot = JS_ToInt32(ctx, &handle, argv[0]) == 0 ? handle_slot(handle) : ER_BRIDGE_HANDLE_INVALID;
+    if (slot != ER_BRIDGE_HANDLE_INVALID && JS_IsObject(argv[1]))
     {
-        apply_props(ctx, node, argv[1]);
+        apply_props(ctx, slot, argv[1]);
     }
     return JS_UNDEFINED;
 }
@@ -3523,7 +3589,7 @@ ER_BRIDGE_MARSHAL_FN(js_set_props)
  * `spans` is an array of segment objects `{ text, color?, fontSize?, fontWeight?, fontStyle?,
  * textDecorationLine?, letterSpacing? }`. Omitted style fields inherit from the node's base style
  * (sentinel values). An empty/absent array reverts the node to single-string (`text`) rendering.
- * The array is clamped to ER_TEXT_MAX_SPANS and each fragment to ER_SPAN_TEXT_MAX bytes.
+ * The array is clamped to ER_TEXT_MAX_SPANS.
  *
  * @param[in] ctx   QuickJS context.
  * @param[in] this  JS this (unused).
@@ -3539,25 +3605,25 @@ ER_BRIDGE_MARSHAL_FN(js_set_text_spans)
     {
         return JS_UNDEFINED;
     }
-    ERNode* node = node_arg(ctx, argv[0]);
-    if (!node)
+    int32_t handle = 0;
+    const int32_t slot = JS_ToInt32(ctx, &handle, argv[0]) == 0 ? handle_slot(handle) : ER_BRIDGE_HANDLE_INVALID;
+    if (slot == ER_BRIDGE_HANDLE_INVALID)
     {
         return JS_UNDEFINED;
     }
-    if (argc < 2 || !JS_IsArray(argv[1]))
-    {
-        er_node_set_text_spans(node, NULL, 0);
-        return JS_UNDEFINED;
-    }
-
-    JSValue length_value = JS_GetPropertyStr(ctx, argv[1], "length");
+    ERNode* node = s_node_by_handle[slot];
+    /* The engine reads each span's text where it is: the new ones are held, the last ones let go after. */
+    const char* span_texts[ER_TEXT_MAX_SPANS] = {NULL};
     int32_t span_count = 0;
-    JS_ToInt32(ctx, &span_count, length_value);
-    JS_FreeValue(ctx, length_value);
-    if (span_count <= 0)
+    if (argc >= 2 && JS_IsArray(argv[1]))
     {
-        er_node_set_text_spans(node, NULL, 0);
-        return JS_UNDEFINED;
+        JSValue length_value = JS_GetPropertyStr(ctx, argv[1], "length");
+        JS_ToInt32(ctx, &span_count, length_value);
+        JS_FreeValue(ctx, length_value);
+    }
+    if (span_count < 0)
+    {
+        span_count = 0;
     }
     if (span_count > ER_TEXT_MAX_SPANS)
     {
@@ -3580,18 +3646,8 @@ ER_BRIDGE_MARSHAL_FN(js_set_text_spans)
 
         if (prop_get(ctx, segment, "text", &value))
         {
-            const char* text = JS_ToCString(ctx, value);
-            if (text)
-            {
-                size_t text_length = strlen(text);
-                if (text_length > ER_SPAN_TEXT_MAX)
-                {
-                    text_length = ER_SPAN_TEXT_MAX;
-                }
-                memcpy(span->text, text, text_length);
-                span->text[text_length] = '\0';
-                JS_FreeCString(ctx, text);
-            }
+            span_texts[span_index] = JS_ToCString(ctx, value);
+            span->text = span_texts[span_index];
             JS_FreeValue(ctx, value);
         }
         if (prop_get(ctx, segment, "color", &value))
@@ -3649,7 +3705,11 @@ ER_BRIDGE_MARSHAL_FN(js_set_text_spans)
         JS_FreeValue(ctx, segment);
     }
 
-    er_node_set_text_spans(node, spans, (uint8_t)span_count);
+    er_node_set_text_spans(node, span_count > 0 ? spans : NULL, (uint8_t)span_count);
+    for (int span_index = 0; span_index < ER_TEXT_MAX_SPANS; span_index++)
+    {
+        held_replace(&s_held_text[slot].spans[span_index], span_texts[span_index]);
+    }
     return JS_UNDEFINED;
 }
 
@@ -5392,6 +5452,17 @@ void er_bridge_install(JSContext* ctx)
     /* Start with an empty node-handle table so a re-install on a fresh context (the simulator's live
      * reload — see tools/simulator/README.md) doesn't alias stale handles onto newly created nodes. Pair this with
      * er_reset() on the engine side, which empties the node pool the handles point into. */
+    /* The last context's nodes are gone, and with them the readers of the strings held for them. A runtime that
+     * was released took its strings with it. */
+    if (s_held_runtime == JS_GetRuntime(ctx))
+    {
+        for (int32_t slot = 1; slot < s_high_water; slot++)
+        {
+            held_release_slot(slot);
+        }
+    }
+    memset(s_held_text, 0, sizeof(s_held_text));
+    s_held_runtime = JS_GetRuntime(ctx);
     memset(s_node_by_handle, 0, sizeof(s_node_by_handle));
     s_free_top = 0;
     s_high_water = 1;

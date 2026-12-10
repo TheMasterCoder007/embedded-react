@@ -757,6 +757,9 @@ static bool check_header(const ErbConfig* config, ErbProgram* program, ErbError*
             case ERB_RESOURCE_VALUE_BINDINGS:
                 available = limits.value_bindings;
                 break;
+            case ERB_RESOURCE_TEXT_INPUTS:
+                available = limits.text_inputs;
+                break;
             default:
                 error->resource = resource;
                 error->needed = amount;
@@ -1176,7 +1179,8 @@ static bool check_prop_value(const ErbProgram* program, const ErbPropInfo* info,
         case ERB_PROP_KIND_BOOL:
             return value <= 1u;
         case ERB_PROP_KIND_STRING:
-            return value < program->string_count && string_length(program, value) <= info->max;
+            return value < program->string_count
+                   && (info->max == ERB_PROP_POINTER || string_length(program, value) <= info->max);
         case ERB_PROP_KIND_IMAGE:
             return value < program->string_count && string_length(program, value) <= info->max && program->assets
                    && er_assets_find_image(program->assets, s_image_names, s_image_count, erb_string(program, value));
@@ -2266,7 +2270,11 @@ static bool pset_ok(uint8_t opcode, uint16_t prop_id)
         case ERB_OP_PSETB:
             return info->kind == ERB_PROP_KIND_BOOL || info->kind == ERB_PROP_KIND_U8;
         default:
-            return info->kind == ERB_PROP_KIND_STRING || info->kind == ERB_PROP_KIND_IMAGE;
+            /* A pointer prop takes a string that stays put, which a register's may not: only the font family is
+             * set from one, through the font registry. */
+            return info->kind == ERB_PROP_KIND_IMAGE
+                   || (info->kind == ERB_PROP_KIND_STRING
+                       && (info->max != ERB_PROP_POINTER || prop_id == ERB_PROP_FONT_FAMILY));
     }
 }
 
@@ -2435,6 +2443,7 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
         case ERB_OP_GETS:
         case ERB_OP_SETS:
         case ERB_OP_FMTSET:
+        case ERB_OP_FMTTEXT:
         case ERB_OP_INPUT:
             slot = slot_of(context, operand_bx, ERB_TYPE_STRING);
             if (!slot || (opcode != ERB_OP_GETS && !writable(context, slot)))
@@ -2580,9 +2589,12 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
                 || operand_b > (uint8_t)ERB_PAD_CHAR_LAST)
                 BAD("padStart width or character");
             break;
-        case ERB_OP_FMTSPAN:
+        case ERB_OP_SPANTEXT:
+            if (operand_a >= ER_TEXT_MAX_SPANS || operand_bx >= program->string_count)
+                BAD("span index or string");
+            break;
         case ERB_OP_SPANS:
-            if (operand_a > ER_TEXT_MAX_SPANS || (opcode == ERB_OP_FMTSPAN && operand_a == ER_TEXT_MAX_SPANS))
+            if (operand_a > ER_TEXT_MAX_SPANS)
                 BAD("span index");
             break;
         case ERB_OP_PROPS:

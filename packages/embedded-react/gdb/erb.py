@@ -39,7 +39,7 @@ DEBUG_FILE_FORMAT = 3
 ERB_DEBUG_MAGIC = 0x44425245
 ERB_DEBUG_VERSION = 5
 ER_DEBUG_MAGIC = 0x45445245
-ER_DEBUG_VERSION = 3
+ER_DEBUG_VERSION = 4
 
 NO_FUNCTION = 0xFFFF
 NO_TAG = 0xFFFF
@@ -61,6 +61,7 @@ POOL_NAMES = [
     "animated values",
     "images",
     "font families",
+    "text inputs",
 ]
 
 RESOURCE_NAMES = {
@@ -331,9 +332,9 @@ NODE_PROPS = [
     ("VIEW_ELEVATION", "elevation", "u8z", "view"),
     ("MODAL_VISIBLE", "visible", "bool", "modal"),
     ("MODAL_BACKDROP_COLOR", "backdropColor", "color", "modal"),
-    ("TEXT_TEXT", "text", "text", "text"),
+    ("TEXT_TEXT", "text", "string", "text"),
     ("TEXT_COLOR", "color", "color", "text"),
-    ("TEXT_FONT_FAMILY", "fontFamily", "text", "text"),
+    ("TEXT_FONT_FAMILY", "fontFamily", "string", "text"),
     ("TEXT_FONT_SIZE", "fontSize", "u8z", "text"),
     ("TEXT_FONT_WEIGHT", "fontWeight", (None, "bold"), "text"),
     ("TEXT_FONT_STYLE", "fontStyle", (None, "italic"), "text"),
@@ -347,7 +348,7 @@ NODE_PROPS = [
     ("IMAGE_RESIZE_MODE", "resizeMode", (None, "contain", "stretch", "repeat", "center"), "image"),
     ("IMAGE_TINT_COLOR", "tintColor", "color", "image"),
     ("IMAGE_OPACITY", "opacity", "opacity", "image"),
-    ("INPUT_VALUE", "value", "text", "text_input"),
+    ("INPUT_VALUE", "value", "input", "text_input"),
     ("INPUT_PLACEHOLDER", "placeholder", "text", "text_input"),
     ("INPUT_COLOR", "color", "color", "text_input"),
     ("INPUT_FONT_FAMILY", "fontFamily", "text", "text_input"),
@@ -376,6 +377,7 @@ NODE_PROPS = [
 VIEW_NODES = ("view", "scroll_view", "flat_list", "pressable", "modal")
 NO_LENGTH = -0x8000
 LONGEST_PROP_TEXT = 60
+TEXT_INPUTS_POOL = 7
 
 
 class Runtime:
@@ -2624,13 +2626,21 @@ def read_nodes(engine):
     return nodes
 
 
-def prop_text(kind, record, at):
-    """A prop as the app's source would say it, or None for one that isn't set."""
+def prop_text(engine, kind, record, at):
+    """A prop as the app's source would say it, or None for one that isn't set. A "string" is a pointer to its
+    text, an "input" the index of a TextInput's record in the text inputs pool, which starts with its text."""
     if isinstance(kind, tuple):
         value = record[at]
         return kind[value] if value < len(kind) else None
-    if kind == "text":
-        text = record[at:].split(b"\0", 1)[0].decode("utf-8", "replace")
+    if kind in ("text", "string", "input"):
+        if kind == "text":
+            text = record[at:].split(b"\0", 1)[0].decode("utf-8", "replace")
+        elif kind == "string":
+            text = read_string(unpack("I" if pointer_bytes() == 4 else "Q", record, at)) or ""
+        else:
+            pool = engine.pools[TEXT_INPUTS_POOL]
+            index = unpack("h", record, at)
+            text = read_string(pool["records"] + index * pool["stride"]) if 0 <= index < pool["count"] else ""
         if len(text) > LONGEST_PROP_TEXT:
             text = text[:LONGEST_PROP_TEXT] + "…"
         return json.dumps(text, ensure_ascii=False) if text else None
@@ -2664,7 +2674,7 @@ def node_props(engine, record, kind):
     props = {}
     for (_, name, how, group), at in zip(NODE_PROPS, engine.props):
         if group in groups:
-            text = prop_text(how, record, at)
+            text = prop_text(engine, how, record, at)
             if text is not None:
                 props[name] = text
     return [[name, text] for name, text in props.items()]

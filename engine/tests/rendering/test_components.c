@@ -618,7 +618,7 @@ static void test_text_input_destroyed_while_focused(void)
             else
             {
                 embedded_renderer_key(0, "a");
-                assert(next->input_text[0] == '\0' && s_change_count == 0
+                assert(er_input_text(next)[0] == '\0' && s_change_count == 0
                        && "A node in a destroyed input's slot must not take its typing");
                 assert(focus_events == 0 && "A node in a destroyed input's slot must not be focused or blurred");
 
@@ -969,7 +969,7 @@ static void test_keyboard_pressed_key(void)
     assert(s_framebuffer[KEY_W_PROBE] == key_color && "The key the finger moved onto must not draw pressed");
     embedded_renderer_touch(0, ER_TOUCH_UP, 40, 150);
     er_commit();
-    assert(strcmp(text_input->input_text, "qq") == 0 && "Each press types once");
+    assert(strcmp(er_input_text(text_input), "qq") == 0 && "Each press types once");
 
     /* Down, then off the keyboard. */
     embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
@@ -1080,40 +1080,40 @@ static void test_keyboard_key_repeat(void)
 
     /* Backspace: once on the press, once at the delay, then once per interval. */
     embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
-    assert(strcmp(text_input->input_text, "012345678") == 0 && "The press must delete once");
+    assert(strcmp(er_input_text(text_input), "012345678") == 0 && "The press must delete once");
     run_for(REPEAT_DELAY_MS - 10U);
-    assert(strcmp(text_input->input_text, "012345678") == 0 && "No repeat before the delay");
+    assert(strcmp(er_input_text(text_input), "012345678") == 0 && "No repeat before the delay");
     run_for(10U);
-    assert(strcmp(text_input->input_text, "01234567") == 0 && "The first repeat comes at the delay");
+    assert(strcmp(er_input_text(text_input), "01234567") == 0 && "The first repeat comes at the delay");
     run_for(3U * REPEAT_INTERVAL_MS);
-    assert(strcmp(text_input->input_text, "01234") == 0 && "Then one delete per interval");
+    assert(strcmp(er_input_text(text_input), "01234") == 0 && "Then one delete per interval");
     embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
     run_for(1000U);
-    assert(strcmp(text_input->input_text, "01234") == 0 && "A lifted key must stop repeating");
+    assert(strcmp(er_input_text(text_input), "01234") == 0 && "A lifted key must stop repeating");
 
     /* A character key repeats too, until the finger leaves it. */
     embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
     run_for(REPEAT_DELAY_MS + REPEAT_INTERVAL_MS);
-    assert(strcmp(text_input->input_text, "01234aaa") == 0 && "A held character key must repeat");
+    assert(strcmp(er_input_text(text_input), "01234aaa") == 0 && "A held character key must repeat");
     embedded_renderer_touch(0, ER_TOUCH_MOVE, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
     run_for(1000U);
-    assert(strcmp(text_input->input_text, "01234aaa") == 0 && "A key the finger left must stop repeating");
+    assert(strcmp(er_input_text(text_input), "01234aaa") == 0 && "A key the finger left must stop repeating");
     embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
 
     /* A frame much longer than the interval types a few repeats, not one per interval missed. */
     embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
     embedded_renderer_tick(60000U);
-    assert(strcmp(text_input->input_text, "012") == 0 && "A long frame must not delete a burst");
+    assert(strcmp(er_input_text(text_input), "012") == 0 && "A long frame must not delete a burst");
     embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
 
     /* A held layer key switches once, and the "b" it puts under the finger is not typed. */
     embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_LAYER_X, REPEAT_KEY_Y);
     run_for(1000U);
-    assert(strcmp(text_input->input_text, "012") == 0 && "A held layer key must type nothing");
+    assert(strcmp(er_input_text(text_input), "012") == 0 && "A held layer key must type nothing");
     embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_LAYER_X, REPEAT_KEY_Y);
     embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
     embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_A_X, REPEAT_KEY_Y);
-    assert(strcmp(text_input->input_text, "012b") == 0 && "The layer key must have switched the layer");
+    assert(strcmp(er_input_text(text_input), "012b") == 0 && "The layer key must have switched the layer");
 
     /* A held done key submits once. */
     er_keyboard_set_config(&k_config); /* back to the first layer */
@@ -1123,7 +1123,7 @@ static void test_keyboard_key_repeat(void)
     run_for(1000U);
     embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_DONE_X, REPEAT_KEY_Y);
     assert(s_submit_count == 1 && "A held done key must submit once");
-    assert(strcmp(text_input->input_text, "012b") == 0);
+    assert(strcmp(er_input_text(text_input), "012b") == 0);
 
     /* A key whose change handler moves the focus does not repeat into the next input. */
     ERNode* next_input = append_text_input(root);
@@ -1131,10 +1131,10 @@ static void test_keyboard_key_repeat(void)
     er_commit();
     er_event_set(text_input, ER_EVENT_CHANGE_TEXT, change_focuses_other, next_input);
     embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
-    assert(strcmp(text_input->input_text, "012ba") == 0 && next_input->is_focused);
+    assert(strcmp(er_input_text(text_input), "012ba") == 0 && next_input->is_focused);
     run_for(1000U);
     embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_A_X, REPEAT_KEY_Y);
-    assert(strcmp(next_input->input_text, "") == 0 && "A key must not repeat into a newly focused input");
+    assert(strcmp(er_input_text(next_input), "") == 0 && "A key must not repeat into a newly focused input");
 
     er_keyboard_set_config(&k_no_slide);
     printf("PASS: test_keyboard_key_repeat\n");
@@ -1200,13 +1200,13 @@ static void test_keyboard_one_shot_layer(void)
     tap_one_shot_key(ONE_SHOT_KEY_ONCE_X);
     tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
     tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
-    assert(strcmp(text_input->input_text, "Ba") == 0 && "A one-shot layer key must switch for one character");
+    assert(strcmp(er_input_text(text_input), "Ba") == 0 && "A one-shot layer key must switch for one character");
 
     /* A plain layer key stays until another layer key. */
     tap_one_shot_key(ONE_SHOT_KEY_PLAIN_X);
     tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
     tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
-    assert(strcmp(text_input->input_text, "BaBB") == 0 && "A plain layer key must stay on its layer");
+    assert(strcmp(er_input_text(text_input), "BaBB") == 0 && "A plain layer key must stay on its layer");
     tap_one_shot_key(ONE_SHOT_KEY_ONCE_X); /* layer 1's key back to layer 0 */
 
     /* Only a character key ends it: a backspace leaves the layer showing. */
@@ -1214,7 +1214,7 @@ static void test_keyboard_one_shot_layer(void)
     tap_one_shot_key(ONE_SHOT_KEY_BACKSPACE_X);
     tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
     tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
-    assert(strcmp(text_input->input_text, "BaBBa") == 0 && "A backspace must not end a one-shot layer");
+    assert(strcmp(er_input_text(text_input), "BaBBa") == 0 && "A backspace must not end a one-shot layer");
 
     /* A layer key pressed in between drops the return. */
     tap_one_shot_key(ONE_SHOT_KEY_ONCE_X);
@@ -1222,7 +1222,7 @@ static void test_keyboard_one_shot_layer(void)
     tap_one_shot_key(ONE_SHOT_KEY_PLAIN_X);
     tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
     tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
-    assert(strcmp(text_input->input_text, "BaBBaBB") == 0 && "Another layer key must drop the one-shot return");
+    assert(strcmp(er_input_text(text_input), "BaBBaBB") == 0 && "Another layer key must drop the one-shot return");
     tap_one_shot_key(ONE_SHOT_KEY_ONCE_X);
 
     /* The character held does not repeat: the key under the finger is the first layer's now. */
@@ -1230,7 +1230,7 @@ static void test_keyboard_one_shot_layer(void)
     embedded_renderer_touch(0, ER_TOUCH_DOWN, ONE_SHOT_KEY_CHAR_X, ONE_SHOT_KEY_Y);
     run_for(1000U);
     embedded_renderer_touch(0, ER_TOUCH_UP, ONE_SHOT_KEY_CHAR_X, ONE_SHOT_KEY_Y);
-    assert(strcmp(text_input->input_text, "BaBBaBBB") == 0 && "The one-shot character must not repeat");
+    assert(strcmp(er_input_text(text_input), "BaBBaBBB") == 0 && "The one-shot character must not repeat");
 
     /* A newly focused input starts over. */
     tap_one_shot_key(ONE_SHOT_KEY_ONCE_X);
@@ -1239,7 +1239,7 @@ static void test_keyboard_one_shot_layer(void)
     er_commit();
     tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
     tap_one_shot_key(ONE_SHOT_KEY_CHAR_X);
-    assert(strcmp(text_input->input_text, "BaBBaBBBaa") == 0 && "A focus change must forget the one-shot layer");
+    assert(strcmp(er_input_text(text_input), "BaBBaBBBaa") == 0 && "A focus change must forget the one-shot layer");
 
     /* The built-in layout's shift is one: shift, a, b types "Ab". Rows 1 and 2 hold "a" and shift … "b". */
     er_keyboard_set_config(&k_no_slide);
@@ -1260,7 +1260,7 @@ static void test_keyboard_one_shot_layer(void)
     embedded_renderer_touch(0, ER_TOUCH_UP, letter_a_x, row_1_y);
     embedded_renderer_touch(0, ER_TOUCH_DOWN, letter_b_x, row_2_y);
     embedded_renderer_touch(0, ER_TOUCH_UP, letter_b_x, row_2_y);
-    assert(strcmp(text_input->input_text, "Ab") == 0 && "The built-in shift must be upper case for one letter");
+    assert(strcmp(er_input_text(text_input), "Ab") == 0 && "The built-in shift must be upper case for one letter");
 
     printf("PASS: test_keyboard_one_shot_layer\n");
 }
@@ -1386,36 +1386,36 @@ static void test_text_input_cursor(void)
     type_character("c");
     press_key(ER_KEY_LEFT, 1);
     type_character("X");
-    assert(strcmp(text_input->input_text, "abXc") == 0 && "A character must go in at the cursor");
+    assert(strcmp(er_input_text(text_input), "abXc") == 0 && "A character must go in at the cursor");
     press_key(ER_KEY_HOME, 1);
     type_character("1");
     press_key(ER_KEY_END, 1);
     type_character("2");
-    assert(strcmp(text_input->input_text, "1abXc2") == 0 && "Home and end must reach the ends of the text");
+    assert(strcmp(er_input_text(text_input), "1abXc2") == 0 && "Home and end must reach the ends of the text");
     assert(s_change_count == 6);
 
     /* The ends of the text. */
     press_key(ER_KEY_RIGHT, 3);
     press_key(ER_KEY_DELETE, 1);
-    assert(strcmp(text_input->input_text, "1abXc2") == 0 && "Delete at the end must remove nothing");
+    assert(strcmp(er_input_text(text_input), "1abXc2") == 0 && "Delete at the end must remove nothing");
     press_key(ER_KEY_LEFT, 20);
     press_key(ER_KEY_BACKSPACE, 1);
-    assert(strcmp(text_input->input_text, "1abXc2") == 0 && "Backspace at the start must remove nothing");
+    assert(strcmp(er_input_text(text_input), "1abXc2") == 0 && "Backspace at the start must remove nothing");
     assert(s_change_count == 6 && "A key that changes nothing must not fire a change");
     press_key(ER_KEY_DELETE, 1);
-    assert(strcmp(text_input->input_text, "abXc2") == 0 && "Delete must remove the character after the cursor");
+    assert(strcmp(er_input_text(text_input), "abXc2") == 0 && "Delete must remove the character after the cursor");
     press_key(ER_KEY_RIGHT, 3);
     press_key(ER_KEY_BACKSPACE, 1);
-    assert(strcmp(text_input->input_text, "abc2") == 0 && "Backspace must remove the character before the cursor");
+    assert(strcmp(er_input_text(text_input), "abc2") == 0 && "Backspace must remove the character before the cursor");
     type_character("Y");
-    assert(strcmp(text_input->input_text, "abYc2") == 0 && "The cursor must stay where the character was removed");
+    assert(strcmp(er_input_text(text_input), "abYc2") == 0 && "The cursor must stay where the character was removed");
     assert(s_change_count == 9);
 
     /* A blur and a focus put the cursor back at the end. */
     er_text_input_blur();
     er_text_input_focus(text_input);
     type_character("!");
-    assert(strcmp(text_input->input_text, "abYc2!") == 0 && "A focused input must start with its cursor at the end");
+    assert(strcmp(er_input_text(text_input), "abYc2!") == 0 && "A focused input must start with its cursor at the end");
 
     /* A full input takes no more, wherever the cursor is. */
     char full[ER_TEXT_MAX];
@@ -1424,7 +1424,7 @@ static void test_text_input_cursor(void)
     er_text_input_set_text(text_input, full);
     press_key(ER_KEY_HOME, 1);
     type_character("\xE2\x82\xAC");
-    assert(strcmp(text_input->input_text, full) == 0 && "A character that does not fit must not go in");
+    assert(strcmp(er_input_text(text_input), full) == 0 && "A character that does not fit must not go in");
 
     printf("PASS: test_text_input_cursor\n");
 }
@@ -1440,21 +1440,21 @@ static void test_text_input_cursor_multibyte(void)
                            "b");
     press_key(ER_KEY_LEFT, 2);
     press_key(ER_KEY_BACKSPACE, 1);
-    assert(strcmp(text_input->input_text,
+    assert(strcmp(er_input_text(text_input),
                   "a\xC3\xA9\xF0\x9F\x98\x80"
                   "b")
                == 0
            && "Backspace must remove a whole character");
     press_key(ER_KEY_LEFT, 1);
     press_key(ER_KEY_DELETE, 1);
-    assert(strcmp(text_input->input_text,
+    assert(strcmp(er_input_text(text_input),
                   "a\xF0\x9F\x98\x80"
                   "b")
                == 0
            && "Delete must remove a whole character");
     press_key(ER_KEY_RIGHT, 1);
     type_character("\xC3\xB1");
-    assert(strcmp(text_input->input_text,
+    assert(strcmp(er_input_text(text_input),
                   "a\xF0\x9F\x98\x80\xC3\xB1"
                   "b")
                == 0
@@ -1465,26 +1465,26 @@ static void test_text_input_cursor_multibyte(void)
                            "A\xF0\x9F\x98\x80\xC3\x91"
                            "B");
     type_character("!");
-    assert(strcmp(text_input->input_text, "A\xF0\x9F\x98\x80\xC3\x91!B") == 0 && "New text must keep the cursor");
+    assert(strcmp(er_input_text(text_input), "A\xF0\x9F\x98\x80\xC3\x91!B") == 0 && "New text must keep the cursor");
 
     /* Shorter text pulls it back to the end. */
     er_text_input_set_text(text_input, "xy");
     type_character("z");
-    assert(strcmp(text_input->input_text, "xyz") == 0 && "A cursor past the new text must go to its end");
+    assert(strcmp(er_input_text(text_input), "xyz") == 0 && "A cursor past the new text must go to its end");
 
     /* New text never leaves it inside a character. */
     press_key(ER_KEY_HOME, 1);
     press_key(ER_KEY_RIGHT, 1);
     er_text_input_set_text(text_input, "\xE2\x82\xAC\xE2\x82\xAC");
     type_character("q");
-    assert(strcmp(text_input->input_text, "q\xE2\x82\xAC\xE2\x82\xAC") == 0
+    assert(strcmp(er_input_text(text_input), "q\xE2\x82\xAC\xE2\x82\xAC") == 0
            && "The cursor must sit on a whole character");
 
     /* A cursor at the end follows text that grows. */
     press_key(ER_KEY_END, 1);
     er_text_input_set_text(text_input, "longer text");
     type_character("!");
-    assert(strcmp(text_input->input_text, "longer text!") == 0 && "A cursor at the end must stay at the end");
+    assert(strcmp(er_input_text(text_input), "longer text!") == 0 && "A cursor at the end must stay at the end");
 
     printf("PASS: test_text_input_cursor_multibyte\n");
 }
@@ -1505,39 +1505,40 @@ static void test_text_input_max_length(void)
     type_character("\xC3\xA9");
     type_character("\xE2\x82\xAC");
     type_character("b");
-    assert(strcmp(text_input->input_text, "a\xC3\xA9\xE2\x82\xAC") == 0 && "The limit must count characters");
+    assert(strcmp(er_input_text(text_input), "a\xC3\xA9\xE2\x82\xAC") == 0 && "The limit must count characters");
 
     /* Room made by a backspace takes a four byte character. */
     press_key(ER_KEY_BACKSPACE, 1);
     type_character("\xF0\x9F\x98\x80");
-    assert(strcmp(text_input->input_text, "a\xC3\xA9\xF0\x9F\x98\x80") == 0 && "A freed place must take a character");
+    assert(strcmp(er_input_text(text_input), "a\xC3\xA9\xF0\x9F\x98\x80") == 0
+           && "A freed place must take a character");
 
     /* A full input refuses a character in the middle too. */
     press_key(ER_KEY_HOME, 1);
     type_character("b");
-    assert(strcmp(text_input->input_text, "a\xC3\xA9\xF0\x9F\x98\x80") == 0 && "A full input must refuse typing");
+    assert(strcmp(er_input_text(text_input), "a\xC3\xA9\xF0\x9F\x98\x80") == 0 && "A full input must refuse typing");
 
     /* Several characters at once go in whole or not at all. */
     press_key(ER_KEY_DELETE, 2);
     type_character("xyz");
-    assert(strcmp(text_input->input_text, "\xF0\x9F\x98\x80") == 0 && "Text past the limit must not go in");
+    assert(strcmp(er_input_text(text_input), "\xF0\x9F\x98\x80") == 0 && "Text past the limit must not go in");
     type_character("xy");
-    assert(strcmp(text_input->input_text, "xy\xF0\x9F\x98\x80") == 0 && "Text up to the limit must go in");
+    assert(strcmp(er_input_text(text_input), "xy\xF0\x9F\x98\x80") == 0 && "Text up to the limit must go in");
 
     /* Text set from code is kept past the limit: it can be cut down, not added to. */
     er_text_input_set_text(text_input, "longer");
     press_key(ER_KEY_END, 1);
     type_character("!");
-    assert(strcmp(text_input->input_text, "longer") == 0 && "Text over the limit must refuse typing");
+    assert(strcmp(er_input_text(text_input), "longer") == 0 && "Text over the limit must refuse typing");
     press_key(ER_KEY_BACKSPACE, 4);
     type_character("!");
-    assert(strcmp(text_input->input_text, "lo!") == 0 && "Text cut under the limit must take typing");
+    assert(strcmp(er_input_text(text_input), "lo!") == 0 && "Text cut under the limit must take typing");
 
     /* No limit again. */
     props.max_length = 0;
     er_node_set_props(text_input, &props);
     type_character("?");
-    assert(strcmp(text_input->input_text, "lo!?") == 0 && "A 0 limit must be no limit");
+    assert(strcmp(er_input_text(text_input), "lo!?") == 0 && "A 0 limit must be no limit");
 
     printf("PASS: test_text_input_max_length\n");
 }
@@ -1567,16 +1568,17 @@ static void test_text_input_tap_moves_cursor(void)
     tap_input(30 + 4);
     assert(text_input->is_focused);
     type_character("1");
-    assert(strcmp(text_input->input_text, "abc1def") == 0 && "A tap must pick the boundary on its left when nearer");
+    assert(strcmp(er_input_text(text_input), "abc1def") == 0 && "A tap must pick the boundary on its left when nearer");
     tap_input(50 + 6);
     type_character("2");
-    assert(strcmp(text_input->input_text, "abc1de2f") == 0 && "A tap must pick the boundary on its right when nearer");
+    assert(strcmp(er_input_text(text_input), "abc1de2f") == 0
+           && "A tap must pick the boundary on its right when nearer");
     tap_input(1);
     type_character("3");
-    assert(strcmp(text_input->input_text, "3abc1de2f") == 0 && "A tap before the text must go to its start");
+    assert(strcmp(er_input_text(text_input), "3abc1de2f") == 0 && "A tap before the text must go to its start");
     tap_input(190);
     type_character("4");
-    assert(strcmp(text_input->input_text, "3abc1de2f4") == 0 && "A tap past the text must go to its end");
+    assert(strcmp(er_input_text(text_input), "3abc1de2f4") == 0 && "A tap past the text must go to its end");
 
     /* Drawn text, with multi-byte characters: the cursor lands between whole characters. */
     props.secure_text_entry = 0;
@@ -1587,13 +1589,15 @@ static void test_text_input_tap_moves_cursor(void)
     type_character("<");
     tap_input(190);
     type_character(">");
-    assert(strcmp(text_input->input_text, "<\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9>") == 0);
+    assert(strcmp(er_input_text(text_input), "<\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9>")
+           == 0);
     er_text_input_set_text(text_input, "mmmmmmmm");
     er_commit();
     tap_input(3);
     press_key(ER_KEY_RIGHT, 1);
     type_character("|");
-    assert(strcmp(text_input->input_text, "m|mmmmmmm") == 0 && "A tap in the first character's left half is the start");
+    assert(strcmp(er_input_text(text_input), "m|mmmmmmm") == 0
+           && "A tap in the first character's left half is the start");
 
     printf("PASS: test_text_input_tap_moves_cursor\n");
 }
@@ -1668,7 +1672,7 @@ static void test_text_input_multiline(void)
         er_commit();
         tap_at(MULTILINE_WIDTH - 2, 5);
         type_character("X");
-        assert(strcmp(text_input->input_text, "abcX\ndef") == 0 && "The cursor must measure inside its own line");
+        assert(strcmp(er_input_text(text_input), "abcX\ndef") == 0 && "The cursor must measure inside its own line");
         er_text_input_set_text(text_input, "");
         er_commit();
         s_change_count = 0;
@@ -1682,7 +1686,7 @@ static void test_text_input_multiline(void)
     assert(line_height > 0 && "A line break must grow the input by a line");
     type_character("b");
     er_commit();
-    assert(strcmp(text_input->input_text, "a\nb") == 0 && "The return key must add a line break");
+    assert(strcmp(er_input_text(text_input), "a\nb") == 0 && "The return key must add a line break");
     assert(text_input->computed.height == one_line_height + line_height);
     assert(submit_count == 0 && text_input->is_focused && "A line break must not submit or blur");
     assert(s_change_count == 3 && "A line break is a change");
@@ -1690,20 +1694,20 @@ static void test_text_input_multiline(void)
     /* A tap picks its line, then the boundary nearest it on that line. */
     tap_at(MULTILINE_WIDTH - 10, 5);
     type_character("1");
-    assert(strcmp(text_input->input_text, "a1\nb") == 0 && "A tap past a line's text must go to that line's end");
+    assert(strcmp(er_input_text(text_input), "a1\nb") == 0 && "A tap past a line's text must go to that line's end");
     tap_at(1, 5 + line_height);
     type_character("2");
-    assert(strcmp(text_input->input_text, "a1\n2b") == 0 && "A tap on the second line must go to that line");
+    assert(strcmp(er_input_text(text_input), "a1\n2b") == 0 && "A tap on the second line must go to that line");
     tap_at(MULTILINE_WIDTH - 10, 5 + line_height);
     type_character("3");
-    assert(strcmp(text_input->input_text, "a1\n2b3") == 0 && "A tap past the last line's text must go to its end");
+    assert(strcmp(er_input_text(text_input), "a1\n2b3") == 0 && "A tap past the last line's text must go to its end");
 
     /* Backspace removes the break like any character, and the input shrinks. */
     press_key(ER_KEY_BACKSPACE, 1);
     press_key(ER_KEY_LEFT, 2);
     press_key(ER_KEY_BACKSPACE, 1);
     er_commit();
-    assert(strcmp(text_input->input_text, "a12b") == 0 && "Backspace must remove a line break");
+    assert(strcmp(er_input_text(text_input), "a12b") == 0 && "Backspace must remove a line break");
     assert(text_input->computed.height == one_line_height && "Removing the break must shrink the input");
 
     /* Text wider than the input wraps at a word, and a tap on a wrapped line lands in it. */
@@ -1713,8 +1717,8 @@ static void test_text_input_multiline(void)
     assert(wrapped_lines >= 2 && "Text wider than the input must wrap");
     tap_at(1, 5 + (wrapped_lines - 1) * line_height);
     type_character("X");
-    const char* typed = strchr(text_input->input_text, 'X');
-    assert(typed && typed > text_input->input_text && typed[-1] == ' ' && typed[1] == 'm'
+    const char* typed = strchr(er_input_text(text_input), 'X');
+    assert(typed && typed > er_input_text(text_input) && typed[-1] == ' ' && typed[1] == 'm'
            && "A tap at the start of a wrapped line must go before its first word");
 
     /* An input one line tall shows the line its cursor is on. */
@@ -1748,7 +1752,7 @@ static void test_text_input_multiline(void)
     er_commit();
     tap_at(1, 5);
     type_character("X");
-    assert(strcmp(text_input->input_text, "a\nXb\nc") == 0 && "A drag must scroll the input by the finger's travel");
+    assert(strcmp(er_input_text(text_input), "a\nXb\nc") == 0 && "A drag must scroll the input by the finger's travel");
     press_key(ER_KEY_BACKSPACE, 1);
 
     /* A drag that ends on the input scrolls it and is not a press. */
@@ -1782,7 +1786,7 @@ static void test_text_input_multiline(void)
     props.submit_behavior = ER_SUBMIT_BEHAVIOR_SUBMIT;
     er_node_set_props(text_input, &props);
     press_key(ER_KEY_RETURN, 1);
-    assert(submit_count == 1 && text_input->is_focused && strcmp(text_input->input_text, "c") == 0
+    assert(submit_count == 1 && text_input->is_focused && strcmp(er_input_text(text_input), "c") == 0
            && "A submit behavior must submit, keep the focus and add no line");
     props.submit_behavior = ER_SUBMIT_BEHAVIOR_BLUR_AND_SUBMIT;
     er_node_set_props(text_input, &props);
@@ -1795,7 +1799,7 @@ static void test_text_input_multiline(void)
     er_node_set_props(text_input, &props);
     er_text_input_focus(text_input);
     press_key(ER_KEY_RETURN, 1);
-    assert(submit_count == 3 && strcmp(text_input->input_text, "c") == 0
+    assert(submit_count == 3 && strcmp(er_input_text(text_input), "c") == 0
            && "A single-line input must submit where it is asked for a line break");
 
     /* Nor does a secure one, which stays on one line. */
@@ -1805,7 +1809,7 @@ static void test_text_input_multiline(void)
     er_node_set_props(text_input, &props);
     er_text_input_focus(text_input);
     press_key(ER_KEY_RETURN, 1);
-    assert(submit_count == 4 && strcmp(text_input->input_text, "c") == 0 && "A secure input must stay on one line");
+    assert(submit_count == 4 && strcmp(er_input_text(text_input), "c") == 0 && "A secure input must stay on one line");
 
     er_text_input_blur();
     printf("PASS: test_text_input_multiline\n");
@@ -1851,7 +1855,7 @@ static void test_text_input_tap_in_scaled_parent(void)
     tap_input(2 * (30 + 4));
     assert(text_input->is_focused && "The tap must reach the input");
     type_character("1");
-    assert(strcmp(text_input->input_text, "abc1def") == 0 && "A tap must go through the parent's scale");
+    assert(strcmp(er_input_text(text_input), "abc1def") == 0 && "A tap must go through the parent's scale");
 
     printf("PASS: test_text_input_tap_in_scaled_parent\n");
 }
@@ -1893,7 +1897,7 @@ static void test_keyboard_cursor_keys(void)
     embedded_renderer_touch(0, ER_TOUCH_UP, key_left_x, REPEAT_KEY_Y);
     embedded_renderer_touch(0, ER_TOUCH_DOWN, key_a_x, REPEAT_KEY_Y);
     embedded_renderer_touch(0, ER_TOUCH_UP, key_a_x, REPEAT_KEY_Y);
-    assert(strcmp(text_input->input_text, "012345678a9") == 0 && "The left key must move the cursor");
+    assert(strcmp(er_input_text(text_input), "012345678a9") == 0 && "The left key must move the cursor");
     assert(text_input->is_focused && "A cursor key must leave the input focused");
 
     /* Held: once on the press, once at the delay, then once per interval. */
@@ -1902,13 +1906,13 @@ static void test_keyboard_cursor_keys(void)
     embedded_renderer_touch(0, ER_TOUCH_UP, key_left_x, REPEAT_KEY_Y);
     embedded_renderer_touch(0, ER_TOUCH_DOWN, key_backspace_x, REPEAT_KEY_Y);
     embedded_renderer_touch(0, ER_TOUCH_UP, key_backspace_x, REPEAT_KEY_Y);
-    assert(strcmp(text_input->input_text, "01234678a9") == 0 && "A held cursor key must repeat");
+    assert(strcmp(er_input_text(text_input), "01234678a9") == 0 && "A held cursor key must repeat");
 
     embedded_renderer_touch(0, ER_TOUCH_DOWN, key_right_x, REPEAT_KEY_Y);
     embedded_renderer_touch(0, ER_TOUCH_UP, key_right_x, REPEAT_KEY_Y);
     embedded_renderer_touch(0, ER_TOUCH_DOWN, key_a_x, REPEAT_KEY_Y);
     embedded_renderer_touch(0, ER_TOUCH_UP, key_a_x, REPEAT_KEY_Y);
-    assert(strcmp(text_input->input_text, "012346a78a9") == 0 && "The right key must move the cursor");
+    assert(strcmp(er_input_text(text_input), "012346a78a9") == 0 && "The right key must move the cursor");
 
     er_keyboard_set_config(&k_no_slide);
     printf("PASS: test_keyboard_cursor_keys\n");
@@ -2079,26 +2083,26 @@ static void test_keyboard_layout_per_input(void)
     er_text_input_focus(default_input);
     commit_shows_rows(2, "the config's layers");
     tap_key(160, 230);
-    assert(strcmp(default_input->input_text, "a") == 0 && "The default layout must type");
+    assert(strcmp(er_input_text(default_input), "a") == 0 && "The default layout must type");
 
     /* The pad: 80 px keys, the digits in three columns, a wide 0 under them. */
     er_text_input_focus(numeric_input);
     commit_shows_rows(4, "the number pad");
     tap_key(40, 150);
     tap_key(120, 230);
-    assert(strcmp(numeric_input->input_text, "10") == 0 && "The number pad must type its digits");
+    assert(strcmp(er_input_text(numeric_input), "10") == 0 && "The number pad must type its digits");
 
     /* A shorter layout: the taller strip is erased. */
     er_text_input_focus(custom_input);
     commit_shows_rows(1, "a layout of the config");
     tap_key(240, 230);
-    assert(strcmp(custom_input->input_text, "y") == 0 && "A layout of the config must type");
+    assert(strcmp(er_input_text(custom_input), "y") == 0 && "A layout of the config must type");
 
     /* The focused input changes its type: the keyboard follows. */
     set_keyboard_type(custom_input, ER_KEYBOARD_TYPE_NUMERIC);
     commit_shows_rows(4, "a new type on the focused input");
     tap_key(120, 150);
-    assert(strcmp(custom_input->input_text, "y2") == 0 && "The focused input's new layout must type");
+    assert(strcmp(er_input_text(custom_input), "y2") == 0 && "The focused input's new layout must type");
 
     /* A type with no layout behind it shows the default. */
     set_keyboard_type(custom_input, ER_KEYBOARD_TYPE_CUSTOM + 1U);
@@ -2671,7 +2675,7 @@ static void test_keyboard_done_adds_line(void)
     assert(memcmp(plain_key, lines_key, sizeof(plain_key)) != 0 && "A done key that adds a line must not read OK");
 
     tap_at(310, 235);
-    assert(strcmp(lines_input->input_text, "Hi\n") == 0 && "The done key must add a line to a multiline input");
+    assert(strcmp(er_input_text(lines_input), "Hi\n") == 0 && "The done key must add a line to a multiline input");
     assert(lines_input->is_focused && submit_count == 0 && "Adding a line must not submit or blur");
 
     /* An input that asks to submit has the key submit and blur. */
@@ -2679,7 +2683,7 @@ static void test_keyboard_done_adds_line(void)
     er_node_set_props(lines_input, &props);
     er_commit();
     tap_at(310, 235);
-    assert(strcmp(lines_input->input_text, "Hi\n") == 0 && submit_count == 1 && !lines_input->is_focused
+    assert(strcmp(er_input_text(lines_input), "Hi\n") == 0 && submit_count == 1 && !lines_input->is_focused
            && "A blur-and-submit behavior must have the done key submit and blur");
 
     /* One that submits alone keeps the keyboard up. */

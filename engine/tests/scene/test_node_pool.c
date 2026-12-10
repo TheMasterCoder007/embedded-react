@@ -327,6 +327,106 @@ static void test_pool_exhaustion_and_recovery(void)
 }
 
 /**
+ * @brief Verifies that a Text node reads the caller's string in place, and that a change is told by what the string
+ *        says, not by where it is.
+ */
+static void test_text_is_read_in_place(void)
+{
+    er_reset();
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERNode* label = er_node_create(ER_NODE_TEXT);
+    assert(root != NULL && label != NULL);
+    ERProps props = test_props_default();
+    props.width = 320;
+    props.height = 240;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    er_tree_append_child(root, label);
+
+    char first[16] = "count 1";
+    char second[16] = "count 1";
+    ERProps text_props = test_props_default();
+    text_props.text = first;
+    er_node_set_props(label, &text_props);
+    assert(label->props.text.text == first && "the node points at the caller's string");
+    er_commit();
+    assert(!label->dirty);
+
+    /* The same words somewhere else: the node follows the string, and nothing repaints. */
+    text_props.text = second;
+    er_node_set_props(label, &text_props);
+    assert(label->props.text.text == second);
+    assert(!label->dirty && "the same text at a new address is no change");
+
+    /* New words in the same place are a change. */
+    strcpy(second, "count 2");
+    er_node_set_props(label, &text_props);
+    assert(label->dirty && "new text at the same address is a change");
+    er_commit();
+
+    /* A string that goes away is let go of first. */
+    er_drop_text(first);
+    assert(label->props.text.text == second && "a string the node doesn't read is left alone");
+    er_drop_text(second);
+    assert(label->props.text.text[0] == '\0' && label->dirty && "a dropped string reads as empty");
+    er_node_set_props(label, &text_props);
+    assert(label->props.text.text == second);
+
+    /* No text reads as empty, never NULL. */
+    text_props.text = NULL;
+    er_node_set_props(label, &text_props);
+    assert(label->props.text.text[0] == '\0' && label->props.text.font_family[0] == '\0');
+    er_commit();
+
+    er_tree_set_root(NULL);
+    er_node_destroy(label);
+    er_node_destroy(root);
+
+    printf("test_text_is_read_in_place PASSED\n");
+}
+
+/**
+ * @brief Verifies that TextInputs take their text from a pool of their own, and give it back.
+ */
+static void test_text_input_pool(void)
+{
+    er_reset();
+
+    ERNode* inputs[ERUI_MAX_TEXT_INPUTS];
+    for (int input_index = 0; input_index < ERUI_MAX_TEXT_INPUTS; input_index++)
+    {
+        inputs[input_index] = er_node_create(ER_NODE_TEXT_INPUT);
+        assert(inputs[input_index] != NULL);
+    }
+    er_text_input_set_text(inputs[0], "first");
+    er_text_input_set_text(inputs[ERUI_MAX_TEXT_INPUTS - 1], "last");
+    assert(er_node_create(ER_NODE_TEXT_INPUT) == NULL && "one TextInput too many is refused");
+    ERNode* view = er_node_create(ER_NODE_VIEW);
+    assert(view != NULL && "a node of another kind still fits");
+    er_node_destroy(view);
+    assert(strcmp(er_text_input_get_text(inputs[0]), "first") == 0);
+    assert(strcmp(er_text_input_get_text(inputs[ERUI_MAX_TEXT_INPUTS - 1]), "last") == 0);
+
+    /* A destroyed input's text goes to the next one, empty. */
+    er_node_destroy(inputs[0]);
+    inputs[0] = er_node_create(ER_NODE_TEXT_INPUT);
+    assert(inputs[0] != NULL && "a destroyed TextInput's text is free again");
+    assert(er_text_input_get_text(inputs[0])[0] == '\0');
+    assert(strcmp(er_text_input_get_text(inputs[ERUI_MAX_TEXT_INPUTS - 1]), "last") == 0);
+
+    ERPoolLimits limits;
+    er_pool_limits(&limits);
+    assert(limits.text_inputs == ERUI_MAX_TEXT_INPUTS);
+
+    er_reset();
+    assert(er_node_create(ER_NODE_TEXT_INPUT) != NULL && "a reset frees every TextInput's text");
+    er_reset();
+
+    printf("test_text_input_pool PASSED\n");
+}
+
+/**
  * @brief Verifies that a commit which paints nothing does not erase the reported dirty rect.
  *
  * Sets up a minimal scene, commits twice, and checks that the second commit (no changes) still
@@ -547,6 +647,8 @@ int main(void)
     test_node_ref_outlives_node();
     test_dirty_rect_noop_commit();
     test_dirty_rect_union_coverage();
+    test_text_is_read_in_place();
+    test_text_input_pool();
     /* Run last: exhausts the pool, then verifies recovery. */
     test_pool_exhaustion_and_recovery();
 

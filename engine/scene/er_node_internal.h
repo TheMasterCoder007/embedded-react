@@ -246,9 +246,9 @@ typedef struct
  */
 typedef struct
 {
-    char text[ER_TEXT_MAX + 1];
-    char font_family[ER_FONT_FAMILY_MAX + 1];
-    uint32_t color; /**< ARGB8888. */
+    const char* text;        /**< The caller's string, read in place; never NULL. */
+    const char* font_family; /**< The caller's string, read in place; never NULL. */
+    uint32_t color;          /**< ARGB8888. */
     uint8_t font_size;
     uint8_t font_weight; /**< 0 = normal, 1 = bold. */
     uint8_t font_style;  /**< ERFontStyle — 0 = normal, 1 = italic. */
@@ -477,8 +477,8 @@ struct ERNode
      * the paint bounds, the damage rects and the hit zone, so a knob larger than the ring is never clipped
      * or left unerased. */
     int16_t arc_overhang;
-    /* TextInput: current text content and focus state. */
-    char input_text[ER_TEXT_MAX + 1];
+    /* TextInput: its text buffer in the input pool (-1 on any other node), and focus state. */
+    int16_t input_slot;
     bool is_focused;
     /* Modal: visibility and backdrop color (stored here to avoid growing ERViewProps). */
     uint8_t modal_visible;
@@ -536,6 +536,15 @@ struct ERNode
  * @return Pointer to the node if the tag is valid and the node is in use, otherwise NULL.
  */
 ERNode* er_get_node(uint16_t tag);
+
+/**
+ * @brief A TextInput's text buffer, ER_TEXT_MAX + 1 bytes.
+ *
+ * @param[in] node  A TextInput node.
+ *
+ * @return The buffer.
+ */
+char* er_input_text(const ERNode* node);
 
 /**
  * @brief The serial after this one. It skips 0 when it wraps, so a zeroed ERNodeRef never matches a node.

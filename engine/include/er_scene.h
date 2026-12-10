@@ -59,10 +59,10 @@ extern "C"
 #define ER_DEG2RAD 0.017453292519943295f
 #define ER_RAD2DEG 57.29577951308232f
 
-/** @brief Maximum length of ERProps::text, excluding the null terminator. */
+/** @brief Maximum length of a TextInput's text, excluding the null terminator. A Text node's has no limit. */
 #define ER_TEXT_MAX 255
 
-/** @brief Maximum length of ERProps::font_family, excluding the null terminator. */
+/** @brief Maximum length of a font family's name, excluding the null terminator. */
 #define ER_FONT_FAMILY_MAX 31
 
 /** @brief Maximum length of ERProps::image_name, excluding the null terminator. */
@@ -102,8 +102,8 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 11
-#define ER_ABI_MIN 1
+#define ER_ABI 12
+#define ER_ABI_MIN 12
 
     /*----------------------------------------------------------------------------------------------------------------------
      - Types
@@ -145,6 +145,7 @@ extern "C"
         uint16_t images;           /**< ERUI_IMAGE_REGISTRY_MAX. */
         uint16_t font_families;    /**< Font families the registry holds. */
         uint16_t font_sizes;       /**< Sizes the registry holds per family. */
+        uint16_t text_inputs;      /**< ERUI_MAX_TEXT_INPUTS. */
     } ERPoolLimits;
 
     /**
@@ -705,13 +706,13 @@ extern "C"
      */
     typedef struct
     {
-        char text[ER_SPAN_TEXT_MAX + 1]; /**< Null-terminated UTF-8 text fragment. */
-        uint32_t color;                  /**< ARGB8888; 0 = inherit parent color. */
-        uint8_t font_size;               /**< Font size in pixels; 0 = inherit parent font_size. */
-        uint8_t font_weight;             /**< 0 = normal, 1 = bold, 0xFF = inherit. */
-        uint8_t font_style;              /**< ERFontStyle; 0xFF = inherit. */
-        uint8_t text_decoration;         /**< ERTextDecoration; 0xFF = inherit. */
-        int16_t letter_spacing;          /**< Extra pixels per glyph advance; ER_LAYOUT_AUTO = inherit. */
+        const char* text;    /**< Null-terminated UTF-8 text fragment; NULL = empty. Borrowed (see ERProps::text). */
+        uint32_t color;      /**< ARGB8888; 0 = inherit parent color. */
+        uint8_t font_size;   /**< Font size in pixels; 0 = inherit parent font_size. */
+        uint8_t font_weight; /**< 0 = normal, 1 = bold, 0xFF = inherit. */
+        uint8_t font_style;  /**< ERFontStyle; 0xFF = inherit. */
+        uint8_t text_decoration; /**< ERTextDecoration; 0xFF = inherit. */
+        int16_t letter_spacing;  /**< Extra pixels per glyph advance; ER_LAYOUT_AUTO = inherit. */
     } ERTextSpan;
 
     /**
@@ -819,20 +820,24 @@ extern "C"
                                         Wins over paging_enabled. */
 
         /* --- Text --- */
-        char text[ER_TEXT_MAX + 1];               /**< Null-terminated UTF-8 string. */
-        char font_family[ER_FONT_FAMILY_MAX + 1]; /**< Font family name; "" = built-in Inter. */
-        uint32_t color;                           /**< Text ARGB8888; 0 defaults to white. */
-        uint8_t font_size;                        /**< Font size in pixels. */
-        uint8_t font_weight;                      /**< 0 = normal, 1 = bold. */
-        uint8_t font_style;                       /**< ERFontStyle — default ER_FONT_STYLE_NORMAL. */
-        uint8_t text_align;                       /**< ERTextAlign — default ER_TEXT_ALIGN_LEFT. */
-        uint8_t number_of_lines;                  /**< Maximum rendered lines; 0 = unlimited. */
-        uint8_t ellipsize_mode;                   /**< ERTextEllipsize — used when number_of_lines truncates. */
-        uint8_t text_decoration;                  /**< ERTextDecoration — default none. */
-        int16_t line_height;                      /**< Line height in pixels; 0 = use font default. */
-        int16_t letter_spacing;                   /**< Extra pixels added to each glyph advance; may be negative. */
-        uint8_t span_count;                       /**< 0 = use text[]; >0 = render using spans[] instead. */
-        ERTextSpan spans[ER_TEXT_MAX_SPANS];      /**< Per-span style overrides; active when span_count > 0. */
+        const char* text;        /**< Null-terminated UTF-8 string; NULL = empty. The engine keeps the pointer
+                                      and reads the string in place, so it must stay valid, and unchanged
+                                      between two er_node_set_props() calls, until the node is given
+                                      another string or destroyed. */
+        const char* font_family; /**< Font family name; NULL or "" = built-in Inter. Borrowed by a Text node as
+                                      text is; a TextInput copies it. */
+        uint32_t color;          /**< Text ARGB8888; 0 defaults to white. */
+        uint8_t font_size;       /**< Font size in pixels. */
+        uint8_t font_weight;     /**< 0 = normal, 1 = bold. */
+        uint8_t font_style;      /**< ERFontStyle — default ER_FONT_STYLE_NORMAL. */
+        uint8_t text_align;      /**< ERTextAlign — default ER_TEXT_ALIGN_LEFT. */
+        uint8_t number_of_lines; /**< Maximum rendered lines; 0 = unlimited. */
+        uint8_t ellipsize_mode;  /**< ERTextEllipsize — used when number_of_lines truncates. */
+        uint8_t text_decoration; /**< ERTextDecoration — default none. */
+        int16_t line_height;     /**< Line height in pixels; 0 = use font default. */
+        int16_t letter_spacing;  /**< Extra pixels added to each glyph advance; may be negative. */
+        uint8_t span_count;      /**< 0 = use text; >0 = render using spans[] instead. */
+        ERTextSpan spans[ER_TEXT_MAX_SPANS]; /**< Per-span style overrides; active when span_count > 0. */
 
         /* --- Image --- */
         char image_name[ER_IMAGE_NAME_MAX + 1]; /**< Asset name registered via er_image_load(). */
@@ -1467,6 +1472,17 @@ extern "C"
      * @param[in] length  Size of the blob in bytes.
      */
     void er_font_load(const char* name, const void* buffer, size_t length);
+
+    /**
+     * @brief The engine's own copy of a registered font family's name: a string that stays valid to give a
+     *        Text node as its font_family when the caller's own does not.
+     *
+     * @param[in] name  Null-terminated font family name; may be NULL.
+     *
+     * @return The registered name, or "" when no such family is registered, which draws in the built-in font
+     *         as an unregistered family does.
+     */
+    const char* er_font_family_name(const char* name);
 
     /**
      * @brief Registers a baked bitmap font (one pixel size) under a family name for Text nodes.
@@ -2224,7 +2240,7 @@ extern "C"
      * @brief Sets inline text spans on a Text node, enabling per-span style overrides.
      *
      * When count > 0 the node renders using the provided span array instead of its
-     * text[] string.  Each span contributes a UTF-8 text fragment; style fields left at
+     * text string.  Each span contributes a UTF-8 text fragment; style fields left at
      * their sentinel values inherit from the node's base ERProps: color == 0,
      * font_size == 0, font_weight == 0xFF, font_style == 0xFF, text_decoration == 0xFF,
      * letter_spacing == ER_LAYOUT_AUTO.  Passing count == 0 or spans == NULL reverts to
@@ -2235,6 +2251,16 @@ extern "C"
      * @param[in] count  Number of spans; clamped to ER_TEXT_MAX_SPANS.
      */
     void er_node_set_text_spans(ERNode* node, const ERTextSpan* spans, uint8_t count);
+
+    /**
+     * @brief Stops every Text node reading a string: a text, font family or span text that points at it
+     *        becomes empty.
+     *
+     * Call it before freeing a string a node may still show, when the node gets no new props first.
+     *
+     * @param[in] string  The string about to go; NULL does nothing.
+     */
+    void er_drop_text(const char* string);
 
     /**
      * @brief Sets the vector op-tape and paint table on an ER_NODE_VECTOR (Svg) node.

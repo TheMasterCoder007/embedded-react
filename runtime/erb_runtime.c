@@ -286,6 +286,8 @@ static const char* resource_name(uint16_t resource)
             return "fonts";
         case ERB_RESOURCE_VALUE_BINDINGS:
             return "bindings on one animated value";
+        case ERB_RESOURCE_TEXT_INPUTS:
+            return "text inputs";
         default:
             return "an unknown resource";
     }
@@ -758,7 +760,13 @@ void erb_rt_props(uint16_t set)
         const uint8_t* entry = program->prop_entries + (first + index) * ERB_PROP_SIZE;
         const ErbPropInfo* info = erb_prop_info(erb_u16(entry + ERB_PROP_ID_AT));
         const uint32_t value = erb_u32(entry + ERB_PROP_VALUE_AT);
-        if (info->kind == ERB_PROP_KIND_STRING || info->kind == ERB_PROP_KIND_IMAGE)
+        if (info->kind == ERB_PROP_KIND_STRING && info->max == ERB_PROP_POINTER)
+        {
+            /* The engine reads it in the package. */
+            const char* text = erb_string(program, value);
+            memcpy((char*)&g_erb_props + info->offset, &text, sizeof(text));
+        }
+        else if (info->kind == ERB_PROP_KIND_STRING || info->kind == ERB_PROP_KIND_IMAGE)
         {
             strcpy((char*)&g_erb_props + info->offset, erb_string(program, value)); /* fits: checked at load */
         }
@@ -856,6 +864,13 @@ void erb_rt_pset_float(uint16_t prop, float value)
 bool erb_rt_pset_string(uint16_t prop, const char* value)
 {
     const ErbPropInfo* info = erb_prop_info(prop);
+    if (info->kind == ERB_PROP_KIND_STRING && info->max == ERB_PROP_POINTER)
+    {
+        /* A font family: the value may not outlive this run, so the node gets the font registry's copy of the name.
+         * A family that isn't registered draws in the built-in font, as no family does. */
+        g_erb_props.font_family = er_font_family_name(value);
+        return true;
+    }
     char* field = (char*)&g_erb_props + info->offset;
     const size_t length = strlen(value);
     const size_t take = length < info->max ? length : info->max;

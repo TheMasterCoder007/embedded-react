@@ -442,7 +442,10 @@ static bool run_seed(int seed, TestCtx* test_context, int* step)
         ERProps box_props = rand_box();
         if (er_node_get_type(node) == ER_NODE_TEXT)
         {
-            snprintf(box_props.text, sizeof(box_props.text), "n%d", node_index);
+            /* The engine reads the label in place, so it has to outlive the node. */
+            static char labels[FUZZ_NODES][8];
+            snprintf(labels[node_index], sizeof(labels[node_index]), "n%d", node_index);
+            box_props.text = labels[node_index];
             box_props.font_size = 12;
             box_props.color = 0xFFFFFFFFU;
         }

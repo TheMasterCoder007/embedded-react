@@ -1272,6 +1272,31 @@ static void test_props(void)
     CHECK(g_erb_props.flex_direction == ER_FLEX_COLUMN_REVERSE, "an enum prop clamps to its range");
     CHECK(!erb_rt_pset_string(PROP_IMAGE_NAME, "missing"), "an image that isn't registered is reported");
     CHECK(erb_rt_pset_string(PROP_IMAGE_NAME, "img"), "one that is isn't");
+
+    /* A text is read where it is, so the props point at it. */
+    erb_rt_props(0);
+    CHECK(g_erb_props.text == erb_string(&g_erb.program, STRING_HELLO), "a constant text points into the package");
+    char family[] = "not registered";
+    CHECK(erb_rt_pset_string(ERB_PROP_FONT_FAMILY, family) && g_erb_props.font_family != family
+              && g_erb_props.font_family[0] == '\0',
+          "a font family set by code is the font registry's copy of the name, none when it isn't registered");
+    const uint8_t text_types[] = {ERB_TYPE_INT};
+    const uint32_t text_code[] = {
+        OP_ABX(PROPS, 0, ERB_NONE),
+        OP_ABX(LOADI, 0, 42),
+        OP_ABC(FMTI, 0, 0, 0),
+        OP_ABX(FMTTEXT, 0, SLOT_LABEL),
+        OP_ABX(SPANTEXT, 1, STRING_ON),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    base();
+    const uint16_t text = helper(text_types, 1, 0, 0, text_code, 6);
+    CHECK(load(), "loads");
+    call(text, 0, 0);
+    CHECK(g_erb_props.text == (const char*)slot(SLOT_LABEL) && strcmp(g_erb_props.text, "42") == 0,
+          "FMTTEXT builds the text in its slot and points the props at it");
+    CHECK(g_erb_props.spans[1].text == erb_string(&g_erb.program, STRING_ON),
+          "SPANTEXT points a span into the package");
 }
 
 static void test_templates(void)

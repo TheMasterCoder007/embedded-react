@@ -839,9 +839,6 @@ function emitNodeImpl(
     tag === 'Text' && !spans
       ? lowerNodeText(element.children, scope, environment)
       : null;
-  if (text) {
-    checkEngineString(constantText(text), 'ER_TEXT_MAX', 'a <Text>');
-  }
   // An <Image>'s resize/tint are static, so fold them into staticAssigns for both the static and dynamic paths.
   const image =
     tag === 'Image' ? resolveImageAttrs(element, environment, output) : null;

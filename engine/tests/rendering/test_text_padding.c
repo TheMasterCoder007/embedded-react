@@ -225,7 +225,7 @@ static void render_padded_text(int16_t pad_left, int16_t pad_top, DrawBox* out)
     text_props.color = 0xFFFFFFFFU;
     text_props.padding_left = pad_left;
     text_props.padding_top = pad_top;
-    strncpy(text_props.text, "Save", ER_TEXT_MAX);
+    text_props.text = "Save";
     er_node_set_props(text, &text_props);
 
     er_tree_append_child(root, text);

@@ -594,14 +594,14 @@ int main(void)
         pin_box(&bare_props, false);
         bare_props.color = 0xFFFFFFFFU;
         bare_props.font_size = 14;
-        strncpy(bare_props.text, "Hi", ER_TEXT_MAX);
+        bare_props.text = "Hi";
         render_leaf(&bare_props, ER_NODE_TEXT_INPUT, NULL, &bare);
 
         ERProps padded_props = props_default();
         pin_box(&padded_props, true);
         padded_props.color = 0xFFFFFFFFU;
         padded_props.font_size = 14;
-        strncpy(padded_props.text, "Hi", ER_TEXT_MAX);
+        padded_props.text = "Hi";
         render_leaf(&padded_props, ER_NODE_TEXT_INPUT, NULL, &padded);
 
         if (bare.operation_count == 0 || padded.operation_count == 0)

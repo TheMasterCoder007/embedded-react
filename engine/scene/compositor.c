@@ -79,6 +79,16 @@ static uint16_t s_free_count = 0;            /**< Number of entries currently in
 static uint32_t s_node_serial = 1;           /**< Next ERNode::serial, never 0; er_reset keeps it. */
 static uint16_t s_root_tag = ER_INVALID_TAG;
 
+/** @brief A TextInput's text, kept out of the node so only inputs pay for it. */
+typedef struct
+{
+    char text[ER_TEXT_MAX + 1];
+    bool in_use;
+} ERInputBuffer;
+
+/* One spare record keeps the array legal when the pool is sized 0; it is never handed out. */
+static ERInputBuffer s_input_buffers[ERUI_MAX_TEXT_INPUTS + 1];
+
 /* The other pools' records, each beside its array. */
 extern const ERDebugPool er_debug_vector_pool;
 extern const ERDebugPool er_debug_animation_pool;
@@ -92,6 +102,8 @@ extern volatile bool er_debug_halted;
 extern ERDebugScreen er_debug_screen;
 
 static const ERDebugPool s_debug_node_pool = {s_nodes, ERUI_MAX_NODES, sizeof(ERNode), offsetof(ERNode, in_use), 0u};
+static const ERDebugPool s_debug_input_pool = {
+    s_input_buffers, ERUI_MAX_TEXT_INPUTS, sizeof(ERInputBuffer), offsetof(ERInputBuffer, in_use), 0u};
 
 /* clang-format off */
 /** @brief Each ERDebugProp's offset in a node, for er_debug. */
@@ -184,7 +196,7 @@ static const ERDebugPool s_debug_node_pool = {s_nodes, ERUI_MAX_NODES, sizeof(ER
     [ER_DEBUG_PROP_IMAGE_RESIZE_MODE] = offsetof(ERNode, props.image.resize_mode), \
     [ER_DEBUG_PROP_IMAGE_TINT_COLOR] = offsetof(ERNode, props.image.tint_color), \
     [ER_DEBUG_PROP_IMAGE_OPACITY] = offsetof(ERNode, props.image.opacity), \
-    [ER_DEBUG_PROP_INPUT_VALUE] = offsetof(ERNode, input_text), \
+    [ER_DEBUG_PROP_INPUT_VALUE] = offsetof(ERNode, input_slot), \
     [ER_DEBUG_PROP_INPUT_PLACEHOLDER] = offsetof(ERNode, props.text_input.placeholder), \
     [ER_DEBUG_PROP_INPUT_COLOR] = offsetof(ERNode, props.text_input.color), \
     [ER_DEBUG_PROP_INPUT_FONT_FAMILY] = offsetof(ERNode, props.text_input.font_family), \
@@ -223,6 +235,7 @@ const ERDebug er_debug = {
             [ER_DEBUG_POOL_ANIMATION_VALUES] = &er_debug_value_pool,
             [ER_DEBUG_POOL_IMAGES] = &er_debug_image_pool,
             [ER_DEBUG_POOL_FONTS] = &er_debug_font_pool,
+            [ER_DEBUG_POOL_TEXT_INPUTS] = &s_debug_input_pool,
         },
     .node =
         {
@@ -3462,7 +3475,7 @@ static bool input_next_line(const ERNode* node, int inner_width, ERInputLine* li
 {
     if (line->last)
         return false;
-    const char* text = node->input_text;
+    const char* text = er_input_text(node);
     ERTextRenderParams params;
     input_text_params(node, &params);
     line->begin = line->count > 0U ? line->end : 0U;
@@ -3527,8 +3540,8 @@ static int input_line_cursor_x(const ERNode* node, const ERInputLine* line, size
     input_text_params(node, &params);
     int width = 0;
     int following_width = 0;
-    er_text_measure(node->input_text + line->start, params.font_size, params.font_family, 0, 0, &width, NULL);
-    er_text_measure(node->input_text + offset, params.font_size, params.font_family, 0, 0, &following_width, NULL);
+    er_text_measure(er_input_text(node) + line->start, params.font_size, params.font_family, 0, 0, &width, NULL);
+    er_text_measure(er_input_text(node) + offset, params.font_size, params.font_family, 0, 0, &following_width, NULL);
     return width - following_width;
 }
 
@@ -3630,7 +3643,7 @@ static int input_cursor_x(const ERNode* node, size_t offset)
         int characters = 0;
         for (size_t index = 0U; index < offset; index++)
         {
-            if (!utf8_continues(node->input_text[index]))
+            if (!utf8_continues(er_input_text(node)[index]))
                 characters++;
         }
         return characters * (dot_size + dot_gap);
@@ -3639,8 +3652,8 @@ static int input_cursor_x(const ERNode* node, size_t offset)
     int width = 0;
     int following_width = 0;
     int height = 0;
-    er_text_measure(node->input_text, font_size, input_props->font_family, 0, 0, &width, &height);
-    er_text_measure(node->input_text + offset, font_size, input_props->font_family, 0, 0, &following_width, &height);
+    er_text_measure(er_input_text(node), font_size, input_props->font_family, 0, 0, &width, &height);
+    er_text_measure(er_input_text(node) + offset, font_size, input_props->font_family, 0, 0, &following_width, &height);
     return width - following_width;
 }
 
@@ -3896,10 +3909,10 @@ static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width
                                    input_props->border_radius);
 
             /* Text content or placeholder. */
-            const bool show_placeholder = (node->input_text[0] == '\0');
+            const bool show_placeholder = (er_input_text(node)[0] == '\0');
             ERTextRenderParams params;
             memset(&params, 0, sizeof(params));
-            params.text = show_placeholder ? input_props->placeholder : node->input_text;
+            params.text = show_placeholder ? input_props->placeholder : er_input_text(node);
             int inner_width = width - padding_left - padding_right;
             int inner_height = height - padding_top - padding_bottom;
             if (inner_width < 0)
@@ -3926,13 +3939,13 @@ static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width
                 {
                     ERInputLine top_line;
                     input_line_by_index(node, inner_width, (uint16_t)(scroll_y / line_height), &top_line);
-                    params.text = node->input_text + top_line.begin;
+                    params.text = er_input_text(node) + top_line.begin;
                     params.clip.y -= scroll_y % line_height;
                     params.clip.height += scroll_y % line_height;
                 }
             }
             if (input_props->secure && !show_placeholder)
-                paint_masked_text(node->input_text, &params);
+                paint_masked_text(er_input_text(node), &params);
             else
                 er_text_render(&params);
 
@@ -4272,6 +4285,28 @@ ERNode* er_get_node(uint16_t tag)
     return s_nodes[tag].in_use ? &s_nodes[tag] : NULL;
 }
 
+char* er_input_text(const ERNode* node)
+{
+    /* Only a TextInput is asked, and it always has a slot; the spare record answers anything else. */
+    const int16_t slot = node->input_slot >= 0 ? node->input_slot : (int16_t)ERUI_MAX_TEXT_INPUTS;
+    return s_input_buffers[slot].text;
+}
+
+/** @brief Takes a free input buffer, emptied. Returns its slot, or -1 when every one is taken. */
+static int16_t input_buffer_take(void)
+{
+    for (int16_t slot = 0; slot < (int16_t)ERUI_MAX_TEXT_INPUTS; slot++)
+    {
+        if (!s_input_buffers[slot].in_use)
+        {
+            s_input_buffers[slot].in_use = true;
+            s_input_buffers[slot].text[0] = '\0';
+            return slot;
+        }
+    }
+    return -1;
+}
+
 ERNodeRef er_node_ref(const ERNode* node)
 {
     ERNodeRef ref = {ER_INVALID_TAG, 0U};
@@ -4295,6 +4330,7 @@ void er_pool_limits(ERPoolLimits* limits)
     limits->nodes = (uint16_t)ERUI_MAX_NODES;
     limits->vector_nodes = (uint16_t)er_vector_capacity();
     limits->images = (uint16_t)ERUI_IMAGE_REGISTRY_MAX;
+    limits->text_inputs = (uint16_t)ERUI_MAX_TEXT_INPUTS;
     limits->font_families = (uint16_t)FONT_REGISTRY_MAX;
     limits->font_sizes = (uint16_t)FONT_FAMILY_MAX_SIZES;
     er_animation_pool_limits(limits);
@@ -4345,6 +4381,19 @@ float er_arc_get_value(const ERNode* node)
 
 ERNode* er_node_create(ERNodeType type)
 {
+    int16_t input_slot = -1;
+    if (type == ER_NODE_TEXT_INPUT)
+    {
+        input_slot = input_buffer_take();
+        if (input_slot < 0)
+        {
+            ERUI_WARN_ONCE_RELEASE("embedded-react: ERUI_MAX_TEXT_INPUTS (%d) exhausted - this <TextInput> and any "
+                                   "further one is not created until one is removed; raise it.\n",
+                                   (int)ERUI_MAX_TEXT_INPUTS);
+            return NULL;
+        }
+    }
+
     uint16_t tag;
     if (s_free_count > 0)
     {
@@ -4353,7 +4402,11 @@ ERNode* er_node_create(ERNodeType type)
     else
     {
         if (s_next_tag >= (uint16_t)ERUI_MAX_NODES)
+        {
+            if (input_slot >= 0)
+                s_input_buffers[input_slot].in_use = false;
             return NULL;
+        }
         tag = s_next_tag++;
     }
 
@@ -4370,6 +4423,7 @@ ERNode* er_node_create(ERNodeType type)
     node->in_use = true;
     node->dirty = true;
     node->vector_slot = -1; /* memset cleared it to 0, which is a valid slot; -1 = "no geometry". */
+    node->input_slot = input_slot;
 
     if (type == ER_NODE_VECTOR || type == ER_NODE_ARC)
         s_parallel_unsafe++; /* vector rasterizer / arc span cache use shared scratch — see s_parallel_unsafe */
@@ -4388,6 +4442,8 @@ ERNode* er_node_create(ERNodeType type)
     else if (type == ER_NODE_TEXT)
     {
         node->props.text.opacity = ER_ALPHA_OPAQUE;
+        node->props.text.text = "";
+        node->props.text.font_family = "";
     }
     else if (type == ER_NODE_IMAGE)
     {
@@ -4447,6 +4503,11 @@ void er_node_destroy(ERNode* node)
     {
         er_vector_free(node->vector_slot);
         node->vector_slot = -1;
+    }
+    if (node->input_slot >= 0)
+    {
+        s_input_buffers[node->input_slot].in_use = false;
+        node->input_slot = -1;
     }
     /* Cut every animation loose from this node — its tag is about to be recycled onto the free list, and
      * anything still pointing at it would drive whatever node next reuses it. Three separate tables hold
@@ -4645,6 +4706,48 @@ static void copy_view_shadow_and_gradient(ERNode* node, const ERProps* props)
         node->props.view.gradient_stops[stop_index] = props->gradient_stops[stop_index];
 }
 
+/** @brief Hashes a borrowed string by what it says: the caller may hand over the same text at a new address,
+ *         or new text at the same one. */
+static uint32_t string_hash32(const char* text)
+{
+    uint32_t hash = FNV1A32_OFFSET_BASIS;
+    if (text)
+    {
+        for (; *text != '\0'; text++)
+            hash = FNV1A32_MIX(hash, (uint8_t)*text);
+    }
+    return hash;
+}
+
+/** @brief Hashes the bytes of @p props from offset @p from up to @p to. */
+static uint32_t props_range_hash32(const ERProps* props, size_t from, size_t to)
+{
+    return props_hash32((const uint8_t*)props + from, to - from);
+}
+
+/**
+ * @brief Hashes everything in @p props after the layout block. The strings it points at are hashed in place
+ *        of their pointers.
+ */
+static uint32_t visual_props_hash(const ERProps* props)
+{
+    uint32_t hash = props_range_hash32(props, ER_PROPS_LAYOUT_BYTES, offsetof(ERProps, text));
+    hash = FNV1A32_MIX(hash, string_hash32(props->text));
+    hash = FNV1A32_MIX(hash, string_hash32(props->font_family));
+    hash = FNV1A32_MIX(hash, props_range_hash32(props, offsetof(ERProps, color), offsetof(ERProps, spans)));
+    for (size_t span_index = 0; span_index < ER_TEXT_MAX_SPANS; span_index++)
+    {
+        const ERTextSpan* span = &props->spans[span_index];
+        if (span_index < props->span_count)
+            hash = FNV1A32_MIX(hash, string_hash32(span->text));
+        hash = FNV1A32_MIX(hash,
+                           props_hash32((const uint8_t*)span + offsetof(ERTextSpan, color),
+                                        sizeof(ERTextSpan) - offsetof(ERTextSpan, color)));
+    }
+    return FNV1A32_MIX(hash,
+                       props_range_hash32(props, offsetof(ERProps, spans) + sizeof(props->spans), sizeof(ERProps)));
+}
+
 bool er_node_set_props(ERNode* node, const ERProps* props)
 {
     if (!node || !props)
@@ -4655,8 +4758,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
      * The field copies below still run so all derived state stays correct; only the expensive dirty
      * marking is gated, so an unchanged node doesn't drag the whole screen into a repaint. */
     const uint32_t layout_hash = props_hash32(props, ER_PROPS_LAYOUT_BYTES);
-    const uint32_t visual_hash =
-        props_hash32((const uint8_t*)props + ER_PROPS_LAYOUT_BYTES, sizeof(ERProps) - ER_PROPS_LAYOUT_BYTES);
+    const uint32_t visual_hash = visual_props_hash(props);
     const bool first_update = !node->has_props_hash;
     const bool layout_changed = first_update || layout_hash != node->layout_props_hash;
     const bool visual_changed = first_update || visual_hash != node->visual_props_hash;
@@ -4791,10 +4893,8 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             copy_view_shadow_and_gradient(node, props);
             break;
         case ER_NODE_TEXT:
-            strncpy(node->props.text.text, props->text, ER_TEXT_MAX);
-            node->props.text.text[ER_TEXT_MAX] = '\0';
-            strncpy(node->props.text.font_family, props->font_family, ER_FONT_FAMILY_MAX);
-            node->props.text.font_family[ER_FONT_FAMILY_MAX] = '\0';
+            node->props.text.text = props->text ? props->text : "";
+            node->props.text.font_family = props->font_family ? props->font_family : "";
             node->props.text.color = props->color;
             node->props.text.font_size = props->font_size;
             node->props.text.font_weight = props->font_weight;
@@ -4814,8 +4914,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
                 {
                     ERTextSpan* destination = &node->props.text.spans[span_index];
                     const ERTextSpan* source = &props->spans[span_index];
-                    strncpy(destination->text, source->text, ER_SPAN_TEXT_MAX);
-                    destination->text[ER_SPAN_TEXT_MAX] = '\0';
+                    destination->text = source->text ? source->text : "";
                     destination->color = source->color;
                     destination->font_size = source->font_size;
                     destination->font_weight = source->font_weight;
@@ -4953,7 +5052,8 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.text_input.opacity = props->opacity;
             node->props.text_input.color = props->color;
             node->props.text_input.font_size = props->font_size;
-            strncpy(node->props.text_input.font_family, props->font_family, ER_FONT_FAMILY_MAX);
+            strncpy(
+                node->props.text_input.font_family, props->font_family ? props->font_family : "", ER_FONT_FAMILY_MAX);
             node->props.text_input.font_family[ER_FONT_FAMILY_MAX] = '\0';
             strncpy(node->props.text_input.placeholder, props->placeholder, ER_PLACEHOLDER_MAX);
             node->props.text_input.placeholder[ER_PLACEHOLDER_MAX] = '\0';
@@ -4988,7 +5088,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             if (node->tag == s_focused_input_tag)
                 s_keyboard_return_key = input_return_key(node);
             /* If 'text' is provided, set it as the current input value. */
-            if (props->text[0] != '\0')
+            if (props->text && props->text[0] != '\0')
                 er_text_input_set_text(node, props->text);
             break;
         case ER_NODE_MODAL:
@@ -5164,7 +5264,7 @@ void er_text_input_focus(ERNode* node)
     s_focused_input_tag = node->tag;
     s_keyboard_type = node->props.text_input.keyboard_type;
     s_keyboard_return_key = input_return_key(node);
-    s_input_cursor = (uint16_t)strlen(node->input_text);
+    s_input_cursor = (uint16_t)strlen(er_input_text(node));
     if (!keeps_scroll)
         s_input_scroll_y = 0;
     s_input_follow = true;
@@ -5199,7 +5299,7 @@ const char* er_text_input_get_text(const ERNode* node)
 {
     if (!node || node->type != ER_NODE_TEXT_INPUT)
         return NULL;
-    return node->input_text;
+    return er_input_text(node);
 }
 
 /**
@@ -5220,19 +5320,19 @@ void er_text_input_set_text(ERNode* node, const char* text)
 {
     if (!node || node->type != ER_NODE_TEXT_INPUT || !text)
         return;
-    const bool cursor_at_end = node->is_focused && node->input_text[s_input_cursor] == '\0';
+    const bool cursor_at_end = node->is_focused && er_input_text(node)[s_input_cursor] == '\0';
     const uint16_t lines_before = input_grown_lines(node);
-    strncpy(node->input_text, text, ER_TEXT_MAX);
-    node->input_text[ER_TEXT_MAX] = '\0';
+    strncpy(er_input_text(node), text, ER_TEXT_MAX);
+    er_input_text(node)[ER_TEXT_MAX] = '\0';
     if (input_grown_lines(node) != lines_before)
         mark_layout_dirty();
     if (node->is_focused)
     {
         /* A cursor at the end stays there; one in the text stays where it is, on a whole character. */
-        const size_t length = strlen(node->input_text);
+        const size_t length = strlen(er_input_text(node));
         if (cursor_at_end || s_input_cursor > length)
             s_input_cursor = (uint16_t)length;
-        while (s_input_cursor > 0U && utf8_continues(node->input_text[s_input_cursor]))
+        while (s_input_cursor > 0U && utf8_continues(er_input_text(node)[s_input_cursor]))
             s_input_cursor--;
         s_input_follow = true;
     }
@@ -5245,7 +5345,7 @@ void er_text_input_set_cursor_at(ERNode* node, int x, int y)
         return;
     const int target_x = x - (int)node->computed.x - input_padding_left(node);
     size_t offset = 0U;
-    size_t limit = strlen(node->input_text);
+    size_t limit = strlen(er_input_text(node));
     ERInputLine line;
     const bool multiline = input_is_multiline(node);
     if (multiline)
@@ -5260,14 +5360,14 @@ void er_text_input_set_cursor_at(ERNode* node, int x, int y)
         offset = line.start;
         /* The break that ends a line is the next line's to follow. */
         if (!line.last)
-            limit = utf8_previous(node->input_text, line.end);
+            limit = utf8_previous(er_input_text(node), line.end);
         if (limit < offset)
             limit = offset;
     }
     int offset_x = 0;
     while (offset < limit)
     {
-        const size_t next_offset = utf8_next(node->input_text, offset);
+        const size_t next_offset = utf8_next(er_input_text(node), offset);
         const int next_x =
             multiline ? input_line_cursor_x(node, &line, next_offset) : input_cursor_x(node, next_offset);
         if (2 * target_x < offset_x + next_x)
@@ -5298,8 +5398,7 @@ void er_node_set_text_spans(ERNode* node, const ERTextSpan* spans, uint8_t count
     for (uint8_t span_index = 0; span_index < node->props.text.span_count; span_index++)
     {
         ERTextSpan* destination = &node->props.text.spans[span_index];
-        strncpy(destination->text, spans[span_index].text, ER_SPAN_TEXT_MAX);
-        destination->text[ER_SPAN_TEXT_MAX] = '\0';
+        destination->text = spans[span_index].text ? spans[span_index].text : "";
         destination->color = spans[span_index].color;
         destination->font_size = spans[span_index].font_size;
         destination->font_weight = spans[span_index].font_weight;
@@ -5316,6 +5415,45 @@ void er_node_set_text_spans(ERNode* node, const ERTextSpan* spans, uint8_t count
         mark_layout_dirty();
     }
     er_mark_dirty_upward(node);
+}
+
+void er_drop_text(const char* string)
+{
+    if (!string)
+        return;
+    for (size_t node_index = 0; node_index < ERUI_MAX_NODES; node_index++)
+    {
+        ERNode* node = &s_nodes[node_index];
+        if (!node->in_use || node->type != ER_NODE_TEXT)
+            continue;
+        ERTextProps* text_props = &node->props.text;
+        bool dropped = false;
+        if (text_props->text == string)
+        {
+            text_props->text = "";
+            dropped = true;
+        }
+        if (text_props->font_family == string)
+        {
+            text_props->font_family = "";
+            dropped = true;
+        }
+        for (uint8_t span_index = 0; span_index < text_props->span_count; span_index++)
+        {
+            if (text_props->spans[span_index].text == string)
+            {
+                text_props->spans[span_index].text = "";
+                dropped = true;
+            }
+        }
+        if (dropped)
+        {
+            /* The next props compare against nothing, so the same string counts as a change. */
+            node->has_props_hash = false;
+            mark_layout_dirty();
+            er_mark_dirty_upward(node);
+        }
+    }
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -5816,7 +5954,7 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
         utf8_char = "\n";
     }
 
-    char* text = node->input_text;
+    char* text = er_input_text(node);
     const size_t length = strlen(text);
     const size_t cursor = s_input_cursor < length ? s_input_cursor : length;
     size_t moved_cursor = cursor;
@@ -5867,7 +6005,7 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
         if (handler->callback)
         {
             EREventData data = {0};
-            data.changed_text = node->input_text;
+            data.changed_text = er_input_text(node);
             handler->callback(node, &data, handler->user_data);
         }
         const ERNode* still_there = er_node_deref(submitted);
@@ -5914,7 +6052,7 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
         if (handler->callback)
         {
             EREventData data = {0};
-            data.changed_text = node->input_text;
+            data.changed_text = er_input_text(node);
             handler->callback(node, &data, handler->user_data);
         }
     }
@@ -7005,6 +7143,8 @@ void er_reset(void)
      * reset (by a handler that reset the scene mid-dispatch, say) must stop resolving to its old node. */
     for (int tag = 0; tag < (int)ERUI_MAX_NODES; tag++)
         s_nodes[tag].in_use = false;
+    for (int slot = 0; slot < (int)ERUI_MAX_TEXT_INPUTS; slot++)
+        s_input_buffers[slot].in_use = false;
     s_next_tag = 0;
     s_free_count = 0;
     s_parallel_unsafe = 0; /* the old scene's vectors, arcs and shadow casters are gone with it */

@@ -288,7 +288,7 @@ void er_web_demo_scene(void)
     /* Title. */
     ERNode* title = er_node_create(ER_NODE_TEXT);
     props_init(&props);
-    snprintf(props.text, sizeof props.text, "%s", "embedded-react");
+    props.text = "embedded-react";
     props.color = DEMO_TITLE_COLOR;
     props.font_size = (uint8_t)title_size;
     props.font_weight = 0; /* normal: the built-in font measures bold with normal metrics, clipping the last glyph */
@@ -299,11 +299,10 @@ void er_web_demo_scene(void)
     /* Subtitle. */
     ERNode* subtitle = er_node_create(ER_NODE_TEXT);
     props_init(&props);
-    snprintf(props.text,
-             sizeof props.text,
-             "%dx%d  -  WASM simulator",
-             s_width,
-             s_height); /* ASCII only: built-in font is Latin */
+    /* The engine reads the text where it is. ASCII only: built-in font is Latin. */
+    static char subtitle_text[48];
+    snprintf(subtitle_text, sizeof subtitle_text, "%dx%d  -  WASM simulator", s_width, s_height);
+    props.text = subtitle_text;
     props.color = DEMO_SUBTITLE_COLOR;
     props.font_size = (uint8_t)subtitle_size;
     props.margin_top = (int16_t)clampi(title_size / 2, 6, 14);
