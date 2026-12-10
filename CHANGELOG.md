@@ -26,6 +26,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `embedded-react flash` and `pack` take `--board esp32-p4`.
 - The thermostat demo's Flow B build has Wi-Fi, time zone and a network clock on boards with the example `wifi`
   native module, as the ESP32-P4 example has.
+- Flow B hot reload sends only the program when the firmware keeps the app's asset pack and the save didn't change
+  it. A firmware sets `ErbConfig::assets`, which `erb_package_assets()` finds in a built-in package.
 - The on-screen keyboard draws the key under the finger pressed, in both flows. `setKeyboardConfig` takes
   `keyPressedColor`.
 - A held character or backspace key on the on-screen keyboard repeats, in both flows. `setKeyboardConfig` takes

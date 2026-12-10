@@ -26,7 +26,10 @@
 
 import {relative} from 'node:path';
 import {PackageTransfer} from './package-transfer.mts';
-import type {TransferOutcome} from './package-transfer.mts';
+import type {
+  PackageWithoutAssets,
+  TransferOutcome,
+} from './package-transfer.mts';
 import {packApp, emitAppFrame} from './pack-split.mts';
 import {SerialUploader, listSerialPorts} from './uploader.mts';
 import {watchTree} from './watch-tree.mts';
@@ -40,6 +43,12 @@ const kb = (bytes: number) => `${(bytes / BYTES_PER_KB).toFixed(1)} KB`;
 
 /** A push's terminal status, or 'senderr' when the write itself failed. */
 type PushOutcome = TransferOutcome | 'senderr';
+
+/** A save's package, and the same one without its asset pack when it has one. */
+export interface BuiltPackage {
+  data: Buffer;
+  withoutAssets?: PackageWithoutAssets;
+}
 
 /** What the loop needs: the Flow A paths, or compilePackage for Flow B. */
 export type DeviceDevOptions = {
@@ -60,7 +69,7 @@ export type DeviceDevOptions = {
       nodePaths?: undefined;
       simDir?: undefined;
       /** Flow B: builds the package to send. Throws to report a build error. */
-      compilePackage: () => Promise<Buffer>;
+      compilePackage: () => Promise<BuiltPackage>;
     }
 );
 
@@ -206,27 +215,30 @@ export async function runDeviceDevServer({
 
   /** One Flow B cycle: compile a package, send it and report how it went. */
   const reloadPackage = async (
-    compilePackage: () => Promise<Buffer>,
+    compilePackage: () => Promise<BuiltPackage>,
     {probe}: {probe: boolean},
   ) => {
     const started = Date.now();
-    let packageData;
+    let built: BuiltPackage;
     try {
-      packageData = await compilePackage();
+      built = await compilePackage();
     } catch (error: any) {
       console.error(`✗ build failed: ${error.message}`);
       return;
     }
     triedToSend = true;
     const result = await transfer!
-      .send(packageData, probe ? {beginTimeoutMs: PROBE_TIMEOUT_MS} : {})
+      .send(built.data, {
+        withoutAssets: built.withoutAssets,
+        ...(probe ? {beginTimeoutMs: PROBE_TIMEOUT_MS} : {}),
+      })
       .catch((error): PushOutcome => {
         if (!closing) console.error(`✗ send failed: ${error.message}`);
         return 'senderr';
       });
     if (result === 'ok') {
       console.log(
-        `↻ reloaded package ${kb(packageData.length)} in ${Date.now() - started} ms`,
+        `↻ reloaded package ${kb(transfer!.sentBytes)}${transfer!.sentWithoutAssets ? ' (assets unchanged, not sent)' : ''} in ${Date.now() - started} ms`,
       );
     } else if (result !== 'rejected' && result !== 'senderr') {
       console.error(`✗ reload ${result} — save again to retry`);

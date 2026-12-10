@@ -136,6 +136,7 @@ typedef enum
     ERB_ERROR_DEBUG,        /**< Debug table does not match. */
     ERB_ERROR_ASSETS,       /**< Asset pack failed to load. */
     ERB_ERROR_SLOT,         /**< Flash wouldn't take a hot reload's package. */
+    ERB_ERROR_OTHER_ASSETS, /**< Sent without its asset pack, and the firmware doesn't keep that pack. */
     /* Run */
     ERB_ERROR_BUDGET,       /**< Instruction budget exceeded. */
     ERB_ERROR_UPDATE_LOOP,  /**< More than ERB_MAX_UPDATE_PASSES update passes. */
@@ -182,6 +183,10 @@ typedef struct
     ErAssetsStorage*
         fonts;       /**< Room for the asset pack's fonts, one per family and size; NULL if packages have none. */
     uint32_t budget; /**< Instructions per run; 0 means ERB_EVENT_BUDGET. */
+    /** The asset pack a package that left its own out uses, 4-byte aligned and kept while such an app runs; NULL if
+        the firmware has none. erb_package_assets() finds the one in a package. */
+    const void* assets;
+    uint32_t assets_bytes;                                  /**< Its length. */
     void (*log)(const char* line, void* context);           /**< Reports and console.* lines, one each; may be NULL. */
     void (*on_fault)(const ErbError* error, void* context); /**< NULL: erb_show_error(). */
     void* context;                                          /**< Passed to natives, log and on_fault. */
@@ -208,6 +213,18 @@ bool erb_load(const void* package, size_t package_bytes, const ErbConfig* config
 
 /** @brief Tears the running app down: timers, animations, nodes, registered assets and the arena. */
 void erb_unload(void);
+
+/**
+ * @brief Finds a package's asset pack, for ErbConfig::assets: the pack a package sent without one may use.
+ *
+ * @param[in]  package        The container, 4-byte aligned.
+ * @param[in]  package_bytes  Its length, or an upper bound.
+ * @param[out] assets         Receives the pack, in place in the package.
+ * @param[out] assets_bytes   Receives its length.
+ *
+ * @return true when @p package is a whole Flow B package with an asset pack.
+ */
+bool erb_package_assets(const void* package, size_t package_bytes, const void** assets, uint32_t* assets_bytes);
 
 /** @brief Advances the app's timers. Call each frame, before er_commit(). */
 void erb_tick(uint32_t elapsed_ms);

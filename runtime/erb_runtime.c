@@ -247,6 +247,7 @@ const char* const erb_status_reasons[ERB_STATUS_COUNT_] = {
     [ERB_ERROR_DEBUG] = "debug table does not match",
     [ERB_ERROR_ASSETS] = "asset pack failed to load",
     [ERB_ERROR_SLOT] = "couldn't write the package slot",
+    [ERB_ERROR_OTHER_ASSETS] = "built against an asset pack this firmware doesn't keep",
     [ERB_ERROR_BUDGET] = "instruction budget exceeded",
     [ERB_ERROR_UPDATE_LOOP] = "update loop",
     [ERB_ERROR_QUEUE_FULL] = "event queue full",
@@ -2268,6 +2269,28 @@ static ErbStatus start(const ErbConfig* config)
         status = run_event(&next);
     }
     return g_erb.faulted ? g_erb.error.status : ERB_OK;
+}
+
+bool erb_package_assets(const void* package, size_t package_bytes, const void** assets, uint32_t* assets_bytes)
+{
+    ErContainer container;
+    if (!package || !erb_aligned4((uintptr_t)package)
+        || er_container_read(package, package_bytes, &container) != ER_CONTAINER_OK
+        || container.tag_length != sizeof(ERB_TAG) - 1u || memcmp(container.tag, ERB_TAG, sizeof(ERB_TAG) - 1u) != 0)
+    {
+        return false;
+    }
+    for (uint32_t index = 0; index < container.section_count; index++)
+    {
+        const ErContainerSection* section = &container.sections[index];
+        if (section->type == ER_SECTION_ASSET_PACK && erb_aligned4((uintptr_t)section->data))
+        {
+            *assets = section->data;
+            *assets_bytes = section->length;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool erb_load(const void* package, size_t package_bytes, const ErbConfig* config, ErbError* error)

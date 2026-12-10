@@ -364,11 +364,20 @@ async function dev(args: string[]): Promise<void> {
         device,
         label: appPath,
         compilePackage: async () => {
-          const {result, file} = await compileAppPackage(cwd, appPath);
+          const {result, file, withoutAssets} = await compileAppPackage(
+            cwd,
+            appPath,
+          );
           const distDir = resolve(cwd, 'dist');
           mkdirSync(distDir, {recursive: true});
           writeFileSync(resolve(distDir, 'app.erdbg'), result.debugFile);
-          return Buffer.from(file.bytes);
+          return {
+            data: Buffer.from(file.bytes),
+            withoutAssets: withoutAssets && {
+              data: Buffer.from(withoutAssets.file.bytes),
+              assets: withoutAssets.assets,
+            },
+          };
         },
       });
       return;
@@ -559,6 +568,7 @@ async function compileAppPackage(
   const {compilePackage, packPackage, readApp} =
     await import('./aot/compile.mts');
   const {bakePackageAssets} = await import('./aot/package-assets.mts');
+  const {assetsReferenceOf} = await import('./assets/emit-container.mts');
   const appDir = dirname(appPath);
   // The app's own files, its baked .svg imports and its native modules' files, read here so the compile stays pure.
   const app = await readApp(appPath);
@@ -589,7 +599,21 @@ async function compileAppPackage(
     assetsConfig,
   );
   const file = packPackage(result, assetPack);
-  return {result, file, imageJobs, fontJobs, paths: app.paths};
+  // The same package for a board that already keeps this asset pack.
+  const withoutAssets = assetPack?.length
+    ? {
+        file: packPackage(result, assetPack, {withoutAssets: true}),
+        assets: assetsReferenceOf(assetPack),
+      }
+    : undefined;
+  return {
+    result,
+    file,
+    withoutAssets,
+    imageJobs,
+    fontJobs,
+    paths: app.paths,
+  };
 }
 
 /**

@@ -16,6 +16,7 @@
 
 #include "erb_package_reload.h"
 
+#include "er_container.h"
 #include "er_error_screen.h"
 
 #include <stdarg.h>
@@ -103,6 +104,25 @@ static void report_status(ErbPackageReload* reload, ErbStatus status, const char
     report_failure(reload, &error);
 }
 
+/**
+ * @brief Whether the firmware's asset pack is clear of the slots, where no package can be written over it.
+ *
+ * @param[in] reload  The receiver.
+ */
+static bool assets_outside_slots(const ErbPackageReload* reload)
+{
+    const uintptr_t assets = (uintptr_t)reload->config.assets;
+    for (unsigned slot = 0; slot < ERB_PACKAGE_SLOT_COUNT; slot++)
+    {
+        const uintptr_t base = (uintptr_t)reload->slots.slots[slot].base;
+        if (assets < base + reload->slots.slots[slot].bytes && assets + reload->config.assets_bytes > base)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Frames
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -147,6 +167,15 @@ static void begin(ErbPackageReload* reload, uint32_t package_bytes)
     reload->received = 0u;
     reload->erased_to = ERB_PACKAGE_SLOT_HEADER_BYTES;
     reload->receiving = true;
+    if (reload->keeps_assets)
+    {
+        say(reload,
+            "erb reload: ready %lu assets %08lx %lu",
+            (unsigned long)reload->chunk_bytes,
+            (unsigned long)reload->assets_crc,
+            (unsigned long)reload->config.assets_bytes);
+        return;
+    }
     say(reload, "erb reload: ready %lu", (unsigned long)reload->chunk_bytes);
 }
 
@@ -263,6 +292,17 @@ void erb_package_reload_init(ErbPackageReload* reload,
     reload->log_context = log_context;
     reload->active = boot->active;
     reload->staging = boot->staging;
+    if (config->assets && config->assets_bytes && assets_outside_slots(reload))
+    {
+        reload->keeps_assets = true;
+        reload->assets_crc = er_crc32((const uint8_t*)config->assets, config->assets_bytes);
+    }
+    else
+    {
+        /* A package without a pack is then refused, not run from a pack the next package erases. */
+        reload->config.assets = NULL;
+        reload->config.assets_bytes = 0u;
+    }
     er_hotreload_init(&reload->parser, (uint8_t*)buffer, ERB_PACKAGE_RELOAD_BUFFER_BYTES(chunk_bytes));
 }
 

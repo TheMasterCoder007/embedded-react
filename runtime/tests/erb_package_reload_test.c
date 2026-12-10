@@ -53,6 +53,8 @@ enum
     BAD_CRC,
     BOOT_TRAP,
     TOO_BIG,
+    NO_PACK,    /**< Its asset pack left out, for a firmware that keeps the same one. */
+    OTHER_PACK, /**< The same, built against a pack the firmware doesn't keep. */
 };
 
 static uint32_t s_flash[ERB_PACKAGE_SLOT_COUNT][SLOT_WORDS];
@@ -66,6 +68,8 @@ static ErbPackageSlotBoot s_boot;
 static ErbPackageReload s_reload;
 static char s_last_line[LAST_LINE_BYTES];
 static char s_outcome[LAST_LINE_BYTES];
+static char s_ready_line[LAST_LINE_BYTES];
+static uint32_t s_kept_assets[256];
 static unsigned s_got_lines;
 static unsigned s_dropped_lines;
 static unsigned s_ready_lines;
@@ -152,6 +156,7 @@ static void reload_log(const char* line, void* context)
     else if (strncmp(line, "erb reload: ready", 17) == 0)
     {
         s_ready_lines++;
+        snprintf(s_ready_line, sizeof(s_ready_line), "%s", line);
     }
     else if (strncmp(line, "dropped frame", 13) == 0)
     {
@@ -186,6 +191,7 @@ static void reset(void)
     s_slots.program = flash_program;
     s_last_line[0] = '\0';
     s_outcome[0] = '\0';
+    s_ready_line[0] = '\0';
     s_got_lines = 0u;
     s_dropped_lines = 0u;
     s_ready_lines = 0u;
@@ -215,6 +221,11 @@ static uint32_t build(int kind)
     if (kind == TOO_BIG)
     {
         s_package_spec.panels[0].arena_bytes = sizeof(s_arena) * 2u;
+    }
+    if (kind == NO_PACK || kind == OTHER_PACK)
+    {
+        s_package_spec.assets_by_reference = true;
+        s_package_spec.assets_reference_crc = kind == OTHER_PACK ? 0x12345678u : 0u;
     }
     const uint32_t length = tpkg_build(&s_package_spec, s_package);
     if (kind == BAD_CRC)
@@ -642,6 +653,75 @@ static void test_clear_failed(void)
     CHECK(s_reload.active == 1 && slot_sequence(1u) == 6u, "and newest");
 }
 
+/** @brief Gives the firmware the baseline package's asset pack, outside the slots. */
+static void keep_assets(void)
+{
+    tpkg_base(&s_package_spec);
+    memcpy(s_kept_assets, s_package_spec.assets, s_package_spec.assets_length);
+    s_config.assets = s_kept_assets;
+    s_config.assets_bytes = s_package_spec.assets_length;
+}
+
+static void test_kept_assets(void)
+{
+    reset();
+    keep_assets();
+    boot();
+    char expected[LAST_LINE_BYTES];
+    snprintf(expected,
+             sizeof(expected),
+             "erb reload: ready %u assets %08lx %lu",
+             CHUNK_BYTES,
+             (unsigned long)er_crc32((const uint8_t*)s_kept_assets, s_config.assets_bytes),
+             (unsigned long)s_config.assets_bytes);
+    const uint32_t without_pack = build(NO_PACK);
+    CHECK(without_pack < build(GOOD), "a package without its pack is shorter");
+    build(NO_PACK);
+    CHECK(send_package(without_pack), "a package without its pack starts");
+    CHECK(strcmp(s_ready_line, expected) == 0, "after the reply named the pack the firmware keeps");
+    CHECK(erb_running() && slot_valid(0u), "and its slot is the active one");
+
+    /* A reset loads it again from its slot, against the same pack. */
+    boot();
+    CHECK(s_boot.active == 0 && erb_running(), "a reset runs it again");
+
+    const uint32_t other_pack = build(OTHER_PACK);
+    CHECK(!send_package(other_pack), "a package built against another pack doesn't start");
+    CHECK(strstr(s_outcome, "doesn't keep") != NULL, "and the host is told why");
+    CHECK(erb_running() && !slot_valid(1u), "with the last app still running");
+
+    /* A full package still loads, and the firmware's pack stays the one on offer. */
+    CHECK(send_package(build(GOOD)), "a package with its own pack starts");
+    CHECK(strcmp(s_ready_line, expected) == 0, "and the reply still names the firmware's pack");
+}
+
+static void test_assets_in_a_slot(void)
+{
+    /* A pack in a slot is written over by a later package, so it is no pack to offer. */
+    reset();
+    install(0u, 1u, GOOD);
+    const void* assets = NULL;
+    uint32_t assets_bytes = 0u;
+    CHECK(erb_package_assets((const uint8_t*)s_flash[0] + ERB_PACKAGE_SLOT_HEADER_BYTES,
+                             SLOT_BYTES - ERB_PACKAGE_SLOT_HEADER_BYTES,
+                             &assets,
+                             &assets_bytes),
+          "the installed package has a pack");
+    s_config.assets = assets;
+    s_config.assets_bytes = assets_bytes;
+    boot();
+    const uint32_t without_pack = build(NO_PACK);
+    CHECK(!send_package(without_pack), "a package without its pack doesn't start");
+    CHECK(strstr(s_ready_line, "assets") == NULL, "since the reply offered no pack");
+    CHECK(strstr(s_outcome, "doesn't keep") != NULL, "and the host is told why");
+    CHECK(erb_running(), "with the last app still running");
+
+    reset();
+    boot();
+    send_begin(build(GOOD));
+    CHECK(strstr(s_ready_line, "assets") == NULL, "a firmware with no pack offers none");
+}
+
 int main(void)
 {
     EmbeddedRenderBackend backend;
@@ -663,6 +743,8 @@ int main(void)
     test_flash_fails();
     test_header_write_fails();
     test_clear_failed();
+    test_kept_assets();
+    test_assets_in_a_slot();
 
     if (s_failed)
     {

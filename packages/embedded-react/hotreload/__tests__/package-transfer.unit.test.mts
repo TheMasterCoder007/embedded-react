@@ -39,6 +39,7 @@ function fakeDevice({
   chunkBytes = CHUNK_BYTES,
   outcome = 'hot reload: ok (slot b, 778 bytes)',
   mangle = () => false,
+  keptAssets = '',
 } = {}) {
   const device = {received: null, offset: 0, frames: 0, begins: 0};
   const decoder = new FrameDecoder({
@@ -47,7 +48,9 @@ function fakeDevice({
         device.begins++;
         device.received = Buffer.alloc(payload.readUInt32LE(0));
         device.offset = 0;
-        device.say(`I (1) embedded-react: erb reload: ready ${chunkBytes}`);
+        device.say(
+          `I (1) embedded-react: erb reload: ready ${chunkBytes}${keptAssets}`,
+        );
         return;
       }
       expect(type).toBe(MSG_PACKAGE_CHUNK);
@@ -143,9 +146,16 @@ describe('parseReply', () => {
     expect(
       parseReply('\u001b[0;32mI (812) embedded-react: erb reload: got 4096'),
     ).toEqual({kind: 'got', value: 4096});
-    expect(parseReply('erb reload: ready 1024')).toEqual({
+    expect(parseReply('erb reload: ready 1024')).toMatchObject({
       kind: 'ready',
       value: 1024,
+    });
+    expect(
+      parseReply('erb reload: ready 4096 assets 00c0ffee 2106199'),
+    ).toEqual({
+      kind: 'ready',
+      value: 4096,
+      assets: {crc: 0x00c0ffee, bytes: 2106199},
     });
     expect(parseReply('hot reload: ok (slot a, 10 bytes)').kind).toBe('ok');
     expect(parseReply('hot reload: no layout for 240 x 320').kind).toBe(
@@ -165,6 +175,37 @@ describe('PackageTransfer', () => {
     expect(await transfer.send(samplePackage)).toBe('ok');
     expect(device.final).toEqual(samplePackage);
     expect(device.frames).toBe(1 + 4); // begin + 3 whole chunks + the short last
+  });
+
+  describe('with a package that leaves its assets out', () => {
+    const withoutAssets = {
+      data: samplePackage.subarray(0, CHUNK_BYTES + 10),
+      assets: {crc: 0x00c0ffee, bytes: 2048},
+    };
+
+    it('sends it to a device that keeps the same asset pack', async () => {
+      const device = fakeDevice({keptAssets: ' assets 00c0ffee 2048'});
+      const transfer = connect(device);
+      expect(await transfer.send(samplePackage, {withoutAssets})).toBe('ok');
+      expect(device.final).toEqual(withoutAssets.data);
+      expect(device.begins).toBe(1);
+      expect(transfer.sentWithoutAssets).toBe(true);
+      expect(transfer.sentBytes).toBe(withoutAssets.data.length);
+    });
+
+    it.each([
+      ['keeps another pack', ' assets 12345678 2048'],
+      ['keeps a pack of another length', ' assets 00c0ffee 4096'],
+      ['keeps none', ''],
+    ])('sends the whole package to a device that %s', async (_, keptAssets) => {
+      const device = fakeDevice({keptAssets});
+      const transfer = connect(device);
+      expect(await transfer.send(samplePackage, {withoutAssets})).toBe('ok');
+      expect(device.final).toEqual(samplePackage);
+      expect(device.begins).toBe(2);
+      expect(transfer.sentWithoutAssets).toBe(false);
+      expect(transfer.sentBytes).toBe(samplePackage.length);
+    });
   });
 
   it('uses the chunk size the device asks for', async () => {
