@@ -247,7 +247,6 @@ const char* const erb_status_reasons[ERB_STATUS_COUNT_] = {
     [ERB_ERROR_DEBUG] = "debug table does not match",
     [ERB_ERROR_ASSETS] = "asset pack failed to load",
     [ERB_ERROR_SLOT] = "couldn't write the package slot",
-    [ERB_ERROR_OTHER_ASSETS] = "built against an asset pack this firmware doesn't keep",
     [ERB_ERROR_BUDGET] = "instruction budget exceeded",
     [ERB_ERROR_UPDATE_LOOP] = "update loop",
     [ERB_ERROR_QUEUE_FULL] = "event queue full",
@@ -256,6 +255,7 @@ const char* const erb_status_reasons[ERB_STATUS_COUNT_] = {
     [ERB_ERROR_NATIVE] = "native module failed",
     [ERB_ERROR_STALE_NODE] = "stale node handle",
     [ERB_ERROR_OUT_OF_NODES] = "out of nodes",
+    [ERB_ERROR_OTHER_ASSETS] = "built against an asset pack this firmware doesn't keep",
 };
 
 const char* erb_status_name(ErbStatus status)
@@ -2717,7 +2717,8 @@ void erb_show_error_hint(const ErbError* error, const char* hint)
     error_amounts(error, amounts, sizeof(amounts));
     error_location(error, location, sizeof(location));
     const ERErrorScreen screen = {
-        .title = error->status < ERB_ERROR_BUDGET ? ERROR_TITLE_LOAD : ERROR_TITLE_RUN,
+        .title = error->status < ERB_ERROR_BUDGET || error->status == ERB_ERROR_OTHER_ASSETS ? ERROR_TITLE_LOAD
+                                                                                             : ERROR_TITLE_RUN,
         .reason = reason,
         .amounts = amounts,
         .location = location,
