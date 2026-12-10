@@ -1633,6 +1633,8 @@ static void test_text_input_multiline(void)
     s_change_count = 0;
     er_event_set(text_input, ER_EVENT_CHANGE_TEXT, on_change_text, NULL);
     er_event_set(text_input, ER_EVENT_SUBMIT_EDITING, count_event, &submit_count);
+    int press_count = 0;
+    er_event_set(text_input, ER_EVENT_PRESS, count_event, &press_count);
     ERProps props = props_auto();
     props.width = MULTILINE_WIDTH;
     props.editable = 1;
@@ -1643,6 +1645,34 @@ static void test_text_input_multiline(void)
     er_commit();
     const int one_line_height = text_input->computed.height;
     assert(one_line_height > 6 && "An empty multiline input must be one line tall");
+
+    /* More lines than the renderer draws at once all count. */
+    {
+        char many_lines[2 * 70 + 1];
+        for (int line = 0; line < 70; line++)
+        {
+            many_lines[2 * line] = 'a';
+            many_lines[2 * line + 1] = '\n';
+        }
+        many_lines[2 * 70] = '\0';
+        er_text_input_set_text(text_input, many_lines);
+        er_commit();
+        const int many_lines_height = text_input->computed.height;
+        er_text_input_set_text(text_input, "a\na");
+        er_commit();
+        const int line_step = text_input->computed.height - one_line_height;
+        assert(many_lines_height == one_line_height + 70 * line_step && "Every line of a long text must count");
+
+        /* A tap past the end of a line that is not the last puts the cursor at that line's end. */
+        er_text_input_set_text(text_input, "abc\ndef");
+        er_commit();
+        tap_at(MULTILINE_WIDTH - 2, 5);
+        type_character("X");
+        assert(strcmp(text_input->input_text, "abcX\ndef") == 0 && "The cursor must measure inside its own line");
+        er_text_input_set_text(text_input, "");
+        er_commit();
+        s_change_count = 0;
+    }
 
     /* The return key adds a line break, and the input grows by a line. */
     type_character("a");
@@ -1720,6 +1750,16 @@ static void test_text_input_multiline(void)
     type_character("X");
     assert(strcmp(text_input->input_text, "a\nXb\nc") == 0 && "A drag must scroll the input by the finger's travel");
     press_key(ER_KEY_BACKSPACE, 1);
+
+    /* A drag that ends on the input scrolls it and is not a press. */
+    press_count = 0;
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 50, drag_from);
+    embedded_renderer_touch(0, ER_TOUCH_MOVE, 50, drag_from - 8);
+    embedded_renderer_touch(0, ER_TOUCH_UP, 50, drag_from - 8);
+    er_commit();
+    assert(press_count == 0 && "A drag that scrolls the input must not press it");
+    tap_at(50, 5);
+    assert(press_count == 1 && "A tap must still press the input");
 
     /* At the end of the text the bar is at the bottom. */
     press_key(ER_KEY_END, 1);
