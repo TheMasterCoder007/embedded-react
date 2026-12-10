@@ -153,6 +153,28 @@ describe('buildProps', () => {
     warn.mockRestore();
   });
 
+  it("forwards a <TextInput multiline>, and a submitBehavior as the engine's number for it", () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(
+      buildProps('TextInput', {
+        style: {},
+        multiline: true,
+        submitBehavior: 'submit',
+      }),
+    ).toEqual({multiline: true, submitBehavior: 1});
+    const behaviorOf = (submitBehavior: string) =>
+      buildProps('TextInput', {style: {}, submitBehavior}).submitBehavior;
+    expect(['submit', 'blurAndSubmit', 'newline'].map(behaviorOf)).toEqual([
+      1, 2, 3,
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+
+    // A behavior the engine doesn't have: the input's default, and one warning.
+    expect([behaviorOf('send'), behaviorOf('send')]).toEqual([0, 0]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it("turns a <TextInput keyboardType> into the engine's number for it", () => {
     const typeOf = (keyboardType: string) =>
       buildProps('TextInput', {style: {}, keyboardType}).keyboardType;

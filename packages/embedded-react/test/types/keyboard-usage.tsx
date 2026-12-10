@@ -86,4 +86,7 @@ export const inputs = [
   <TextInput maxLength="8" />,
   // @ts-expect-error one of the engine's labels
   <TextInput returnKeyType="route" />,
+  <TextInput multiline submitBehavior="blurAndSubmit" />,
+  // @ts-expect-error one of the engine's behaviors
+  <TextInput multiline submitBehavior="send" />,
 ];

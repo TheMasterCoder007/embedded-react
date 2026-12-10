@@ -82,7 +82,8 @@ typedef struct
     float initial_scroll_y;         /**< ScrollView scroll_offset_y when the responder was granted. */
     ERNodeRef press_target;
     ERNodeRef touch_target;
-    ERNodeRef responder; /**< Node currently owning this touch as the gesture responder. */
+    ERNodeRef responder;  /**< Node currently owning this touch as the gesture responder. */
+    ERNodeRef input_drag; /**< Multiline TextInput this touch is scrolling. */
 } ERTouchState;
 
 /**
@@ -169,6 +170,7 @@ static void reset_touch(ERTouchState* touch)
     touch->press_target = er_node_ref(NULL);
     touch->touch_target = er_node_ref(NULL);
     touch->responder = er_node_ref(NULL);
+    touch->input_drag = er_node_ref(NULL);
 }
 
 /**
@@ -1612,6 +1614,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
             touch->velocity_y = 0.0f;
             touch->press_target = er_node_ref(press_target);
             touch->touch_target = er_node_ref(hit);
+            touch->input_drag = er_node_ref(NULL);
 
             const EREventData gesture = gesture_data(touch, x, y);
             dispatch_bubble_data(chain, hit, ER_EVENT_TOUCH_START, &gesture);
@@ -1661,7 +1664,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                 ERNode* focused_input = er_node_deref(touch->press_target);
                 int local_x = 0, local_y = 0;
                 if (focused_input && map_point_through_ancestors(focused_input, x, y, &local_x, &local_y))
-                    er_text_input_set_cursor_at(focused_input, local_x);
+                    er_text_input_set_cursor_at(focused_input, local_x, local_y);
             }
             else
                 er_text_input_blur();
@@ -1748,6 +1751,24 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                 if (arc)
                 {
                     arc_drag_to(arc, x, y, true);
+                    break;
+                }
+            }
+
+            /* A multiline TextInput with more lines than it shows scrolls under the finger, ahead of any
+             * ScrollView around it. Once it does, the gesture is no longer a press. */
+            {
+                ERNode* dragged_input = er_node_deref(touch->input_drag);
+                const bool drag_begins = dragged_input == NULL;
+                if (drag_begins)
+                    dragged_input = er_node_deref(touch->press_target);
+                if (er_text_input_drag(dragged_input, delta_y))
+                {
+                    if (drag_begins)
+                    {
+                        touch->input_drag = er_node_ref(dragged_input);
+                        cancel_press(touch, x, y);
+                    }
                     break;
                 }
             }

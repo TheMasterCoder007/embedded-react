@@ -1322,6 +1322,43 @@ const SCENARIOS: Scenario[] = [
     taps: '120,30 ~250 120,76 12,218 36,218 60,218 84,218 120,122',
     flowA: true,
   },
+  // A multiline input: "qwe rty uio pqw" wraps, the done key adds a line break, then "er". The input has grown to
+  // three lines and the done key shows a return arrow.
+  {
+    name: 'keyboard-multiline-break',
+    file: fixture('keyboard-multiline'),
+    screen: PORTRAIT,
+    taps: '60,24 ~250 12,218 36,218 60,218 120,305 84,218 108,218 132,218 120,305 156,218 180,218 204,218 120,305 228,218 12,218 36,218 216,305 60,218 84,218',
+    settle: 250,
+    flowA: true,
+  },
+  // Then three backspaces, back across the line break, and "t": two lines again.
+  {
+    name: 'keyboard-multiline-joined',
+    file: fixture('keyboard-multiline'),
+    screen: PORTRAIT,
+    taps: '60,24 ~250 12,218 36,218 60,218 120,305 84,218 108,218 132,218 120,305 156,218 180,218 204,218 120,305 228,218 12,218 36,218 216,305 60,218 84,218 222,276 222,276 222,276 108,218',
+    settle: 250,
+    flowA: true,
+  },
+  // The input two lines tall: "q", "w", "e" and "r" on a line each. It shows the last two, its bar at the bottom.
+  {
+    name: 'keyboard-multiline-scroll',
+    file: fixture('keyboard-multiline'),
+    screen: PORTRAIT,
+    taps: '60,72 ~250 12,218 216,305 36,218 216,305 60,218 216,305 84,218',
+    settle: 250,
+    flowA: true,
+  },
+  // Then a finger dragged down it: the lines above come back into sight.
+  {
+    name: 'keyboard-multiline-dragged',
+    file: fixture('keyboard-multiline'),
+    screen: PORTRAIT,
+    taps: '60,72 ~250 12,218 216,305 36,218 216,305 60,218 216,305 84,218 60,60>60,88',
+    settle: 250,
+    flowA: true,
+  },
   // One package with named panels, at each of them.
   {
     name: 'responsive-panels-portrait',

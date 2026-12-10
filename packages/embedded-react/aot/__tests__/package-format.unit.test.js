@@ -210,7 +210,7 @@ describe('package format copy', () => {
           : {id: Number(id), kind: kind.toLowerCase()},
       ]),
     );
-    expect(props.size).toBe(157);
+    expect(props.size).toBe(159);
     const spanFields = enumValues(propsHeader);
     const spanKinds = [
       ...propsSource.matchAll(

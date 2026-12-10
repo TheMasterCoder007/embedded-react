@@ -152,4 +152,20 @@ void er_text_measure_spans(const ERTextSpan* spans,
  */
 void er_text_measure_lines(const ERTextRenderParams* params, int max_width, int* out_width, int* out_lines);
 
+/**
+ * @brief Breaks one line off a text, as er_text_render() breaks it in a clip max_width pixels wide.
+ *
+ * Spans and number_of_lines are not read: the text is one run.
+ *
+ * @param[in]  params      Style, as passed to er_text_render(); must not be NULL.
+ * @param[in]  max_width   Width to break at in pixels; 0 or less breaks at explicit newlines only.
+ * @param[in]  text        Where the line begins: the start of the text, or what an earlier call returned.
+ * @param[out] out_start   Receives the first byte the line draws, past any whitespace it skips.
+ * @param[out] out_length  Receives the bytes the line draws.
+ *
+ * @return Where the next line begins, or NULL when nothing is left to draw.
+ */
+const char* er_text_next_line(
+    const ERTextRenderParams* params, int max_width, const char* text, const char** out_start, int* out_length);
+
 #endif

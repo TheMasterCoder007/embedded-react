@@ -239,6 +239,8 @@ const SAMPLES = {
       keyboardType: 'keyboardType="numeric"',
       maxLength: 'maxLength={8}',
       returnKeyType: 'returnKeyType="next"',
+      multiline: 'multiline',
+      submitBehavior: 'submitBehavior="submit"',
     },
   },
   ActivityIndicator: {

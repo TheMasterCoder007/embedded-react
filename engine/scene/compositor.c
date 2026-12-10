@@ -247,6 +247,11 @@ static int16_t s_bounds_height = 0;
 static uint64_t s_now_ms = 0;
 static uint16_t s_focused_input_tag = ER_INVALID_TAG; /**< Currently focused TextInput node. */
 static uint16_t s_input_cursor = 0U; /**< Cursor of the focused TextInput: a byte offset into its text. */
+/** How far the focused multiline TextInput is scrolled, in pixels. An input without the focus shows from its top. */
+static int s_input_scroll_y = 0;
+static bool s_input_follow = false;   /**< The next commit scrolls the cursor's line into sight. */
+static int s_input_drag_origin = 0;   /**< s_input_scroll_y when the finger on the input went down. */
+static bool s_input_dragging = false; /**< That finger has moved far enough to scroll. */
 static uint8_t s_last_cursor_phase = ER_CURSOR_PHASE_UNKNOWN; /**< Last cursor blink phase (0/1) seen by er_commit. */
 static bool s_keyboard_dirty =
     false; /**< Set when the keyboard shows/hides/switches layer so the next commit repaints it. */
@@ -296,6 +301,8 @@ static void keyboard_release_keys(void)
 static uint8_t s_keyboard_type = ER_KEYBOARD_TYPE_DEFAULT;
 /** Its return key type, kept the same way. */
 static uint8_t s_keyboard_return_key = ER_RETURN_KEY_DEFAULT;
+/** A return key type of the engine's own: the done keys show the enter icon, for an input they add a line to. */
+#define ER_RETURN_KEY_ENTER_ICON 0xFFU
 static ERKeyboardListener s_keyboard_listener = NULL; /**< Told when the keyboard shows or hides. */
 static void* s_keyboard_listener_data = NULL;
 static bool s_keyboard_shown = false;  /**< What the listener was last told. */
@@ -3360,12 +3367,247 @@ static void clip_to_damage(int* left, int* top, int* right, int* bottom)
 #define ER_INPUT_PADDING_X 4 /* TextInput's built-in inset when no padding is set */
 #define ER_INPUT_PADDING_Y 3
 #define ER_INPUT_CURSOR_WIDTH 2
+#define ER_INPUT_DRAG_SLOP 5        /* how far a finger moves before it scrolls a multiline input */
+#define ER_INPUT_SCROLL_BAR_WIDTH 3 /* the bar a multiline input shows while its text is taller than it is */
+#define ER_INPUT_SCROLL_BAR_MIN 8   /* the shortest the bar gets */
+#define ER_INPUT_SCROLL_BAR_COLOR 0xFF9AA4B0U
 
 /** @brief A TextInput's left inset: its border plus its padding. */
 static int input_padding_left(const ERNode* node)
 {
     return node->props.text_input.border_width
            + er_layout_pad_edge(node->layout.padding_left, node->layout.padding, ER_INPUT_PADDING_X);
+}
+
+/** @brief A TextInput's insets on each side: its border plus its padding. */
+static ERPadding input_insets(const ERNode* node)
+{
+    const ERLayoutSpec* spec = &node->layout;
+    const int16_t border_width = node->props.text_input.border_width;
+    ERPadding insets;
+    insets.left = (int16_t)input_padding_left(node);
+    insets.right = (int16_t)(border_width + er_layout_pad_edge(spec->padding_right, spec->padding, ER_INPUT_PADDING_X));
+    insets.top = (int16_t)(border_width + er_layout_pad_edge(spec->padding_top, spec->padding, ER_INPUT_PADDING_Y));
+    insets.bottom =
+        (int16_t)(border_width + er_layout_pad_edge(spec->padding_bottom, spec->padding, ER_INPUT_PADDING_Y));
+    return insets;
+}
+
+/** @brief Whether a TextInput wraps its text. A secure input stays on one line. */
+static bool input_is_multiline(const ERNode* node)
+{
+    return node->props.text_input.multiline && !node->props.text_input.secure;
+}
+
+/** @brief What the return key does in a TextInput: an ER_SUBMIT_BEHAVIOR_* value, the default resolved for a
+ *         multiline input. */
+static uint8_t input_submit_behavior(const ERNode* node)
+{
+    const uint8_t behavior = node->props.text_input.submit_behavior;
+    if (!input_is_multiline(node))
+        return behavior == ER_SUBMIT_BEHAVIOR_NEWLINE ? ER_SUBMIT_BEHAVIOR_BLUR_AND_SUBMIT : behavior;
+    return behavior == ER_SUBMIT_BEHAVIOR_DEFAULT ? ER_SUBMIT_BEHAVIOR_NEWLINE : behavior;
+}
+
+/** @brief What the keyboard's done keys show for a TextInput: its return key type, or the enter icon when the
+ *         key adds a line and the input names no type. */
+static uint8_t input_return_key(const ERNode* node)
+{
+    const uint8_t return_key = node->props.text_input.return_key;
+    if (return_key == ER_RETURN_KEY_DEFAULT && input_submit_behavior(node) == ER_SUBMIT_BEHAVIOR_NEWLINE)
+        return ER_RETURN_KEY_ENTER_ICON;
+    return return_key;
+}
+
+/** @brief A TextInput's text style, for breaking and measuring its lines. */
+static void input_text_params(const ERNode* node, ERTextRenderParams* params)
+{
+    memset(params, 0, sizeof(*params));
+    params->font_size = node->props.text_input.font_size ? node->props.text_input.font_size : ER_INPUT_FONT_SIZE;
+    params->font_family = node->props.text_input.font_family;
+}
+
+/** @brief The height of one line of a TextInput's text. */
+static int input_line_height(const ERNode* node)
+{
+    ERTextRenderParams params;
+    input_text_params(node, &params);
+    int line_height = 0;
+    er_text_measure("", params.font_size, params.font_family, 0, 0, NULL, &line_height);
+    return line_height > 0 ? line_height : 1;
+}
+
+/** @brief One line of a multiline TextInput's text, in byte offsets. Zero it before the first input_next_line(). */
+typedef struct
+{
+    size_t begin;   /**< The first byte the line holds. */
+    size_t start;   /**< The first byte it draws, past the whitespace a line skips. */
+    size_t end;     /**< One past the last byte it holds, its line break included. */
+    uint16_t count; /**< Lines stepped through so far, this one included. */
+    bool last;      /**< No line follows. */
+} ERInputLine;
+
+/**
+ * @brief Steps to the next line of a multiline TextInput's text.
+ *
+ * An empty text is one empty line, and a text that ends in a line break ends in an empty line.
+ *
+ * @param[in]     node         The TextInput.
+ * @param[in]     inner_width  The width its text wraps in.
+ * @param[in,out] line         The line before; receives the next.
+ *
+ * @return false when @p line was the last.
+ */
+static bool input_next_line(const ERNode* node, int inner_width, ERInputLine* line)
+{
+    if (line->last)
+        return false;
+    const char* text = node->input_text;
+    ERTextRenderParams params;
+    input_text_params(node, &params);
+    line->begin = line->count > 0U ? line->end : 0U;
+    line->count++;
+    const char* start = NULL;
+    int length = 0;
+    const char* next = er_text_next_line(&params, inner_width, text + line->begin, &start, &length);
+    if (!next)
+    {
+        /* Nothing left to draw: an empty line. */
+        line->start = strlen(text);
+        line->end = line->start;
+        line->last = true;
+        return true;
+    }
+    line->start = (size_t)(start - text);
+    line->end = (size_t)(next - text);
+    line->last = *next == '\0' && next[-1] != '\n';
+    return true;
+}
+
+/** @brief Finds the line of a multiline TextInput that holds the cursor at @p offset. */
+static void input_line_at(const ERNode* node, int inner_width, size_t offset, ERInputLine* line)
+{
+    memset(line, 0, sizeof(*line));
+    while (input_next_line(node, inner_width, line) && offset >= line->end)
+    {
+    }
+}
+
+/** @brief Finds a line of a multiline TextInput by its index, or the last line when there are fewer. */
+static void input_line_by_index(const ERNode* node, int inner_width, uint16_t index, ERInputLine* line)
+{
+    memset(line, 0, sizeof(*line));
+    while (input_next_line(node, inner_width, line) && line->count <= index)
+    {
+    }
+}
+
+/** @brief How many lines a multiline TextInput's text takes at a width. */
+static uint16_t input_line_count(const ERNode* node, int inner_width)
+{
+    ERInputLine line;
+    input_line_by_index(node, inner_width, UINT16_MAX, &line);
+    return line.count;
+}
+
+/** @brief The width a laid out TextInput wraps its text in. */
+static int input_inner_width(const ERNode* node)
+{
+    const ERPadding insets = input_insets(node);
+    const int inner_width = (int)node->computed.width - insets.left - insets.right;
+    return inner_width > 0 ? inner_width : 0;
+}
+
+/** @brief Where the cursor draws on a multiline TextInput's line: pixels from the left edge of the text. */
+static int input_line_cursor_x(const ERNode* node, const ERInputLine* line, size_t offset)
+{
+    if (offset <= line->start)
+        return 0;
+    ERTextRenderParams params;
+    input_text_params(node, &params);
+    int width = 0;
+    int following_width = 0;
+    er_text_measure(node->input_text + line->start, params.font_size, params.font_family, 0, 0, &width, NULL);
+    er_text_measure(node->input_text + offset, params.font_size, params.font_family, 0, 0, &following_width, NULL);
+    return width - following_width;
+}
+
+int er_text_input_content_height(const ERNode* node, int box_width)
+{
+    const ERPadding insets = input_insets(node);
+    const int inner_width = box_width - insets.left - insets.right;
+    const int lines = (int)input_line_count(node, inner_width > 0 ? inner_width : 0);
+    return lines * input_line_height(node) + insets.top + insets.bottom;
+}
+
+bool er_text_input_grows(const ERNode* node)
+{
+    return node->type == ER_NODE_TEXT_INPUT && input_is_multiline(node);
+}
+
+/** @brief How far a laid out multiline TextInput can scroll: what its lines take past its own height. */
+static int input_max_scroll(const ERNode* node)
+{
+    const ERPadding insets = input_insets(node);
+    const int inner_height = (int)node->computed.height - insets.top - insets.bottom;
+    const int content_height = (int)input_line_count(node, input_inner_width(node)) * input_line_height(node);
+    return content_height > inner_height ? content_height - inner_height : 0;
+}
+
+/** @brief Keeps the focused multiline TextInput's scroll inside its text, and brings the cursor's line into sight
+ *         after the cursor moves. Run once the layout is known. */
+static void input_follow_cursor(void)
+{
+    const ERNode* node = er_get_node(s_focused_input_tag);
+    if (!node || node->type != ER_NODE_TEXT_INPUT || !input_is_multiline(node))
+    {
+        s_input_scroll_y = 0;
+        s_input_follow = false;
+        return;
+    }
+    if (s_input_follow)
+    {
+        const ERPadding insets = input_insets(node);
+        const int inner_height = (int)node->computed.height - insets.top - insets.bottom;
+        const int line_height = input_line_height(node);
+        ERInputLine cursor_line;
+        input_line_at(node, input_inner_width(node), s_input_cursor, &cursor_line);
+        const int cursor_top = ((int)cursor_line.count - 1) * line_height;
+        if (s_input_scroll_y < cursor_top + line_height - inner_height)
+            s_input_scroll_y = cursor_top + line_height - inner_height;
+        if (s_input_scroll_y > cursor_top)
+            s_input_scroll_y = cursor_top;
+        s_input_follow = false;
+    }
+    const int max_scroll = input_max_scroll(node);
+    if (s_input_scroll_y > max_scroll)
+        s_input_scroll_y = max_scroll;
+    if (s_input_scroll_y < 0)
+        s_input_scroll_y = 0;
+}
+
+bool er_text_input_drag(ERNode* node, int delta_y)
+{
+    if (!node || node->type != ER_NODE_TEXT_INPUT || !node->is_focused || !input_is_multiline(node))
+        return false;
+    const int max_scroll = input_max_scroll(node);
+    if (max_scroll == 0)
+        return false;
+    if (!s_input_dragging && delta_y > -ER_INPUT_DRAG_SLOP && delta_y < ER_INPUT_DRAG_SLOP)
+        return false;
+    s_input_dragging = true;
+    int scroll_y = s_input_drag_origin - delta_y;
+    if (scroll_y > max_scroll)
+        scroll_y = max_scroll;
+    if (scroll_y < 0)
+        scroll_y = 0;
+    if (scroll_y != s_input_scroll_y)
+    {
+        s_input_scroll_y = scroll_y;
+        s_input_follow = false;
+        er_mark_dirty_upward(node);
+    }
+    return true;
 }
 
 /**
@@ -3630,17 +3872,11 @@ static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width
         case ER_NODE_TEXT_INPUT:
         {
             const ERTextInputProps* input_props = &node->props.text_input;
-            const ERLayoutSpec* input_layout = &node->layout;
-            const int padding_left = input_padding_left(node);
-            const int padding_right =
-                input_props->border_width
-                + er_layout_pad_edge(input_layout->padding_right, input_layout->padding, ER_INPUT_PADDING_X);
-            const int padding_top =
-                input_props->border_width
-                + er_layout_pad_edge(input_layout->padding_top, input_layout->padding, ER_INPUT_PADDING_Y);
-            const int padding_bottom =
-                input_props->border_width
-                + er_layout_pad_edge(input_layout->padding_bottom, input_layout->padding, ER_INPUT_PADDING_Y);
+            const ERPadding insets = input_insets(node);
+            const int padding_left = insets.left;
+            const int padding_right = insets.right;
+            const int padding_top = insets.top;
+            const int padding_bottom = insets.bottom;
 
             /* Background + border. When focused we draw the border in cursor_color
              * directly via the bordered fill helper. Doing it this way (rather than a
@@ -3676,15 +3912,74 @@ static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width
                                             : (input_props->color ? input_props->color : ER_DEFAULT_TEXT_COLOR);
             params.font_size = input_props->font_size ? input_props->font_size : ER_INPUT_FONT_SIZE;
             params.font_family = input_props->font_family;
-            params.number_of_lines = 1;
+            const bool multiline = input_is_multiline(node);
+            params.number_of_lines = multiline ? 0U : 1U;
             params.ellipsize_mode = ER_TEXT_ELLIPSIZE_CLIP;
+            /* A multiline input draws from the first line in sight, clipped to its content box. Only the
+             * focused one scrolls. */
+            const int line_height = multiline ? input_line_height(node) : 0;
+            const int scroll_y = (multiline && node->is_focused) ? s_input_scroll_y : 0;
+            if (multiline)
+            {
+                er_push_clip_rect(params.clip.x, params.clip.y, inner_width, inner_height);
+                if (scroll_y > 0 && !show_placeholder)
+                {
+                    ERInputLine top_line;
+                    input_line_by_index(node, inner_width, (uint16_t)(scroll_y / line_height), &top_line);
+                    params.text = node->input_text + top_line.begin;
+                    params.clip.y -= scroll_y % line_height;
+                    params.clip.height += scroll_y % line_height;
+                }
+            }
             if (input_props->secure && !show_placeholder)
                 paint_masked_text(node->input_text, &params);
             else
                 er_text_render(&params);
 
             /* Blinking cursor when focused. */
-            if (node->is_focused && cursor_blink_on(s_now_ms))
+            if (node->is_focused && multiline && cursor_blink_on(s_now_ms))
+            {
+                ERInputLine cursor_line;
+                input_line_at(node, inner_width, s_input_cursor, &cursor_line);
+                const int cursor_top = ((int)cursor_line.count - 1) * line_height - scroll_y;
+                int cursor_x = box_x + padding_left + input_line_cursor_x(node, &cursor_line, s_input_cursor);
+                const int max_cursor_x = box_x + width - padding_right - ER_INPUT_CURSOR_WIDTH;
+                if (cursor_x > max_cursor_x)
+                    cursor_x = max_cursor_x;
+                const uint32_t caret_color = input_props->cursor_color
+                                                 ? input_props->cursor_color
+                                                 : (input_props->color ? input_props->color : ER_DEFAULT_TEXT_COLOR);
+                er_rrect_fill_bordered(caret_color,
+                                       0x00000000U,
+                                       0,
+                                       cursor_x,
+                                       box_y + padding_top + cursor_top,
+                                       ER_INPUT_CURSOR_WIDTH,
+                                       line_height,
+                                       0);
+            }
+            if (multiline)
+            {
+                er_pop_clip_rect();
+                /* A bar on the right edge says where the lines in sight are, while there are more. */
+                const int max_scroll = show_placeholder ? 0 : input_max_scroll(node);
+                if (max_scroll > 0 && inner_height > ER_INPUT_SCROLL_BAR_MIN)
+                {
+                    int bar_height = inner_height * inner_height / (inner_height + max_scroll);
+                    if (bar_height < ER_INPUT_SCROLL_BAR_MIN)
+                        bar_height = ER_INPUT_SCROLL_BAR_MIN;
+                    const int bar_top = (inner_height - bar_height) * scroll_y / max_scroll;
+                    er_rrect_fill_bordered(ER_INPUT_SCROLL_BAR_COLOR,
+                                           0x00000000U,
+                                           0,
+                                           box_x + width - input_props->border_width - ER_INPUT_SCROLL_BAR_WIDTH - 1,
+                                           box_y + padding_top + bar_top,
+                                           ER_INPUT_SCROLL_BAR_WIDTH,
+                                           bar_height,
+                                           ER_INPUT_SCROLL_BAR_WIDTH / 2);
+                }
+            }
+            if (node->is_focused && !multiline && cursor_blink_on(s_now_ms))
             {
                 int cursor_x = box_x + padding_left + input_cursor_x(node, s_input_cursor);
                 const int max_cursor_x = box_x + width - padding_right - ER_INPUT_CURSOR_WIDTH;
@@ -4683,9 +4978,15 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             }
             node->props.text_input.max_length = props->max_length;
             node->props.text_input.return_key = props->return_key_type;
+            node->props.text_input.submit_behavior = props->submit_behavior;
+            if (node->props.text_input.multiline != (props->multiline ? 1U : 0U))
+            {
+                node->props.text_input.multiline = props->multiline ? 1U : 0U;
+                mark_layout_dirty(); /* its height follows its lines */
+            }
             /* The done keys on screen are this input's: the next commit repaints them. */
             if (node->tag == s_focused_input_tag)
-                s_keyboard_return_key = props->return_key_type;
+                s_keyboard_return_key = input_return_key(node);
             /* If 'text' is provided, set it as the current input value. */
             if (props->text[0] != '\0')
                 er_text_input_set_text(node, props->text);
@@ -4817,6 +5118,8 @@ void er_text_input_focus(ERNode* node)
         return;
 
     s_focus_changes++;
+    /* A tap on the input that has the focus leaves it scrolled where it is. */
+    const bool keeps_scroll = node && node->tag == s_focused_input_tag;
     /* A freshly focused input starts on its layout's first layer. A blur keeps the layer, to slide away on. */
     if (node)
         s_keyboard_layer = 0;
@@ -4860,8 +5163,11 @@ void er_text_input_focus(ERNode* node)
     node->is_focused = true;
     s_focused_input_tag = node->tag;
     s_keyboard_type = node->props.text_input.keyboard_type;
-    s_keyboard_return_key = node->props.text_input.return_key;
+    s_keyboard_return_key = input_return_key(node);
     s_input_cursor = (uint16_t)strlen(node->input_text);
+    if (!keeps_scroll)
+        s_input_scroll_y = 0;
+    s_input_follow = true;
     er_mark_dirty_upward(node);
 
     const EREventHandler* handler = &node->events[ER_EVENT_FOCUS];
@@ -4902,13 +5208,24 @@ const char* er_text_input_get_text(const ERNode* node)
  * @param[in] node  TextInput node.
  * @param[in] text  Null-terminated UTF-8 string.
  */
+/** @brief The lines of a TextInput whose height follows them, or 0 for an input with a height of its own. */
+static uint16_t input_grown_lines(const ERNode* node)
+{
+    if (!input_is_multiline(node) || node->layout.height != ER_LAYOUT_AUTO)
+        return 0U;
+    return input_line_count(node, input_inner_width(node));
+}
+
 void er_text_input_set_text(ERNode* node, const char* text)
 {
     if (!node || node->type != ER_NODE_TEXT_INPUT || !text)
         return;
     const bool cursor_at_end = node->is_focused && node->input_text[s_input_cursor] == '\0';
+    const uint16_t lines_before = input_grown_lines(node);
     strncpy(node->input_text, text, ER_TEXT_MAX);
     node->input_text[ER_TEXT_MAX] = '\0';
+    if (input_grown_lines(node) != lines_before)
+        mark_layout_dirty();
     if (node->is_focused)
     {
         /* A cursor at the end stays there; one in the text stays where it is, on a whole character. */
@@ -4917,21 +5234,42 @@ void er_text_input_set_text(ERNode* node, const char* text)
             s_input_cursor = (uint16_t)length;
         while (s_input_cursor > 0U && utf8_continues(node->input_text[s_input_cursor]))
             s_input_cursor--;
+        s_input_follow = true;
     }
     er_mark_dirty_upward(node);
 }
 
-void er_text_input_set_cursor_at(ERNode* node, int x)
+void er_text_input_set_cursor_at(ERNode* node, int x, int y)
 {
     if (!node || node->type != ER_NODE_TEXT_INPUT || !node->is_focused)
         return;
     const int target_x = x - (int)node->computed.x - input_padding_left(node);
     size_t offset = 0U;
+    size_t limit = strlen(node->input_text);
+    ERInputLine line;
+    const bool multiline = input_is_multiline(node);
+    if (multiline)
+    {
+        /* The line under the point, then the boundary nearest it on that line. */
+        const int line_y = y - (int)node->computed.y - input_insets(node).top + s_input_scroll_y;
+        const int index = line_y > 0 ? line_y / input_line_height(node) : 0;
+        s_input_drag_origin = s_input_scroll_y;
+        s_input_dragging = false;
+        s_input_follow = true;
+        input_line_by_index(node, input_inner_width(node), (uint16_t)index, &line);
+        offset = line.start;
+        /* The break that ends a line is the next line's to follow. */
+        if (!line.last)
+            limit = utf8_previous(node->input_text, line.end);
+        if (limit < offset)
+            limit = offset;
+    }
     int offset_x = 0;
-    while (node->input_text[offset] != '\0')
+    while (offset < limit)
     {
         const size_t next_offset = utf8_next(node->input_text, offset);
-        const int next_x = input_cursor_x(node, next_offset);
+        const int next_x =
+            multiline ? input_line_cursor_x(node, &line, next_offset) : input_cursor_x(node, next_offset);
         if (2 * target_x < offset_x + next_x)
             break; /* nearer the boundary before this character */
         offset = next_offset;
@@ -5471,11 +5809,19 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
     if (!node || !node->props.text_input.editable)
         return;
 
+    const uint8_t submit_behavior = input_submit_behavior(node);
+    if (keycode == ER_KEY_RETURN && submit_behavior == ER_SUBMIT_BEHAVIOR_NEWLINE)
+    {
+        keycode = 0U;
+        utf8_char = "\n";
+    }
+
     char* text = node->input_text;
     const size_t length = strlen(text);
     const size_t cursor = s_input_cursor < length ? s_input_cursor : length;
     size_t moved_cursor = cursor;
     bool changed = false;
+    const uint16_t lines_before = input_grown_lines(node);
 
     if (keycode == ER_KEY_BACKSPACE)
     {
@@ -5515,6 +5861,8 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
     }
     else if (keycode == ER_KEY_RETURN)
     {
+        /* A ref, since a node made in the handler can reuse a destroyed input's tag. */
+        const ERNodeRef submitted = er_node_ref(node);
         const EREventHandler* handler = &node->events[ER_EVENT_SUBMIT_EDITING];
         if (handler->callback)
         {
@@ -5522,6 +5870,10 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
             data.changed_text = node->input_text;
             handler->callback(node, &data, handler->user_data);
         }
+        const ERNode* still_there = er_node_deref(submitted);
+        if (submit_behavior == ER_SUBMIT_BEHAVIOR_BLUR_AND_SUBMIT && still_there
+            && still_there->tag == s_focused_input_tag)
+            er_text_input_blur();
         return;
     }
     else if (keycode == ER_KEY_ESCAPE)
@@ -5550,10 +5902,14 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
         s_input_cursor = (uint16_t)moved_cursor;
         er_mark_dirty_upward(node);
     }
+    if (changed || moved_cursor != cursor)
+        s_input_follow = true;
 
     if (changed)
     {
         er_mark_dirty_upward(node);
+        if (input_grown_lines(node) != lines_before)
+            mark_layout_dirty();
         const EREventHandler* handler = &node->events[ER_EVENT_CHANGE_TEXT];
         if (handler->callback)
         {
@@ -5986,9 +6342,12 @@ static const char* er_kbd_return_label(const ERKeyboardKey* key)
     return k_labels[s_keyboard_return_key];
 }
 
-/** @brief The icon a key shows, none where a return key type gives it a label. */
+/** @brief The icon a key shows: none where a return key type gives it a label, and the enter icon on a done key
+ *         that adds a line. */
 static uint8_t er_kbd_icon(const ERKeyboardKey* key)
 {
+    if (key->type == ER_KEYBOARD_KEY_DONE && s_keyboard_return_key == ER_RETURN_KEY_ENTER_ICON)
+        return ER_KEYBOARD_ICON_ENTER;
     return er_kbd_return_label(key) ? ER_KEYBOARD_ICON_NONE : key->icon;
 }
 
@@ -6369,11 +6728,15 @@ bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, in
                 case ER_KEYBOARD_KEY_DONE:
                 {
                     /* Submit, then blur, unless the app's handler moved the focus itself. A ref, since a node
-                       made in the handler can reuse a destroyed input's tag. */
-                    const ERNodeRef submitted = er_node_ref(er_get_node(s_focused_input_tag));
+                       made in the handler can reuse a destroyed input's tag. An input can have the key add a
+                       line instead, or submit and keep the focus. */
+                    ERNode* focused = er_get_node(s_focused_input_tag);
+                    const uint8_t submit_behavior = focused ? input_submit_behavior(focused) : 0U;
+                    const ERNodeRef submitted = er_node_ref(focused);
                     er_text_input_key(ER_KEY_RETURN, NULL);
                     const ERNode* still_there = er_node_deref(submitted);
-                    if (still_there && still_there->tag == s_focused_input_tag)
+                    if (submit_behavior != ER_SUBMIT_BEHAVIOR_NEWLINE && submit_behavior != ER_SUBMIT_BEHAVIOR_SUBMIT
+                        && still_there && still_there->tag == s_focused_input_tag)
                     {
                         er_text_input_key(ER_KEY_ESCAPE, NULL);
                     }
@@ -7007,6 +7370,7 @@ void er_commit(void)
      * framebuffer writes dominate" one. */
     ER_PERF_BEGIN(ER_PERF_PHASE_RASTER);
     ER_PERF_BLIT_RESET();
+    input_follow_cursor();
     ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_PREPASS);
 
     /* Damage-clipped render. Unless we must repaint everything (first frame, an invalidated

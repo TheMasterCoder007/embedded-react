@@ -1174,6 +1174,33 @@ void er_text_measure_lines(const ERTextRenderParams* params, int max_width, int*
         break_lines(params, font, params->text, NULL, 0, max_width, out_width, out_lines);
 }
 
+const char* er_text_next_line(
+    const ERTextRenderParams* params, int max_width, const char* text, const char** out_start, int* out_length)
+{
+    const BitmapFont* font = font_registry_get(params->font_family, er_text_clamp_font_size(params->font_size));
+    if (!font || !text)
+        return NULL;
+
+    LineBreaker breaker = {text,
+                           font,
+                           max_width > 0 ? max_width : 0,
+                           (int)params->letter_spacing,
+                           params->font_weight != 0U,
+                           0,
+                           0,
+                           false,
+                           text,
+                           NULL,
+                           NULL,
+                           0};
+    LineSpan line;
+    if (!next_line(&breaker, &line))
+        return NULL;
+    *out_start = line.start;
+    *out_length = line.byte_length;
+    return breaker.cursor;
+}
+
 uint32_t er_text_measure_count(void)
 {
     return s_text_measure_count;

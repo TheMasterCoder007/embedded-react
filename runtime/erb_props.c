@@ -209,6 +209,8 @@ static const ErbPropInfo s_props[] = {
     [155] = {offsetof(ERProps, keyboard_type), ERB_PROP_KIND_U8, ERB_NO_ANIMATION, 0},
     [156] = {offsetof(ERProps, max_length), ERB_PROP_KIND_U16, ERB_NO_ANIMATION, 0},
     [157] = {offsetof(ERProps, return_key_type), ERB_PROP_KIND_ENUM, ERB_NO_ANIMATION, ER_RETURN_KEY_SEND},
+    [158] = {offsetof(ERProps, multiline), ERB_PROP_KIND_BOOL, ERB_NO_ANIMATION, 0},
+    [159] = {offsetof(ERProps, submit_behavior), ERB_PROP_KIND_ENUM, ERB_NO_ANIMATION, ER_SUBMIT_BEHAVIOR_NEWLINE},
     SPAN_PROPS(0)
     SPAN_PROPS(1)
     SPAN_PROPS(2)

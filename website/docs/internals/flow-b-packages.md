@@ -314,7 +314,8 @@ and `label_color u32` (0 for the keyboard's), `icon u8` (the engine's `ERKeyboar
 A `<TextInput keyboardType>` is the input's `keyboard_type` prop: 0 for the default layout, 1 for the engine's
 number pad, and 2 plus the layout's index (`ER_KEYBOARD_TYPE_CUSTOM`) for a named layout. Its `maxLength` is the
 `max_length` prop, 0 for no limit, and its `returnKeyType` the `return_key_type` prop, an `ER_RETURN_KEY_*` value
-(both since minor 29).
+(both since minor 29). Its `multiline` is the `multiline` prop and its `submitBehavior` the `submit_behavior`
+prop, an `ER_SUBMIT_BEHAVIOR_*` value (both since minor 30).
 
 The runtime copies the layout into the engine's structs, the strings left in place, and hands it to
 `er_keyboard_set_config()` once the root is built. It hands the

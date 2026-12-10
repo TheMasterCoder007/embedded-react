@@ -1598,6 +1598,219 @@ static void test_text_input_tap_moves_cursor(void)
     printf("PASS: test_text_input_tap_moves_cursor\n");
 }
 
+/** @brief Taps a point on the screen. */
+static void tap_at(int x, int y)
+{
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, x, y);
+    embedded_renderer_touch(0, ER_TOUCH_UP, x, y);
+}
+
+/** @brief The multiline test's input, and the rows of the framebuffer it is compared over. */
+#define MULTILINE_WIDTH 100
+#define MULTILINE_SAVED_ROWS 40
+/** @brief The columns compared: the text's, short of the scroll bar on the right edge. */
+#define MULTILINE_TEXT_WIDTH 90
+/** @brief A column the scroll bar covers, and its color. */
+#define MULTILINE_BAR_X 97
+#define MULTILINE_BAR_COLOR 0xFF9AA4B0U
+static uint32_t s_saved_input[MULTILINE_WIDTH * MULTILINE_SAVED_ROWS];
+
+/** @brief Copies the multiline input's pixels out of the framebuffer. */
+static void read_input_pixels(uint32_t* pixels)
+{
+    for (int row = 0; row < MULTILINE_SAVED_ROWS; row++)
+        memcpy(&pixels[row * MULTILINE_WIDTH],
+               &s_framebuffer[row * SCREEN_WIDTH],
+               MULTILINE_TEXT_WIDTH * sizeof(uint32_t));
+}
+
+/** @brief A multiline input wraps, takes line breaks from the return key, grows with its lines and scrolls to its
+ *         cursor. */
+static void test_text_input_multiline(void)
+{
+    ERNode* text_input = focused_text_input();
+    int submit_count = 0;
+    s_change_count = 0;
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, on_change_text, NULL);
+    er_event_set(text_input, ER_EVENT_SUBMIT_EDITING, count_event, &submit_count);
+    int press_count = 0;
+    er_event_set(text_input, ER_EVENT_PRESS, count_event, &press_count);
+    ERProps props = props_auto();
+    props.width = MULTILINE_WIDTH;
+    props.editable = 1;
+    props.multiline = 1;
+    props.background_color = 0xFFFFFFFFU;
+    props.color = 0xFF000000U;
+    er_node_set_props(text_input, &props);
+    er_commit();
+    const int one_line_height = text_input->computed.height;
+    assert(one_line_height > 6 && "An empty multiline input must be one line tall");
+
+    /* More lines than the renderer draws at once all count. */
+    {
+        char many_lines[2 * 70 + 1];
+        for (int line = 0; line < 70; line++)
+        {
+            many_lines[2 * line] = 'a';
+            many_lines[2 * line + 1] = '\n';
+        }
+        many_lines[2 * 70] = '\0';
+        er_text_input_set_text(text_input, many_lines);
+        er_commit();
+        const int many_lines_height = text_input->computed.height;
+        er_text_input_set_text(text_input, "a\na");
+        er_commit();
+        const int line_step = text_input->computed.height - one_line_height;
+        assert(many_lines_height == one_line_height + 70 * line_step && "Every line of a long text must count");
+
+        /* A tap past the end of a line that is not the last puts the cursor at that line's end. */
+        er_text_input_set_text(text_input, "abc\ndef");
+        er_commit();
+        tap_at(MULTILINE_WIDTH - 2, 5);
+        type_character("X");
+        assert(strcmp(text_input->input_text, "abcX\ndef") == 0 && "The cursor must measure inside its own line");
+        er_text_input_set_text(text_input, "");
+        er_commit();
+        s_change_count = 0;
+    }
+
+    /* The return key adds a line break, and the input grows by a line. */
+    type_character("a");
+    press_key(ER_KEY_RETURN, 1);
+    er_commit();
+    const int line_height = text_input->computed.height - one_line_height;
+    assert(line_height > 0 && "A line break must grow the input by a line");
+    type_character("b");
+    er_commit();
+    assert(strcmp(text_input->input_text, "a\nb") == 0 && "The return key must add a line break");
+    assert(text_input->computed.height == one_line_height + line_height);
+    assert(submit_count == 0 && text_input->is_focused && "A line break must not submit or blur");
+    assert(s_change_count == 3 && "A line break is a change");
+
+    /* A tap picks its line, then the boundary nearest it on that line. */
+    tap_at(MULTILINE_WIDTH - 10, 5);
+    type_character("1");
+    assert(strcmp(text_input->input_text, "a1\nb") == 0 && "A tap past a line's text must go to that line's end");
+    tap_at(1, 5 + line_height);
+    type_character("2");
+    assert(strcmp(text_input->input_text, "a1\n2b") == 0 && "A tap on the second line must go to that line");
+    tap_at(MULTILINE_WIDTH - 10, 5 + line_height);
+    type_character("3");
+    assert(strcmp(text_input->input_text, "a1\n2b3") == 0 && "A tap past the last line's text must go to its end");
+
+    /* Backspace removes the break like any character, and the input shrinks. */
+    press_key(ER_KEY_BACKSPACE, 1);
+    press_key(ER_KEY_LEFT, 2);
+    press_key(ER_KEY_BACKSPACE, 1);
+    er_commit();
+    assert(strcmp(text_input->input_text, "a12b") == 0 && "Backspace must remove a line break");
+    assert(text_input->computed.height == one_line_height && "Removing the break must shrink the input");
+
+    /* Text wider than the input wraps at a word, and a tap on a wrapped line lands in it. */
+    er_text_input_set_text(text_input, "mmmm mmmm mmmm mmmm");
+    er_commit();
+    const int wrapped_lines = (text_input->computed.height - one_line_height) / line_height + 1;
+    assert(wrapped_lines >= 2 && "Text wider than the input must wrap");
+    tap_at(1, 5 + (wrapped_lines - 1) * line_height);
+    type_character("X");
+    const char* typed = strchr(text_input->input_text, 'X');
+    assert(typed && typed > text_input->input_text && typed[-1] == ' ' && typed[1] == 'm'
+           && "A tap at the start of a wrapped line must go before its first word");
+
+    /* An input one line tall shows the line its cursor is on. */
+    props.height = (int16_t)one_line_height;
+    er_node_set_props(text_input, &props);
+    er_text_input_set_text(text_input, "c");
+    press_key(ER_KEY_END, 1);
+    er_commit();
+    read_input_pixels(s_saved_input);
+    static uint32_t now[MULTILINE_WIDTH * MULTILINE_SAVED_ROWS];
+    er_text_input_set_text(text_input, "a\nb\nc");
+    press_key(ER_KEY_END, 1);
+    er_commit();
+    read_input_pixels(now);
+    assert(memcmp(now, s_saved_input, sizeof(now)) == 0 && "The input must scroll to the cursor's line");
+    press_key(ER_KEY_HOME, 1);
+    er_commit();
+    read_input_pixels(now);
+    assert(memcmp(now, s_saved_input, sizeof(now)) != 0 && "The input must scroll back with the cursor");
+
+    /* A bar on the right edge shows where the line in sight is: at the top here. */
+    assert(s_framebuffer[5 * SCREEN_WIDTH + MULTILINE_BAR_X] == MULTILINE_BAR_COLOR
+           && "An input with more lines than it shows must draw its scroll bar");
+
+    /* A finger dragged up a line scrolls to the next line, and a tap then lands on it. */
+    const int drag_from = one_line_height - 3;
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 50, drag_from);
+    embedded_renderer_touch(0, ER_TOUCH_MOVE, 50, drag_from - 2);
+    embedded_renderer_touch(0, ER_TOUCH_MOVE, 50, drag_from - line_height);
+    embedded_renderer_touch(0, ER_TOUCH_UP, 50, drag_from - line_height);
+    er_commit();
+    tap_at(1, 5);
+    type_character("X");
+    assert(strcmp(text_input->input_text, "a\nXb\nc") == 0 && "A drag must scroll the input by the finger's travel");
+    press_key(ER_KEY_BACKSPACE, 1);
+
+    /* A drag that ends on the input scrolls it and is not a press. */
+    press_count = 0;
+    embedded_renderer_touch(0, ER_TOUCH_DOWN, 50, drag_from);
+    embedded_renderer_touch(0, ER_TOUCH_MOVE, 50, drag_from - 8);
+    embedded_renderer_touch(0, ER_TOUCH_UP, 50, drag_from - 8);
+    er_commit();
+    assert(press_count == 0 && "A drag that scrolls the input must not press it");
+    tap_at(50, 5);
+    assert(press_count == 1 && "A tap must still press the input");
+
+    /* At the end of the text the bar is at the bottom. */
+    press_key(ER_KEY_END, 1);
+    er_commit();
+    assert(s_framebuffer[5 * SCREEN_WIDTH + MULTILINE_BAR_X] != MULTILINE_BAR_COLOR
+           && "The scroll bar must move down with the text");
+    assert(s_framebuffer[(one_line_height - 5) * SCREEN_WIDTH + MULTILINE_BAR_X] == MULTILINE_BAR_COLOR);
+    er_text_input_blur();
+    er_text_input_set_text(text_input, "c\nb\na");
+    er_commit();
+    read_input_pixels(now);
+    er_text_input_set_text(text_input, "c");
+    er_commit();
+    static uint32_t first_line[MULTILINE_WIDTH * MULTILINE_SAVED_ROWS];
+    read_input_pixels(first_line);
+    assert(memcmp(now, first_line, sizeof(now)) == 0 && "An input without the focus must show its first line");
+
+    /* The return key can submit instead, keeping the focus or giving it up. */
+    er_text_input_focus(text_input);
+    props.submit_behavior = ER_SUBMIT_BEHAVIOR_SUBMIT;
+    er_node_set_props(text_input, &props);
+    press_key(ER_KEY_RETURN, 1);
+    assert(submit_count == 1 && text_input->is_focused && strcmp(text_input->input_text, "c") == 0
+           && "A submit behavior must submit, keep the focus and add no line");
+    props.submit_behavior = ER_SUBMIT_BEHAVIOR_BLUR_AND_SUBMIT;
+    er_node_set_props(text_input, &props);
+    press_key(ER_KEY_RETURN, 1);
+    assert(submit_count == 2 && !text_input->is_focused && "A blur-and-submit behavior must submit, then blur");
+
+    /* A single-line input takes no line break from the return key. */
+    props.multiline = 0;
+    props.submit_behavior = ER_SUBMIT_BEHAVIOR_NEWLINE;
+    er_node_set_props(text_input, &props);
+    er_text_input_focus(text_input);
+    press_key(ER_KEY_RETURN, 1);
+    assert(submit_count == 3 && strcmp(text_input->input_text, "c") == 0
+           && "A single-line input must submit where it is asked for a line break");
+
+    /* Nor does a secure one, which stays on one line. */
+    props.multiline = 1;
+    props.secure_text_entry = 1;
+    props.submit_behavior = ER_SUBMIT_BEHAVIOR_DEFAULT;
+    er_node_set_props(text_input, &props);
+    er_text_input_focus(text_input);
+    press_key(ER_KEY_RETURN, 1);
+    assert(submit_count == 4 && strcmp(text_input->input_text, "c") == 0 && "A secure input must stay on one line");
+
+    er_text_input_blur();
+    printf("PASS: test_text_input_multiline\n");
+}
+
 #if ERUI_TRANSFORMS_FULL
 /** @brief A tap on an input inside a scaled parent lands on the character under the finger. */
 static void test_text_input_tap_in_scaled_parent(void)
@@ -2406,6 +2619,80 @@ static void test_keyboard_return_key(void)
     er_keyboard_set_config(&k_no_slide);
     printf("PASS: test_keyboard_return_key\n");
 }
+/** @brief The done key adds a line to a multiline input and shows the enter icon for it. */
+static void test_keyboard_done_adds_line(void)
+{
+    init_backend();
+    /* Labels and icons are anti-aliased: they need a backend that blends. */
+    static const EmbeddedRenderBackend k_blending_backend = {
+        .fill_rect = fb_fill,
+        .copy_rect = fb_copy_over,
+        .blend_rect = fb_blend_over,
+    };
+    embedded_renderer_set_backend(&k_blending_backend);
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    ERNode* plain_input = append_text_input(root);
+    ERNode* lines_input = append_text_input(root);
+    props = props_auto();
+    props.width = 200;
+    props.height = 60;
+    props.editable = 1;
+    props.multiline = 1;
+    er_node_set_props(lines_input, &props);
+    int submit_count = 0;
+    er_event_set(lines_input, ER_EVENT_SUBMIT_EDITING, count_event, &submit_count);
+    er_text_input_set_text(lines_input, "Hi");
+
+    /* The bottom right corner of the screen, where the default layout's done key is. */
+    enum
+    {
+        CORNER = 24
+    };
+    uint32_t plain_key[CORNER * CORNER];
+    uint32_t lines_key[CORNER * CORNER];
+    er_text_input_focus(plain_input);
+    er_commit();
+    for (int row = 0; row < CORNER; row++)
+        memcpy(&plain_key[row * CORNER],
+               &s_framebuffer[(SCREEN_HEIGHT - 30 + row) * SCREEN_WIDTH + SCREEN_WIDTH - 40],
+               CORNER * sizeof(uint32_t));
+    er_text_input_focus(lines_input);
+    er_commit();
+    for (int row = 0; row < CORNER; row++)
+        memcpy(&lines_key[row * CORNER],
+               &s_framebuffer[(SCREEN_HEIGHT - 30 + row) * SCREEN_WIDTH + SCREEN_WIDTH - 40],
+               CORNER * sizeof(uint32_t));
+    assert(memcmp(plain_key, lines_key, sizeof(plain_key)) != 0 && "A done key that adds a line must not read OK");
+
+    tap_at(310, 235);
+    assert(strcmp(lines_input->input_text, "Hi\n") == 0 && "The done key must add a line to a multiline input");
+    assert(lines_input->is_focused && submit_count == 0 && "Adding a line must not submit or blur");
+
+    /* An input that asks to submit has the key submit and blur. */
+    props.submit_behavior = ER_SUBMIT_BEHAVIOR_BLUR_AND_SUBMIT;
+    er_node_set_props(lines_input, &props);
+    er_commit();
+    tap_at(310, 235);
+    assert(strcmp(lines_input->input_text, "Hi\n") == 0 && submit_count == 1 && !lines_input->is_focused
+           && "A blur-and-submit behavior must have the done key submit and blur");
+
+    /* One that submits alone keeps the keyboard up. */
+    props.submit_behavior = ER_SUBMIT_BEHAVIOR_SUBMIT;
+    er_node_set_props(lines_input, &props);
+    er_text_input_focus(lines_input);
+    er_commit();
+    tap_at(310, 235);
+    assert(submit_count == 2 && lines_input->is_focused && "A submit behavior must keep the focus");
+
+    er_text_input_blur();
+    printf("PASS: test_keyboard_done_adds_line\n");
+}
 #endif
 
 int main(void)
@@ -2421,6 +2708,7 @@ int main(void)
     test_text_input_cursor_multibyte();
     test_text_input_max_length();
     test_text_input_tap_moves_cursor();
+    test_text_input_multiline();
 #if ERUI_TRANSFORMS_FULL
     test_text_input_tap_in_scaled_parent();
 #endif
@@ -2438,6 +2726,7 @@ int main(void)
     test_keyboard_slide_shifts_scene();
     test_keyboard_layer_switch_damage();
     test_keyboard_return_key();
+    test_keyboard_done_adds_line();
 #endif
     test_modal_visible();
     test_flatlist_scrolls();

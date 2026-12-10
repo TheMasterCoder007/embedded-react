@@ -111,7 +111,7 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 10
+#define ER_ABI 11
 #define ER_ABI_MIN 1
 
     /*----------------------------------------------------------------------------------------------------------------------
@@ -897,6 +897,8 @@ extern "C"
         uint8_t keyboard_type;   /**< The on-screen keyboard layout the input brings up: an ER_KEYBOARD_TYPE_* value. */
         uint16_t max_length;     /**< Most characters typing may leave in the input; 0 = no limit. */
         uint8_t return_key_type; /**< The label of the keyboard's done key: an ER_RETURN_KEY_* value. */
+        uint8_t multiline;       /**< 1 = the text wraps in the input's width and takes line breaks. */
+        uint8_t submit_behavior; /**< What the return key does: an ER_SUBMIT_BEHAVIOR_* value. */
 
         /* --- Modal --- */
         uint8_t modal_visible;   /**< 1 = shown, 0 = hidden (default). */
@@ -2108,12 +2110,18 @@ extern "C"
 
     /** @brief What the keyboard's done keys read while a TextInput has the focus (ERProps.return_key_type). Any but
      *         the default replaces the key's own label or icon. */
-#define ER_RETURN_KEY_DEFAULT 0U /**< the key's own label */
+#define ER_RETURN_KEY_DEFAULT 0U /**< the key's own label, or a return arrow while the key adds a line */
 #define ER_RETURN_KEY_DONE 1U
 #define ER_RETURN_KEY_GO 2U
 #define ER_RETURN_KEY_NEXT 3U
 #define ER_RETURN_KEY_SEARCH 4U
 #define ER_RETURN_KEY_SEND 5U
+
+    /** @brief What the return key, or the keyboard's done key, does in a TextInput (ERProps.submit_behavior). */
+#define ER_SUBMIT_BEHAVIOR_DEFAULT 0U         /**< a line break in a multiline input, a submit in any other */
+#define ER_SUBMIT_BEHAVIOR_SUBMIT 1U          /**< submits and keeps the focus */
+#define ER_SUBMIT_BEHAVIOR_BLUR_AND_SUBMIT 2U /**< submits, then gives up the focus */
+#define ER_SUBMIT_BEHAVIOR_NEWLINE 3U         /**< adds a line break; a single-line input submits and blurs */
 
 /** @brief An ERKeyboardConfig.slide_duration_ms that shows and hides the keyboard in one frame. */
 #define ER_KEYBOARD_NO_SLIDE 0xFFFFU

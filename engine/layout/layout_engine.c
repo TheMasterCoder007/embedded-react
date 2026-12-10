@@ -1141,6 +1141,24 @@ static void measure_content(const uint16_t tag, const int16_t available_width, i
         return;
     }
 
+    /* A multiline TextInput with no height of its own is as tall as its lines of text, at the width it has
+     * or is offered. */
+    if (explicit_height == ER_LAYOUT_AUTO && er_text_input_grows(node))
+    {
+        int16_t box_width = explicit_width;
+        if (box_width == ER_LAYOUT_AUTO && available_width != ER_LAYOUT_AUTO)
+            box_width = clamp_size(available_width, spec->min_width, spec->max_width);
+        const int input_height = er_text_input_content_height(node, box_width == ER_LAYOUT_AUTO ? 0 : box_width);
+        const ERPadding input_padding = er_layout_padding(spec);
+        const int16_t node_width =
+            (explicit_width != ER_LAYOUT_AUTO) ? explicit_width : (int16_t)(input_padding.left + input_padding.right);
+        *out_width = clamp_size(node_width, spec->min_width, spec->max_width);
+        *out_height = clamp_size(
+            (int16_t)(input_height > INT16_MAX ? INT16_MAX : input_height), spec->min_height, spec->max_height);
+        cache_put(tag, available_width, *out_width, *out_height);
+        return;
+    }
+
     /* Container / leaf View: derive content size from in-flow children (only when an axis is auto). */
     const ERPadding padding = er_layout_padding(spec);
     int16_t content_width = 0, content_height = 0;
