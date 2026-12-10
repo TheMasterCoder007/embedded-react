@@ -54,6 +54,13 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - The built-in keyboard's shift is upper case for one letter.
 - The engine's pool sizes come from a build profile, `ERUI_PROFILE` (`MCU`, `MCU_PSRAM` or `DESKTOP`), which every
   build must now set. Pools you set yourself still win.
+- The QuickJS bridge's node handles and animation completions follow the engine's pools; `ER_BRIDGE_MAX_HANDLES`
+  and `ER_BRIDGE_MAX_ANIM_COMPLETIONS` are gone.
+
+### Fixed
+
+- In Flow A, an animation the engine can't start calls its `start()` callback with `finished: false`, and no longer
+  leaves later animations without a callback.
 
 ## [0.27.0] - 2026-12-02
 ### Changed

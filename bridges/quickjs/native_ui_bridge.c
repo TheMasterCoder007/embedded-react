@@ -165,6 +165,9 @@ static JSValue s_timer_handlers;
 /** @brief Per-slot "in use" flags for pending animation-completion callbacks. */
 static bool s_anim_complete_active[ER_BRIDGE_MAX_ANIM_COMPLETIONS];
 
+/** @brief Bumped each time a slot is taken, so a caller can tell its own use of a slot from a later one. */
+static uint16_t s_anim_complete_generation[ER_BRIDGE_MAX_ANIM_COMPLETIONS];
+
 /**
  * @brief JS object mapping a completion slot index to the `.start()` callback.
  *
@@ -5207,9 +5210,10 @@ static JSValue js_anim_value_animate(JSContext* ctx, JSValueConst this_val, int 
     /* Optional completion callback (argv[3]): grab a slot, root the callback, and route the
        engine's on_complete through the trampoline. Must be registered BEFORE er_animation_value_animate,
        which may synchronously cancel a superseded animation (firing that one's callback). */
+    int slot = -1;
+    uint16_t generation = 0u;
     if (argc > 3 && JS_IsFunction(ctx, argv[3]))
     {
-        int slot = -1;
         for (int candidate = 0; candidate < ER_BRIDGE_MAX_ANIM_COMPLETIONS; candidate++)
         {
             if (!s_anim_complete_active[candidate])
@@ -5221,6 +5225,7 @@ static JSValue js_anim_value_animate(JSContext* ctx, JSValueConst this_val, int 
         if (slot >= 0)
         {
             s_anim_complete_active[slot] = true;
+            generation = ++s_anim_complete_generation[slot];
             JS_SetPropertyUint32(ctx, s_anim_complete_handlers, (uint32_t)slot, JS_DupValue(ctx, argv[3]));
             config.on_complete = bridge_anim_complete_trampoline;
             config.on_complete_user_data = (void*)(uintptr_t)slot;
@@ -5233,6 +5238,14 @@ static JSValue js_anim_value_animate(JSContext* ctx, JSValueConst this_val, int 
 
     const ERAnimationHandle animation_handle =
         er_animation_value_animate((ERAnimationValueHandle)value_handle, (float)to_value, &config);
+
+    /* No handle and no callback yet means the engine could not start it, and never will call back: finish it
+       here, unfinished, which also frees the slot. */
+    if (animation_handle == ER_ANIMATION_HANDLE_INVALID && slot >= 0 && s_anim_complete_active[slot]
+        && s_anim_complete_generation[slot] == generation)
+    {
+        bridge_anim_complete_trampoline(false, (void*)(uintptr_t)slot);
+    }
     return JS_NewInt32(ctx, (int32_t)animation_handle);
 }
 
