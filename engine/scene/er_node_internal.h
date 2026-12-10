@@ -352,6 +352,8 @@ typedef struct
     uint8_t editable;
     uint8_t secure;        /**< Draw a dot per character (secureTextEntry). */
     uint8_t keyboard_type; /**< An ER_KEYBOARD_TYPE_* value. */
+    uint8_t return_key;    /**< An ER_RETURN_KEY_* value. */
+    uint16_t max_length;   /**< Most characters typing may leave; 0 = no limit. */
 } ERTextInputProps;
 
 /**

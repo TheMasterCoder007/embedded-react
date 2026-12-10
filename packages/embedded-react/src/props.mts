@@ -18,7 +18,7 @@
 // plain Node (see src/__tests__/props.unit.test.ts). The host config wires them to NativeUI.
 
 import {parseBackgroundImage} from './embedded-react/background-image.mts';
-import {resolveKeyboardType} from './keyboard-types.mts';
+import {resolveKeyboardType, resolveReturnKeyType} from './keyboard-types.mts';
 import type {BackgroundGradient} from './embedded-react/background-image.mts';
 
 /** A host element's props, or the flat bag of them the bridge takes. */
@@ -49,6 +49,8 @@ export const PASSTHROUGH = [
   'editable',
   'secureTextEntry',
   'keyboardType',
+  'maxLength',
+  'returnKeyType',
   'animating',
   'visible',
   'backdropColor', // <Modal>'s scrim, as React Native takes it (the style key works too)
@@ -256,6 +258,10 @@ export function buildProps(
   // The engine takes a keyboard type as its number.
   if (flat.keyboardType !== undefined) {
     flat.keyboardType = resolveKeyboardType(flat.keyboardType);
+  }
+  // And a return key type as its number.
+  if (flat.returnKeyType !== undefined) {
+    flat.returnKeyType = resolveReturnKeyType(flat.returnKeyType);
   }
   // <Svg> takes width/height as DIRECT props (the react-native-svg convention) — the engine sizes the
   // vector node from them. Fold them into the resolved style (an explicit style width/height still wins)

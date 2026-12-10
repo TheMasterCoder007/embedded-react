@@ -26,10 +26,10 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 export const FORMAT_MAJOR = 1;
-export const FORMAT_MINOR = 28;
+export const FORMAT_MINOR = 29;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
-export const ENGINE_ABI = 9;
+export const ENGINE_ABI = 10;
 
 export const PACKAGE_TAG = 'erb';
 
@@ -681,6 +681,8 @@ const PROPS_IN_ORDER: [field: string, kind: PropKindName, max?: number][] = [
   ['paging_enabled', 'bool'],
   ['snap_to_interval', 'u16'],
   ['keyboard_type', 'u8'],
+  ['max_length', 'u16'],
+  ['return_key_type', 'enum', 5],
 ];
 
 /** Span props start at this id, SPAN_STRIDE ids per span. */

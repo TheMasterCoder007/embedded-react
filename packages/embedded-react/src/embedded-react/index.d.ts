@@ -561,6 +561,10 @@ export interface TextInputProps extends TouchEventProps {
    * layout registered with `setKeyboardConfig({layouts})`.
    */
   keyboardType?: KeyboardType;
+  /** The most characters the input takes from the keyboard. A `value` set from code may be longer. */
+  maxLength?: number;
+  /** What the keyboard's done key reads while the input has the focus. `default` keeps the key's own label. */
+  returnKeyType?: ReturnKeyType;
   visible?: boolean;
   onChangeText?: (text: string) => void;
   onSubmitEditing?: (event: NativeEvent<'submitEditing'>) => void;
@@ -1554,6 +1558,10 @@ export type KeyboardIcon = 'backspace' | 'enter' | 'shift' | 'hide';
 
 /** A `<TextInput keyboardType>`: a built-in layout, or the name of one of `setKeyboardConfig`'s `layouts`. */
 export type KeyboardType = 'default' | 'numeric' | (string & {});
+
+/** A `<TextInput returnKeyType>`: the label of the keyboard's done key. */
+export type ReturnKeyType =
+  'default' | 'done' | 'go' | 'next' | 'search' | 'send';
 
 /** A keyboard layout: layers of rows of keys. Omit `layers` to keep the built-in QWERTY. */
 export interface KeyboardConfig {

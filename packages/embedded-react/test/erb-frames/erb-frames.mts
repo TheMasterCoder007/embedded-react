@@ -1298,6 +1298,30 @@ const SCENARIOS: Scenario[] = [
     taps: '120,76 ~250 30,215 90,215 90,305 120,122 90,275 228,275 162,275 120,30 180,245 60,275',
     flowA: true,
   },
+  // The built-in keyboard for an input with no return key type: the done key reads "OK".
+  {
+    name: 'keyboard-return-key-own',
+    file: fixture('keyboard-return-key'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250',
+    flowA: true,
+  },
+  // Then the second input: the key reads "next". It takes three of "qwer".
+  {
+    name: 'keyboard-return-key-next',
+    file: fixture('keyboard-return-key'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 120,76 12,218 36,218 60,218 84,218',
+    flowA: true,
+  },
+  // Then the third: the key reads "search".
+  {
+    name: 'keyboard-return-key-search',
+    file: fixture('keyboard-return-key'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 120,76 12,218 36,218 60,218 84,218 120,122',
+    flowA: true,
+  },
   // One package with named panels, at each of them.
   {
     name: 'responsive-panels-portrait',

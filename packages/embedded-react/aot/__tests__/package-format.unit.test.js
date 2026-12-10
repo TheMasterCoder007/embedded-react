@@ -71,7 +71,7 @@ function enumValues(source) {
 /** A `#define NAME <number>` from a header. */
 function defineValue(source, name) {
   const match = source.match(
-    new RegExp(`#define ${name}\\s+(0x[0-9A-Fa-f]+|\\d+)u?\\b`),
+    new RegExp(`#define ${name}\\s+(0x[0-9A-Fa-f]+|\\d+)[uU]?\\b`),
   );
   return match ? Number(match[1]) : undefined;
 }
@@ -210,7 +210,7 @@ describe('package format copy', () => {
           : {id: Number(id), kind: kind.toLowerCase()},
       ]),
     );
-    expect(props.size).toBe(155);
+    expect(props.size).toBe(157);
     const spanFields = enumValues(propsHeader);
     const spanKinds = [
       ...propsSource.matchAll(

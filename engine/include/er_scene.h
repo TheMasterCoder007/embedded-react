@@ -111,7 +111,7 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 9
+#define ER_ABI 10
 #define ER_ABI_MIN 1
 
     /*----------------------------------------------------------------------------------------------------------------------
@@ -894,7 +894,9 @@ extern "C"
         uint32_t cursor_color;                    /**< Cursor bar color; 0 = same as color field. */
         uint8_t editable;                         /**< 1 = editable (default), 0 = read-only. */
         uint8_t secure_text_entry;                /**< 1 = a dot per character (passwords), 0 = the text. */
-        uint8_t keyboard_type; /**< The on-screen keyboard layout the input brings up: an ER_KEYBOARD_TYPE_* value. */
+        uint8_t keyboard_type;   /**< The on-screen keyboard layout the input brings up: an ER_KEYBOARD_TYPE_* value. */
+        uint16_t max_length;     /**< Most characters typing may leave in the input; 0 = no limit. */
+        uint8_t return_key_type; /**< The label of the keyboard's done key: an ER_RETURN_KEY_* value. */
 
         /* --- Modal --- */
         uint8_t modal_visible;   /**< 1 = shown, 0 = hidden (default). */
@@ -2103,6 +2105,15 @@ extern "C"
 #define ER_KEYBOARD_TYPE_DEFAULT 0U /**< the config's `layers`, or the built-in QWERTY */
 #define ER_KEYBOARD_TYPE_NUMERIC 1U /**< the built-in number pad */
 #define ER_KEYBOARD_TYPE_CUSTOM 2U  /**< this plus n is the config's `layouts[n]` */
+
+    /** @brief What the keyboard's done keys read while a TextInput has the focus (ERProps.return_key_type). Any but
+     *         the default replaces the key's own label or icon. */
+#define ER_RETURN_KEY_DEFAULT 0U /**< the key's own label */
+#define ER_RETURN_KEY_DONE 1U
+#define ER_RETURN_KEY_GO 2U
+#define ER_RETURN_KEY_NEXT 3U
+#define ER_RETURN_KEY_SEARCH 4U
+#define ER_RETURN_KEY_SEND 5U
 
 /** @brief An ERKeyboardConfig.slide_duration_ms that shows and hides the keyboard in one frame. */
 #define ER_KEYBOARD_NO_SLIDE 0xFFFFU

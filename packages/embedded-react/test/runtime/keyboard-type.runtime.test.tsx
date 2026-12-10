@@ -8,6 +8,7 @@ const ROW_HEIGHT = 30;
 
 setKeyboardConfig({
   rowHeight: ROW_HEIGHT,
+  slideDuration: 0,
   layers: [[[{char: 'a', span: 20}], [{done: true, span: 20}]]],
   layouts: {pin: [[[{char: '7', span: 20}]]]},
 });

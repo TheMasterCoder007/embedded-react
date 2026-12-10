@@ -40,13 +40,14 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A `setKeyboardConfig` layer key takes `oneShot`, in both flows: it switches for one character.
 - The on-screen keyboard slides in and out, in both flows, and the scene shift for a covered input moves with it.
   `setKeyboardConfig` takes `slideDuration`; 0 turns the slide off.
+- `TextInput` takes `maxLength` and `returnKeyType`, in both flows.
 
 ### Changed
 
 - `er_esp32_lcd_backend_init()` takes the panel's pixel format: pass `ER_LCD_PIXEL_RGB565` to keep what you had.
 
 - `ER_KEY_DELETE` removes the character after the cursor. It used to act as backspace.
-- Flow B packages are now format minor 28 and engine ABI 9. Firmware built before this version does not load
+- Flow B packages are now format minor 29 and engine ABI 10. Firmware built before this version does not load
   them.
 - The watch-face demo's pager is a `pagingEnabled` ScrollView.
 - The built-in keyboard's shift is upper case for one letter.

@@ -1489,6 +1489,59 @@ static void test_text_input_cursor_multibyte(void)
     printf("PASS: test_text_input_cursor_multibyte\n");
 }
 
+/** @brief Typing stops at the input's limit, counted in characters. Text set from code may be longer. */
+static void test_text_input_max_length(void)
+{
+    ERNode* text_input = focused_text_input();
+    ERProps props = props_auto();
+    props.width = 200;
+    props.height = 36;
+    props.editable = 1;
+    props.max_length = 3;
+    er_node_set_props(text_input, &props);
+
+    /* One, two and three byte characters fill it; a fourth character is refused. */
+    type_character("a");
+    type_character("\xC3\xA9");
+    type_character("\xE2\x82\xAC");
+    type_character("b");
+    assert(strcmp(text_input->input_text, "a\xC3\xA9\xE2\x82\xAC") == 0 && "The limit must count characters");
+
+    /* Room made by a backspace takes a four byte character. */
+    press_key(ER_KEY_BACKSPACE, 1);
+    type_character("\xF0\x9F\x98\x80");
+    assert(strcmp(text_input->input_text, "a\xC3\xA9\xF0\x9F\x98\x80") == 0 && "A freed place must take a character");
+
+    /* A full input refuses a character in the middle too. */
+    press_key(ER_KEY_HOME, 1);
+    type_character("b");
+    assert(strcmp(text_input->input_text, "a\xC3\xA9\xF0\x9F\x98\x80") == 0 && "A full input must refuse typing");
+
+    /* Several characters at once go in whole or not at all. */
+    press_key(ER_KEY_DELETE, 2);
+    type_character("xyz");
+    assert(strcmp(text_input->input_text, "\xF0\x9F\x98\x80") == 0 && "Text past the limit must not go in");
+    type_character("xy");
+    assert(strcmp(text_input->input_text, "xy\xF0\x9F\x98\x80") == 0 && "Text up to the limit must go in");
+
+    /* Text set from code is kept past the limit: it can be cut down, not added to. */
+    er_text_input_set_text(text_input, "longer");
+    press_key(ER_KEY_END, 1);
+    type_character("!");
+    assert(strcmp(text_input->input_text, "longer") == 0 && "Text over the limit must refuse typing");
+    press_key(ER_KEY_BACKSPACE, 4);
+    type_character("!");
+    assert(strcmp(text_input->input_text, "lo!") == 0 && "Text cut under the limit must take typing");
+
+    /* No limit again. */
+    props.max_length = 0;
+    er_node_set_props(text_input, &props);
+    type_character("?");
+    assert(strcmp(text_input->input_text, "lo!?") == 0 && "A 0 limit must be no limit");
+
+    printf("PASS: test_text_input_max_length\n");
+}
+
 /** @brief Taps @p x on the input's row. */
 static void tap_input(int x)
 {
@@ -2226,6 +2279,133 @@ static void test_keyboard_layer_switch_damage(void)
     er_keyboard_set_config(&k_no_slide);
     printf("PASS: test_keyboard_layer_switch_damage\n");
 }
+
+/* The return key layout: a character key and a done key, each 160 wide in a 40 row, inset by the 2 px gap. */
+#define RETURN_KEY_PITCH 160
+#define RETURN_KEY_WIDTH 156
+#define RETURN_KEY_PIXELS (RETURN_KEY_WIDTH * SWITCH_KEY_HEIGHT)
+
+/** @brief Copies the done key's pixels off the screen. */
+static void read_done_key(uint32_t* pixels)
+{
+    for (int row = 0; row < SWITCH_KEY_HEIGHT; row++)
+    {
+        memcpy(pixels + row * RETURN_KEY_WIDTH,
+               &s_framebuffer[(SWITCH_KEY_Y + row) * SCREEN_WIDTH + RETURN_KEY_PITCH + 2],
+               RETURN_KEY_WIDTH * sizeof(uint32_t));
+    }
+}
+
+/** @brief Whether the last commit repainted the done key and left the character key alone. */
+static bool only_done_key_damaged(void)
+{
+    ERRect rects[ER_DAMAGE_RECTS_MAX];
+    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    bool done_damaged = false;
+    for (int rect_index = 0; rect_index < rect_count; rect_index++)
+    {
+        const ERRect* rect = &rects[rect_index];
+        if (rect->y + rect->height <= SWITCH_KEY_Y - DAMAGE_MARGIN)
+            continue; /* the inputs */
+        if (rect->x < RETURN_KEY_PITCH - 2)
+            return false;
+        done_damaged = true;
+    }
+    return done_damaged;
+}
+
+/** @brief Sets a TextInput's return key type, keeping the props append_text_input() gave it. */
+static void set_return_key_type(ERNode* text_input, uint8_t return_key_type)
+{
+    ERProps props = props_auto();
+    props.width = 200;
+    props.height = 36;
+    props.editable = 1;
+    props.return_key_type = return_key_type;
+    er_node_set_props(text_input, &props);
+}
+
+/** @brief The done key reads what the focused input's return key type says, and repaints alone when that changes. */
+static void test_keyboard_return_key(void)
+{
+    init_backend();
+    /* Labels and icons are anti-aliased: they need a backend that blends. */
+    static const EmbeddedRenderBackend k_blending_backend = {
+        .fill_rect = fb_fill,
+        .copy_rect = fb_copy_over,
+        .blend_rect = fb_blend_over,
+    };
+    embedded_renderer_set_backend(&k_blending_backend);
+    er_reset();
+    static const ERKeyboardKey k_keys[] = {
+        {"a", "a", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
+        {"OK", NULL, ER_KEYBOARD_KEY_DONE, 0, 1, 0xFFU, .icon = ER_KEYBOARD_ICON_ENTER},
+    };
+    static const ERKeyboardRow k_rows[] = {{k_keys, 2}};
+    static const ERKeyboardLayer k_layers[] = {{k_rows, 1}};
+    static const ERKeyboardConfig k_config = {
+        .slide_duration_ms = ER_KEYBOARD_NO_SLIDE,
+        .layers = k_layers,
+        .layer_count = 1,
+        .grid_columns = 2,
+        .row_height_px = 40,
+    };
+    er_keyboard_set_config(&k_config);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_auto();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    props.background_color = SLIDE_BACKGROUND;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    ERNode* plain_input = append_text_input(root);
+    ERNode* next_input = append_text_input(root);
+    set_return_key_type(next_input, ER_RETURN_KEY_NEXT);
+    er_text_input_focus(plain_input);
+    er_commit();
+    er_commit();
+
+    static uint32_t own_label[RETURN_KEY_PIXELS];
+    static uint32_t next_label[RETURN_KEY_PIXELS];
+    static uint32_t now[RETURN_KEY_PIXELS];
+    read_done_key(own_label);
+
+    /* The focus moves to an input with a type: the done key alone repaints, with its label. */
+    er_text_input_focus(next_input);
+    er_commit();
+    read_done_key(next_label);
+    assert(memcmp(own_label, next_label, sizeof(own_label)) != 0 && "A return key type must change the done key");
+    assert(only_done_key_damaged() && "A new return key type must repaint the done key alone");
+
+    /* The focused input changes its type: the key follows. */
+    set_return_key_type(next_input, ER_RETURN_KEY_SEARCH);
+    er_commit();
+    read_done_key(now);
+    assert(memcmp(now, next_label, sizeof(now)) != 0 && memcmp(now, own_label, sizeof(now)) != 0
+           && "The focused input's new type must change the done key");
+    assert(only_done_key_damaged() && "The focused input's new type must repaint the done key alone");
+
+    /* A type the engine doesn't have, and the default, leave the key its own look. */
+    set_return_key_type(next_input, 200U);
+    er_commit();
+    read_done_key(now);
+    assert(memcmp(now, own_label, sizeof(now)) == 0 && "An unknown type must keep the key's own look");
+    er_text_input_focus(plain_input);
+    er_commit();
+    read_done_key(now);
+    assert(memcmp(now, own_label, sizeof(now)) == 0 && "The default type must keep the key's own look");
+
+    /* The key still submits. */
+    s_submit_count = 0;
+    er_event_set(plain_input, ER_EVENT_SUBMIT_EDITING, on_count_submit, NULL);
+    tap_key(RETURN_KEY_PITCH + RETURN_KEY_PITCH / 2, SWITCH_KEY_Y + 10);
+    assert(s_submit_count == 1 && "The done key must submit");
+
+    er_text_input_blur();
+    er_keyboard_set_config(&k_no_slide);
+    printf("PASS: test_keyboard_return_key\n");
+}
 #endif
 
 int main(void)
@@ -2239,6 +2419,7 @@ int main(void)
     test_text_input_blur_reentrant();
     test_text_input_cursor();
     test_text_input_cursor_multibyte();
+    test_text_input_max_length();
     test_text_input_tap_moves_cursor();
 #if ERUI_TRANSFORMS_FULL
     test_text_input_tap_in_scaled_parent();
@@ -2256,6 +2437,7 @@ int main(void)
     test_keyboard_slides();
     test_keyboard_slide_shifts_scene();
     test_keyboard_layer_switch_damage();
+    test_keyboard_return_key();
 #endif
     test_modal_visible();
     test_flatlist_scrolls();
