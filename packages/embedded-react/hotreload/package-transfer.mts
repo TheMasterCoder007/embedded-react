@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// package-transfer — sends a Flow B package to a board, as ERHR frames, one at a time.
+// package-transfer — sends a Flow B package, or a whole Flow A app, to a board, as ERHR frames, one at a time.
 //
 // The device writes each chunk straight into its staging slot, and flash stalls the chip while it does. So this sends
 // one frame and waits for the reply, which keeps a UART with no flow control from losing bytes. The device's side is

@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-// flash — writes a Flow B package into one of a board's two package slots.
+// flash — writes a Flow B package, or on a board that runs Flow A a Flow A container, into one of its two package
+// slots.
 //
 // A slot holds a header in an erase sector of its own, then the package. The firmware
 // (runtime/erb_package_slots.c) runs the valid slot with the newest sequence and falls back to the other, so a
@@ -27,7 +28,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {crc32} from './assets/emit-container.mts';
+import {SECTION_ASSETS_REFERENCE, crc32} from './assets/emit-container.mts';
 
 export const SLOT_HEADER_BYTES = 4096; // bytes before the package: one erase sector
 const SLOT_HEADER_PAGE_BYTES = 256; // the part of it that is written
@@ -54,6 +55,8 @@ const CONTAINER_CRC_AT = 8;
 const CONTAINER_CRC_END = 12;
 const CONTAINER_TAG_AT = 12;
 const CONTAINER_TAG_LENGTH_BYTES = 2;
+const CONTAINER_SECTION_COUNT_BYTES = 4;
+const CONTAINER_SECTION_HEADER_BYTES = 8;
 const PACKAGE_TAG = 'erb';
 
 const ESP_PARTITION_TABLE_AT = 0x8000;
@@ -106,9 +109,13 @@ export interface Slot {
   bytes: number;
 }
 
-export type Board =
+export type Board = (
   | {tool: 'esptool'; chip: string; slots: Slot[]}
-  | {tool: 'picotool'; slots: Slot[]};
+  | {tool: 'picotool'; slots: Slot[]}
+) & {
+  /** Its example also builds a Flow A firmware, which boots a Flow A container from the same slots. */
+  flowA?: boolean;
+};
 
 /** What a tool's run came to, as spawnSync reports it. */
 export interface ToolResult {
@@ -162,9 +169,10 @@ export const BOARDS: Record<string, Board> = {
     tool: 'esptool',
     chip: 'esp32s3',
     slots: [
-      {address: 0x510000, bytes: 0x200000},
-      {address: 0x710000, bytes: 0x200000},
+      {address: 0x310000, bytes: 0x500000},
+      {address: 0x810000, bytes: 0x500000},
     ],
+    flowA: true,
   },
   'esp32-p4': {
     tool: 'esptool',
@@ -196,8 +204,11 @@ export function boardByName(name: string | undefined): Board {
   return board;
 }
 
-/** Checks the bytes are a whole Flow B package, so a stale or Flow A file never reaches a slot. */
-export function checkPackage(bytes: Buffer): void {
+/**
+ * Checks the bytes are a whole package, so a stale file never reaches a slot. With @p board, a Flow A container is
+ * refused unless the board runs Flow A.
+ */
+export function checkPackage(bytes: Buffer, board?: Board): void {
   if (
     bytes.length < CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES ||
     bytes.toString('latin1', 0, CONTAINER_MAGIC_BYTES) !== CONTAINER_MAGIC
@@ -216,9 +227,9 @@ export function checkPackage(bytes: Buffer): void {
     CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES,
     CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES + tagBytes,
   );
-  if (tag !== PACKAGE_TAG) {
+  if (tag !== PACKAGE_TAG && board && !board.flowA) {
     throw new Error(
-      `This is a Flow A container (built for ${tag}), not a Flow B package. Build one with: embedded-react build --aot`,
+      `This is a Flow A container (built for ${tag}), and this board runs Flow B packages. Build one with: embedded-react build --aot`,
     );
   }
 }
@@ -243,7 +254,7 @@ export function flashStamp(
 export const flashStampPath = (packagePath: string): string =>
   `${packagePath}.flashed`;
 
-/** Whether the bytes are a whole Flow B package. */
+/** Whether the bytes are a whole package, of either flow. */
 function isWholePackage(bytes: Buffer): boolean {
   try {
     checkPackage(bytes);
@@ -251,6 +262,26 @@ function isWholePackage(bytes: Buffer): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether a whole package names the asset pack in the other slot in place of its own: a code-only save. */
+function runsOnOtherAssets(bytes: Buffer): boolean {
+  let offset =
+    CONTAINER_TAG_AT +
+    CONTAINER_TAG_LENGTH_BYTES +
+    bytes.readUInt16LE(CONTAINER_TAG_AT);
+  const sectionCount = bytes.readUInt32LE(offset);
+  offset += CONTAINER_SECTION_COUNT_BYTES;
+  for (
+    let sectionIndex = 0;
+    sectionIndex < sectionCount &&
+    offset + CONTAINER_SECTION_HEADER_BYTES <= bytes.length;
+    sectionIndex++
+  ) {
+    if (bytes.readUInt32LE(offset) === SECTION_ASSETS_REFERENCE) return true;
+    offset += CONTAINER_SECTION_HEADER_BYTES + bytes.readUInt32LE(offset + 4);
+  }
+  return false;
 }
 
 /** A slot's header page. */
@@ -613,7 +644,7 @@ export function packSlot({
       `--sequence takes a whole number from 0 to ${SEQUENCE_MAX}, got: ${sequence}`,
     );
   }
-  checkPackage(packageBytes);
+  checkPackage(packageBytes, board);
   const {address, bytes} = board.slots[slot];
   const image = slotImage(packageBytes, sequence);
   if (image.length > bytes) {
@@ -661,7 +692,7 @@ export function flashSlot({
   log?: (line: string) => void;
   sleep?: (ms: number) => unknown;
 }): {address: number; sequence: number; slot: string; lastGood: string | null} {
-  checkPackage(packageBytes);
+  checkPackage(packageBytes, board);
   const access =
     board.tool === 'picotool'
       ? picoAccess({board, run, sleep})
@@ -685,7 +716,8 @@ export function flashSlot({
       headers.map(header => header?.sequence ?? null),
     );
     // The newest slot is what this write leaves as the fallback, so it has to be whole. A write cut short can leave
-    // a header over part of a package, and no boot may have cleared it yet.
+    // a header over part of a package, and no boot may have cleared it yet. A code-only save runs on the assets in
+    // the other slot, which this write would replace, so it can't be the fallback either.
     if (lastGood !== null) {
       const file = join(scratchDir, 'newest.bin');
       access.read(
@@ -693,9 +725,13 @@ export function flashSlot({
         headers[lastGood]!.packageBytes,
         file,
       );
-      if (!isWholePackage(readFileSync(file))) {
+      const newest = readFileSync(file);
+      const partial = !isWholePackage(newest);
+      if (partial || runsOnOtherAssets(newest)) {
         log(
-          `Slot ${SLOT_NAMES[lastGood]} holds a partial package, so it goes first`,
+          partial
+            ? `Slot ${SLOT_NAMES[lastGood]} holds a partial package, so it goes first`
+            : `Slot ${SLOT_NAMES[lastGood]} holds a code-only save that runs on the other slot's assets, so it goes first`,
         );
         const other = 1 - lastGood;
         slot = lastGood;

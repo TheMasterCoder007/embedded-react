@@ -26,8 +26,12 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `embedded-react flash` and `pack` take `--board esp32-p4`.
 - The thermostat demo's Flow B build has Wi-Fi, time zone and a network clock on boards with the example `wifi`
   native module, as the ESP32-P4 example has.
-- Flow B hot reload sends only the program when the firmware keeps the app's asset pack and the save didn't change
-  it. A firmware sets `ErbConfig::assets`, which `erb_package_assets()` finds in a built-in package.
+- Flow B hot reload sends only the program when the save didn't change the app's assets: it runs on the asset pack in
+  the slot of the last package sent whole, or on one the firmware keeps (`ErbConfig::assets`). It survives a reset.
+- Flow A on the ESP32-S3 boots from the two package slots Flow B uses, reading its assets in place, and falls back
+  to the last app that loaded. `embedded-react flash --board esp32-s3` installs a Flow A container.
+- Flow A hot reload sends only the app's bytecode when the save didn't change its assets, and the whole app into the
+  other slot when it did, so apps with large assets reload. Both survive a reset.
 - The on-screen keyboard draws the key under the finger pressed, in both flows. `setKeyboardConfig` takes
   `keyPressedColor`.
 - A held character or backspace key on the on-screen keyboard repeats, in both flows. `setKeyboardConfig` takes
@@ -47,6 +51,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Changed
 
+- Packages and containers check their CRC faster: an ESP32-S3 boots and hot reloads sooner.
+- Flow B hot reload starts an earlier package again when a new one faults as it starts, in place of leaving the
+  panel on the error screen with nothing behind it.
 - `er_esp32_lcd_backend_init()` takes the panel's pixel format: pass `ER_LCD_PIXEL_RGB565` to keep what you had.
 
 - `ER_KEY_DELETE` removes the character after the cursor. It used to act as backspace.
@@ -68,9 +75,13 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B hot reload erases the room a package takes up front, in 64 KB blocks, so a whole package lands sooner.
 - The ESP32-S3, ESP32-2432S028R and RP2040 examples read a package's chunks without a frame between them, and the
   ESP32-2432S028R takes 4 KB chunks.
+- The ESP32-S3 example's `config` partition is gone, and its package slots are 5 MB each, at new addresses.
+  Install your app again with `embedded-react flash` after flashing this firmware.
 
 ### Fixed
 
+- The ESP32-S3 example's panel no longer shakes or flickers when a repaint reads a large image from flash: the flash
+  runs in quad I/O, and the S3 guide says to bake full-screen art as RGB565.
 - In Flow A, an animation the engine can't start calls its `start()` callback with `finished: false`, and no longer
   leaves later animations without a callback.
 - The ESP32-S3 example's Flow B hot reload firmware boots again: its main stack no longer takes the internal RAM

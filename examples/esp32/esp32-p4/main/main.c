@@ -216,7 +216,10 @@ static void load_package(esp_lcd_touch_handle_t touch)
 
     if (running)
     {
-        ESP_LOGI(LOG_TAG, "package running from slot %c", 'a' + boot.active);
+        ESP_LOGI(LOG_TAG,
+                 "package running from slot %c%s",
+                 'a' + boot.active,
+                 boot.assets == ERB_PACKAGE_SLOT_NONE ? "" : " on the other slot's assets");
 
         if (boot.error.status != ERB_OK)
         {

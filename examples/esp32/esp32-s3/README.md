@@ -21,9 +21,9 @@ CMakePresets.json         the builds by name: default (Flow A), wifi, flow-b, fl
 sdkconfig.defaults        ESP32-S3, octal PSRAM, 16 MB flash, a 64 KB main task stack
 sdkconfig.defaults.wifi   layered over the defaults for the WiFi build
 sdkconfig.defaults.flow-b layered over the defaults for the Flow B build
-partitions.csv            factory (firmware) + a 2 MB 'config' data partition for app.erpkg + the two Flow B slots
+partitions.csv            factory (firmware) + two 5 MB package slots, erb_a and erb_b, that both flows boot from
 main/
-  main.c                  host: PSRAM JS heap, map + load the config partition, frame loop, touch
+  main.c                  host: PSRAM JS heap, load the app from its slot, frame loop, touch
   main_flow_b.c           the Flow B host: an arena, the active package from its slot, frame loop, touch
   host_common.c           what both hosts share: rotation, the render worker, the error screen's hold
   board.c / board.h       Waveshare 7" bring-up: CH422G expander, RGB panel, GT911 touch
@@ -43,14 +43,14 @@ ESP-IDF v6.x, exported (`. $IDF_PATH/export.sh`). Flash through the **UART** USB
 ```bash
 cd examples/esp32/esp32-s3
 idf.py set-target esp32s3
-idf.py build flash monitor          # "No config loaded" on the panel means the firmware works
+idf.py build flash monitor          # "No app installed" on the panel means the firmware works
 ```
 
 Then, from your app project (or `cd packages/embedded-react && npm run pack` for a repo demo):
 
 ```bash
-npx embedded-react build                                                  # → dist/app.erpkg
-parttool.py write_partition --partition-name=config --input dist/app.erpkg
+npx embedded-react build                                  # → dist/app.erpkg
+npx embedded-react flash --board esp32-s3 --port PORT
 ```
 
 Optional builds: `idf.py -DER_HOTRELOAD=1 build flash` for hot reload over the native USB port

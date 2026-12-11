@@ -28,7 +28,7 @@ main/render_worker.c   the second core's render worker
 main/native_modules.c  the wifi native module, over ../common/network.c
 CMakeLists.txt         top-level IDF project; fetches embedded-react when copied out
 partitions.csv         nvs, factory (4 MB) and two 4 MB package slots
-sdkconfig.defaults     ESP32-P4, PSRAM, 32 MB flash, a 60 KB main task stack
+sdkconfig.defaults     ESP32-P4, PSRAM, 32 MB quad I/O flash, a 60 KB main task stack
 ```
 
 The panel and touch drivers come from the ESP Component Registry (`esp_lcd_ek79007`, `esp_lcd_touch_gt911`), as do

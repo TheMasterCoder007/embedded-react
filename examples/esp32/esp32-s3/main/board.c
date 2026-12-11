@@ -49,6 +49,11 @@
 #error "CONFIG_LCD_RGB_RESTART_IN_VSYNC must be off: delete this build's sdkconfig file and build again"
 #endif
 
+/* The same for quad I/O flash: in DIO, images read from flash starve the panel and it shakes on a repaint. */
+#if !CONFIG_ESPTOOLPY_FLASHMODE_QIO
+#error "CONFIG_ESPTOOLPY_FLASHMODE_QIO must be on: delete this build's sdkconfig file and build again"
+#endif
+
 static const char* TAG = "board";
 
 /* --- I2C (shared bus for the CH422G + GT911 touch) --- */

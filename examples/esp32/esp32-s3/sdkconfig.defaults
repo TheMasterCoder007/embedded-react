@@ -17,6 +17,9 @@ CONFIG_SPIRAM_SPEED_120M=y
 CONFIG_ESPTOOLPY_FLASHFREQ_120M=y
 CONFIG_SPI_FLASH_HPM_ENA=y
 CONFIG_SPI_FLASH_HPM_DC_DISABLE=y
+# Quad I/O flash. Flash and PSRAM share the bus, and in DIO an image read from flash holds it twice as
+# long, so repaints starve the panel's refill and the picture shakes.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_SPIRAM_USE_MALLOC=y
 # Small allocations stay in fast internal RAM; large ones (the JS heap via heap_caps_malloc) use PSRAM.
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096

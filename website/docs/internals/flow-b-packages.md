@@ -1186,6 +1186,12 @@ sector of its own, then the package, read in place:
 | 256    |       |                 | The rejection record, or `0xFF`  |
 | 512    |       |                 | `0xFF` to the end of the sector  |
 
+Flow A firmware on the ESP32-S3 boots a Flow A container from the same slots, in the same way, through
+`bridges/quickjs/er_slot_reload.h`. Its hot reload writes a whole app into staging as described below, and keeps a
+code-only save in staging too: a container with the bytecode and a reference to the other slot's asset pack. At boot
+that code runs on the whole app in the other slot, or the whole app runs alone if it doesn't load, and the slot with
+the assets isn't written until a whole app replaces them.
+
 There is no separate record of which slot is which. The valid slot with the newest sequence is **active**, and
 the other is **staging**. A new package goes in staging with the next sequence, so writing one never touches the
 package that is running. The package is written first and the header last, so a write cut short leaves the slot
@@ -1268,7 +1274,7 @@ A slot's header is written only after its package has loaded, so a transfer cut 
 the board with the last package that did. The receiver keeps which slot is staging from the boot's result rather than
 reading the headers again, since a rejected package whose header wouldn't clear can read as the newest.
 
-**Code-only saves.** When the firmware keeps an asset pack (`ErbConfig::assets`), the `ready` reply names it:
+**Code-only saves.** When the board holds an asset pack, the `ready` reply names it:
 
 ```
 erb reload: ready <chunk_bytes> assets <crc32, 8 hex digits> <bytes>
@@ -1279,9 +1285,17 @@ package was built against, it sends that one. If not, it begins again with the w
 firmware that names no pack. So a save that changes a font or an image sends everything, and one that changes only
 code sends the program and debug sections. The slots then only need room for those.
 
-The pack the firmware keeps has to sit outside the slots, such as the one in a package built into the image: a pack
-in a slot is written over by a later package, under the app reading it. The receiver names no pack that lies in a
-slot. The ESP32 and RP2040 examples keep their packages only in slots, so they still take whole packages.
+The pack on offer is the firmware's own (`ErbConfig::assets`) when it sits outside the slots, such as the one in a
+package built into the image. Otherwise it is the pack in the slot of the last package sent whole, and that slot is
+kept: a package without its pack goes into the other slot, and so does the next one, and the next package sent whole
+too, after which its own slot is the one kept. Boot does the same: a newest package without its pack loads against
+the pack in the other slot (`ErbPackageSlotBoot::assets`), and one that fails falls back to that slot's package alone.
+
+The app runs in place from the slot those saves go into, so the receiver stops it before erasing that slot. A package
+that then doesn't load, or a transfer that fails, leaves the package in the slot with the pack running, and the
+reply and the error screen say so. A package written to the other slot that faults as it starts has torn the app down
+too, so the same happens. A transfer cut short with nothing after it leaves the app stopped until the next save or a
+reset.
 
 The firmware gives `ErbPackageSlots` the `erase` and `program` functions, which only hot reload uses, and a buffer for
 one chunk. After a reload, anything it looked up in the old app, such as `erb_input_find()`, needs looking up again.

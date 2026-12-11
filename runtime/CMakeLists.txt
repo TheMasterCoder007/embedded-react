@@ -15,6 +15,7 @@ if (ESP_PLATFORM)
             erb_vm.c
             erb_float.c
             erb_runtime.c
+            erb_package_slot_io.c
             erb_package_slots.c
             erb_package_reload.c
             port/erb_package_slots_esp32.c
@@ -66,6 +67,7 @@ add_library(er-runtime STATIC
         er_assets.c
         er_assets_heap.c
         er_hotreload.c
+        erb_package_slot_io.c
 )
 
 # The Flow B runtime: loader, verifier and VM for compiled packages. No QuickJS, no allocation.

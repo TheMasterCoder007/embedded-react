@@ -12,8 +12,8 @@ Windows; the folder is called `linux` for its origins.
 ## Flow A: `examples/linux`
 
 The desktop "firmware" mirrors the ESP32-S3's model exactly. The executable ships no app; at start it
-loads a config container, `app.erpkg`, from a slot next to itself, the way the board loads its
-config partition. The same `.erpkg` runs here and on the device.
+loads a container, `app.erpkg`, from a file next to itself, the way the board loads one from its
+package slot. The same `.erpkg` runs here and on the device.
 
 You need CMake 3.16+, a C compiler and SDL2 2.0.6 or newer:
 
@@ -44,7 +44,7 @@ specific `.erpkg`, `.qbc` bytecode blob or `.js` source instead. With no config,
 quits.
 
 To try a new UI, drop a fresh `app.erpkg` next to the executable and restart it, which is the desktop
-version of writing the config partition. For an edit-and-see loop use a simulator instead; see
+version of `embedded-react flash`. For an edit-and-see loop use a simulator instead; see
 [Hot reload](../hot-reload.md).
 
 The host is factored into `host.c`, a thin layer over the portable `er_runtime` core: it creates

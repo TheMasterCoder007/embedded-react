@@ -55,7 +55,7 @@
 #define ER_HOTRELOAD_MAGIC_SIZE 4u
 #define ER_HOTRELOAD_PROTOCOL_VERSION 1u
 #define ER_HOTRELOAD_MESSAGE_LOAD_CONTAINER 1u
-#define ER_HOTRELOAD_MESSAGE_PACKAGE_BEGIN 2u /* Flow B: see erb_package_reload.h */
+#define ER_HOTRELOAD_MESSAGE_PACKAGE_BEGIN 2u /* a whole app into a slot: erb_package_reload.h, er_slot_reload.h */
 #define ER_HOTRELOAD_MESSAGE_PACKAGE_CHUNK 3u
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -125,7 +125,8 @@ void er_hotreload_init(ErHotReload* parser, uint8_t* buffer, size_t capacity);
  * @param[in]  data         Received bytes.
  * @param[in]  data_length  Number of bytes in @p data.
  * @param[out] consumed     Receives how many bytes of @p data were processed (so the caller re-feeds the rest).
- * @param[out] out_length   On ER_HOTRELOAD_FRAME_READY, receives the payload length now in @c parser->buf. May be NULL.
+ * @param[out] out_length   On ER_HOTRELOAD_FRAME_READY, receives the payload length now in @c parser->buf. On
+ *                          ER_HOTRELOAD_OVERFLOW, receives the length the dropped frame declared. May be NULL.
  *
  * @return ER_HOTRELOAD_NEED_MORE when @p data is exhausted with no frame done; otherwise the frame outcome.
  */

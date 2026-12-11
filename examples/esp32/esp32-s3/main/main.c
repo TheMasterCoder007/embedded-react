@@ -17,19 +17,18 @@
 /*
  * embedded-react — ESP32-S3 host, Phase 3 (RGB display + GT911 touch).
  *
- * The uploaded-config model (peer to the desktop demo): this firmware brings up the Waveshare 7" RGB
+ * The uploaded-app model (peer to the desktop demo): this firmware brings up the Waveshare 7" RGB
  * panel (board.c) + GT911 touch and the portable QuickJS host core (er_runtime, JS heap in PSRAM),
- * then loads its UI + logic as a config container (app.erpkg) from a dedicated flash partition —
- * memory-mapped and verified (CRC + QuickJS-version), not embedded in the firmware image. The config
- * carries its own assets (images + fonts), so they are NOT compiled in. No config / a corrupt or
- * version-incompatible one paints an on-screen "Couldn't load config" panel and the loop keeps running
- * (so it stays visible), exactly like the desktop. If the panel fails to init, a no-op backend keeps
+ * then loads its UI + logic as a container (app.erpkg) from the newer of two package slots, the erb_a and erb_b
+ * partitions Flow B uses too — memory-mapped and verified (CRC + QuickJS-version), not embedded in the
+ * firmware image. The container carries its own assets (images + fonts), read in place from the slot, so they
+ * are NOT compiled in. A slot whose app doesn't load falls back to the other; with neither, an on-screen panel
+ * says so and the loop keeps running (so it stays visible). If the panel fails to init, a no-op backend keeps
  * the JS stack running and logging over UART. Built with CONFIG_ER_WIFI, it also runs a WiFi station the
  * app can point at a network, and sets the app's Date.now() over SNTP (network.c).
  *
- * Flash a config to the 'config' partition separately from the firmware (see ../README.md):
- *   parttool.py write_partition --partition-name=config \
- *       --input dist/app.erpkg
+ * Install an app separately from the firmware (see ../README.md):
+ *   npx embedded-react build && npx embedded-react flash --board esp32-s3
  *
  * See ../README.md.
  */
@@ -38,6 +37,8 @@
 #include "er_perf.h" /* per-frame timing split + resource counters (feeds the overlay) */
 #include "er_runtime.h"
 #include "er_scene.h"
+#include "er_slot_reload.h"
+#include "erb_package_slots_esp32.h"
 #include "esp32_lcd_backend.h"
 #include "host_common.h"
 #include "native_modules.h" /* chip and thermometer, for the watch face */
@@ -52,7 +53,6 @@
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
-#include "esp_partition.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -93,9 +93,6 @@ static const char* TAG = "embedded-react";
  * seeing. */
 #define ER_JS_GC_THRESHOLD 0u
 
-/* Label of the data partition the config container (app.erpkg) is flashed into (see partitions.csv). */
-#define ER_CONFIG_PARTITION_LABEL "config"
-
 #define US_PER_MS 1000U
 #define US_PER_SECOND 1000000ULL
 #define BYTES_PER_KB 1024U
@@ -106,13 +103,13 @@ static const char* TAG = "embedded-react";
 
 /* The display verdict, kept to be logged once the console is back. */
 #define DISPLAY_REPORT_BYTES 192
+#define BOOT_REPORT_BYTES (ERB_PACKAGE_SLOT_REJECTION_TEXT_BYTES + 128)
 
 /* On-device hot reload over USB-Serial-JTAG. DEV-ONLY and OFF by default — the standard dev workflow is
  * the web simulator (`npx embedded-react dev`); a project opts a board in by building with ER_HOTRELOAD=1
- * (see CMakeLists). ER_HOTRELOAD_MAX_BYTES sizes the single PSRAM staging buffer — the largest hot-reload
- * frame the device accepts in one upload. With the vendor/app split, an edit ships only the APP frame (app
- * bytecode + its assets). A vendor change (rare — a new dependency) is delivered by re-flashing the config
- * partition, not over hot reload. Raise this only if an app's bytecode + assets outgrow it. */
+ * (see CMakeLists). ER_HOTRELOAD_MAX_BYTES sizes the PSRAM buffer a code-only save arrives in: the app's
+ * bytecode, run against the resident vendor and the assets in the running slot. A save that changes the assets,
+ * or bytecode larger than this, goes to the other package slot instead, so this needn't grow with the app. */
 #ifndef ER_HOTRELOAD
 #define ER_HOTRELOAD 0
 #endif
@@ -325,43 +322,11 @@ uint32_t er_prof_now_us(void)
 }
 
 /**
- * @brief Memory-maps the 'config' partition and loads the container it holds via er_runtime.
- *
- * The mapping is kept for the process lifetime — the container's image pixels / font bitmaps are
- * referenced in place from flash, never copied. The partition size is an upper bound; the loader walks
- * the container to find its true length and verifies its CRC + QuickJS version.
- *
- * @param[out] out_status  Receives the load status (valid only when the partition was found + mapped).
- *
- * @return true if the 'config' partition exists and was mapped (then *out_status holds the result);
- *         false if there is no config partition / it could not be mapped.
+ * @brief Boots the engine + er_runtime, loads the app from a package slot, then drives the frame loop.
  */
-static bool load_config_partition(ErContainerStatus* out_status)
-{
-    const esp_partition_t* partition =
-        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, ER_CONFIG_PARTITION_LABEL);
-    if (!partition)
-    {
-        ESP_LOGE(TAG, "no '%s' partition — add it to partitions.csv", ER_CONFIG_PARTITION_LABEL);
-        return false;
-    }
-    const void* mapped = NULL;
-    esp_partition_mmap_handle_t handle;
-    const esp_err_t error =
-        esp_partition_mmap(partition, 0, partition->size, ESP_PARTITION_MMAP_DATA, &mapped, &handle);
-    if (error != ESP_OK)
-    {
-        ESP_LOGE(TAG, "mmap '%s' failed: %s", ER_CONFIG_PARTITION_LABEL, esp_err_to_name(error));
-        return false;
-    }
-    ESP_LOGI(TAG, "config partition mapped (%u bytes) — loading container", (unsigned)partition->size);
-    *out_status = er_runtime_load_container(mapped, partition->size); /* mapping kept for the process */
-    return true;
-}
+/** @brief What boot loaded, re-logged from the frame loop with the display verdict. */
+static char s_boot_report[BOOT_REPORT_BYTES];
 
-/**
- * @brief Boots the engine + er_runtime, loads the config from flash, then drives the frame loop.
- */
 /** @brief Display verdict, re-logged from the frame loop once the USB console is back. */
 static const char* s_display_report = NULL;
 static char s_display_report_text[DISPLAY_REPORT_BYTES];
@@ -429,7 +394,7 @@ static void run_app(void)
     install_render_workers();
 #endif
 
-    /* No baked assets are compiled in: the config container carries its own images + fonts and they
+    /* No baked assets are compiled in: the app's container carries its own images + fonts and they
        are registered when it loads (er_runtime_load_container) — just like the desktop demo. */
 
     /* Bring up touch (shares the panel's I2C bus). Optional: the UI still renders without it. */
@@ -468,37 +433,47 @@ static void run_app(void)
         return;
     }
 
-#if ER_HOTRELOAD
-    /* Bring up the hot-reload receiver: `embedded-react dev --device <port>` streams a fresh app.erpkg
-       over USB-Serial-JTAG on every save and the frame loop swaps it in live (see below). Non-fatal if
-       it can't start — the flashed config still runs. */
-    const bool hot_reload = er_hotreload_usb_start(ER_HOTRELOAD_MAX_BYTES);
-    if (!hot_reload)
+    /* Load the UI + logic from the newer package slot, falling back to the other. On any failure, paint the
+       on-screen panel and keep going — the loop below presents it and feeds the watchdog (firmware doesn't halt
+       because an app is missing or bad, mirroring the desktop demo). The slots stay mapped for the process: the
+       app's assets are read in place. */
+    ErbPackageSlots slots;
+    erb_package_slots_esp32_open(&slots);
+    ErSlotBoot boot;
+    const bool running = er_slot_boot(&slots, &boot);
+    er_slot_boot_show_error(&boot);
+    if (running)
     {
-        ESP_LOGW(TAG, "hot reload unavailable — running the flashed config only");
-    }
-#endif
-
-    /* Load the UI + logic from the config partition. On any failure, paint the on-screen panel and
-       keep going — the loop below presents it and feeds the watchdog (firmware doesn't halt because a
-       config is missing/bad, mirroring the desktop demo). */
-    ErContainerStatus config_status = ER_CONTAINER_LOAD_FAILED;
-    if (!load_config_partition(&config_status))
-    {
-        er_runtime_show_message("No config loaded",
-                                "No config partition was found or it could not be mapped.",
-                                "Flash an app.erpkg to the 'config' partition, then reboot.");
-    }
-    else if (config_status != ER_CONTAINER_OK)
-    {
-        const char* reason = er_runtime_container_status_name(config_status);
-        ESP_LOGE(TAG, "config rejected: %s", reason);
-        er_runtime_show_message("Couldn't load config", reason, "Re-pack with `npm run pack` and re-flash the config.");
+        snprintf(s_boot_report,
+                 sizeof(s_boot_report),
+                 "app running from slot %c%s; slot %c is staging%s%s%s%s",
+                 'a' + boot.active,
+                 boot.code != ERB_PACKAGE_SLOT_NONE ? ", with newer code from the other" : "",
+                 'a' + boot.staging,
+                 boot.status != ER_CONTAINER_OK ? "; rejected the newest: " : "",
+                 boot.status != ER_CONTAINER_OK ? er_runtime_container_status_name(boot.status) : "",
+                 boot.rejected_before ? "; its app didn't load at an earlier boot: " : "",
+                 boot.rejected_before ? boot.rejected_before : "");
     }
     else
     {
-        ESP_LOGI(TAG, "config loaded");
+        snprintf(s_boot_report,
+                 sizeof(s_boot_report),
+                 "no app running: %s",
+                 boot.rejected == ERB_PACKAGE_SLOT_NONE ? "no slot holds one"
+                                                        : er_runtime_container_status_name(boot.status));
     }
+    ESP_LOGI(TAG, "%s", s_boot_report);
+
+#if ER_HOTRELOAD
+    /* Bring up the hot-reload receiver: `embedded-react dev --device <port>` sends each save over
+       USB-Serial-JTAG and the frame loop swaps it in live (see below). Non-fatal if it can't start — the
+       installed app still runs. */
+    if (!er_hotreload_usb_start(&slots, &boot, ER_HOTRELOAD_MAX_BYTES))
+    {
+        ESP_LOGW(TAG, "hot reload unavailable — running the installed app only");
+    }
+#endif
 
     /* Prove layout + paint ran by reporting the painted region of the first commit. */
     er_commit();
@@ -560,9 +535,8 @@ static void run_app(void)
         }
 
 #if ER_HOTRELOAD
-        /* Load a freshly received container, if one is ready, on THIS task (the runtime owner) so the
-           reset/load never races the RX task. The old app keeps running until this swaps it in — no
-           teardown beforehand. No-op on frames with nothing pending. */
+        /* Take what the host sent, on THIS task (the runtime owner). A code-only save arrives over several
+           frames while the old app keeps running; a whole app is waited for here, with the panel dark. */
         er_hotreload_usb_pump();
 #endif
 
@@ -655,6 +629,7 @@ static void run_app(void)
             {
                 ESP_LOGI(TAG, "display: %s", s_display_report);
                 s_display_report = NULL; /* once is enough */
+                ESP_LOGI(TAG, "%s", s_boot_report);
             }
 #if ERUI_RENDER_WORKERS > 1
             report_render_workers();

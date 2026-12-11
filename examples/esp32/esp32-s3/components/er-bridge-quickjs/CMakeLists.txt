@@ -10,8 +10,11 @@
 #   erb_native.c       — the strings native module calls and events pass, shared with Flow B
 #   er_assets.c        — the portable ERPK asset-pack parser (the container's asset section)
 #   er_assets_heap.c   — its heap-backed loader (er_assets_load_pack)
-#   er_hotreload.c     — the portable ERHR transport-frame parser for on-device hot reload (the RX task
-#                        in hotreload_usb.c feeds received USB/serial bytes into it)
+#   er_hotreload.c     — the portable ERHR transport-frame parser for on-device hot reload
+#   er_slot_reload.c   — boot from the newer package slot, and hot reload into the other (hotreload_usb.c
+#                        feeds it the USB bytes)
+#   erb_package_slot_io.c, port/erb_package_slots_esp32.c — the package slots' format, and the erb_a and erb_b
+#                        partitions mapped, shared with Flow B
 # They need er_scene.h (engine) and quickjs.h (quickjs).
 # The Flow B build (main/CMakeLists.txt) has no QuickJS, so nothing compiles here. This can't be left to main's
 # REQUIRES, which ESP-IDF expands before it reads the configuration.
@@ -32,8 +35,11 @@ idf_component_register(
          "${RUNTIME_DIR}/er_assets.c"
          "${RUNTIME_DIR}/er_assets_heap.c"
          "${RUNTIME_DIR}/er_hotreload.c"
-    INCLUDE_DIRS "${BRIDGE_DIR}" "${RUNTIME_DIR}"
-    REQUIRES engine quickjs
+         "${BRIDGE_DIR}/er_slot_reload.c"
+         "${RUNTIME_DIR}/erb_package_slot_io.c"
+         "${RUNTIME_DIR}/port/erb_package_slots_esp32.c"
+    INCLUDE_DIRS "${BRIDGE_DIR}" "${RUNTIME_DIR}" "${RUNTIME_DIR}/port"
+    REQUIRES engine quickjs esp_partition spi_flash
     LDFRAGMENTS "linker_psram.lf" # the bridge's tables live in PSRAM (see the file)
 )
 

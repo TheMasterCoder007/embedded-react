@@ -23,14 +23,17 @@
  * A slot holds a header in an erase sector of its own, then a package:
  *   magic "ERBS" | sequence u32 | package_bytes u32 | crc32 u32 (over the first 12 bytes) | 0xFF padding
  * The header is written after the package, so a valid header means the whole package was written. The valid slot with
- * the newest sequence is the active one, and the other is staging, where the next package goes. A package that fails to
+ * the newest sequence is the active one, and the other is staging, where the next package goes. A package sent without
+ * its asset pack runs on the pack in the other slot, which then stays: the next package goes where it is. A package
+ * that fails to
  * load is given up on and the other slot runs, so the last good package stays until a new one passes verification.
  * Why it was given up on is kept in the header sector's second page, so every boot can say so until a package is
  * written over it:
  *   magic "ERBR" | text_bytes u32 (with its NUL) | crc32 u32 (over the text) | text
  *
- * The writers are packages/embedded-react/flash.mts and, on the board, erb_package_reload.h. The board maps the slots
- * and gives the functions that change them.
+ * The writers are packages/embedded-react/flash.mts and, on the board, erb_package_reload.h (er_slot_reload.h in
+ * Flow A, whose packages are containers the QuickJS runtime loads). The board maps the slots and gives the functions
+ * that change them. The format's own functions are in erb_package_slot_io.c, which needs no runtime.
  */
 
 #include "erb_runtime.h"
@@ -94,7 +97,9 @@ typedef struct
 typedef struct
 {
     int active;        /**< The slot running, or ERB_PACKAGE_SLOT_NONE. */
-    int staging;       /**< The slot the next package goes into. */
+    int assets;        /**< The slot whose asset pack it reads, when it was sent without its own; else
+                            ERB_PACKAGE_SLOT_NONE. */
+    int staging;       /**< The slot the next package goes into: never the one holding the running app's pack. */
     int rejected;      /**< The newest slot, when it failed to load; else ERB_PACKAGE_SLOT_NONE. */
     ErbError error;    /**< Why it failed, or ERB_ERROR_NO_PACKAGE. Status ERB_OK when neither happened. */
     bool clear_failed; /**< The rejected slot's header still reads as valid, so the next package could replace the
@@ -144,7 +149,31 @@ const char* erb_package_slot_rejection(const ErbPackageSlot* slot);
 bool erb_package_slot_commit(const ErbPackageSlots* slots, unsigned slot, uint32_t package_bytes, uint32_t sequence);
 
 /**
+ * @brief Keeps why a slot's package was given up on, in its header sector's second page, when that is erased.
+ *
+ * @param[in] slots   The board's slots, with program set.
+ * @param[in] slot    The slot.
+ * @param[in] reason  Why.
+ */
+void erb_package_slot_keep_rejection(const ErbPackageSlots* slots, unsigned slot, const char* reason);
+
+/**
+ * @brief Erases a slot's header and the room a package takes, a block at a time so flash can use its larger, faster
+ *        erase. The slot then can't read as whole until a header is committed.
+ *
+ * @param[in] slots          The board's slots, with erase set.
+ * @param[in] slot           The slot.
+ * @param[in] package_bytes  The package's length.
+ *
+ * @return false when an erase failed.
+ */
+bool erb_package_slot_erase(const ErbPackageSlots* slots, unsigned slot, uint32_t package_bytes);
+
+/**
  * @brief Loads the newest package that passes, at boot, and gives up on a newer one that didn't.
+ *
+ * A package sent without its asset pack, when the firmware keeps none, loads against the pack in the other slot, and
+ * erb_load() checks it is the one the package was built against.
  *
  * When the newest package fails and the other runs, the failed slot's header is cleared, so the last good
  * package is the newest again and the next one is written over the failed one. If the header still reads as

@@ -38,6 +38,7 @@ import {pathToFileURL} from 'node:url';
 import {basename, dirname, resolve, relative} from 'node:path';
 import {existsSync, statSync} from 'node:fs';
 import type {BuildOptions, Plugin} from 'esbuild';
+import type {AssetsReference} from '../assets/emit-container.mts';
 import type {AssetsConfig} from '../assets/font-config.mts';
 
 const require = createRequire(import.meta.url);
@@ -353,16 +354,19 @@ export function emitBootContainer({
 
 /**
  * Assemble a hot-reload APP frame: the app chunk + its assets, NO vendor. The device keeps the resident
- * vendor and swaps just the app (soft reset). This is the ~64 KB that travels on each save.
+ * vendor and swaps just the app (soft reset). This is the ~64 KB that travels on each save. With an assets
+ * reference in place of the pack, the device uses the pack it already holds.
  */
 export function emitAppFrame({
   appBytecode,
   assetPack,
+  assetsReference,
 }: {
   appBytecode: Uint8Array;
   assetPack?: Uint8Array | null;
+  assetsReference?: AssetsReference | null;
 }): Promise<Buffer> {
-  return emit({bytecode: appBytecode, assetPack});
+  return emit({bytecode: appBytecode, assetPack, assetsReference});
 }
 
 // emitBootContainer/emitAppFrame are async (emit() dynamically imports the emitter) — callers await them.
@@ -370,6 +374,7 @@ async function emit(options: {
   bytecode: Uint8Array;
   vendorBytecode?: Uint8Array;
   assetPack?: Uint8Array | null;
+  assetsReference?: AssetsReference | null;
 }): Promise<Buffer> {
   const {emitContainer} = await import('../assets/emit-container.mts');
   return emitContainer({...options, qjsTag: QJS_TAG});

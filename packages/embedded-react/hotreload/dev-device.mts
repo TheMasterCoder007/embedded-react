@@ -16,21 +16,30 @@
 
 // dev-device — the on-device hot-reload dev loop (`embedded-react dev --device <port>`).
 //
-// Watches the project, re-packs the app to an .erpkg on every save (the same Flow A build the device
-// boots from), streams it over the serial/USB port as an ERHR frame, and prints the device's logs that
-// come back. The firmware swaps the new config in live — no reflash, no reboot. State written with
-// usePersistentState (or plain useState in this dev mode) survives the reload, like the simulator.
+// Watches the project, rebuilds the app on every save, sends it over the serial/USB port as ERHR frames, and prints
+// the device's logs that come back. The firmware swaps the new app in live — no reflash, no reboot. State written
+// with usePersistentState (or plain useState in this dev mode) survives the reload, like the simulator.
+//
+// A Flow A save goes as the app's bytecode alone, which the board runs against the framework and assets it holds.
+// When the assets changed, the board holds no framework, or the bytecode is too large for its buffer, the whole app
+// (framework, app and assets) goes into the board's other package slot instead.
 //
 // With a compilePackage function it is the Flow B loop (`--device --aot`): each save compiles a package and sends it
 // as a PackageTransfer, and the app starts over, since a package's state doesn't carry across yet.
 
 import {relative} from 'node:path';
+import {assetsReferenceOf} from '../assets/emit-container.mts';
 import {PackageTransfer} from './package-transfer.mts';
 import type {
   PackageWithoutAssets,
   TransferOutcome,
 } from './package-transfer.mts';
-import {packApp, emitAppFrame} from './pack-split.mts';
+import {
+  packApp,
+  packVendor,
+  emitAppFrame,
+  emitBootContainer,
+} from './pack-split.mts';
 import {SerialUploader, listSerialPorts} from './uploader.mts';
 import {watchTree} from './watch-tree.mts';
 
@@ -41,8 +50,43 @@ const LIVENESS_INTERVAL_MS = 100;
 
 const kb = (bytes: number) => `${(bytes / BYTES_PER_KB).toFixed(1)} KB`;
 
-/** A push's terminal status, or 'senderr' when the write itself failed. */
-type PushOutcome = TransferOutcome | 'senderr';
+/**
+ * A push's terminal status, or 'senderr' when the write itself failed. A Flow A push may also be refused for naming an
+ * asset pack the board doesn't hold ('otherassets') or for needing a framework it hasn't loaded ('novendor'), or
+ * dropped for being larger than the board's buffer ('toolarge'). Each of those sends the whole app instead.
+ */
+type PushOutcome =
+  TransferOutcome | 'senderr' | 'otherassets' | 'novendor' | 'toolarge';
+
+/** The Flow A outcomes that send the whole app to a package slot. */
+const NEEDS_WHOLE_APP: ReadonlySet<PushOutcome> = new Set([
+  'otherassets',
+  'novendor',
+  'toolarge',
+]);
+
+const OVERFLOW_LINE = /dropped frame: payload exceeds buffer \((\d+) bytes/;
+
+/**
+ * What a device line says about the Flow A push in flight, or null when it is only a log.
+ *
+ * @param frameBytes  The payload length of the frame in flight. A false magic in the log stream can declare any
+ *                    length, so only an overflow of this one means the app is too large.
+ */
+export function parsePushReply(
+  line: string,
+  frameBytes: number,
+): PushOutcome | null {
+  const overflow = OVERFLOW_LINE.exec(line);
+  if (overflow && Number(overflow[1]) === frameBytes) return 'toolarge';
+  if (/dropped frame/i.test(line)) return 'dropped';
+  if (/hot reload:\s*ok\b/i.test(line)) return 'ok';
+  if (/hot reload:\s*built against an asset pack/i.test(line))
+    return 'otherassets';
+  if (/hot reload:\s*needs the framework/i.test(line)) return 'novendor';
+  if (/hot reload:/i.test(line)) return 'rejected';
+  return null;
+}
 
 /** A save's package, and the same one without its asset pack when it has one. */
 export interface BuiltPackage {
@@ -101,39 +145,39 @@ export async function runDeviceDevServer({
   // Each push ends with exactly one terminal line in the device's log stream:
   //   "hot reload: ok (...)"     → loaded and running
   //   "hot reload: <reason>"     → loaded but the container was rejected (an app/runtime error)
-  //   "dropped frame: <reason>"  → the upload was corrupt / overran the device's RX buffer (transport)
+  //   "dropped frame: <reason>"  → the upload was corrupt / overran the device's RX buffer (transport), or was larger
+  //                                than its buffer (the line then gives both sizes; see parsePushReply)
   // We watch for it to gate the next send (so a second push can't land while the device is still
   // applying — which would overrun its RX buffer and corrupt that frame) and to resend after a drop.
   let settleOutcome: ((outcome: PushOutcome) => void) | null = null;
+  let frameBytes = 0; // the payload of the Flow A frame in flight
   // Track whether the board is alive at all (any log line) and whether a hot-reload RECEIVER is actually
   // running (it prints a "hot reload: …" or "dropped frame: …" line per frame). Firmware built WITHOUT
   // ER_HOTRELOAD still prints normal logs but never those — that's how we flag a disabled build below.
   let sawAnyLog = false;
   let sawReceiverAck = false;
   let closing = false; // set on Ctrl-C so we don't surface errors from a write canceled by the shutdown
-  let transfer: PackageTransfer | null = null;
+  // Lines go to the transfer while a package is being sent: always in Flow B, for a whole app in Flow A.
+  let sendingPackage = Boolean(compilePackage);
   const onDeviceLog = (line: string) => {
     if (closing) return;
     sawAnyLog = true;
     if (/dropped frame/i.test(line) || /(hot|erb) reload:/i.test(line))
       sawReceiverAck = true;
-    if (transfer) {
+    if (sendingPackage) {
       if (!transfer.onLine(line)) console.log(`  ▸ ${line}`);
       return;
     }
     console.log(`  ▸ ${line}`);
     if (!settleOutcome) return;
-    if (/dropped frame/i.test(line)) settleOutcome('dropped');
-    else if (/hot reload:\s*ok\b/i.test(line)) settleOutcome('ok');
-    else if (/hot reload:/i.test(line)) settleOutcome('rejected');
+    const outcome = parsePushReply(line, frameBytes);
+    if (outcome) settleOutcome(outcome);
   };
 
   const uploader = new SerialUploader({device, onLog: onDeviceLog});
-  if (compilePackage) {
-    transfer = new PackageTransfer({
-      write: frame => uploader.writeFrame(frame),
-    });
-  }
+  const transfer = new PackageTransfer({
+    write: frame => uploader.writeFrame(frame),
+  });
 
   try {
     await uploader.open();
@@ -157,11 +201,13 @@ export async function runDeviceDevServer({
   console.log(
     compilePackage
       ? '  sending Flow B packages; the device must be running a Flow B firmware built with ER_HOTRELOAD=1.'
-      : '  sending app-only frames; the device must be running a split build (embedded-react build) so the vendor is resident.',
+      : '  sending each save as code alone, or as the whole app when its assets changed; the device must be running a Flow A firmware built with ER_HOTRELOAD=1.',
   );
 
   const APPLY_TIMEOUT_MS = 15000; // a normal reload settles in ~3-4 s; this only catches a stuck device
   const PROBE_TIMEOUT_MS = 8000; // initial push: shorter, so a hot-reload-disabled board is flagged fast
+  // The board erases room for a whole app before it answers, about a second per 256 KB on the S3.
+  const WHOLE_APP_BEGIN_TIMEOUT_MS = 60000;
   const MAX_RESENDS = 2;
 
   /** Resolves with the device's terminal status ('ok' | 'rejected' | 'dropped' | 'timeout') for the
@@ -189,6 +235,7 @@ export async function runDeviceDevServer({
       probe = false,
     } = {},
   ): Promise<PushOutcome> => {
+    frameBytes = container.length;
     for (let attempt = 0; ; attempt++) {
       const outcome = nextOutcome(timeoutMs);
       uploader.send(container).catch(error => {
@@ -197,7 +244,12 @@ export async function runDeviceDevServer({
         else console.error(`✗ send failed: ${error.message}`);
       });
       const result = await outcome;
-      if (result === 'ok' || result === 'rejected') return result;
+      if (
+        result === 'ok' ||
+        result === 'rejected' ||
+        NEEDS_WHOLE_APP.has(result)
+      )
+        return result;
       // On the initial probe, a timeout / write stall means nothing is consuming frames — don't spin.
       if (probe && (result === 'timeout' || result === 'senderr'))
         return result;
@@ -213,6 +265,86 @@ export async function runDeviceDevServer({
 
   let triedToSend = false; // a first save that doesn't build says nothing about the board
 
+  /** Sends a whole Flow A app into the board's other package slot. */
+  const sendWholeApp = async (wholeApp: Buffer): Promise<PushOutcome> => {
+    sendingPackage = true;
+    try {
+      return await transfer
+        .send(wholeApp, {beginTimeoutMs: WHOLE_APP_BEGIN_TIMEOUT_MS})
+        .catch((error): PushOutcome => {
+          if (!closing) console.error(`✗ send failed: ${error.message}`);
+          return 'senderr';
+        });
+    } finally {
+      sendingPackage = false;
+    }
+  };
+
+  // The framework changes only with a dependency, so a session builds it once, as `embedded-react build` does.
+  let vendorBytecode: Buffer | null = null;
+
+  /** One Flow A cycle: build the app, send its code alone, and the whole app when the board can't take that. */
+  const reloadApp = async (
+    paths: {libSrc: string; nodePaths: string[]; simDir: string},
+    {probe}: {probe: boolean},
+  ) => {
+    const started = Date.now();
+    let app: Awaited<ReturnType<typeof packApp>>;
+    let codeOnly: Buffer;
+    try {
+      app = await packApp({entry, projectRoot, ...paths, persist: true});
+      codeOnly = await emitAppFrame({
+        appBytecode: app.bytecode,
+        assetsReference: app.assetPack && assetsReferenceOf(app.assetPack),
+      });
+    } catch (error: any) {
+      console.error(`✗ build failed: ${error.message}`);
+      return;
+    }
+    triedToSend = true;
+    let result = await sendAndConfirm(
+      codeOnly,
+      probe ? {timeoutMs: PROBE_TIMEOUT_MS, probe: true} : {},
+    );
+    if (result === 'ok') {
+      console.log(
+        `↻ reloaded app ${kb(codeOnly.length)}${app.assetPack ? ' (assets unchanged, not sent)' : ''} in ${Date.now() - started} ms`,
+      );
+      return;
+    }
+    if (!NEEDS_WHOLE_APP.has(result)) return;
+
+    let wholeApp: Buffer;
+    try {
+      vendorBytecode ??= (await packVendor({...paths, strip: true})).bytecode;
+      wholeApp = await emitBootContainer({
+        vendorBytecode,
+        appBytecode: app.bytecode,
+        assetPack: app.assetPack,
+      });
+    } catch (error: any) {
+      console.error(`✗ build failed: ${error.message}`);
+      return;
+    }
+    const why =
+      result === 'otherassets'
+        ? 'its assets changed'
+        : result === 'novendor'
+          ? 'the board has no app'
+          : 'its code is larger than the board takes in RAM';
+    console.log(`  sending the whole app (${kb(wholeApp.length)}): ${why}`);
+    result = await sendWholeApp(wholeApp);
+    if (result === 'ok') {
+      console.log(
+        `↻ reloaded app ${kb(wholeApp.length)} (bytecode ${kb(app.bytecodeLen)}` +
+          (app.assetsLen ? `, assets ${kb(app.assetsLen)}` : '') +
+          `) in ${Date.now() - started} ms`,
+      );
+    } else if (result !== 'rejected' && result !== 'senderr') {
+      console.error(`✗ reload ${result} — save again to retry`);
+    }
+  };
+
   /** One Flow B cycle: compile a package, send it and report how it went. */
   const reloadPackage = async (
     compilePackage: () => Promise<BuiltPackage>,
@@ -227,7 +359,7 @@ export async function runDeviceDevServer({
       return;
     }
     triedToSend = true;
-    const result = await transfer!
+    const result = await transfer
       .send(built.data, {
         withoutAssets: built.withoutAssets,
         ...(probe ? {beginTimeoutMs: PROBE_TIMEOUT_MS} : {}),
@@ -238,12 +370,14 @@ export async function runDeviceDevServer({
       });
     if (result === 'ok') {
       console.log(
-        `↻ reloaded package ${kb(transfer!.sentBytes)}${transfer!.sentWithoutAssets ? ' (assets unchanged, not sent)' : ''} in ${Date.now() - started} ms`,
+        `↻ reloaded package ${kb(transfer.sentBytes)}${transfer.sentWithoutAssets ? ' (assets unchanged, not sent)' : ''} in ${Date.now() - started} ms`,
       );
     } else if (result !== 'rejected' && result !== 'senderr') {
       console.error(`✗ reload ${result} — save again to retry`);
     }
   };
+
+  const flowA = compilePackage ? null : {libSrc, nodePaths, simDir};
 
   // Single-flight: one build→send→apply cycle at a time. A save that lands mid-cycle just re-arms it, so
   // we rebuild and resend the latest source once the current reload settles — pushes never overlap.
@@ -264,40 +398,8 @@ export async function runDeviceDevServer({
           firstSend = false;
           continue;
         }
-        const started = Date.now();
-        let container, bytecodeLength, assetsLength;
-        try {
-          const app = await packApp({
-            entry,
-            projectRoot,
-            libSrc,
-            nodePaths,
-            simDir,
-            persist: true,
-          });
-          container = await emitAppFrame({
-            appBytecode: app.bytecode,
-            assetPack: app.assetPack,
-          });
-          bytecodeLength = app.bytecodeLen;
-          assetsLength = app.assetsLen;
-        } catch (error: any) {
-          console.error(`✗ build failed: ${error.message}`);
-          continue;
-        }
-        triedToSend = true;
-        const result = await sendAndConfirm(
-          container,
-          firstSend ? {timeoutMs: PROBE_TIMEOUT_MS, probe: true} : {},
-        );
+        await reloadApp(flowA!, {probe: firstSend});
         firstSend = false;
-        if (result === 'ok') {
-          console.log(
-            `↻ reloaded app ${kb(container.length)} (bytecode ${kb(bytecodeLength)}` +
-              (assetsLength ? `, assets ${kb(assetsLength)}` : '') +
-              `) in ${Date.now() - started} ms`,
-          );
-        }
       } while (queued);
     } finally {
       inFlight = false;
