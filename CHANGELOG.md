@@ -66,7 +66,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   and `ER_BRIDGE_MAX_ANIM_COMPLETIONS` are gone.
 - `ERUI_VECTOR_EDGE_CACHE` is gone: `ERUI_VECTOR_CACHE_NODES=0` compiles the edge cache out.
 - Flow B hot reload erases the room a package takes up front, in 64 KB blocks, so a whole package lands sooner.
-- The ESP32-S3 and ESP32-2432S028R examples read a package's chunks without a frame between them, and the
+- The ESP32-S3, ESP32-2432S028R and RP2040 examples read a package's chunks without a frame between them, and the
   ESP32-2432S028R takes 4 KB chunks.
 
 ### Fixed
