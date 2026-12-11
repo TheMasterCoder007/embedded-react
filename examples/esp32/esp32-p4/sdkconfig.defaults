@@ -11,3 +11,7 @@ CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_FREERTOS_HZ=1000
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
+# Quad I/O flash reads packages and images about twice as fast as DIO. Its bootloader only fits before the
+# partition table at 0x8000 with the bootloader's own log at WARN.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
