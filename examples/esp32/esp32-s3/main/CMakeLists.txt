@@ -1,20 +1,18 @@
-# ESP32-S3 host (uploaded-config model): brings up the Waveshare 7" RGB panel (board.c) + the portable
-# QuickJS host core (er_runtime, JS heap in PSRAM), then loads the app as a config container (app.erpkg)
-# memory-mapped from the 'config' flash partition (see ../partitions.csv) — NOT embedded in the
-# firmware image. The container carries its own bytecode + assets, so neither is compiled in here.
+# ESP32-S3 host (uploaded-app model): brings up the Waveshare 7" RGB panel (board.c) + the portable
+# QuickJS host core (er_runtime, JS heap in PSRAM), then loads the app as a container (app.erpkg)
+# memory-mapped from the newer of the erb_a and erb_b package slots (see ../partitions.csv) — NOT embedded
+# in the firmware image. The container carries its own bytecode + assets, so neither is compiled in here.
 #
-# The firmware builds standalone (no app needed at build time, just like real firmware). Flash a config
-# to the 'config' partition separately, then reboot:
-#   (in packages/embedded-react)  npm run pack            # → dist/app.erpkg
-#   parttool.py write_partition --partition-name=config \
-#       --input dist/app.erpkg
-# Until a config is flashed, the device shows a "No config loaded" panel.
+# The firmware builds standalone (no app needed at build time, just like real firmware). Install an app
+# separately:
+#   npx embedded-react build && npx embedded-react flash --board esp32-s3
+# Until one is installed, the device shows a "No app installed" panel.
 
-# On-device hot reload over USB-Serial-JTAG (DEV ONLY) — `embedded-react dev --device <port>` streams a
-# fresh app.erpkg on every save and the frame loop swaps it in live. OFF by default: the standard dev
+# On-device hot reload over USB-Serial-JTAG (DEV ONLY) — `embedded-react dev --device <port>` sends each
+# save, and the frame loop swaps it in live. OFF by default: the standard dev
 # workflow is the web simulator (`npx embedded-react dev`), and a release firmware should not carry the
 # receiver. Opt a board in at build time with `idf.py -DER_HOTRELOAD=1 build` (or flip the default below).
-# When off, the firmware only runs the config flashed to the 'config' partition.
+# When off, the firmware only runs the app installed in a package slot.
 option(ER_HOTRELOAD "Enable on-device hot reload over USB (dev only)" OFF)
 
 # The receiver source (hotreload_usb.c) compiles ONLY when hot reload is enabled — a default/release

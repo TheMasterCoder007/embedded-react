@@ -56,10 +56,6 @@ running, then swaps to the new one with no reboot and no blank "reloading" momen
 idf.py -DER_HOTRELOAD=1 build flash     # the receiver is compiled out of a default build
 ```
 
-The board must also already hold a container from `embedded-react build`, written to the config
-partition as the [ESP32-S3 guide](./boards/esp32-s3.md) describes: the dev loop sends only your app,
-and runs it against the vendor section already on the board.
-
 Then, with both of the board's USB ports plugged in (the UART port for flashing, the native USB
 port for reload):
 
@@ -73,20 +69,31 @@ port (`--device /dev/cu.usbmodemXXXX`, or `COM5` on Windows). If no board is fou
 was built without the receiver, the dev loop says which rather than hanging. The device's own logs
 come back over the same port, prefixed `▸`.
 
-Only your changed app code crosses the wire. The boot container is split into a **vendor** section
-(React, the reconciler and the library, about 140 KB of stripped bytecode, run first) and a small **app** section
-(your bytecode and assets, run last). The vendor half never changes between saves, so the dev loop
-ships just the app slice, and a reload stays quick however large the app grows.
+An app is a container with three parts: a **vendor** section (React, the reconciler and the library, about 140 KB
+of stripped bytecode, run first), your **app** bytecode, and its **assets**. The board keeps the whole container in
+one of two [package slots](../internals/flow-b-packages.md#package-slots) in flash, as Flow B does, and reads the
+assets from there in place.
 
-On the board, a background task reads the frame into a staging buffer while the old app runs. Once
-a complete, checksum-valid frame is in, the frame loop applies it: because it carries no vendor
-section, the runtime takes the **soft path**, skipping the full context teardown and re-evaluating
-only the app into the resident context, where `AppRegistry` re-renders into its existing root and
-React reconciles the old tree into the new one in place. A corrupt upload is rejected and never
-disturbs the running app.
+A save that leaves the fonts and images as they were sends only your app's bytecode, and the terminal says
+`assets unchanged, not sent`. It names the asset pack it was built against, and the board runs it against the vendor
+and the assets it holds: it arrives in a RAM buffer while the old app runs, then the runtime takes the **soft
+path**, skipping the full context teardown and re-evaluating only the app into the resident context, where
+`AppRegistry` re-renders into its existing root and React reconciles the old tree into the new one in place. Once it
+runs, the board writes the bytecode to its other slot, a write of a few tens of KB with the panel dark for a moment,
+so a reset runs the new code on the same assets. Code that throws isn't kept, and a reset runs the last code that
+loaded.
 
-Release firmware should be built without `ER_HOTRELOAD`; ship by packing once and writing the
-config partition, as the [ESP32-S3 guide](./boards/esp32-s3.md) describes.
+A save that changes the assets sends the whole app instead, and so does the first save to a board with no app, or
+one whose bytecode outgrows `ER_HOTRELOAD_MAX_BYTES` (512 KB by default). It goes into the slot that isn't running,
+a chunk at a time, with the panel dark while flash is written, then starts from there with a full reset. State
+written with `usePersistentState` survives that too. The S3's slots hold 5 MB each, so the assets can be far larger
+than the RAM buffer.
+
+A corrupt upload is rejected and never disturbs the running app. A whole app that passes its checks and then throws
+stays on the board with its error on screen, and a reset falls back to the last app that loaded.
+
+Release firmware should be built without `ER_HOTRELOAD`; ship by building once and writing a slot with
+`embedded-react flash`, as the [ESP32-S3 guide](./boards/esp32-s3.md) describes.
 
 ## On the device with Flow B
 

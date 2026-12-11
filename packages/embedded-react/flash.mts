@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-// flash — writes a Flow B package into one of a board's two package slots.
+// flash — writes a Flow B package, or on a board that runs Flow A a Flow A container, into one of its two package
+// slots.
 //
 // A slot holds a header in an erase sector of its own, then the package. The firmware
 // (runtime/erb_package_slots.c) runs the valid slot with the newest sequence and falls back to the other, so a
@@ -106,9 +107,13 @@ export interface Slot {
   bytes: number;
 }
 
-export type Board =
+export type Board = (
   | {tool: 'esptool'; chip: string; slots: Slot[]}
-  | {tool: 'picotool'; slots: Slot[]};
+  | {tool: 'picotool'; slots: Slot[]}
+) & {
+  /** Its example also builds a Flow A firmware, which boots a Flow A container from the same slots. */
+  flowA?: boolean;
+};
 
 /** What a tool's run came to, as spawnSync reports it. */
 export interface ToolResult {
@@ -162,9 +167,10 @@ export const BOARDS: Record<string, Board> = {
     tool: 'esptool',
     chip: 'esp32s3',
     slots: [
-      {address: 0x510000, bytes: 0x200000},
-      {address: 0x710000, bytes: 0x200000},
+      {address: 0x310000, bytes: 0x500000},
+      {address: 0x810000, bytes: 0x500000},
     ],
+    flowA: true,
   },
   'esp32-p4': {
     tool: 'esptool',
@@ -196,8 +202,11 @@ export function boardByName(name: string | undefined): Board {
   return board;
 }
 
-/** Checks the bytes are a whole Flow B package, so a stale or Flow A file never reaches a slot. */
-export function checkPackage(bytes: Buffer): void {
+/**
+ * Checks the bytes are a whole package, so a stale file never reaches a slot. With @p board, a Flow A container is
+ * refused unless the board runs Flow A.
+ */
+export function checkPackage(bytes: Buffer, board?: Board): void {
   if (
     bytes.length < CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES ||
     bytes.toString('latin1', 0, CONTAINER_MAGIC_BYTES) !== CONTAINER_MAGIC
@@ -216,9 +225,9 @@ export function checkPackage(bytes: Buffer): void {
     CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES,
     CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES + tagBytes,
   );
-  if (tag !== PACKAGE_TAG) {
+  if (tag !== PACKAGE_TAG && board && !board.flowA) {
     throw new Error(
-      `This is a Flow A container (built for ${tag}), not a Flow B package. Build one with: embedded-react build --aot`,
+      `This is a Flow A container (built for ${tag}), and this board runs Flow B packages. Build one with: embedded-react build --aot`,
     );
   }
 }
@@ -243,7 +252,7 @@ export function flashStamp(
 export const flashStampPath = (packagePath: string): string =>
   `${packagePath}.flashed`;
 
-/** Whether the bytes are a whole Flow B package. */
+/** Whether the bytes are a whole package, of either flow. */
 function isWholePackage(bytes: Buffer): boolean {
   try {
     checkPackage(bytes);
@@ -613,7 +622,7 @@ export function packSlot({
       `--sequence takes a whole number from 0 to ${SEQUENCE_MAX}, got: ${sequence}`,
     );
   }
-  checkPackage(packageBytes);
+  checkPackage(packageBytes, board);
   const {address, bytes} = board.slots[slot];
   const image = slotImage(packageBytes, sequence);
   if (image.length > bytes) {
@@ -661,7 +670,7 @@ export function flashSlot({
   log?: (line: string) => void;
   sleep?: (ms: number) => unknown;
 }): {address: number; sequence: number; slot: string; lastGood: string | null} {
-  checkPackage(packageBytes);
+  checkPackage(packageBytes, board);
   const access =
     board.tool === 'picotool'
       ? picoAccess({board, run, sleep})

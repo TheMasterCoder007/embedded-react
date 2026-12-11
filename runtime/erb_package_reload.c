@@ -128,32 +128,6 @@ static bool assets_outside_slots(const ErbPackageReload* reload)
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * @brief Erases the staging slot's header and the room a package takes, a block at a time so flash can use its
- *        larger, faster erase.
- *
- * @param[in] reload         The receiver.
- * @param[in] package_bytes  The package's length.
- *
- * @return false when an erase failed.
- */
-static bool erase_for(ErbPackageReload* reload, uint32_t package_bytes)
-{
-    const uint32_t used = ERB_PACKAGE_SLOT_HEADER_BYTES + package_bytes;
-    const uint32_t over = used % ERB_PACKAGE_SLOT_SECTOR_BYTES;
-    const uint32_t end = over ? used + ERB_PACKAGE_SLOT_SECTOR_BYTES - over : used;
-    for (uint32_t offset = 0u; offset < end; offset += ERB_PACKAGE_SLOT_BLOCK_BYTES)
-    {
-        const uint32_t left = end - offset;
-        const uint32_t bytes = left < ERB_PACKAGE_SLOT_BLOCK_BYTES ? left : ERB_PACKAGE_SLOT_BLOCK_BYTES;
-        if (!reload->slots.erase((unsigned)reload->staging, offset, bytes, reload->slots.context))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-/**
  * @brief Starts on a package: erases the staging slot's header and the room the package takes, so the slot can't read
  *        as whole until it is.
  *
@@ -187,7 +161,7 @@ static void begin(ErbPackageReload* reload, uint32_t package_bytes)
     }
     /* The host sends begin again while it waits, and nothing is written yet, so the slot is still erased. */
     const bool erased = reload->receiving && reload->received == 0u && reload->package_bytes == package_bytes;
-    if (!erased && !erase_for(reload, package_bytes))
+    if (!erased && !erb_package_slot_erase(&reload->slots, (unsigned)reload->staging, package_bytes))
     {
         reload->receiving = false;
         report_status(reload, ERB_ERROR_SLOT, "erasing the staging slot failed");

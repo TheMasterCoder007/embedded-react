@@ -29,8 +29,10 @@ import {
   emitAppFrame,
 } from '../pack-split.mts';
 import {
+  assetsReferenceOf,
   emitContainer,
   crc32,
+  SECTION_ASSETS_REFERENCE,
   SECTION_BYTECODE,
   SECTION_ASSET_PACK,
   SECTION_VENDOR_BYTECODE,
@@ -49,7 +51,7 @@ const CONTAINER_VERSION_AT = 4;
 const CONTAINER_CRC_AT = 8;
 const CONTAINER_TAG_AT = 12;
 
-/** Parse an ERCF container into {version, crcOk, tag, sections:[{type,length}]}. */
+/** Parse an ERCF container into {version, crcOk, tag, sections:[{type,length,data}]}. */
 function parseContainer(bytes) {
   expect(bytes.subarray(0, CONTAINER_MAGIC_BYTES).toString('ascii')).toBe(
     'ERCF',
@@ -71,7 +73,11 @@ function parseContainer(bytes) {
     offset += 4;
     const length = bytes.readUInt32LE(offset);
     offset += 4;
-    sections.push({type, length});
+    sections.push({
+      type,
+      length,
+      data: bytes.subarray(offset, offset + length),
+    });
     offset += length;
   }
   return {version, crcOk, tag, sections};
@@ -138,6 +144,36 @@ describe('pack-split: vendor/app split', () => {
 
     // The hot-reload frame is dramatically smaller than the boot artifact.
     expect(frame.length).toBeLessThan(boot.length / 3);
+  });
+
+  it('a frame without its assets names the pack in their place', async () => {
+    const appBytecode = Buffer.alloc(50 * 1024, 2);
+    const assetPack = Buffer.alloc(900 * 1024, 3);
+    const reference = assetsReferenceOf(assetPack);
+
+    const frame = await emitAppFrame({
+      appBytecode,
+      assetsReference: reference,
+    });
+
+    const parsed = parseContainer(frame);
+    expect(parsed.crcOk).toBe(true);
+    expect(parsed.sections.map(section => section.type)).toEqual([
+      SECTION_ASSETS_REFERENCE,
+      SECTION_BYTECODE,
+    ]);
+    const referenceData = parsed.sections[0].data;
+    expect(referenceData.readUInt32LE(0)).toBe(crc32(assetPack));
+    expect(referenceData.readUInt32LE(4)).toBe(assetPack.length);
+    expect(frame.length).toBeLessThan(assetPack.length);
+    expect(() =>
+      emitContainer({
+        bytecode: appBytecode,
+        assetPack,
+        assetsReference: reference,
+        qjsTag: 'v0.15.0',
+      }),
+    ).toThrow(/not both/);
   });
 
   it('emitContainer stays backwards-compatible: no vendor section when none is given', () => {

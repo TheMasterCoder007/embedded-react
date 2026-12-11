@@ -29,8 +29,9 @@
  * written over it:
  *   magic "ERBR" | text_bytes u32 (with its NUL) | crc32 u32 (over the text) | text
  *
- * The writers are packages/embedded-react/flash.mts and, on the board, erb_package_reload.h. The board maps the slots
- * and gives the functions that change them.
+ * The writers are packages/embedded-react/flash.mts and, on the board, erb_package_reload.h (er_slot_reload.h in
+ * Flow A, whose packages are containers the QuickJS runtime loads). The board maps the slots and gives the functions
+ * that change them. The format's own functions are in erb_package_slot_io.c, which needs no runtime.
  */
 
 #include "erb_runtime.h"
@@ -142,6 +143,27 @@ const char* erb_package_slot_rejection(const ErbPackageSlot* slot);
  * @return true when the header reads back as valid.
  */
 bool erb_package_slot_commit(const ErbPackageSlots* slots, unsigned slot, uint32_t package_bytes, uint32_t sequence);
+
+/**
+ * @brief Keeps why a slot's package was given up on, in its header sector's second page, when that is erased.
+ *
+ * @param[in] slots   The board's slots, with program set.
+ * @param[in] slot    The slot.
+ * @param[in] reason  Why.
+ */
+void erb_package_slot_keep_rejection(const ErbPackageSlots* slots, unsigned slot, const char* reason);
+
+/**
+ * @brief Erases a slot's header and the room a package takes, a block at a time so flash can use its larger, faster
+ *        erase. The slot then can't read as whole until a header is committed.
+ *
+ * @param[in] slots          The board's slots, with erase set.
+ * @param[in] slot           The slot.
+ * @param[in] package_bytes  The package's length.
+ *
+ * @return false when an erase failed.
+ */
+bool erb_package_slot_erase(const ErbPackageSlots* slots, unsigned slot, uint32_t package_bytes);
 
 /**
  * @brief Loads the newest package that passes, at boot, and gives up on a newer one that didn't.

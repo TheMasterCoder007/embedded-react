@@ -92,6 +92,10 @@ const char* er_container_status_name(ErContainerStatus status)
             return "app load failed";
         case ER_CONTAINER_BAD_ASSETS:
             return "asset pack failed to load";
+        case ER_CONTAINER_OTHER_ASSETS:
+            return "built against an asset pack this firmware doesn't keep";
+        case ER_CONTAINER_NO_VENDOR:
+            return "needs the framework, which no container has loaded";
         default:
             return "unknown";
     }

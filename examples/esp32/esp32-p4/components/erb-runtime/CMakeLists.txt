@@ -12,6 +12,7 @@ idf_component_register(
         "${R}/erb_vm.c"
         "${R}/erb_float.c"
         "${R}/erb_runtime.c"
+        "${R}/erb_package_slot_io.c"
         "${R}/erb_package_slots.c"
         "${R}/erb_package_reload.c"
         "${R}/er_hotreload.c"

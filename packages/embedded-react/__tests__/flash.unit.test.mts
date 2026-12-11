@@ -234,15 +234,19 @@ describe('checking a package', () => {
     expect(() => checkPackage(packageBytes())).not.toThrow();
   });
 
-  it('refuses anything else', () => {
-    expect(() => checkPackage(Buffer.from('not a package'))).toThrow(
-      /Not a package/,
-    );
+  it('takes a Flow A container for a board that runs Flow A', () => {
     const flowA = Buffer.from(
       emitContainer({bytecode: Buffer.alloc(8), qjsTag: 'v0.15.0'}),
     );
-    expect(() => checkPackage(flowA)).toThrow(
-      /Flow A container \(built for v0\.15\.0\)/,
+    expect(() => checkPackage(flowA, BOARDS['esp32-s3'])).not.toThrow();
+    expect(() => checkPackage(flowA, BOARDS['esp32-2432s028r'])).toThrow(
+      /Flow A container \(built for v0\.15\.0\), and this board runs Flow B/,
+    );
+  });
+
+  it('refuses anything else', () => {
+    expect(() => checkPackage(Buffer.from('not a package'))).toThrow(
+      /Not a package/,
     );
     const corrupt = packageBytes();
     corrupt[corrupt.length - 1] ^= 1;
@@ -791,9 +795,9 @@ describe('packing', () => {
         sequence: 3,
         outDir: outputDirectory,
       });
-      expect(packed.address).toBe(0x710000);
+      expect(packed.address).toBe(0x810000);
       expect(packed.file.endsWith('app.slot-b.bin')).toBe(true);
-      expect(readSlotSequence(readFileSync(packed.file), 0x200000)).toBe(3);
+      expect(readSlotSequence(readFileSync(packed.file), 0x500000)).toBe(3);
     }));
 
   it('writes an RP2040 slot image as a UF2, at the slot', () =>

@@ -16,17 +16,15 @@
 
 #include "hotreload_usb.h"
 
-#include "er_hotreload.h"
+#include "board.h"
 #include "er_runtime.h"
 #include "er_scene.h"
 
 #include "driver/usb_serial_jtag.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
-#include "freertos/semphr.h"
-#include "freertos/task.h"
 
 #include <stdint.h>
 
@@ -35,155 +33,104 @@ static const char* TAG = "er-hotreload";
 /* Transport: the chip's native USB-Serial-JTAG controller (GPIO19/20), which on this board is the second
  * USB-C port. The console is bound to it (CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG, see sdkconfig.defaults),
  * which keeps the native USB enumerated after boot AND installs the usb_serial_jtag driver — so the SAME
- * port carries logs OUT and hot-reload uploads IN, at full-speed USB rates (not baud-limited) with USB
- * flow control (the device NAKs when its RX buffer is full, so the host never overruns it — no dropped
- * bytes, no host-side pacing). The ERHR frame's magic + CRC still let the parser pick uploads out of the
- * byte stream and ignore log echoes. Flashing stays on the separate CH343/UART0 port. */
+ * port carries logs OUT and hot-reload uploads IN, with USB flow control (the device NAKs when its RX buffer
+ * is full, so the host never overruns it). */
 #define USB_RX_RING_BYTES (16 * 1024)
 #define USB_TX_RING_BYTES (4 * 1024)
-#define READ_CHUNK_BYTES (4 * 1024)
-#define READ_TIMEOUT_MS 50
-#define RX_TASK_STACK_BYTES 4096
-#define RX_TASK_PRIORITY (tskIDLE_PRIORITY + 5)
+#define READ_BYTES 512
 
-/** @brief An upload logs its progress every this many bytes. */
-#define PROGRESS_LOG_BYTES (256 * 1024)
+/** @brief A package's chunk: a multiple of a flash page. */
+#define CHUNK_BYTES (16 * 1024)
+
+/** @brief Bytes one frame reads while no package is coming in, so a code-only save doesn't hold up the app. */
+#define READ_PER_FRAME_BYTES (64 * 1024)
+
+/* How long one read waits for the next bytes of a package, and how long a silent host is waited for before the frame
+ * loop runs again. */
+#define READ_WAIT_MS 10U
+#define QUIET_MS 250U
+
+/* The RGB panel can't keep scanning through a flash write and glitches, so the backlight stays off from the first write
+ * until this long after the last, by when the app has drawn. */
+#define DARK_AFTER_WRITE_MS 250U
 
 #define BYTES_PER_KB 1024
+#define US_PER_MS 1000
 
 /*----------------------------------------------------------------------------------------------------------------------
  - State
  ---------------------------------------------------------------------------------------------------------------------*/
 
-/* Single PSRAM staging buffer. The RX task parses an upload into it; the frame loop loads from it. The
- * running app does NOT reference this buffer — er_hotreload_apply loads with copy_assets=true, so a
- * loaded app's assets live in their own block and its bytecode in the JS heap. That means the RX task
- * can refill s_buffer with the next upload while the old app keeps running (and stays on screen), with no
- * teardown until the moment a complete frame is applied. */
+static ErSlotReload s_reload;
+static ErbPackageSlots s_flash_slots;
 static uint8_t* s_buffer = NULL;
-static size_t s_capacity = 0;
+static bool s_started = false;
+static bool s_panel_dark = false;
+static uint32_t s_last_write_ms = 0;
 
-static QueueHandle_t s_ready_queue = NULL;        /* RX task → frame loop: payload length of a complete frame */
-static SemaphoreHandle_t s_done_semaphore = NULL; /* frame loop → RX: the frame has been applied */
-
-/** @brief Hands a completed frame's length to the frame loop and blocks until it has been applied. */
-static void rx_submit_apply(size_t length)
+static uint32_t now_ms(void)
 {
-    xQueueSend(s_ready_queue, &length, portMAX_DELAY);
-    xSemaphoreTake(s_done_semaphore, portMAX_DELAY);
+    return (uint32_t)(esp_timer_get_time() / US_PER_MS);
 }
 
-/*----------------------------------------------------------------------------------------------------------------------
- - RX task
- ---------------------------------------------------------------------------------------------------------------------*/
-
-/**
- * @brief Reads USB-Serial-JTAG bytes and parses uploads; hands each complete frame to the frame loop to
- *        apply. No teardown while receiving — the running app doesn't reference s_buffer (see above), so the
- *        old UI stays live until the new app is loaded.
- */
-static void er_hotreload_rx_task(void* parameter)
+static void host_log(const char* line, void* context)
 {
-    (void)parameter;
-    static uint8_t chunk[READ_CHUNK_BYTES];
-    ErHotReload reload;
-    er_hotreload_init(&reload, s_buffer, s_capacity);
-    size_t received_total = 0;
-    size_t received_logged = 0;
-    bool receiving = false; /* tracks the "upload starting" / progress logging across reads */
+    (void)context;
+    ESP_LOGI(TAG, "%s", line);
+}
 
-    for (;;)
+/** @brief Turns the backlight off ahead of a flash write. */
+static void panel_go_dark(void)
+{
+    if (!s_panel_dark)
     {
-        const int received = usb_serial_jtag_read_bytes(chunk, sizeof(chunk), pdMS_TO_TICKS(READ_TIMEOUT_MS));
-        if (received <= 0)
-        {
-            continue;
-        }
-        if (!receiving)
-        {
-            ESP_LOGI(TAG, "upload starting — receiving over USB");
-            receiving = true;
-            received_total = 0;
-            received_logged = 0;
-        }
-        received_total += (size_t)received;
-        if (received_total - received_logged >= PROGRESS_LOG_BYTES)
-        {
-            received_logged = received_total;
-            ESP_LOGI(TAG, "rx %u KB", (unsigned)(received_total / BYTES_PER_KB));
-        }
-
-        size_t offset = 0;
-        while (offset < (size_t)received)
-        {
-            size_t consumed = 0;
-            size_t out_length = 0;
-            const ErHotReloadStatus status =
-                er_hotreload_feed(&reload, chunk + offset, (size_t)received - offset, &consumed, &out_length);
-            offset += consumed;
-            if (status == ER_HOTRELOAD_NEED_MORE)
-            {
-                break;
-            }
-            if (status != ER_HOTRELOAD_FRAME_READY)
-            {
-                ESP_LOGW(TAG, "dropped frame: %s", er_hotreload_status_name(status));
-                continue;
-            }
-            if (reload.message_type != ER_HOTRELOAD_MESSAGE_LOAD_CONTAINER)
-            {
-                ESP_LOGW(TAG, "hot reload: this firmware runs Flow A: use dev --device without --aot");
-                continue;
-            }
-            /* Complete frame: apply it on the frame-loop task (which resets + loads, copying the assets so
-             * s_buffer is free to reuse the moment it returns). Block until done, then keep draining. */
-            ESP_LOGI(TAG, "frame received (%u bytes) — applying", (unsigned)out_length);
-            rx_submit_apply(out_length);
-            receiving = false; /* next inbound byte begins a fresh upload */
-        }
+        board_display_set_backlight(false);
+        s_panel_dark = true;
     }
+}
+
+static bool dark_erase(unsigned slot, uint32_t offset, uint32_t bytes, void* context)
+{
+    panel_go_dark();
+    const bool erased = s_flash_slots.erase(slot, offset, bytes, context);
+    s_last_write_ms = now_ms();
+    return erased;
+}
+
+static bool dark_program(unsigned slot, uint32_t offset, const void* data, uint32_t bytes, void* context)
+{
+    panel_go_dark();
+    const bool programmed = s_flash_slots.program(slot, offset, data, bytes, context);
+    s_last_write_ms = now_ms();
+    return programmed;
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-bool er_hotreload_usb_start(size_t max_container_bytes)
+bool er_hotreload_usb_start(const ErbPackageSlots* slots, const ErSlotBoot* boot, size_t max_bytes)
 {
-    if (max_container_bytes == 0)
-    {
-        return false;
-    }
-    s_capacity = max_container_bytes;
-    s_buffer = (uint8_t*)heap_caps_malloc(s_capacity, MALLOC_CAP_SPIRAM);
+    s_buffer = (uint8_t*)heap_caps_malloc(max_bytes, MALLOC_CAP_SPIRAM);
     if (!s_buffer)
     {
-        ESP_LOGE(TAG, "PSRAM alloc failed (%u bytes) — hot reload disabled", (unsigned)s_capacity);
+        ESP_LOGE(TAG, "PSRAM alloc failed (%u bytes) — hot reload disabled", (unsigned)max_bytes);
         return false;
     }
-
-    s_ready_queue = xQueueCreate(1, sizeof(size_t));
-    s_done_semaphore = xSemaphoreCreateBinary();
-    if (!s_ready_queue || !s_done_semaphore)
+    s_flash_slots = *slots;
+    ErbPackageSlots reload_slots = *slots;
+    reload_slots.erase = dark_erase;
+    reload_slots.program = dark_program;
+    if (!er_slot_reload_init(&s_reload, &reload_slots, boot, s_buffer, max_bytes, CHUNK_BYTES, host_log, NULL))
     {
-        ESP_LOGE(TAG, "queue/sem alloc failed — hot reload disabled");
-        if (s_ready_queue)
-            vQueueDelete(s_ready_queue);
-        if (s_done_semaphore)
-            vSemaphoreDelete(s_done_semaphore);
-        s_ready_queue = NULL;
-        s_done_semaphore = NULL;
+        ESP_LOGE(TAG, "the buffer can't hold a chunk — hot reload disabled");
         heap_caps_free(s_buffer);
         s_buffer = NULL;
-        s_capacity = 0;
         return false;
     }
 
-    /* Attach the USB-Serial-JTAG driver so we can read raw upload bytes. With the console bound to USJ,
-     * ESP-IDF may have installed it already (INVALID_STATE) — that's fine, we read the same driver; logs
-     * keep flowing out over it. ESP_LOG output reaches the host because USJ IS the console. */
+    /* With the console bound to USJ, ESP-IDF may have installed the driver already, which is just as good. */
     usb_serial_jtag_driver_config_t usb_config = {
-        /* non-const: the install API takes a mutable pointer */
         .rx_buffer_size = USB_RX_RING_BYTES,
         .tx_buffer_size = USB_TX_RING_BYTES,
     };
@@ -191,58 +138,58 @@ bool er_hotreload_usb_start(size_t max_container_bytes)
     if (error != ESP_OK && error != ESP_ERR_INVALID_STATE)
     {
         ESP_LOGE(TAG, "usb_serial_jtag install failed: %s — hot reload disabled", esp_err_to_name(error));
-        vQueueDelete(s_ready_queue);
-        vSemaphoreDelete(s_done_semaphore);
-        s_ready_queue = NULL;
-        s_done_semaphore = NULL;
         heap_caps_free(s_buffer);
         s_buffer = NULL;
-        s_capacity = 0;
         return false;
     }
 
-    if (xTaskCreate(er_hotreload_rx_task, "er_hr_rx", RX_TASK_STACK_BYTES, NULL, RX_TASK_PRIORITY, NULL) != pdPASS)
-    {
-        ESP_LOGE(TAG, "RX task create failed — hot reload disabled");
-        if (error == ESP_OK)
-            usb_serial_jtag_driver_uninstall();
-        vQueueDelete(s_ready_queue);
-        vSemaphoreDelete(s_done_semaphore);
-        s_ready_queue = NULL;
-        s_done_semaphore = NULL;
-        heap_caps_free(s_buffer);
-        s_buffer = NULL;
-        s_capacity = 0;
-        return false;
-    }
-
+    s_started = true;
     ESP_LOGI(TAG,
-             "on-device hot reload ready (native USB-Serial-JTAG, %u KB PSRAM staging; %u KB PSRAM free)",
-             (unsigned)(s_capacity / BYTES_PER_KB),
+             "on-device hot reload ready (native USB-Serial-JTAG, %u KB PSRAM buffer; %u KB PSRAM free)",
+             (unsigned)(max_bytes / BYTES_PER_KB),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / BYTES_PER_KB));
     return true;
 }
 
 void er_hotreload_usb_pump(void)
 {
-    if (!s_ready_queue)
+    if (!s_started)
     {
         return;
     }
-    size_t length = 0;
-    if (xQueueReceive(s_ready_queue, &length, 0) != pdTRUE)
+    uint8_t bytes[READ_BYTES];
+    uint32_t last_read_ms = now_ms();
+    size_t read_this_frame = 0;
+    bool started = false;
+    for (;;)
     {
-        return;
+        const bool receiving = er_slot_reload_receiving(&s_reload);
+        if (!receiving && read_this_frame >= READ_PER_FRAME_BYTES)
+        {
+            break;
+        }
+        const int count = usb_serial_jtag_read_bytes(bytes, sizeof(bytes), receiving ? pdMS_TO_TICKS(READ_WAIT_MS) : 0);
+        if (count > 0)
+        {
+            started = er_slot_reload_feed(&s_reload, bytes, (size_t)count) || started;
+            read_this_frame += (size_t)count;
+            last_read_ms = now_ms();
+        }
+        else if (!receiving || now_ms() - last_read_ms >= QUIET_MS)
+        {
+            break;
+        }
     }
-    /* Apply the completed upload: reset + load (copying the assets out of s_buffer). The old app was on
-     * screen until now; its last frame stays up through the load, then the new app's first commit
-     * replaces it — no "Reloading…" panel. */
-    const ErContainerStatus status = er_hotreload_apply(s_buffer, length);
-    ESP_LOGI(TAG,
-             "hot reload: %s (%u bytes; %u KB PSRAM free; %d nodes)",
-             er_runtime_container_status_name(status),
-             (unsigned)length,
-             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / BYTES_PER_KB),
-             er_node_in_use_count());
-    xSemaphoreGive(s_done_semaphore);
+    if (started)
+    {
+        ESP_LOGI(TAG,
+                 "after reload: %u KB PSRAM free; %d nodes",
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / BYTES_PER_KB),
+                 er_node_in_use_count());
+    }
+    if (s_panel_dark && now_ms() - s_last_write_ms >= DARK_AFTER_WRITE_MS)
+    {
+        board_display_set_backlight(true);
+        s_panel_dark = false;
+    }
 }

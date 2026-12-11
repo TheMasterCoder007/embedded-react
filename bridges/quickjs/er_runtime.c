@@ -301,6 +301,8 @@ static int s_native_calls = 0;
 
 /** @brief An app has loaded into the current context. */
 static bool s_app_loaded = false;
+/* A vendor section ran in this context, so an app-only frame has the framework it require()s. */
+static bool s_vendor_loaded = false;
 
 /**
  * @brief A value from its cells, as the app reads it: from @p cell, which it moves past.
@@ -640,6 +642,7 @@ static void install_globals(void)
      * the context's eval hook. On a QJS_DISABLE_PARSER device build the hook doesn't exist and both
      * JS-level eval() and er_runtime_load_source fail gracefully — bytecode is the only load path. */
     s_app_loaded = false;
+    s_vendor_loaded = false;
     s_ctx = er_js_new_context(s_rt, s_config.extra_intrinsics | ER_JS_INTRINSIC_EVAL);
     if (!s_ctx)
     {
@@ -973,6 +976,45 @@ bool er_runtime_container_has_vendor(const void* buffer, size_t length)
     return false;
 }
 
+/* The asset pack the last load registered, which a reload may name instead of carrying. A pack read in place stays
+ * live, so its CRC waits for the first reload that names it. A copied pack's source is a staging buffer that is about
+ * to be reused, so its CRC is taken as it loads. */
+static struct
+{
+    bool held;
+    const uint8_t* bytes; /* in place; NULL once the CRC is known */
+    uint32_t length;
+    uint32_t crc;
+} s_kept_assets;
+
+static uint32_t read_u32(const uint8_t* bytes)
+{
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+}
+
+static void keep_assets(const ErContainerSection* pack, bool copied)
+{
+    s_kept_assets.held = true;
+    s_kept_assets.length = pack->length;
+    s_kept_assets.bytes = copied ? NULL : pack->data;
+    s_kept_assets.crc = copied ? er_crc32(pack->data, pack->length) : 0u;
+}
+
+/** @brief True when the runtime holds the pack an assets reference names. */
+static bool holds_assets(const ErContainerSection* reference)
+{
+    if (!s_kept_assets.held || s_kept_assets.length != read_u32(reference->data + ER_ASSETS_REFERENCE_BYTES_AT))
+    {
+        return false;
+    }
+    if (s_kept_assets.bytes)
+    {
+        s_kept_assets.crc = er_crc32(s_kept_assets.bytes, s_kept_assets.length);
+        s_kept_assets.bytes = NULL;
+    }
+    return s_kept_assets.crc == read_u32(reference->data + ER_ASSETS_REFERENCE_CRC_AT);
+}
+
 /** @brief True when the engine would register all of a container's packs: its registries drop what doesn't fit. */
 static bool asset_packs_fit(const ErContainer* container, bool copy_assets)
 {
@@ -1022,6 +1064,15 @@ static ErContainerStatus check_container(const void* buffer, size_t length, bool
     {
         return ER_CONTAINER_BAD_ASSETS;
     }
+    const ErContainerSection* reference = find_section(container, ER_SECTION_ASSETS_REFERENCE);
+    if (reference && reference->length != ER_ASSETS_REFERENCE_SIZE)
+    {
+        return ER_CONTAINER_BAD_VERSION;
+    }
+    if (reference && !holds_assets(reference))
+    {
+        return ER_CONTAINER_OTHER_ASSETS;
+    }
     return find_section(container, ER_SECTION_BYTECODE) ? ER_CONTAINER_OK : ER_CONTAINER_LOAD_FAILED;
 }
 
@@ -1043,16 +1094,21 @@ static ErContainerStatus load_checked_container(const ErContainer* container, bo
     for (uint32_t section_index = 0; section_index < container->section_count; section_index++)
     {
         const ErContainerSection* section = &container->sections[section_index];
-        if (section->type == ER_SECTION_ASSET_PACK
-            && !er_assets_load_pack_ex(section->data, section->length, copy_assets))
+        if (section->type != ER_SECTION_ASSET_PACK)
+        {
+            continue;
+        }
+        if (!er_assets_load_pack_ex(section->data, section->length, copy_assets))
         {
             return ER_CONTAINER_BAD_ASSETS;
         }
+        keep_assets(section, copy_assets);
     }
     if (vendor && !er_runtime_load_bytecode(vendor->data, vendor->length))
     {
         return ER_CONTAINER_LOAD_FAILED;
     }
+    s_vendor_loaded = s_vendor_loaded || vendor != NULL;
     /* A soft reload keeps the context, so the last app's registration is forgotten first. */
     set_app_registered(false);
     if (!er_runtime_load_bytecode(bytecode->data, bytecode->length))
@@ -1072,7 +1128,12 @@ ErContainerStatus er_runtime_load_container_ex(const void* buffer, size_t length
     return status == ER_CONTAINER_OK ? load_checked_container(&container, copy_assets) : status;
 }
 
-ErContainerStatus er_hotreload_apply(const void* erpkg, size_t erpkg_length)
+/**
+ * @brief Loads a hot reload; @p copy_assets as for er_runtime_load_container_ex.
+ *
+ * @param[out] replaced  Set when the running app was let go, so the runtime now reads from @p erpkg; may be NULL.
+ */
+static ErContainerStatus hotreload_apply(const void* erpkg, size_t erpkg_length, bool copy_assets, bool* replaced)
 {
     /* Two reload modes, chosen by what the container carries:
      *   - With a vendor section (a full boot/reload): tear the context down to a clean slate first, then
@@ -1080,26 +1141,52 @@ ErContainerStatus er_hotreload_apply(const void* erpkg, size_t erpkg_length)
      *   - App-only frame (the incremental case): DON'T reset. Keep the resident vendor + context, so
      *     react/reconciler stay parsed and __erPersist survives; loading just re-evaluates the app, which
      *     re-renders into the resident root (a "soft" reload).
-     * Either way assets are copied (copy_assets=true) since @p erpkg is a staging buffer the receiver
-     * reuses for the next upload — that copy lets the old UI stay on screen until the new one mounts. The
-     * container's checks run before the reset, so one that fails them keeps the resident context (the vendor
-     * and persisted state). On failure, paint the on-screen panel. */
+     * An app-only frame needs the framework a vendor section ran, so one without it is refused.
+     * The container's checks run before the reset, so one that fails them keeps the resident context (the vendor
+     * and persisted state). On failure, paint the on-screen panel, except for a refusal the host answers with the
+     * whole app: a reference to a pack this runtime doesn't hold, or no framework. The running app stays up
+     * meanwhile. */
     ErContainer container;
-    ErContainerStatus status = check_container(erpkg, erpkg_length, true, &container);
+    ErContainerStatus status = check_container(erpkg, erpkg_length, copy_assets, &container);
+    /* A refused reference is only parsed, so it can tell a board with no framework, which says so. */
+    const bool parsed = status == ER_CONTAINER_OK || status == ER_CONTAINER_OTHER_ASSETS;
+    const bool full = parsed && find_section(&container, ER_SECTION_VENDOR_BYTECODE) != NULL;
+    if (parsed && !full && !s_vendor_loaded)
+    {
+        status = ER_CONTAINER_NO_VENDOR;
+    }
+    if (replaced)
+    {
+        *replaced = status == ER_CONTAINER_OK;
+    }
     if (status == ER_CONTAINER_OK)
     {
-        if (find_section(&container, ER_SECTION_VENDOR_BYTECODE))
+        if (full)
         {
+            /* The whole app comes with all its assets, so none of the old ones stay pointing at where it was. */
             er_runtime_reset();
+            er_runtime_forget_assets();
         }
-        status = load_checked_container(&container, true);
+        status = load_checked_container(&container, copy_assets);
     }
-    if (status != ER_CONTAINER_OK)
+    if (status != ER_CONTAINER_OK && status != ER_CONTAINER_OTHER_ASSETS && status != ER_CONTAINER_NO_VENDOR)
     {
         er_runtime_show_message(
             "Hot reload failed", er_container_status_name(status), "Fix the app and save again to re-send.");
     }
     return status;
+}
+
+ErContainerStatus er_hotreload_apply(const void* erpkg, size_t erpkg_length)
+{
+    /* The assets are copied, since @p erpkg is a staging buffer the receiver reuses for the next upload: that copy
+     * lets the old UI stay on screen until the new one mounts. */
+    return hotreload_apply(erpkg, erpkg_length, true, NULL);
+}
+
+ErContainerStatus er_hotreload_apply_in_place(const void* erpkg, size_t erpkg_length, bool* replaced)
+{
+    return hotreload_apply(erpkg, erpkg_length, false, replaced);
 }
 
 bool er_runtime_load_source(const char* source, size_t length, const char* name)
@@ -1181,6 +1268,13 @@ bool er_runtime_reset(void)
     er_reset();
     install_globals();
     return s_ctx != NULL;
+}
+
+void er_runtime_forget_assets(void)
+{
+    er_image_clear();
+    er_font_clear();
+    memset(&s_kept_assets, 0, sizeof(s_kept_assets));
 }
 
 bool er_runtime_set_screen_size(int width, int height)
@@ -1313,6 +1407,7 @@ void er_runtime_clear_persist(void)
 void er_runtime_shutdown(void)
 {
     er_bridge_set_uncaught_handler(NULL);
+    memset(&s_kept_assets, 0, sizeof(s_kept_assets));
     if (s_ctx)
     {
         JS_FreeContext(s_ctx);

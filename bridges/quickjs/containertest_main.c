@@ -124,8 +124,8 @@ static void log_line(const char* line)
     printf("%s\n", line);
 }
 
-/** @brief A container with the bytecode of @p source; false when this build can't compile it. */
-static bool build_with_source(const char* source)
+/** @brief Adds a section of the bytecode of @p source; false when this build can't compile it. */
+static bool container_source(uint32_t type, const char* source)
 {
     size_t bytecode_length = 0;
     uint8_t* bytecode = er_runtime_compile_bytecode(source, strlen(source), &bytecode_length);
@@ -133,11 +133,28 @@ static bool build_with_source(const char* source)
     {
         return false;
     }
-    container_begin(1u);
-    container_section(ER_SECTION_BYTECODE, bytecode, bytecode_length);
-    container_seal();
+    container_section(type, bytecode, bytecode_length);
     er_runtime_free(bytecode);
     return true;
+}
+
+/** @brief A container with the bytecode of @p source; false when this build can't compile it. */
+static bool build_with_source(const char* source)
+{
+    container_begin(1u);
+    const bool compiled = container_source(ER_SECTION_BYTECODE, source);
+    container_seal();
+    return compiled;
+}
+
+/** @brief The same, after a vendor section, as a whole app has. */
+static bool build_with_vendor(const char* source)
+{
+    container_begin(2u);
+    const bool compiled = container_source(ER_SECTION_VENDOR_BYTECODE, "globalThis.vendor = true;")
+                          && container_source(ER_SECTION_BYTECODE, source);
+    container_seal();
+    return compiled;
 }
 
 /** @brief A container with one asset pack, then bytecode that fails to load. */
@@ -197,9 +214,79 @@ static void build_with_bad_pack(void)
     container_seal();
 }
 
+/** @brief A container whose asset pack is named by an assets reference of @p length bytes, then bytecode. */
+static void build_with_reference(uint32_t crc, uint32_t pack_length, size_t length)
+{
+    uint8_t reference[ER_ASSETS_REFERENCE_SIZE] = {0};
+    put_u32(reference + ER_ASSETS_REFERENCE_CRC_AT, crc);
+    put_u32(reference + ER_ASSETS_REFERENCE_BYTES_AT, pack_length);
+    container_begin(2u);
+    container_section(ER_SECTION_ASSETS_REFERENCE, reference, length);
+    container_section(ER_SECTION_BYTECODE, s_bytecode, sizeof(s_bytecode));
+    container_seal();
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Tests
  ---------------------------------------------------------------------------------------------------------------------*/
+
+/* Runs first, while the runtime holds no pack. The bytecode fails to load, so a container that passes every check ends
+ * in LOAD_FAILED. */
+static void test_assets_reference(void)
+{
+    static TestPack boot_pack;
+    static TestPack reload_pack;
+    static uint32_t boot_words[CONTAINER_WORDS]; /* stands in for flash: read in place, never rewritten */
+    tpack_begin(&boot_pack, 1u, 0u);
+    tpack_image(&boot_pack, "boot", 0u);
+    tpack_begin(&reload_pack, 1u, 0u);
+    tpack_image(&reload_pack, "reload", 0u);
+    const uint32_t boot_crc = er_crc32(boot_pack.bytes, boot_pack.length);
+    const uint32_t reload_crc = er_crc32(reload_pack.bytes, reload_pack.length);
+    er_image_clear();
+
+    build_with_reference(boot_crc, boot_pack.length, ER_ASSETS_REFERENCE_SIZE);
+    CHECK(er_runtime_load_container(s_container, s_container_length) == ER_CONTAINER_OTHER_ASSETS,
+          "a reference before any pack is refused");
+    CHECK(strcmp(er_runtime_container_status_name(ER_CONTAINER_OTHER_ASSETS), "unknown") != 0,
+          "the refusal has a reason to show");
+
+    build_with_pack(&boot_pack);
+    memcpy(boot_words, s_container_words, s_container_length);
+    CHECK(er_runtime_load_container(boot_words, s_container_length) == ER_CONTAINER_LOAD_FAILED,
+          "a pack read in place loads");
+
+    build_with_reference(boot_crc, boot_pack.length, ER_ASSETS_REFERENCE_SIZE);
+    CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_LOAD_FAILED,
+          "a reference to the pack read in place passes");
+    CHECK(er_image_exists("boot"), "its image is still registered");
+    build_with_reference(boot_crc ^ 1u, boot_pack.length, ER_ASSETS_REFERENCE_SIZE);
+    CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_OTHER_ASSETS,
+          "another CRC is refused");
+    build_with_reference(boot_crc, boot_pack.length + 4u, ER_ASSETS_REFERENCE_SIZE);
+    CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_OTHER_ASSETS,
+          "another length is refused");
+    build_with_reference(boot_crc, boot_pack.length, ER_ASSETS_REFERENCE_SIZE - 4u);
+    CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_BAD_VERSION,
+          "a short reference is malformed");
+
+    /* A copied pack's source is reused straight after, as a staging buffer is. */
+    build_with_pack(&reload_pack);
+    CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_LOAD_FAILED,
+          "a copied pack loads");
+    build_with_reference(reload_crc, reload_pack.length, ER_ASSETS_REFERENCE_SIZE);
+    CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_LOAD_FAILED,
+          "a reference to the copied pack passes");
+    build_with_reference(boot_crc, boot_pack.length, ER_ASSETS_REFERENCE_SIZE);
+    CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_OTHER_ASSETS,
+          "a reference to the pack it replaced is refused");
+
+    er_runtime_reset();
+    CHECK(er_hotreload_apply(s_container, s_container_length) == ER_CONTAINER_NO_VENDOR,
+          "a hot reload after a reset says it has no framework first");
+    CHECK(!er_error_screen_active(), "the refusal leaves the app on screen");
+    er_image_clear();
+}
 
 static void test_bad_pack_fails_the_load(void)
 {
@@ -330,8 +417,8 @@ static void test_app_that_registers_nothing_says_so(void)
     CHECK(er_error_screen_active(), "the error screen is up");
     CHECK(strstr(s_last_log, "AppRegistry.registerComponent") != NULL, "the log names registerComponent");
 
-    /* The flag AppRegistry.registerComponent sets. */
-    CHECK(build_with_source("globalThis.__erAppRegistered = true;"), "a registering app compiles");
+    /* The flag AppRegistry.registerComponent sets. With the framework, so an app-only frame can follow. */
+    CHECK(build_with_vendor("globalThis.__erAppRegistered = true;"), "a registering app compiles");
     CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_OK,
           "an app that registers loads");
     CHECK(!er_error_screen_active(), "the error screen is down");
@@ -341,6 +428,9 @@ static void test_app_that_registers_nothing_says_so(void)
     CHECK(er_hotreload_apply(s_container, s_container_length) == ER_CONTAINER_OK, "a soft reload of it loads");
     CHECK(er_error_screen_active(), "the error screen is up again");
     er_runtime_reset();
+    CHECK(er_hotreload_apply(s_container, s_container_length) == ER_CONTAINER_NO_VENDOR,
+          "with no framework in the context, it is refused");
+    CHECK(!er_error_screen_active(), "with no error screen, since the host sends the whole app");
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -363,6 +453,7 @@ int main(void)
         return 1;
     }
 
+    test_assets_reference();
     test_bad_pack_fails_the_load();
     test_too_many_font_families_fails_the_load();
     test_packs_are_counted_together();

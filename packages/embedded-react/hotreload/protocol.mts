@@ -53,7 +53,7 @@ const DEFAULT_MAX_PAYLOAD_BYTES = 32 * 1024 * 1024;
 
 /** Frame message types (room to grow: ping/ack/reset later without a version bump). */
 export const MSG_LOAD_CONTAINER = 1;
-export const MSG_PACKAGE_BEGIN = 2; // Flow B: see package-transfer.mts
+export const MSG_PACKAGE_BEGIN = 2; // a whole app into a slot: see package-transfer.mts
 export const MSG_PACKAGE_CHUNK = 3;
 
 export type FrameHandler = (payload: Buffer, meta: {type: number}) => void;

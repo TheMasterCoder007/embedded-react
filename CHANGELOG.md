@@ -28,6 +28,10 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   native module, as the ESP32-P4 example has.
 - Flow B hot reload sends only the program when the firmware keeps the app's asset pack and the save didn't change
   it. A firmware sets `ErbConfig::assets`, which `erb_package_assets()` finds in a built-in package.
+- Flow A on the ESP32-S3 boots from the two package slots Flow B uses, reading its assets in place, and falls back
+  to the last app that loaded. `embedded-react flash --board esp32-s3` installs a Flow A container.
+- Flow A hot reload sends only the app's bytecode when the save didn't change its assets, and the whole app into the
+  other slot when it did, so apps with large assets reload. Both survive a reset.
 - The on-screen keyboard draws the key under the finger pressed, in both flows. `setKeyboardConfig` takes
   `keyPressedColor`.
 - A held character or backspace key on the on-screen keyboard repeats, in both flows. `setKeyboardConfig` takes
@@ -68,6 +72,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B hot reload erases the room a package takes up front, in 64 KB blocks, so a whole package lands sooner.
 - The ESP32-S3, ESP32-2432S028R and RP2040 examples read a package's chunks without a frame between them, and the
   ESP32-2432S028R takes 4 KB chunks.
+- The ESP32-S3 example's `config` partition is gone, and its package slots are 5 MB each, at new addresses.
+  Install your app again with `embedded-react flash` after flashing this firmware.
 
 ### Fixed
 

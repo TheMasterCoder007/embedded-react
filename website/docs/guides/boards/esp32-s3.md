@@ -16,16 +16,17 @@ flashing) and "USB" (the chip's native USB, used for hot reload).
 ## How it is put together
 
 The firmware and your app are **two independent artifacts**. The firmware brings up the panel, the
-touch controller, and QuickJS, then loads the app as a **config container** (`app.erpkg`) from a
-dedicated flash partition: memory-mapped, checksum-verified, and stamped with the QuickJS version it
-was built for. To ship a new UI you write one partition; the firmware is untouched.
+touch controller, and QuickJS, then loads the app as a **container** (`app.erpkg`) from the newer of two
+[package slots](../../internals/flow-b-packages.md#package-slots) in flash: memory-mapped, checksum-verified, and
+stamped with the QuickJS version it was built for. Its images and fonts are read in place from the slot. To ship a
+new UI you write the other slot; the firmware is untouched, and the last app stays as a fallback.
 
 ```text
-main/main.c        host: PSRAM JS heap, map + load the config partition, frame loop, touch
+main/main.c        host: PSRAM JS heap, load the app from its slot, frame loop, touch
 main/board.c       panel + touch bring-up for this board (CH422G, RGB panel, GT911)
 main/native_modules.c  the chip and its temperature sensor, as native modules (both flows)
 CMakeLists.txt     top-level IDF project; fetches QuickJS-ng and, when copied out, embedded-react
-partitions.csv     factory (firmware) + a 2 MB 'config' data partition for app.erpkg
+partitions.csv     factory (firmware) + two 5 MB package slots, erb_a and erb_b, shared by both flows
 sdkconfig.defaults ESP32-S3, octal PSRAM, 16 MB flash, a 64 KB main task stack
 ```
 
@@ -52,7 +53,7 @@ idf.py set-target esp32s3
 idf.py build flash monitor      # picks the port automatically, or pass -p PORT
 ```
 
-Flash through the **UART** port. With no app loaded, the panel shows **"No config loaded"**. That is
+Flash through the **UART** port. With no app installed, the panel shows **"No app installed"**. That is
 the firmware working.
 
 ## Build and flash your app
@@ -61,11 +62,11 @@ From your own project (a `create-embedded-react` scaffold or anything that depen
 `embedded-react`):
 
 ```bash
-npx embedded-react build                                                  # → dist/app.erpkg
-parttool.py write_partition --partition-name=config --input dist/app.erpkg
+npx embedded-react build                                  # → dist/app.erpkg
+npx embedded-react flash --board esp32-s3 --port PORT     # the UART port
 ```
 
-`parttool.py` ships with ESP-IDF and finds the port itself. The board restarts into your app. From now
+`flash` runs ESP-IDF's `esptool`, writes the slot that isn't running, and resets the board into your app. From now
 on, only this step is needed for a UI change.
 
 The log should read roughly:
@@ -76,19 +77,19 @@ I (xxx) embedded-react: PSRAM free: 6……  internal free: …
 I (xxx) board: RGB panel up: 800x480
 I (xxx) embedded-react: display backend active
 I (xxx) board: GT911 up: product id '911 '
-I (xxx) embedded-react: config partition mapped (2097152 bytes) — loading container
-I (xxx) embedded-react: config loaded
+I (xxx) embedded-react: app running from slot a; slot b is staging
 I (xxx) js: React mounted at 800x480
 I (xxx) embedded-react: alive: 120 frames, …
 ```
 
-`React mounted` plus a lit panel is the win. If the config is missing or rejected, the panel says
-why (`No config loaded`, `Couldn't load config: <reason>`); if the panel itself fails to initialise,
+`React mounted` plus a lit panel is the win. If the app is missing or rejected, the panel says
+why (`No app installed`, `Couldn't load the app: <reason>`). A newer app that fails is given up on, and the one
+before it runs, as in Flow B. If the panel itself fails to initialise,
 the host falls back to a headless backend so the JavaScript side still runs and logs.
 
 Inside the repository, `cd packages/embedded-react && npm run pack` packs one of the demos instead
 (`npm run pack -- watch-face` picks another), and the container lands in
-`packages/embedded-react/dist/app.erpkg`.
+`packages/embedded-react/dist/app.erpkg`, for `npx embedded-react flash dist/app.erpkg --board esp32-s3`.
 
 The watch face demo uses the [native modules](../native-modules.md) in `main/native_modules.c`, which both
 of the S3's builds register: the chip's name, free internal RAM and a once-a-second event that drives its
@@ -100,7 +101,8 @@ generated headers.
 
 A firmware built with `idf.py -DER_HOTRELOAD=1 build flash` accepts a fresh app over the board's
 **native USB** port on every save, with the running UI staying on screen until the new one is in and
-component state preserved. Plug in both USB ports, then from your project:
+component state preserved. A save that changes only code runs from RAM and is kept in the other slot, a short
+write; one that changes the assets goes into that slot whole. The backlight is off while flash is written. Plug in both USB ports, then from your project:
 
 ```bash
 npm i serialport                 # once: the optional native dependency for device upload
@@ -173,8 +175,8 @@ pixels through an `esp_lcd` panel handle.
   another board drop both to 80 MHz if it fails to boot. A quad-PSRAM board needs
   `CONFIG_SPIRAM_MODE_QUAD`.
 - **First boot pauses** while the bytecode loader reads about 940 KB; that is not a hang.
-- **The config partition** is found by its label `config`; keep the label if you resize it, and
-  size it at or above your `.erpkg` (2 MB by default).
+- **The package slots** are found by their labels, `erb_a` and `erb_b`; keep the labels if you resize them, and
+  size each at or above your `.erpkg` plus 4 KB (5 MB by default).
 - **The QuickJS pin.** The tag the top-level `CMakeLists.txt` fetches must match the one the bridge
   builds against and the version stamped into the `.erpkg`; a mismatch is rejected with a panel. Bump
   them together.
@@ -200,9 +202,10 @@ npx embedded-react build --aot    # → dist/app.erpkg
 npx embedded-react flash --board esp32-s3 --port PORT
 ```
 
-`partitions.csv` has two [package slots](../../internals/flow-b-packages.md#package-slots) after the `config`
-partition, `erb_a` and `erb_b`, 2 MB each, so the Flow A build's layout doesn't move. `embedded-react flash` writes
-the one that isn't running, and the last good package stays until a new one passes verification.
+`partitions.csv` has two [package slots](../../internals/flow-b-packages.md#package-slots), `erb_a` and `erb_b`,
+5 MB each, the same ones the Flow A build uses. `embedded-react flash` writes the one that isn't running, and the
+last good package stays until a new one passes verification. Switching flows leaves the other flow's app in a slot;
+each firmware refuses the other's, and runs its own from the other slot if it is there.
 
 The layer also makes a hang reset the board (`CONFIG_ESP_TASK_WDT_PANIC`). To check the error screen, add
 `-DER_BOARD_CRASH_TEST=1` to the build for a panic 5 seconds after boot, or `=2` for a hang. Each shows the error
