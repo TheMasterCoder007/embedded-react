@@ -586,6 +586,31 @@ static void test_bad_chunks(void)
     CHECK(strstr(s_outcome, "--aot") != NULL, "a Flow A frame says what to do");
 }
 
+static void test_erases_up_front(void)
+{
+    reset();
+    install(0, 5u, GOOD);
+    boot();
+    const uint32_t length = build(GOOD);
+    const uint32_t used = ERB_PACKAGE_SLOT_HEADER_BYTES + length;
+    const uint32_t blocks = (used + ERB_PACKAGE_SLOT_BLOCK_BYTES - 1u) / ERB_PACKAGE_SLOT_BLOCK_BYTES;
+    send_begin(length);
+    CHECK(s_erases == blocks, "begin erases the header and the package's room, a block at a time");
+
+    send_begin(length);
+    CHECK(s_erases == blocks && s_ready_lines == 2u, "the same begin again answers without erasing");
+
+    for (uint32_t offset = 0u; offset < length; offset += CHUNK_BYTES)
+    {
+        send_chunk(offset, length - offset < CHUNK_BYTES ? length - offset : CHUNK_BYTES);
+    }
+    CHECK(s_erases == blocks, "and no chunk erases");
+    CHECK(erb_running() && slot_sequence(1u) == 6u, "the package runs from the staging slot");
+
+    send_begin(length);
+    CHECK(s_erases > blocks, "the next package erases its own slot");
+}
+
 static void test_flash_fails(void)
 {
     reset();
@@ -740,6 +765,7 @@ int main(void)
     test_interrupted();
     test_flaky_link();
     test_bad_chunks();
+    test_erases_up_front();
     test_flash_fails();
     test_header_write_fails();
     test_clear_failed();

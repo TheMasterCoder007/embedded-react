@@ -1253,7 +1253,8 @@ the RAM for a whole package. The chunk size is the board's, stated in its first 
 | `hot reload: ok (...)`            | The new app is running                                         |
 | `hot reload: <reason>`            | It isn't, and why                                              |
 
-`PACKAGE_BEGIN` erases the staging slot's header, and each chunk erases the sectors it lands on. Then the whole package
+`PACKAGE_BEGIN` erases the staging slot's header and the room the package takes, 64 KB at a time so flash can use its
+larger erase, and the chunks are then only written. Then the whole package
 goes through `erb_load()`, in place:
 
 - Verification fails: the running app is untouched, and the error screen shows the reason over it until a tap or the

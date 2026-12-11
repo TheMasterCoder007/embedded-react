@@ -128,6 +128,11 @@ static void host_log(const char* line, void* context)
 #define RELOAD_USB_TX_BYTES 4096U
 #define RELOAD_READ_BYTES 512
 
+/* How long one read waits for the next bytes of a package, and how long a silent host is waited for before the frame
+ * loop runs again. */
+#define RELOAD_READ_WAIT_MS 10U
+#define RELOAD_QUIET_MS 250U
+
 /* The RGB panel can't keep scanning through a flash write and glitches, so the backlight stays off from the first write
  * until this long after the last, by when the app has drawn. */
 #define RELOAD_DARK_AFTER_WRITE_MS 250U
@@ -164,18 +169,26 @@ static bool dark_program(unsigned slot, uint32_t offset, const void* data, uint3
     return programmed;
 }
 
-/** @brief Hands the receiver everything the USB port has. */
+/** @brief Hands the receiver everything the USB port has. A package part way in is waited for here, with no frame
+ *         between its chunks: the panel is dark, and the app is about to be replaced. */
 static void reload_poll(void)
 {
     uint8_t bytes[RELOAD_READ_BYTES];
+    uint32_t last_read_ms = now_ms();
     for (;;)
     {
-        const int count = usb_serial_jtag_read_bytes(bytes, sizeof(bytes), 0);
-        if (count <= 0)
+        const bool receiving = erb_package_reload_receiving(&s_reload);
+        const int count =
+            usb_serial_jtag_read_bytes(bytes, sizeof(bytes), receiving ? pdMS_TO_TICKS(RELOAD_READ_WAIT_MS) : 0);
+        if (count > 0)
+        {
+            erb_package_reload_feed(&s_reload, bytes, (size_t)count);
+            last_read_ms = now_ms();
+        }
+        else if (!receiving || now_ms() - last_read_ms >= RELOAD_QUIET_MS)
         {
             break;
         }
-        erb_package_reload_feed(&s_reload, bytes, (size_t)count);
     }
     if (s_panel_dark && now_ms() - s_last_write_ms >= RELOAD_DARK_AFTER_WRITE_MS)
     {

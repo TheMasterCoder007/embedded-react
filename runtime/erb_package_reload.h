@@ -78,7 +78,6 @@ typedef struct
     int staging;             /**< The slot the next package goes into. */
     uint32_t package_bytes;  /**< The package coming in. */
     uint32_t received;       /**< Its bytes so far. */
-    uint32_t erased_to;      /**< The slot's erased bytes so far. */
     uint32_t assets_crc;     /**< The CRC-32 of the asset pack the firmware keeps. */
     bool keeps_assets;       /**< The firmware keeps an asset pack, outside the slots. */
     bool receiving;          /**< A package is coming in. */
@@ -121,6 +120,16 @@ void erb_package_reload_init(ErbPackageReload* reload,
  * @return true when a new app started, so anything the board looked up in the old one needs looking up again.
  */
 bool erb_package_reload_feed(ErbPackageReload* reload, const uint8_t* data, size_t length);
+
+/**
+ * @brief Whether a package is part way in. A board can keep feeding the receiver until it isn't, without a frame in
+ *        between, since the app is about to be replaced.
+ *
+ * @param[in] reload  The receiver.
+ *
+ * @return true from a package's start until its last chunk, or until it fails.
+ */
+bool erb_package_reload_receiving(const ErbPackageReload* reload);
 
 /**
  * @brief Tells the receiver the panel was tapped: a rejected package's reason goes, showing the app still running.

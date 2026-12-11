@@ -51,6 +51,9 @@
 #define ERB_PACKAGE_SLOT_SECTOR_BYTES 4096u
 #define ERB_PACKAGE_SLOT_PAGE_BYTES 256u
 
+/** @brief The larger erase flash has. A slot that starts on one gets it for a package's room. */
+#define ERB_PACKAGE_SLOT_BLOCK_BYTES 65536u
+
 #define ERB_PACKAGE_SLOT_MAGIC 0x53425245u
 
 /** @brief Why a slot's package was given up on: the header sector's second page. */
