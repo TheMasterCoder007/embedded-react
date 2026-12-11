@@ -258,8 +258,9 @@ static void load_package(bool touch)
 #if ER_HOTRELOAD
     ErbPackageReload* reload = malloc(sizeof(*reload));
     uint32_t* reload_buffer = malloc(ERB_PACKAGE_RELOAD_BUFFER_BYTES(RELOAD_CHUNK_BYTES));
-    if (reload && reload_buffer && uart_driver_install(RELOAD_UART, RELOAD_UART_RX_BYTES, 0, 0, NULL, 0) == ESP_OK
-        && uart_set_baudrate(RELOAD_UART, RELOAD_UART_BAUD) == ESP_OK)
+    const bool installed =
+        reload && reload_buffer && uart_driver_install(RELOAD_UART, RELOAD_UART_RX_BYTES, 0, 0, NULL, 0) == ESP_OK;
+    if (installed && uart_set_baudrate(RELOAD_UART, RELOAD_UART_BAUD) == ESP_OK)
     {
         erb_package_reload_init(reload, &slots, &config, &boot, reload_buffer, RELOAD_CHUNK_BYTES, host_log, NULL);
         s_reload = reload;
@@ -267,6 +268,12 @@ static void load_package(bool touch)
     }
     else
     {
+        if (installed)
+        {
+            uart_driver_delete(RELOAD_UART);
+        }
+        free(reload_buffer);
+        free(reload);
         ESP_LOGE(TAG, "hot reload disabled: no RAM for the receiver, or the UART driver didn't start");
     }
 #endif
