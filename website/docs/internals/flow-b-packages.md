@@ -1274,7 +1274,7 @@ A slot's header is written only after its package has loaded, so a transfer cut 
 the board with the last package that did. The receiver keeps which slot is staging from the boot's result rather than
 reading the headers again, since a rejected package whose header wouldn't clear can read as the newest.
 
-**Code-only saves.** When the firmware keeps an asset pack (`ErbConfig::assets`), the `ready` reply names it:
+**Code-only saves.** When the board holds an asset pack, the `ready` reply names it:
 
 ```
 erb reload: ready <chunk_bytes> assets <crc32, 8 hex digits> <bytes>
@@ -1285,9 +1285,16 @@ package was built against, it sends that one. If not, it begins again with the w
 firmware that names no pack. So a save that changes a font or an image sends everything, and one that changes only
 code sends the program and debug sections. The slots then only need room for those.
 
-The pack the firmware keeps has to sit outside the slots, such as the one in a package built into the image: a pack
-in a slot is written over by a later package, under the app reading it. The receiver names no pack that lies in a
-slot. The ESP32 and RP2040 examples keep their packages only in slots, so they still take whole packages.
+The pack on offer is the firmware's own (`ErbConfig::assets`) when it sits outside the slots, such as the one in a
+package built into the image. Otherwise it is the pack in the slot of the last package sent whole, and that slot is
+kept: a package without its pack goes into the other slot, and so does the next one, and the next package sent whole
+too, after which its own slot is the one kept. Boot does the same: a newest package without its pack loads against
+the pack in the other slot (`ErbPackageSlotBoot::assets`), and one that fails falls back to that slot's package alone.
+
+The app runs in place from the slot those saves go into, so the receiver stops it before erasing that slot. A package
+that then doesn't load, or a transfer that fails, leaves the package in the slot with the pack running, and the
+reply and the error screen say so. A transfer cut short with nothing after it leaves the app stopped until the next
+save or a reset.
 
 The firmware gives `ErbPackageSlots` the `erase` and `program` functions, which only hot reload uses, and a buffer for
 one chunk. After a reload, anything it looked up in the old app, such as `erb_input_find()`, needs looking up again.

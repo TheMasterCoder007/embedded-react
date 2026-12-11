@@ -238,7 +238,11 @@ static void load_package(bool touch)
     }
     if (running)
     {
-        ESP_LOGI(TAG, "package running from slot %c; slot %c is staging", 'a' + boot.active, 'a' + boot.staging);
+        ESP_LOGI(TAG,
+                 "package running from slot %c%s; slot %c is staging",
+                 'a' + boot.active,
+                 boot.assets == ERB_PACKAGE_SLOT_NONE ? "" : " on the other slot's assets",
+                 'a' + boot.staging);
         if (boot.rejected_before)
         {
             ESP_LOGW(TAG,

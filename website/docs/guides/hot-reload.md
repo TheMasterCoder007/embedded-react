@@ -129,11 +129,14 @@ time. The running app stays on screen and keeps running while it arrives. Then t
 
 A build error stays on your computer, and the board isn't touched.
 
-A firmware that keeps an asset pack outside its slots, such as one with a package built into its image, is sent
-only the program when a save leaves the fonts and images as they were, and the terminal says
-`assets unchanged, not sent`. A save that changes one sends the whole package. A package that reaches a
-firmware without the pack it was built against is refused with "built against an asset pack this firmware doesn't
-keep".
+A save that leaves the fonts and images as they were sends only the program, and the terminal says
+`assets unchanged, not sent`. The board runs it against the asset pack in the slot of the last package sent whole,
+and keeps that slot: the program goes into the other one, and so does every later save until one changes the assets,
+which sends the whole package there. A reset runs the program on the same pack. Since the app runs in place from the
+slot a save writes over, a save after a program-only one stops the app while it arrives, and one that fails the check
+leaves the last package sent whole running, under the error screen. A firmware that keeps a pack of its own outside
+the slots, such as one with a package built into its image, offers that pack instead. A package that reaches a board
+without the pack it was built against is refused with "built against an asset pack this firmware doesn't keep".
 The [package format page](../internals/flow-b-packages.md#hot-reload) has the details.
 
 Component state starts over on each reload, since a package's state doesn't carry across yet. Writing flash pauses the

@@ -29,8 +29,8 @@
  * no flow control loses nothing. Each reply is one line through the log callback:
  *   "erb reload: ready <chunk_bytes>"  send chunks of this size
  *   "erb reload: ready <chunk_bytes> assets <crc32, 8 hex digits> <bytes>"
- *                                      and the firmware keeps this asset pack, so a package built against it may
- *                                      leave its own out
+ *                                      and the board keeps this asset pack, so a package built against it may leave
+ *                                      its own out
  *   "erb reload: got <bytes>"          send from this offset
  *   "dropped frame: <reason>"          send that frame again
  *   "hot reload: ok (...)"             the new app is running
@@ -39,8 +39,10 @@
  * The whole package goes through erb_load(), so one that fails verification leaves the running app as it was. Its slot
  * gets a header only once it has loaded, so a reset always comes back to the last package that did.
  *
- * The asset pack the firmware keeps is ErbConfig::assets, and it must sit outside the slots: a pack in a slot is
- * written over by a later package, under the app that reads it.
+ * The asset pack on offer is ErbConfig::assets when the firmware keeps one outside the slots. Otherwise it is the pack
+ * in the slot of the last package sent with one, and that slot is kept: packages without their pack go into the other
+ * slot, and so does the next package sent whole. The app runs in place from that other slot, so a package written over
+ * it stops the app first, and one that then doesn't load leaves the last package sent with its pack running.
  */
 
 #include "er_hotreload.h"
@@ -74,14 +76,19 @@ typedef struct
     void* log_context;
     uint32_t* buffer;
     uint32_t chunk_bytes;
-    int active;              /**< The slot the running app came from, or ERB_PACKAGE_SLOT_NONE. */
-    int staging;             /**< The slot the next package goes into. */
-    uint32_t package_bytes;  /**< The package coming in. */
-    uint32_t received;       /**< Its bytes so far. */
-    uint32_t assets_crc;     /**< The CRC-32 of the asset pack the firmware keeps. */
-    bool keeps_assets;       /**< The firmware keeps an asset pack, outside the slots. */
-    bool receiving;          /**< A package is coming in. */
-    bool error_screen_shown; /**< The error screen is up over a running app. */
+    int active;                 /**< The slot the running app came from, or ERB_PACKAGE_SLOT_NONE. */
+    int assets;                 /**< The slot whose asset pack is on offer, or ERB_PACKAGE_SLOT_NONE. */
+    const void* slot_assets;    /**< That pack, in place in its slot; NULL until the first save finds it. */
+    uint32_t slot_assets_bytes; /**< Its length. */
+    int staging;                /**< The slot the next package goes into: never the one with the pack. */
+    uint32_t package_bytes;     /**< The package coming in. */
+    uint32_t received;          /**< Its bytes so far. */
+    uint32_t assets_crc;        /**< The CRC-32 of the asset pack on offer. */
+    bool assets_crc_known;      /**< assets_crc is worked out: a pack in a slot gets it at the first save. */
+    bool keeps_assets;          /**< The firmware keeps an asset pack, outside the slots. */
+    bool receiving;             /**< A package is coming in. */
+    bool stopped;               /**< The app was stopped to write over the slot it runs from. */
+    bool error_screen_shown;    /**< The error screen is up over a running app. */
 } ErbPackageReload;
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -95,6 +102,7 @@ typedef struct
  * @param[in]  slots         The board's slots, with erase and program set; copied.
  * @param[in]  config        What packages load with; copied. With an asset pack outside the slots, the host is told
  *                           of it, and sends a package without its own when it was built against the same one.
+ *                           Without one, the pack in the running package's slot is offered the same way.
  * @param[in]  boot          From erb_package_slots_boot().
  * @param[in]  buffer        RAM for one chunk, ERB_PACKAGE_RELOAD_BUFFER_BYTES(@p chunk_bytes) long; kept.
  * @param[in]  chunk_bytes   The chunk size. A bigger one is faster and takes more RAM.

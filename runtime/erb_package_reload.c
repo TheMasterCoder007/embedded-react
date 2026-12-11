@@ -28,6 +28,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 #define HINT_STILL_RUNNING "The last app is still running. Tap to go back to it."
+#define HINT_FELL_BACK "The last package sent with its assets is running. Tap to go back to it."
 #define HINT_SAVE_AGAIN "Fix it and save again."
 
 /** @brief Longest line to the host, with its NUL. */
@@ -71,6 +72,73 @@ static uint32_t read_u32(const void* bytes)
 }
 
 /**
+ * @brief The asset pack in a slot's package, when it was sent with one.
+ *
+ * @param[in]  reload        The receiver.
+ * @param[in]  slot          The slot, or ERB_PACKAGE_SLOT_NONE.
+ * @param[out] assets        Receives the pack, in place.
+ * @param[out] assets_bytes  Receives its length.
+ */
+static bool slot_assets(const ErbPackageReload* reload, int slot, const void** assets, uint32_t* assets_bytes)
+{
+    const uint8_t* package = NULL;
+    uint32_t package_bytes = 0u;
+    return slot != ERB_PACKAGE_SLOT_NONE
+           && erb_package_slot_read(&reload->slots.slots[slot], &package, &package_bytes, NULL)
+           && erb_package_assets(package, package_bytes, assets, assets_bytes);
+}
+
+/**
+ * @brief Finds the pack in the kept slot's package, at the first save rather than at boot, which has just checked the
+ *        whole package once already. A package with no pack of its own then keeps no slot.
+ *
+ * @param[in] reload  The receiver.
+ */
+static void find_slot_assets(ErbPackageReload* reload)
+{
+    if (reload->keeps_assets || reload->assets == ERB_PACKAGE_SLOT_NONE || reload->slot_assets)
+    {
+        return;
+    }
+    if (!slot_assets(reload, reload->assets, &reload->slot_assets, &reload->slot_assets_bytes))
+    {
+        reload->assets = ERB_PACKAGE_SLOT_NONE;
+    }
+}
+
+/** @brief Picks the slot the next package goes into: away from the pack on offer, else away from the app. */
+static void choose_staging(ErbPackageReload* reload)
+{
+    const int kept = reload->assets != ERB_PACKAGE_SLOT_NONE ? reload->assets : reload->active;
+    reload->staging = kept == 0 ? 1 : 0;
+}
+
+/**
+ * @brief Runs the package in the slot with the pack again, after the app was stopped for a package that didn't load.
+ *
+ * @param[in] reload  The receiver.
+ *
+ * @return true when it runs.
+ */
+static bool fall_back(ErbPackageReload* reload)
+{
+    reload->stopped = false;
+    const uint8_t* package = NULL;
+    uint32_t package_bytes = 0u;
+    ErbError error;
+    if (reload->assets == ERB_PACKAGE_SLOT_NONE
+        || !erb_package_slot_read(&reload->slots.slots[reload->assets], &package, &package_bytes, NULL)
+        || !erb_load(package, package_bytes, &reload->config, &error))
+    {
+        reload->active = ERB_PACKAGE_SLOT_NONE;
+        return false;
+    }
+    reload->active = reload->assets;
+    choose_staging(reload);
+    return true;
+}
+
+/**
  * @brief Tells the host and the panel why a package didn't make it.
  *
  * @param[in] reload  The receiver.
@@ -80,9 +148,11 @@ static void report_failure(ErbPackageReload* reload, const ErbError* error)
 {
     char message[ERROR_MESSAGE_BYTES];
     erb_error_message(error, message, sizeof(message));
-    say(reload, "hot reload: %s", message);
+    const bool fell_back = reload->stopped && fall_back(reload);
+    reload->stopped = false;
+    say(reload, "hot reload: %s%s", message, fell_back ? " (running the last package sent with its assets)" : "");
     const bool running = erb_running();
-    erb_show_error_hint(error, running ? HINT_STILL_RUNNING : HINT_SAVE_AGAIN);
+    erb_show_error_hint(error, fell_back ? HINT_FELL_BACK : running ? HINT_STILL_RUNNING : HINT_SAVE_AGAIN);
     reload->error_screen_shown = running;
     reload->receiving = false;
 }
@@ -159,6 +229,12 @@ static void begin(ErbPackageReload* reload, uint32_t package_bytes)
         report_status(reload, ERB_ERROR_SLOT, "the running package has no header: reset the board before saving again");
         return;
     }
+    /* The app runs from the slot about to be erased. */
+    if (reload->staging == reload->active)
+    {
+        erb_unload();
+        reload->stopped = true;
+    }
     /* The host sends begin again while it waits, and nothing is written yet, so the slot is still erased. */
     const bool erased = reload->receiving && reload->received == 0u && reload->package_bytes == package_bytes;
     if (!erased && !erb_package_slot_erase(&reload->slots, (unsigned)reload->staging, package_bytes))
@@ -170,13 +246,22 @@ static void begin(ErbPackageReload* reload, uint32_t package_bytes)
     reload->package_bytes = package_bytes;
     reload->received = 0u;
     reload->receiving = true;
-    if (reload->keeps_assets)
+    find_slot_assets(reload);
+    const bool slot_pack = !reload->keeps_assets && reload->assets != ERB_PACKAGE_SLOT_NONE;
+    const void* assets = slot_pack ? reload->slot_assets : reload->config.assets;
+    const uint32_t assets_bytes = slot_pack ? reload->slot_assets_bytes : reload->config.assets_bytes;
+    if (reload->keeps_assets || slot_pack)
     {
+        if (!reload->assets_crc_known)
+        {
+            reload->assets_crc = er_crc32((const uint8_t*)assets, assets_bytes);
+            reload->assets_crc_known = true;
+        }
         say(reload,
             "erb reload: ready %lu assets %08lx %lu",
             (unsigned long)reload->chunk_bytes,
             (unsigned long)reload->assets_crc,
-            (unsigned long)reload->config.assets_bytes);
+            (unsigned long)assets_bytes);
         return;
     }
     say(reload, "erb reload: ready %lu", (unsigned long)reload->chunk_bytes);
@@ -194,12 +279,21 @@ static bool apply(ErbPackageReload* reload)
     reload->receiving = false;
     const unsigned slot = (unsigned)reload->staging;
     const uint8_t* package = (const uint8_t*)reload->slots.slots[slot].base + ERB_PACKAGE_SLOT_HEADER_BYTES;
+    ErbConfig config = reload->config;
+    find_slot_assets(reload);
+    const bool other_pack = !reload->keeps_assets && reload->assets != ERB_PACKAGE_SLOT_NONE;
+    if (other_pack)
+    {
+        config.assets = reload->slot_assets;
+        config.assets_bytes = reload->slot_assets_bytes;
+    }
     ErbError error;
-    if (!erb_load(package, reload->package_bytes, &reload->config, &error))
+    if (!erb_load(package, reload->package_bytes, &config, &error))
     {
         report_failure(reload, &error);
         return false;
     }
+    reload->stopped = false;
     reload->error_screen_shown = false;
 
     const unsigned other = slot == 0u ? 1u : 0u;
@@ -207,11 +301,24 @@ static bool apply(ErbPackageReload* reload)
     erb_package_slot_read(&reload->slots.slots[other], NULL, NULL, &newest);
     const bool committed = erb_package_slot_commit(&reload->slots, slot, reload->package_bytes, newest + 1u);
     reload->active = (int)slot;
-    reload->staging = (int)other;
+    const void* own_assets = NULL;
+    uint32_t own_assets_bytes = 0u;
+    const bool sent_whole = erb_package_assets(package, reload->package_bytes, &own_assets, &own_assets_bytes);
+    if (!reload->keeps_assets && (sent_whole || !other_pack))
+    {
+        reload->assets = sent_whole ? (int)slot : ERB_PACKAGE_SLOT_NONE;
+        reload->slot_assets = own_assets;
+        reload->slot_assets_bytes = own_assets_bytes;
+        reload->assets_crc_known = false;
+    }
+    choose_staging(reload);
     say(reload,
-        "hot reload: ok (slot %c, %lu bytes%s)",
+        "hot reload: ok (slot %c, %lu bytes%s%s)",
         'a' + slot,
         (unsigned long)reload->package_bytes,
+        sent_whole || !other_pack ? ""
+        : other == 0u             ? ", assets in slot a"
+                                  : ", assets in slot b",
         committed ? "" : "; couldn't write its header, so a reset runs the last package");
     return true;
 }
@@ -285,17 +392,24 @@ void erb_package_reload_init(ErbPackageReload* reload,
     reload->log = log;
     reload->log_context = log_context;
     reload->active = boot->active;
-    reload->staging = boot->staging;
+    reload->assets = ERB_PACKAGE_SLOT_NONE;
     if (config->assets && config->assets_bytes && assets_outside_slots(reload))
     {
         reload->keeps_assets = true;
         reload->assets_crc = er_crc32((const uint8_t*)config->assets, config->assets_bytes);
+        reload->assets_crc_known = true;
     }
     else
     {
-        /* A package without a pack is then refused, not run from a pack the next package erases. */
+        /* Never a pack in a slot this receiver may write over: it offers the running package's own instead. */
         reload->config.assets = NULL;
         reload->config.assets_bytes = 0u;
+        reload->assets = boot->assets != ERB_PACKAGE_SLOT_NONE ? boot->assets : boot->active;
+    }
+    choose_staging(reload);
+    if (reload->active == ERB_PACKAGE_SLOT_NONE && reload->assets == ERB_PACKAGE_SLOT_NONE)
+    {
+        reload->staging = boot->staging;
     }
     er_hotreload_init(&reload->parser, (uint8_t*)buffer, ERB_PACKAGE_RELOAD_BUFFER_BYTES(chunk_bytes));
 }

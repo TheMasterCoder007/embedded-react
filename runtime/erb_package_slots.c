@@ -16,6 +16,9 @@
 
 #include "erb_package_slots.h"
 
+#include "er_container.h"
+#include "erb_format.h"
+
 #include <string.h>
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -27,6 +30,28 @@
 #define HINT_CLEAR_FAILED "Running the last good package, but couldn't clear this one: the next flash may replace it."
 
 /*----------------------------------------------------------------------------------------------------------------------
+ - Helpers
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** @brief Whether a package was sent without its asset pack, naming the one it needs instead. */
+static bool needs_assets(const uint8_t* package, uint32_t package_bytes)
+{
+    ErContainer container;
+    if (er_container_read(package, package_bytes, &container) != ER_CONTAINER_OK)
+    {
+        return false;
+    }
+    for (uint32_t index = 0; index < container.section_count; index++)
+    {
+        if (container.sections[index].type == ERB_SECTION_ASSETS_REFERENCE)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/*----------------------------------------------------------------------------------------------------------------------
  - Functions
  ---------------------------------------------------------------------------------------------------------------------*/
 
@@ -34,6 +59,7 @@ bool erb_package_slots_boot(const ErbPackageSlots* slots, const ErbConfig* confi
 {
     memset(boot, 0, sizeof(*boot));
     boot->active = ERB_PACKAGE_SLOT_NONE;
+    boot->assets = ERB_PACKAGE_SLOT_NONE;
     boot->rejected = ERB_PACKAGE_SLOT_NONE;
 
     const uint8_t* packages[ERB_PACKAGE_SLOT_COUNT] = {NULL, NULL};
@@ -56,9 +82,20 @@ bool erb_package_slots_boot(const ErbPackageSlots* slots, const ErbConfig* confi
         erb_load(NULL, 0u, config, &boot->error); /* no package: remembers the panel, for the error screen */
         return false;
     }
-    if (erb_load(packages[newest], lengths[newest], config, &boot->error))
+    /* Sent without its pack: it reads the one in the other slot, which the next package mustn't erase. */
+    ErbConfig with_pack = *config;
+    const bool other_pack =
+        !config->assets && valid[older] && needs_assets(packages[newest], lengths[newest])
+        && erb_package_assets(packages[older], lengths[older], &with_pack.assets, &with_pack.assets_bytes);
+    if (erb_load(packages[newest], lengths[newest], other_pack ? &with_pack : config, &boot->error))
     {
         boot->active = newest;
+        if (other_pack)
+        {
+            boot->assets = older;
+            boot->staging = newest;
+            return true;
+        }
         /* Kept with a header that wouldn't clear too: any write of a new package erases it. */
         boot->rejected_before = erb_package_slot_rejection(&slots->slots[older]);
         return true;

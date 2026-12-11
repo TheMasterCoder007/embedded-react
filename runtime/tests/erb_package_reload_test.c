@@ -722,29 +722,61 @@ static void test_kept_assets(void)
 
 static void test_assets_in_a_slot(void)
 {
-    /* A pack in a slot is written over by a later package, so it is no pack to offer. */
+    /* With no pack of its own, the firmware offers the one in the running package's slot. */
     reset();
     install(0u, 1u, GOOD);
-    const void* assets = NULL;
-    uint32_t assets_bytes = 0u;
-    CHECK(erb_package_assets((const uint8_t*)s_flash[0] + ERB_PACKAGE_SLOT_HEADER_BYTES,
-                             SLOT_BYTES - ERB_PACKAGE_SLOT_HEADER_BYTES,
-                             &assets,
-                             &assets_bytes),
-          "the installed package has a pack");
-    s_config.assets = assets;
-    s_config.assets_bytes = assets_bytes;
     boot();
     const uint32_t without_pack = build(NO_PACK);
-    CHECK(!send_package(without_pack), "a package without its pack doesn't start");
-    CHECK(strstr(s_ready_line, "assets") == NULL, "since the reply offered no pack");
-    CHECK(strstr(s_outcome, "doesn't keep") != NULL, "and the host is told why");
-    CHECK(erb_running(), "with the last app still running");
+    CHECK(send_package(without_pack), "a package without its pack starts");
+    CHECK(strstr(s_ready_line, "assets") != NULL, "after the reply offered the slot's pack");
+    CHECK(strstr(s_outcome, "assets in slot a") != NULL, "it runs from slot b on slot a's pack");
+    CHECK(slot_valid(0u) && slot_valid(1u) && slot_sequence(1u) == 2u, "with both slots kept");
+    CHECK(s_reload.staging == 1, "and the next package goes to slot b again");
 
-    reset();
+    /* A reset runs it the same way. */
     boot();
-    send_begin(build(GOOD));
-    CHECK(strstr(s_ready_line, "assets") == NULL, "a firmware with no pack offers none");
+    CHECK(erb_running() && s_boot.active == 1 && s_boot.assets == 0, "a reset runs it on slot a's pack");
+    CHECK(s_boot.staging == 1 && s_reload.staging == 1, "and keeps slot a");
+
+    /* The next one stops the app, since it runs from the slot written over. */
+    build(NO_PACK);
+    CHECK(send_package(without_pack), "the next package without its pack starts");
+    CHECK(slot_valid(0u) && slot_sequence(1u) == 2u, "in slot b again, with slot a kept");
+
+    /* One that doesn't load leaves the package sent with its pack running. */
+    const uint32_t other_pack = build(OTHER_PACK);
+    CHECK(!send_package(other_pack), "a package built against another pack doesn't start");
+    CHECK(strstr(s_outcome, "running the last package sent with its assets") != NULL, "and the host is told");
+    CHECK(erb_running() && s_reload.active == 0 && !slot_valid(1u), "slot a's package runs");
+    er_error_screen_hide();
+
+    /* A package sent whole takes the other slot, and its pack is the one on offer from then on. */
+    CHECK(send_package(build(GOOD)), "a package sent whole starts");
+    CHECK(strncmp(s_outcome, "hot reload: ok (slot b", 22) == 0 && strstr(s_outcome, "assets in") == NULL,
+          "in slot b, on its own pack");
+    CHECK(s_reload.staging == 0 && slot_valid(0u), "slot a is next");
+    build(NO_PACK);
+    CHECK(send_package(without_pack), "a package without its pack starts again");
+    CHECK(strstr(s_outcome, "assets in slot b") != NULL, "in slot a, on slot b's pack");
+    boot();
+    CHECK(s_boot.active == 0 && s_boot.assets == 1 && erb_running(), "and a reset agrees");
+}
+
+static void test_boot_without_pack(void)
+{
+    /* Built against a pack the other slot doesn't hold: boot runs the other alone. */
+    reset();
+    install(0u, 1u, GOOD);
+    install(1u, 2u, OTHER_PACK);
+    boot();
+    CHECK(erb_running() && s_boot.active == 0 && s_boot.assets == ERB_PACKAGE_SLOT_NONE, "the whole package runs");
+    CHECK(s_boot.rejected == 1 && s_boot.error.status == ERB_ERROR_OTHER_ASSETS, "and the other is given up on");
+
+    /* No pack anywhere. */
+    reset();
+    install(0u, 1u, NO_PACK);
+    boot();
+    CHECK(!erb_running() && s_boot.rejected == 0, "a package without its pack doesn't run alone");
 }
 
 int main(void)
@@ -771,6 +803,7 @@ int main(void)
     test_clear_failed();
     test_kept_assets();
     test_assets_in_a_slot();
+    test_boot_without_pack();
 
     if (s_failed)
     {

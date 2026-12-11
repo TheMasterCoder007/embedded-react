@@ -26,8 +26,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `embedded-react flash` and `pack` take `--board esp32-p4`.
 - The thermostat demo's Flow B build has Wi-Fi, time zone and a network clock on boards with the example `wifi`
   native module, as the ESP32-P4 example has.
-- Flow B hot reload sends only the program when the firmware keeps the app's asset pack and the save didn't change
-  it. A firmware sets `ErbConfig::assets`, which `erb_package_assets()` finds in a built-in package.
+- Flow B hot reload sends only the program when the save didn't change the app's assets: it runs on the asset pack in
+  the slot of the last package sent whole, or on one the firmware keeps (`ErbConfig::assets`). It survives a reset.
 - Flow A on the ESP32-S3 boots from the two package slots Flow B uses, reading its assets in place, and falls back
   to the last app that loaded. `embedded-react flash --board esp32-s3` installs a Flow A container.
 - Flow A hot reload sends only the app's bytecode when the save didn't change its assets, and the whole app into the
@@ -51,6 +51,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Changed
 
+- Packages and containers check their CRC faster: an ESP32-S3 boots and hot reloads sooner.
 - `er_esp32_lcd_backend_init()` takes the panel's pixel format: pass `ER_LCD_PIXEL_RGB565` to keep what you had.
 
 - `ER_KEY_DELETE` removes the character after the cursor. It used to act as backspace.
