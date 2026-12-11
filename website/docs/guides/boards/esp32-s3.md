@@ -27,7 +27,7 @@ main/board.c       panel + touch bring-up for this board (CH422G, RGB panel, GT9
 main/native_modules.c  the chip and its temperature sensor, as native modules (both flows)
 CMakeLists.txt     top-level IDF project; fetches QuickJS-ng and, when copied out, embedded-react
 partitions.csv     factory (firmware) + two 5 MB package slots, erb_a and erb_b, shared by both flows
-sdkconfig.defaults ESP32-S3, octal PSRAM, 16 MB flash, a 64 KB main task stack
+sdkconfig.defaults ESP32-S3, octal PSRAM, 16 MB quad I/O flash, a 64 KB main task stack
 ```
 
 Dependencies are pulled by CMake `FetchContent` at configure time, nothing is vendored. Inside the
@@ -129,7 +129,7 @@ framebuffer missed while the others were shown from the one shown last (`ER_LCD_
 engine draws only the frame's own changes. A rotated panel or an ARGB8888 build always takes the copy
 path: the engine draws into a separate canonical framebuffer that is copied to the panel on present.
 With two or three panel framebuffers the copy path page flips too: present waits for the last flip,
-copies what the back framebuffer missed from the one shown last, turns the frame's changes into it and
+copies what the back framebuffer missed from the one shown last, turns the frame's changes into it, and
 flips at vsync.
 
 This example asks the panel for three framebuffers at every rotation (`BOARD_LCD_FRAMEBUFFERS` in
@@ -141,7 +141,7 @@ panel keeps the canonical framebuffer as well, four in all, 1.5 MB more. Three f
 frame rate at rotation 0: dragging the thermostat dial in Flow A runs at about 47 fps with three or with
 one.
 
-To mount the panel turned, set `ER_DISPLAY_ROTATION` (0, 90, 180 or 270) in `main/CMakeLists.txt`. The
+To mount the panel turned, set `ER_DISPLAY_ROTATION` (0, 90, 180, or 270) in `main/CMakeLists.txt`. The
 host hands it to `er_set_display_rotation()` before the backend comes up; the backend reads it from the
 engine and turns each region onto the panel with `er_rotate_copy()`, and the touch driver passes its
 points through as read. At 90 and 270 the app runs at 480×800.
@@ -174,6 +174,12 @@ pixels through an `esp_lcd` panel handle.
   IDF feature that dual-core rendering needs. Flash above 80 MHz depends on the flash chip, so on
   another board drop both to 80 MHz if it fails to boot. A quad-PSRAM board needs
   `CONFIG_SPIRAM_MODE_QUAD`.
+- **Flash, PSRAM, and the panel share one bus.** The panel is refilled from PSRAM all the time, and an
+  image read from flash holds the bus while it repaints, so a large one can starve the refill, and the
+  picture shakes. The flash runs in quad I/O (`board.c` refuses a build in DIO), and full-screen art
+  should be baked with the asset pipeline's `format: 'rgb565'` option, which halves what each repaint
+  reads; an 800×480 background in the default ARGB8888 shakes the panel for a moment each time it is
+  drawn.
 - **First boot pauses** while the bytecode loader reads about 940 KB; that is not a hang.
 - **The package slots** are found by their labels, `erb_a` and `erb_b`; keep the labels if you resize them, and
   size each at or above your `.erpkg` plus 4 KB (5 MB by default).

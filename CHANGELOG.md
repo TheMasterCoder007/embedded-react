@@ -77,6 +77,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Fixed
 
+- The ESP32-S3 example's panel no longer shakes or flickers when a repaint reads a large image from flash: the flash
+  runs in quad I/O, and the S3 guide says to bake full-screen art as RGB565.
 - In Flow A, an animation the engine can't start calls its `start()` callback with `finished: false`, and no longer
   leaves later animations without a callback.
 - The ESP32-S3 example's Flow B hot reload firmware boots again: its main stack no longer takes the internal RAM
