@@ -106,7 +106,13 @@ enum
 {
     ERB_SECTION_PROGRAM = 4,
     ERB_SECTION_DEBUG = 5,
+    ERB_SECTION_ASSETS_REFERENCE = 6, /**< In place of the asset pack: the pack the firmware must supply. */
 };
+
+/** @brief An assets reference section: the pack's CRC-32 (er_crc32) and its length. */
+#define ERB_ASSETS_REFERENCE_CRC_AT 0u
+#define ERB_ASSETS_REFERENCE_BYTES_AT 4u
+#define ERB_ASSETS_REFERENCE_SIZE 8u
 
 /** @brief Header flag bits. */
 #define ERB_FLAG_DEBUG 0x0001u

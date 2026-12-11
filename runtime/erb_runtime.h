@@ -145,6 +145,8 @@ typedef enum
     ERB_ERROR_NATIVE,       /**< A native import reported failure. */
     ERB_ERROR_STALE_NODE,   /**< A node handle outlived its node (debug packages only). */
     ERB_ERROR_OUT_OF_NODES, /**< The engine couldn't give a node. */
+    /* Load, added after the debugger's tools took the numbers above */
+    ERB_ERROR_OTHER_ASSETS, /**< Sent without its asset pack, and the firmware doesn't keep that pack. */
     ERB_STATUS_COUNT_,
 } ErbStatus;
 
@@ -185,6 +187,10 @@ typedef struct
     void (*log)(const char* line, void* context);           /**< Reports and console.* lines, one each; may be NULL. */
     void (*on_fault)(const ErbError* error, void* context); /**< NULL: erb_show_error(). */
     void* context;                                          /**< Passed to natives, log and on_fault. */
+    /** The asset pack a package that left its own out uses, 4-byte aligned and kept while such an app runs; NULL if
+        the firmware has none. erb_package_assets() finds the one in a package. */
+    const void* assets;
+    uint32_t assets_bytes; /**< Its length. */
 } ErbConfig;
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -208,6 +214,18 @@ bool erb_load(const void* package, size_t package_bytes, const ErbConfig* config
 
 /** @brief Tears the running app down: timers, animations, nodes, registered assets and the arena. */
 void erb_unload(void);
+
+/**
+ * @brief Finds a package's asset pack, for ErbConfig::assets: the pack a package sent without one may use.
+ *
+ * @param[in]  package        The container, 4-byte aligned.
+ * @param[in]  package_bytes  Its length, or an upper bound.
+ * @param[out] assets         Receives the pack, in place in the package.
+ * @param[out] assets_bytes   Receives its length.
+ *
+ * @return true when @p package is a whole Flow B package with an asset pack.
+ */
+bool erb_package_assets(const void* package, size_t package_bytes, const void** assets, uint32_t* assets_bytes);
 
 /** @brief Advances the app's timers. Call each frame, before er_commit(). */
 void erb_tick(uint32_t elapsed_ms);

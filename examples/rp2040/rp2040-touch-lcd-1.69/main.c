@@ -380,7 +380,11 @@ static void host_log(const char* line, void* context)
 /** @brief How long the frame pacer waits between polls while it has time to spare. */
 #define RELOAD_POLL_US 200U
 
+/** @brief How long a host that stops part way through a package is waited for before the frame loop runs again. */
+#define RELOAD_QUIET_MS 250U
+
 static ErbPackageReload s_reload;
+static uint32_t s_reload_read_ms; /**< When the USB port last had bytes. */
 static uint32_t s_reload_buffer[ERB_PACKAGE_RELOAD_BUFFER_BYTES(RELOAD_CHUNK_BYTES) / sizeof(uint32_t)];
 
 static bool erase_slot(unsigned slot, uint32_t offset, uint32_t bytes, void* context)
@@ -415,6 +419,7 @@ static bool reload_poll(void)
     {
         return false;
     }
+    s_reload_read_ms = now_ms();
     watchdog_enable(ER_WATCHDOG_BOOT_MS, true);
     const bool started = erb_package_reload_feed(&s_reload, bytes, count);
     watchdog_enable(ER_WATCHDOG_MS, true);
@@ -704,10 +709,15 @@ int main(void)
         const absolute_time_t frame_end =
             make_timeout_time_ms(used < ER_TARGET_FRAME_MS ? ER_TARGET_FRAME_MS - used : 0U);
         bool started = reload_poll();
-        while (!time_reached(frame_end))
+        /* A package part way in is waited for here, with no frame between its chunks: the app is about to be
+         * replaced. A host that goes quiet gets the frame loop back. */
+        s_reload_read_ms = now_ms();
+        while (!time_reached(frame_end)
+               || (erb_package_reload_receiving(&s_reload) && now_ms() - s_reload_read_ms < RELOAD_QUIET_MS))
         {
             sleep_us(RELOAD_POLL_US);
             started = reload_poll() || started;
+            watchdog_update();
         }
         if (started)
         {

@@ -108,28 +108,47 @@ static void host_log(const char* line, void* context)
 
 #if ER_HOTRELOAD
 /* The UART moves to the host's speed once the board is up, so the console reads at this rate from then on. Its RX ring
- * only has to hold a frame: the host waits for each reply, so nothing arrives while flash is being written. */
+ * is drained as a chunk comes in, and the host waits for each reply, so nothing arrives while flash is being written.
+ */
 #define RELOAD_UART UART_NUM_0
 #define RELOAD_UART_BAUD 460800
-#define RELOAD_CHUNK_BYTES 1024U
+#define RELOAD_CHUNK_BYTES 4096U
 #define RELOAD_UART_RX_BYTES 2048
 #define RELOAD_READ_BYTES 128
 
-static ErbPackageReload s_reload;
-static uint32_t s_reload_buffer[ERB_PACKAGE_RELOAD_BUFFER_BYTES(RELOAD_CHUNK_BYTES) / sizeof(uint32_t)];
+/* How long one read waits for the next bytes of a package, and how long a silent host is waited for before the frame
+ * loop runs again. */
+#define RELOAD_READ_WAIT_MS 10
+#define RELOAD_QUIET_MS 250
 
-/** @brief Hands the receiver everything the UART has. */
+/* From the heap, once the board is up: as static data the receiver takes the RAM FreeRTOS starts its first tasks from.
+ */
+static ErbPackageReload* s_reload;
+
+/** @brief Hands the receiver everything the UART has. A package part way in is waited for here, with no frame between
+ *         its chunks, since the app is about to be replaced. */
 static void reload_poll(void)
 {
+    if (!s_reload)
+    {
+        return;
+    }
     uint8_t bytes[RELOAD_READ_BYTES];
+    int64_t last_read_us = esp_timer_get_time();
     for (;;)
     {
-        const int count = uart_read_bytes(RELOAD_UART, bytes, sizeof(bytes), 0);
-        if (count <= 0)
+        const bool receiving = erb_package_reload_receiving(s_reload);
+        const int count =
+            uart_read_bytes(RELOAD_UART, bytes, sizeof(bytes), receiving ? pdMS_TO_TICKS(RELOAD_READ_WAIT_MS) : 0);
+        if (count > 0)
+        {
+            erb_package_reload_feed(s_reload, bytes, (size_t)count);
+            last_read_us = esp_timer_get_time();
+        }
+        else if (!receiving || esp_timer_get_time() - last_read_us >= RELOAD_QUIET_MS * US_PER_MS)
         {
             return;
         }
-        erb_package_reload_feed(&s_reload, bytes, (size_t)count);
     }
 }
 #endif
@@ -237,15 +256,25 @@ static void load_package(bool touch)
         }
     }
 #if ER_HOTRELOAD
-    erb_package_reload_init(&s_reload, &slots, &config, &boot, s_reload_buffer, RELOAD_CHUNK_BYTES, host_log, NULL);
-    if (uart_driver_install(RELOAD_UART, RELOAD_UART_RX_BYTES, 0, 0, NULL, 0) == ESP_OK
-        && uart_set_baudrate(RELOAD_UART, RELOAD_UART_BAUD) == ESP_OK)
+    ErbPackageReload* reload = malloc(sizeof(*reload));
+    uint32_t* reload_buffer = malloc(ERB_PACKAGE_RELOAD_BUFFER_BYTES(RELOAD_CHUNK_BYTES));
+    const bool installed =
+        reload && reload_buffer && uart_driver_install(RELOAD_UART, RELOAD_UART_RX_BYTES, 0, 0, NULL, 0) == ESP_OK;
+    if (installed && uart_set_baudrate(RELOAD_UART, RELOAD_UART_BAUD) == ESP_OK)
     {
+        erb_package_reload_init(reload, &slots, &config, &boot, reload_buffer, RELOAD_CHUNK_BYTES, host_log, NULL);
+        s_reload = reload;
         ESP_LOGI(TAG, "on-device hot reload ready, at %d baud", RELOAD_UART_BAUD);
     }
     else
     {
-        ESP_LOGE(TAG, "hot reload disabled: the UART driver didn't start");
+        if (installed)
+        {
+            uart_driver_delete(RELOAD_UART);
+        }
+        free(reload_buffer);
+        free(reload);
+        ESP_LOGE(TAG, "hot reload disabled: no RAM for the receiver, or the UART driver didn't start");
     }
 #endif
 }
@@ -309,7 +338,10 @@ static void run_app(void)
                     embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                     touch_down = false;
 #if ER_HOTRELOAD
-                    erb_package_reload_tap(&s_reload);
+                    if (s_reload)
+                    {
+                        erb_package_reload_tap(s_reload);
+                    }
 #endif
                 }
             }

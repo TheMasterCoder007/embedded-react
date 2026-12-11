@@ -309,6 +309,10 @@ typedef struct
 
     uint8_t assets[1024];
     uint32_t assets_length;
+    bool assets_by_reference;       /**< Leave the pack out, and name it in an assets reference section. */
+    uint32_t assets_reference_crc;  /**< 0: the pack's own. */
+    uint32_t assets_reference_size; /**< The section's length; 0 means ERB_ASSETS_REFERENCE_SIZE. */
+    bool assets_twice;              /**< The pack and a reference to it. */
 
     /* Ways to break the container and directory that the structs above can't express. */
     bool omit[ERB_TABLE_COUNT_]; /**< Leave a table out of the directory. */
@@ -970,9 +974,22 @@ static uint32_t tpkg_build(const TPkg* package, uint8_t* out)
     const uint32_t count_at = container.length;
     tb_u32(&container, 0u);
     uint32_t section_count = 0;
-    if (package->assets_length)
+    if (package->assets_length && (!package->assets_by_reference || package->assets_twice))
     {
         tpkg_section(&container, ER_SECTION_ASSET_PACK, package->assets, package->assets_length, &section_count);
+    }
+    if (package->assets_by_reference)
+    {
+        uint8_t reference[ERB_ASSETS_REFERENCE_SIZE + 4u] = {0};
+        tb_put32(reference + ERB_ASSETS_REFERENCE_CRC_AT,
+                 package->assets_reference_crc ? package->assets_reference_crc
+                                               : er_crc32(package->assets, package->assets_length));
+        tb_put32(reference + ERB_ASSETS_REFERENCE_BYTES_AT, package->assets_length);
+        tpkg_section(&container,
+                     ERB_SECTION_ASSETS_REFERENCE,
+                     reference,
+                     package->assets_reference_size ? package->assets_reference_size : ERB_ASSETS_REFERENCE_SIZE,
+                     &section_count);
     }
     tpkg_section(&container, ERB_SECTION_PROGRAM, program, program_buffer.length, &section_count);
     if (package->program_twice)

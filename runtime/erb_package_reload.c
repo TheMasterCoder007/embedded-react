@@ -16,6 +16,7 @@
 
 #include "erb_package_reload.h"
 
+#include "er_container.h"
 #include "er_error_screen.h"
 
 #include <stdarg.h>
@@ -103,12 +104,58 @@ static void report_status(ErbPackageReload* reload, ErbStatus status, const char
     report_failure(reload, &error);
 }
 
+/**
+ * @brief Whether the firmware's asset pack is clear of the slots, where no package can be written over it.
+ *
+ * @param[in] reload  The receiver.
+ */
+static bool assets_outside_slots(const ErbPackageReload* reload)
+{
+    const uintptr_t assets = (uintptr_t)reload->config.assets;
+    for (unsigned slot = 0; slot < ERB_PACKAGE_SLOT_COUNT; slot++)
+    {
+        const uintptr_t base = (uintptr_t)reload->slots.slots[slot].base;
+        if (assets < base + reload->slots.slots[slot].bytes && assets + reload->config.assets_bytes > base)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Frames
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * @brief Starts on a package: clears the staging slot's header first, so it can't read as whole until it is.
+ * @brief Erases the staging slot's header and the room a package takes, a block at a time so flash can use its
+ *        larger, faster erase.
+ *
+ * @param[in] reload         The receiver.
+ * @param[in] package_bytes  The package's length.
+ *
+ * @return false when an erase failed.
+ */
+static bool erase_for(ErbPackageReload* reload, uint32_t package_bytes)
+{
+    const uint32_t used = ERB_PACKAGE_SLOT_HEADER_BYTES + package_bytes;
+    const uint32_t over = used % ERB_PACKAGE_SLOT_SECTOR_BYTES;
+    const uint32_t end = over ? used + ERB_PACKAGE_SLOT_SECTOR_BYTES - over : used;
+    for (uint32_t offset = 0u; offset < end; offset += ERB_PACKAGE_SLOT_BLOCK_BYTES)
+    {
+        const uint32_t left = end - offset;
+        const uint32_t bytes = left < ERB_PACKAGE_SLOT_BLOCK_BYTES ? left : ERB_PACKAGE_SLOT_BLOCK_BYTES;
+        if (!reload->slots.erase((unsigned)reload->staging, offset, bytes, reload->slots.context))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Starts on a package: erases the staging slot's header and the room the package takes, so the slot can't read
+ *        as whole until it is.
  *
  * @param[in] reload         The receiver.
  * @param[in] package_bytes  The package's length.
@@ -138,15 +185,26 @@ static void begin(ErbPackageReload* reload, uint32_t package_bytes)
         report_status(reload, ERB_ERROR_SLOT, "the running package has no header: reset the board before saving again");
         return;
     }
-    if (!reload->slots.erase((unsigned)reload->staging, 0u, ERB_PACKAGE_SLOT_HEADER_BYTES, reload->slots.context))
+    /* The host sends begin again while it waits, and nothing is written yet, so the slot is still erased. */
+    const bool erased = reload->receiving && reload->received == 0u && reload->package_bytes == package_bytes;
+    if (!erased && !erase_for(reload, package_bytes))
     {
-        report_status(reload, ERB_ERROR_SLOT, "erasing the staging slot's header failed");
+        reload->receiving = false;
+        report_status(reload, ERB_ERROR_SLOT, "erasing the staging slot failed");
         return;
     }
     reload->package_bytes = package_bytes;
     reload->received = 0u;
-    reload->erased_to = ERB_PACKAGE_SLOT_HEADER_BYTES;
     reload->receiving = true;
+    if (reload->keeps_assets)
+    {
+        say(reload,
+            "erb reload: ready %lu assets %08lx %lu",
+            (unsigned long)reload->chunk_bytes,
+            (unsigned long)reload->assets_crc,
+            (unsigned long)reload->config.assets_bytes);
+        return;
+    }
     say(reload, "erb reload: ready %lu", (unsigned long)reload->chunk_bytes);
 }
 
@@ -185,7 +243,7 @@ static bool apply(ErbPackageReload* reload)
 }
 
 /**
- * @brief Writes one chunk, erasing what it lands on first, and loads the package after the last.
+ * @brief Writes one chunk, and loads the package after the last.
  *
  * @param[in] reload       The receiver.
  * @param[in] frame_bytes  The frame's payload length.
@@ -222,15 +280,6 @@ static bool chunk(ErbPackageReload* reload, size_t frame_bytes)
 
     const unsigned slot = (unsigned)reload->staging;
     const uint32_t flash_offset = ERB_PACKAGE_SLOT_HEADER_BYTES + offset;
-    while (reload->erased_to < flash_offset + padded)
-    {
-        if (!reload->slots.erase(slot, reload->erased_to, ERB_PACKAGE_SLOT_SECTOR_BYTES, reload->slots.context))
-        {
-            report_status(reload, ERB_ERROR_SLOT, "erasing the staging slot failed");
-            return false;
-        }
-        reload->erased_to += ERB_PACKAGE_SLOT_SECTOR_BYTES;
-    }
     if (!reload->slots.program(slot, flash_offset, data, padded, reload->slots.context))
     {
         report_status(reload, ERB_ERROR_SLOT, "programming the staging slot failed");
@@ -263,6 +312,17 @@ void erb_package_reload_init(ErbPackageReload* reload,
     reload->log_context = log_context;
     reload->active = boot->active;
     reload->staging = boot->staging;
+    if (config->assets && config->assets_bytes && assets_outside_slots(reload))
+    {
+        reload->keeps_assets = true;
+        reload->assets_crc = er_crc32((const uint8_t*)config->assets, config->assets_bytes);
+    }
+    else
+    {
+        /* A package without a pack is then refused, not run from a pack the next package erases. */
+        reload->config.assets = NULL;
+        reload->config.assets_bytes = 0u;
+    }
     er_hotreload_init(&reload->parser, (uint8_t*)buffer, ERB_PACKAGE_RELOAD_BUFFER_BYTES(chunk_bytes));
 }
 
@@ -303,6 +363,11 @@ bool erb_package_reload_feed(ErbPackageReload* reload, const uint8_t* data, size
         }
     }
     return started;
+}
+
+bool erb_package_reload_receiving(const ErbPackageReload* reload)
+{
+    return reload->receiving;
 }
 
 void erb_package_reload_tap(ErbPackageReload* reload)

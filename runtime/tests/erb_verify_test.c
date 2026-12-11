@@ -1853,6 +1853,50 @@ static void test_panel_debug(void)
     EXPECT(ERB_ERROR_DEBUG, "an empty debug section");
 }
 
+/** @brief A package that leaves its pack out, and the pack the firmware keeps for it. */
+static TPkg* base_by_reference(void)
+{
+    static uint32_t kept[256];
+    base()->assets_by_reference = true;
+    memcpy(kept, s_package_spec.assets, s_package_spec.assets_length);
+    s_config.assets = kept;
+    s_config.assets_bytes = s_package_spec.assets_length;
+    return &s_package_spec;
+}
+
+static void test_assets_reference(void)
+{
+    base_by_reference();
+    EXPECT(ERB_OK, "a package without its pack, on a firmware that keeps the same one");
+    base()->assets_by_reference = true;
+    EXPECT(ERB_ERROR_OTHER_ASSETS, "the same package on a firmware that keeps none");
+    base_by_reference()->assets_reference_crc = 0x12345678u;
+    EXPECT(ERB_ERROR_OTHER_ASSETS, "a package built against another pack");
+    base_by_reference();
+    s_config.assets_bytes -= 4u;
+    EXPECT(ERB_ERROR_OTHER_ASSETS, "a firmware pack of another length");
+    base_by_reference();
+    s_config.assets = (const uint8_t*)s_config.assets + 1;
+    EXPECT(ERB_ERROR_OTHER_ASSETS, "a firmware pack off a word boundary");
+    base_by_reference()->assets_reference_size = 4u;
+    EXPECT(ERB_ERROR_NOT_FLOW_B, "a short assets reference");
+    base_by_reference()->assets_twice = true;
+    EXPECT(ERB_ERROR_NOT_FLOW_B, "a pack and a reference to one");
+
+    /* The pack inside a package is the one a firmware keeps. */
+    base();
+    const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
+    const void* assets = NULL;
+    uint32_t assets_bytes = 0u;
+    CHECK(erb_package_assets(s_package, length, &assets, &assets_bytes), "a package's pack is found");
+    CHECK(assets_bytes == s_package_spec.assets_length && memcmp(assets, s_package_spec.assets, assets_bytes) == 0,
+          "in place, whole");
+    base()->assets_length = 0u;
+    CHECK(!erb_package_assets(s_package, tpkg_build(&s_package_spec, (uint8_t*)s_package), &assets, &assets_bytes),
+          "a package with none has none to find");
+    CHECK(!erb_package_assets(NULL, 0u, &assets, &assets_bytes), "nor has no package");
+}
+
 static void test_assets(void)
 {
     base()->assets_length = 20u;
@@ -2215,6 +2259,7 @@ int main(void)
     test_debug();
     test_panel_debug();
     test_assets();
+    test_assets_reference();
     test_fonts();
     test_image_index();
     test_messages();

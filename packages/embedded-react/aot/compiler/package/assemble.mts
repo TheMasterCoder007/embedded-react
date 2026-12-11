@@ -24,9 +24,11 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 import {
+  SECTION_ASSETS_REFERENCE,
   SECTION_ASSET_PACK,
   SECTION_DEBUG,
   SECTION_PROGRAM,
+  assetsReferenceOf,
   emitPackageContainer,
 } from '../../../assets/emit-container.mts';
 import {lowerApp} from '../lower.mts';
@@ -89,6 +91,7 @@ export interface PackageFile {
 
 const SECTION_NAMES: Record<number, string> = {
   [SECTION_ASSET_PACK]: 'assets',
+  [SECTION_ASSETS_REFERENCE]: 'assets reference',
   [SECTION_PROGRAM]: 'program',
   [SECTION_DEBUG]: 'debug',
 };
@@ -192,16 +195,20 @@ export function assemblePackage(
  *
  * @param result  The compiled program.
  * @param assetPack  The baked asset pack, or nothing when the app has no assets.
+ * @param options.withoutAssets  Leave the pack out and name it, for a firmware that keeps the same one.
  *
  * @returns The package.
  */
 export function packPackage(
   result: PackageResult,
   assetPack?: Uint8Array,
+  {withoutAssets = false}: {withoutAssets?: boolean} = {},
 ): PackageFile {
+  const byReference = withoutAssets && !!assetPack?.length;
   const {bytes, sections} = emitPackageContainer({
     program: result.program,
-    assetPack,
+    assetPack: byReference ? undefined : assetPack,
+    assetsReference: byReference ? assetsReferenceOf(assetPack!) : undefined,
     debug: result.release ? undefined : result.debug,
   });
   return {

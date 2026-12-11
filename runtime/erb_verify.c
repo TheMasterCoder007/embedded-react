@@ -307,7 +307,31 @@ static bool is_wide(uint8_t type)
  - Container, header, panel and needs (steps 1 to 5)
  ---------------------------------------------------------------------------------------------------------------------*/
 
-static bool check_container(const void* package, size_t package_bytes, ErbProgram* program, ErbError* error)
+/** @brief Points the program at the firmware's asset pack, when it is the one the package was built against. */
+static bool
+use_firmware_assets(const ErbConfig* config, const ErContainerSection* reference, ErbProgram* program, ErbError* error)
+{
+    if (reference->length != ERB_ASSETS_REFERENCE_SIZE)
+    {
+        return fail(error, ERB_ERROR_NOT_FLOW_B, "malformed assets reference");
+    }
+    if (!config->assets || !erb_aligned4((uintptr_t)config->assets))
+    {
+        return fail(error, ERB_ERROR_OTHER_ASSETS, "the firmware keeps no asset pack");
+    }
+    if (config->assets_bytes != erb_u32(reference->data + ERB_ASSETS_REFERENCE_BYTES_AT)
+        || er_crc32((const uint8_t*)config->assets, config->assets_bytes)
+               != erb_u32(reference->data + ERB_ASSETS_REFERENCE_CRC_AT))
+    {
+        return fail(error, ERB_ERROR_OTHER_ASSETS, "the firmware's asset pack has another length or CRC");
+    }
+    program->assets = (const uint8_t*)config->assets;
+    program->assets_length = config->assets_bytes;
+    return true;
+}
+
+static bool check_container(
+    const void* package, size_t package_bytes, const ErbConfig* config, ErbProgram* program, ErbError* error)
 {
     ErContainer container;
     if (er_container_read(package, package_bytes, &container) != ER_CONTAINER_OK)
@@ -323,12 +347,20 @@ static bool check_container(const void* package, size_t package_bytes, ErbProgra
         return fail(error, ERB_ERROR_NOT_FLOW_B, "container tag is not erb");
     }
     uint32_t programs = 0;
+    const ErContainerSection* reference = NULL;
     for (uint32_t index = 0; index < container.section_count; index++)
     {
         const ErContainerSection* section = &container.sections[index];
         const bool aligned = erb_aligned4((uintptr_t)(section->data - (const uint8_t*)package));
         switch (section->type)
         {
+            case ERB_SECTION_ASSETS_REFERENCE:
+                if (reference || !aligned)
+                {
+                    return fail(error, ERB_ERROR_NOT_FLOW_B, "second or unaligned assets reference");
+                }
+                reference = section;
+                break;
             case ER_SECTION_BYTECODE:
             case ER_SECTION_VENDOR_BYTECODE:
                 return fail(error, ERB_ERROR_NOT_FLOW_B, "QuickJS bytecode section");
@@ -363,6 +395,14 @@ static bool check_container(const void* package, size_t package_bytes, ErbProgra
     if (!programs)
     {
         return fail(error, ERB_ERROR_NOT_FLOW_B, "no program section");
+    }
+    if (reference)
+    {
+        if (program->assets)
+        {
+            return fail(error, ERB_ERROR_NOT_FLOW_B, "an asset pack and an assets reference");
+        }
+        return use_firmware_assets(config, reference, program, error);
     }
     return true;
 }
@@ -3178,7 +3218,7 @@ bool erb_verify(
         return fail(error, ERB_ERROR_NO_PACKAGE, "no package");
     }
     /* Tapes and interpolations come before bindings, which name them, so the tables are checked in this order. */
-    return check_container(package, package_bytes, program, error) && check_header(config, program, error)
+    return check_container(package, package_bytes, config, program, error) && check_header(config, program, error)
            && check_directory(program, error) && check_data_tables(program, error) && check_arena(program, error)
            && check_slots(program, error) && check_assets(config, program, error) && check_props(program, error)
            && check_functions(program, error) && check_tapes(program, error) && check_interps(program, error)

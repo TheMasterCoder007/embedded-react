@@ -26,6 +26,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `embedded-react flash` and `pack` take `--board esp32-p4`.
 - The thermostat demo's Flow B build has Wi-Fi, time zone and a network clock on boards with the example `wifi`
   native module, as the ESP32-P4 example has.
+- Flow B hot reload sends only the program when the firmware keeps the app's asset pack and the save didn't change
+  it. A firmware sets `ErbConfig::assets`, which `erb_package_assets()` finds in a built-in package.
 - The on-screen keyboard draws the key under the finger pressed, in both flows. `setKeyboardConfig` takes
   `keyPressedColor`.
 - A held character or backspace key on the on-screen keyboard repeats, in both flows. `setKeyboardConfig` takes
@@ -63,11 +65,17 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - The QuickJS bridge's node handles and animation completions follow the engine's pools; `ER_BRIDGE_MAX_HANDLES`
   and `ER_BRIDGE_MAX_ANIM_COMPLETIONS` are gone.
 - `ERUI_VECTOR_EDGE_CACHE` is gone: `ERUI_VECTOR_CACHE_NODES=0` compiles the edge cache out.
+- Flow B hot reload erases the room a package takes up front, in 64 KB blocks, so a whole package lands sooner.
+- The ESP32-S3, ESP32-2432S028R and RP2040 examples read a package's chunks without a frame between them, and the
+  ESP32-2432S028R takes 4 KB chunks.
 
 ### Fixed
 
 - In Flow A, an animation the engine can't start calls its `start()` callback with `finished: false`, and no longer
   leaves later animations without a callback.
+- The ESP32-S3 example's Flow B hot reload firmware boots again: its main stack no longer takes the internal RAM
+  the build needs.
+- The ESP32-2432S028R example's hot reload firmware boots again: its receiver comes from the heap.
 
 ## [0.27.0] - 2026-12-02
 ### Changed

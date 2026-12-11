@@ -46,17 +46,25 @@ A package is an ERCF container, the same `.erpkg` format Flow A uses, read by th
 `er_container_read()` in `runtime/`. The container format stays at version 1; Flow B only adds
 section types, and loaders already skip types they don't know.
 
-| Field               | Flow B value                                                                                       |
-| ------------------- | -------------------------------------------------------------------------------------------------- |
-| Magic, version, CRC | Unchanged: `ERCF`, 1, CRC-32 over everything after the CRC field                                   |
-| Tag                 | `erb`. A Flow A firmware rejects it at its tag check, and the Flow B runtime rejects anything else |
-| Section 0, padding  | As today                                                                                           |
-| Section 2, assets   | The ERPK asset pack, unchanged, registered in place                                                |
-| Section 4, program  | **New.** The Flow B program, described below. Exactly one                                          |
-| Section 5, debug    | **New, optional.** Bytecode offsets to source lines, for each panel. `--release` leaves it out     |
+| Field                       | Flow B value                                                                                                                                    |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Magic, version, CRC         | Unchanged: `ERCF`, 1, CRC-32 over everything after the CRC field                                                                                |
+| Tag                         | `erb`. A Flow A firmware rejects it at its tag check, and the Flow B runtime rejects anything else                                              |
+| Section 0, padding          | As today                                                                                                                                        |
+| Section 2, assets           | The ERPK asset pack, unchanged, registered in place                                                                                             |
+| Section 4, program          | **New.** The Flow B program, described below. Exactly one                                                                                       |
+| Section 5, debug            | **New, optional.** Bytecode offsets to source lines, for each panel. `--release` leaves it out                                                  |
+| Section 6, assets reference | **New, optional.** In place of section 2: `crc32 u32`, `bytes u32` of the asset pack the package was built against, which the firmware supplies |
 
 Sections 1 and 3 (QuickJS bytecode) never appear in a Flow B container. The emitter writes the asset
 pack, then the program, then the debug table.
+
+**A package without its assets.** [Hot reload](#hot-reload) sends a package with section 6 in place of section 2
+when the firmware already keeps the pack it was built against, so a save that changes only code doesn't send the
+fonts and images again. The loader takes the firmware's pack (`ErbConfig::assets`) when its length and CRC-32 are
+the section's, and uses it as it would the package's own. Any other pack, or none, refuses the package with
+"built against an asset pack this firmware doesn't keep". A package has section 2 or section 6, never both.
+`embedded-react build` always writes the whole package.
 
 **Alignment.** Every section that is read in place now starts on a 4-byte boundary relative to the
 container, not just the asset pack, and the emitter inserts padding sections to get there. The host
@@ -677,7 +685,8 @@ to 6 only read the new package, so a reload that fails there leaves the running 
 
 1. Read the container: magic, version, section bounds, CRC (`er_container_read`).
 2. Check the tag, and that there is exactly one program section and at most one asset pack and debug
-   section.
+   section. A package with an assets reference in the pack's place takes the firmware's pack, once its
+   length and CRC match.
 3. Check the header: format, ABI level, flags.
 4. Pick the first panel whose [check](#layout-checks) passes for the size the firmware passes. A size no
    check takes fails here.
@@ -736,40 +745,41 @@ reads them in place as words.
 Every rule here is checked once, at load. Each has a reason the error screen shows; the runtime's tests
 build a package that breaks one rule and check it is rejected with that reason.
 
-| Area      | Rule                                                                                                                                                                                                                                                                           | Reason shown                       |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
-| Container | `ERCF` magic, version 1, every section in bounds, the CRC matches                                                                                                                                                                                                              | not a package / corrupt            |
-| Container | The tag is `erb`; one program section; at most one asset pack and one debug section; each 4-aligned                                                                                                                                                                            | not a Flow B package               |
-| Header    | `format_major` equal, `format_minor` not newer, flag bits known                                                                                                                                                                                                                | built for a newer runtime          |
-| Header    | `engine_abi` within the firmware's range                                                                                                                                                                                                                                       | built for engine ABI _n_           |
-| Header    | A check passes for the real size, and every check run is well formed                                                                                                                                                                                                           | no layout for _w_ × _h_            |
-| Header    | The panel's arena bytes, nodes and each need fit what the firmware reserves; every resource id is known and named once                                                                                                                                                         | needs _n_ B, firmware reserves _m_ |
-| Tables    | Every table in the section's bounds, 4-aligned, for a declared panel or every panel; none of the panel's tables overlapping another or listed twice; a length that is a whole number of records                                                                                | malformed table                    |
-| Tables    | The required tables are present (`arena`, `slots`, `templates`, `functions`, `types`, `code`); no unknown table id                                                                                                                                                             | malformed table                    |
-| Strings   | Every offset in bounds and in order; every string NUL-terminated inside the table and valid UTF-8                                                                                                                                                                              | malformed string                   |
-| Arena     | Regions inside `arena_bytes`, aligned, not overlapping; their sum is what the panel declares                                                                                                                                                                                   | bad arena layout                   |
-| Slots     | A known type; inside its region, aligned to its type; not overlapping; a dirty bit in range for tracked slots; a valid `init` for the type; an enum set or row layout that exists; no more animated values than the needs declare                                              | bad state layout                   |
-| Lists     | Row fields inside the row size, a known type, a cap for each string field; the pool holds `cap` rows                                                                                                                                                                           | bad state layout                   |
-| Props     | Every prop id is in the firmware's ABI table; the value's kind matches the prop's; an enum value in range; a string index valid and, for a text prop, not past the firmware's cap; an image name in the asset pack or built in                                                 | bad prop                           |
-| Templates | Known node types; child counts consistent, so the pre-order list is one tree; a node count within the panel's; handle slots of type `node`; an element's children allowed for its type                                                                                         | bad template                       |
-| Bindings  | Each event bound to a function of the matching kind; each animated binding to an animated-value slot and an animatable prop that isn't a color; each interpolated one to an interpolation onto colors exactly when its prop is a color; each tape index valid                  | bad binding                        |
-| Interps   | An animated-value slot; 2 to `ER_INTERPOLATE_MAX_POINTS` points; known flags and extrapolation modes                                                                                                                                                                           | bad animation                      |
-| Anims     | A known kind and easing; a group's children are later records and no child has two parents; at most `ERUI_MAX_GROUP_ENTRIES` children; the target a `node` or `anim` slot; the prop animatable                                                                                 | bad animation                      |
-| Tapes     | Each tape's floats parse as ops with their argument counts and fit `ERUI_VECTOR_TAPE_MAX`; paint and gradient counts within the firmware's caps; every paint, gradient and stop index in range; 2 to `ER_VECTOR_GRADIENT_MAX_STOPS` stops                                      | bad vector tape                    |
-| Functions | Code in bounds; register count and types valid; parameters and result typed; ends in `RET` or `TRAP`, so it can't run off its end; at most one resize function                                                                                                                 | bad function                       |
-| Code      | Every opcode known to this format; every register operand below the frame size and of the type the opcode takes; `int64`, `double` and `node` registers on an even cell                                                                                                        | bad bytecode                       |
-| Code      | Every slot, constant, string, enum, prop, template, animation, tape and import index in range, and of the kind the opcode takes; `SET` only to writable slots; an enum write from the slot's own set                                                                           | bad bytecode                       |
-| Code      | Branch targets inside the function, on an instruction; only `LOOP` branches backward, on a counter set by `LOOPSET` with a constant bound and written by nothing else                                                                                                          | bad control flow                   |
-| Code      | `EVT` only in a function the runtime enters with an event of that kind                                                                                                                                                                                                         | bad bytecode                       |
-| Calls     | `CALL` targets a helper later in the table, with matching parameter and result types, so the call graph has no cycle                                                                                                                                                           | recursive call                     |
-| Calls     | The deepest frame sum from any entry point fits the register stack region                                                                                                                                                                                                      | stack too deep                     |
-| Imports   | Every import resolves to a native function the firmware registered with the same name, version and signature, unless it names an optional module, below `ERB_MAX_OPTIONAL_MODULES`                                                                                             | missing native module _name_       |
-| Events    | Every native event handler is a native event function whose parameters are its event's, and the event resolves to one the firmware registered (with no callback) with the same name, version and signature. Only an optional module's event has no handler, or may be missing  | missing native module _name_       |
-| Inputs    | Unique names, sorted, each on a slot of a type the host can set                                                                                                                                                                                                                | bad input                          |
-| Keyboard  | Whole records; each layout, layer and row names the runs after the ones before it, with 1 to 255 layers, rows or keys; every key a known type with valid strings, one that types something has its text, and one that switches layer stays in its layout                       | malformed table                    |
-| Keyboard  | No more layouts, layers, rows and keys than `ERB_MAX_KEYBOARD_LAYOUTS`, `ERB_MAX_KEYBOARD_LAYERS`, `ERB_MAX_KEYBOARD_ROWS` and `ERB_MAX_KEYBOARD_KEYS`                                                                                                                         | needs more than firmware reserves  |
-| Debug     | Each table for a declared panel or all; one at most for this panel. Its `build_id` matches; parts in order, not overlapping; `function_count` is the program's; entries sorted, each on an instruction; each `file` and name an index into its strings, checked like `strings` | debug table does not match         |
-| Assets    | The pack passes the check-only pass (images have a size and word-aligned pixels, fonts are drawable, with word-aligned glyph tables); its fonts fit the firmware's font storage and the font registry                                                                          | asset pack failed to load          |
+| Area      | Rule                                                                                                                                                                                                                                                                           | Reason shown                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Container | `ERCF` magic, version 1, every section in bounds, the CRC matches                                                                                                                                                                                                              | not a package / corrupt                                                                            |
+| Container | The tag is `erb`; one program section; at most one asset pack and one debug section; each 4-aligned                                                                                                                                                                            | not a Flow B package                                                                               |
+| Header    | `format_major` equal, `format_minor` not newer, flag bits known                                                                                                                                                                                                                | built for a newer runtime                                                                          |
+| Header    | `engine_abi` within the firmware's range                                                                                                                                                                                                                                       | built for engine ABI _n_                                                                           |
+| Header    | A check passes for the real size, and every check run is well formed                                                                                                                                                                                                           | no layout for _w_ × _h_                                                                            |
+| Header    | The panel's arena bytes, nodes and each need fit what the firmware reserves; every resource id is known and named once                                                                                                                                                         | needs _n_ B, firmware reserves _m_                                                                 |
+| Tables    | Every table in the section's bounds, 4-aligned, for a declared panel or every panel; none of the panel's tables overlapping another or listed twice; a length that is a whole number of records                                                                                | malformed table                                                                                    |
+| Tables    | The required tables are present (`arena`, `slots`, `templates`, `functions`, `types`, `code`); no unknown table id                                                                                                                                                             | malformed table                                                                                    |
+| Strings   | Every offset in bounds and in order; every string NUL-terminated inside the table and valid UTF-8                                                                                                                                                                              | malformed string                                                                                   |
+| Arena     | Regions inside `arena_bytes`, aligned, not overlapping; their sum is what the panel declares                                                                                                                                                                                   | bad arena layout                                                                                   |
+| Slots     | A known type; inside its region, aligned to its type; not overlapping; a dirty bit in range for tracked slots; a valid `init` for the type; an enum set or row layout that exists; no more animated values than the needs declare                                              | bad state layout                                                                                   |
+| Lists     | Row fields inside the row size, a known type, a cap for each string field; the pool holds `cap` rows                                                                                                                                                                           | bad state layout                                                                                   |
+| Props     | Every prop id is in the firmware's ABI table; the value's kind matches the prop's; an enum value in range; a string index valid and, for a text prop, not past the firmware's cap; an image name in the asset pack or built in                                                 | bad prop                                                                                           |
+| Templates | Known node types; child counts consistent, so the pre-order list is one tree; a node count within the panel's; handle slots of type `node`; an element's children allowed for its type                                                                                         | bad template                                                                                       |
+| Bindings  | Each event bound to a function of the matching kind; each animated binding to an animated-value slot and an animatable prop that isn't a color; each interpolated one to an interpolation onto colors exactly when its prop is a color; each tape index valid                  | bad binding                                                                                        |
+| Interps   | An animated-value slot; 2 to `ER_INTERPOLATE_MAX_POINTS` points; known flags and extrapolation modes                                                                                                                                                                           | bad animation                                                                                      |
+| Anims     | A known kind and easing; a group's children are later records and no child has two parents; at most `ERUI_MAX_GROUP_ENTRIES` children; the target a `node` or `anim` slot; the prop animatable                                                                                 | bad animation                                                                                      |
+| Tapes     | Each tape's floats parse as ops with their argument counts and fit `ERUI_VECTOR_TAPE_MAX`; paint and gradient counts within the firmware's caps; every paint, gradient and stop index in range; 2 to `ER_VECTOR_GRADIENT_MAX_STOPS` stops                                      | bad vector tape                                                                                    |
+| Functions | Code in bounds; register count and types valid; parameters and result typed; ends in `RET` or `TRAP`, so it can't run off its end; at most one resize function                                                                                                                 | bad function                                                                                       |
+| Code      | Every opcode known to this format; every register operand below the frame size and of the type the opcode takes; `int64`, `double` and `node` registers on an even cell                                                                                                        | bad bytecode                                                                                       |
+| Code      | Every slot, constant, string, enum, prop, template, animation, tape and import index in range, and of the kind the opcode takes; `SET` only to writable slots; an enum write from the slot's own set                                                                           | bad bytecode                                                                                       |
+| Code      | Branch targets inside the function, on an instruction; only `LOOP` branches backward, on a counter set by `LOOPSET` with a constant bound and written by nothing else                                                                                                          | bad control flow                                                                                   |
+| Code      | `EVT` only in a function the runtime enters with an event of that kind                                                                                                                                                                                                         | bad bytecode                                                                                       |
+| Calls     | `CALL` targets a helper later in the table, with matching parameter and result types, so the call graph has no cycle                                                                                                                                                           | recursive call                                                                                     |
+| Calls     | The deepest frame sum from any entry point fits the register stack region                                                                                                                                                                                                      | stack too deep                                                                                     |
+| Imports   | Every import resolves to a native function the firmware registered with the same name, version and signature, unless it names an optional module, below `ERB_MAX_OPTIONAL_MODULES`                                                                                             | missing native module _name_                                                                       |
+| Events    | Every native event handler is a native event function whose parameters are its event's, and the event resolves to one the firmware registered (with no callback) with the same name, version and signature. Only an optional module's event has no handler, or may be missing  | missing native module _name_                                                                       |
+| Inputs    | Unique names, sorted, each on a slot of a type the host can set                                                                                                                                                                                                                | bad input                                                                                          |
+| Keyboard  | Whole records; each layout, layer and row names the runs after the ones before it, with 1 to 255 layers, rows or keys; every key a known type with valid strings, one that types something has its text, and one that switches layer stays in its layout                       | malformed table                                                                                    |
+| Keyboard  | No more layouts, layers, rows and keys than `ERB_MAX_KEYBOARD_LAYOUTS`, `ERB_MAX_KEYBOARD_LAYERS`, `ERB_MAX_KEYBOARD_ROWS` and `ERB_MAX_KEYBOARD_KEYS`                                                                                                                         | needs more than firmware reserves                                                                  |
+| Debug     | Each table for a declared panel or all; one at most for this panel. Its `build_id` matches; parts in order, not overlapping; `function_count` is the program's; entries sorted, each on an instruction; each `file` and name an index into its strings, checked like `strings` | debug table does not match                                                                         |
+| Assets    | The pack passes the check-only pass (images have a size and word-aligned pixels, fonts are drawable, with word-aligned glyph tables); its fonts fit the firmware's font storage and the font registry                                                                          | asset pack failed to load                                                                          |
+| Assets    | A package with an assets reference: the section is 8 bytes and there is no asset pack beside it; the firmware keeps a pack, word-aligned, with the section's length and CRC-32                                                                                                 | built against an asset pack this firmware doesn't keep (a malformed section: not a Flow B package) |
 
 ### Run-time checks
 
@@ -899,6 +909,19 @@ package that fails to load leaves a running app under it until the next good loa
 and a package past one is rejected with the reason. The engine's pool sizes stay the engine's `ERUI_*`
 options. The runtime reads them at load time, so each is set once; its image name index follows
 `ERUI_IMAGE_REGISTRY_MAX`.
+
+A firmware with a package built into its image can keep that package's asset pack for hot reload, so
+[code-only saves](#hot-reload) leave the pack out:
+
+```c
+const void* assets;
+uint32_t assets_bytes;
+if (erb_package_assets(built_in_package, built_in_bytes, &assets, &assets_bytes))
+{
+    config.assets = assets;
+    config.assets_bytes = assets_bytes;
+}
+```
 
 `erb_input_find("steps")` looks an input up once, and `erb_input_set_int()` (or `_bool`, `_float`,
 `_string`) sets it after that. `erb_set_wall_clock()` sets the time `Date.now()` starts from.
@@ -1230,7 +1253,8 @@ the RAM for a whole package. The chunk size is the board's, stated in its first 
 | `hot reload: ok (...)`            | The new app is running                                         |
 | `hot reload: <reason>`            | It isn't, and why                                              |
 
-`PACKAGE_BEGIN` erases the staging slot's header, and each chunk erases the sectors it lands on. Then the whole package
+`PACKAGE_BEGIN` erases the staging slot's header and the room the package takes, 64 KB at a time so flash can use its
+larger erase, and the chunks are then only written. Then the whole package
 goes through `erb_load()`, in place:
 
 - Verification fails: the running app is untouched, and the error screen shows the reason over it until a tap or the
@@ -1243,6 +1267,21 @@ goes through `erb_load()`, in place:
 A slot's header is written only after its package has loaded, so a transfer cut short, or a reset at any point, leaves
 the board with the last package that did. The receiver keeps which slot is staging from the boot's result rather than
 reading the headers again, since a rejected package whose header wouldn't clear can read as the newest.
+
+**Code-only saves.** When the firmware keeps an asset pack (`ErbConfig::assets`), the `ready` reply names it:
+
+```
+erb reload: ready <chunk_bytes> assets <crc32, 8 hex digits> <bytes>
+```
+
+The host begins each save with the package [without its assets](#the-container). If the reply names the pack that
+package was built against, it sends that one. If not, it begins again with the whole package, as it does for a
+firmware that names no pack. So a save that changes a font or an image sends everything, and one that changes only
+code sends the program and debug sections. The slots then only need room for those.
+
+The pack the firmware keeps has to sit outside the slots, such as the one in a package built into the image: a pack
+in a slot is written over by a later package, under the app reading it. The receiver names no pack that lies in a
+slot. The ESP32 and RP2040 examples keep their packages only in slots, so they still take whole packages.
 
 The firmware gives `ErbPackageSlots` the `erase` and `program` functions, which only hot reload uses, and a buffer for
 one chunk. After a reload, anything it looked up in the old app, such as `erb_input_find()`, needs looking up again.

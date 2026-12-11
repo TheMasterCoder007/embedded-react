@@ -28,6 +28,9 @@
  * The host sends one frame and waits for the reply, so nothing arrives while flash is being written and a UART with
  * no flow control loses nothing. Each reply is one line through the log callback:
  *   "erb reload: ready <chunk_bytes>"  send chunks of this size
+ *   "erb reload: ready <chunk_bytes> assets <crc32, 8 hex digits> <bytes>"
+ *                                      and the firmware keeps this asset pack, so a package built against it may
+ *                                      leave its own out
  *   "erb reload: got <bytes>"          send from this offset
  *   "dropped frame: <reason>"          send that frame again
  *   "hot reload: ok (...)"             the new app is running
@@ -35,6 +38,9 @@
  *
  * The whole package goes through erb_load(), so one that fails verification leaves the running app as it was. Its slot
  * gets a header only once it has loaded, so a reset always comes back to the last package that did.
+ *
+ * The asset pack the firmware keeps is ErbConfig::assets, and it must sit outside the slots: a pack in a slot is
+ * written over by a later package, under the app that reads it.
  */
 
 #include "er_hotreload.h"
@@ -72,7 +78,8 @@ typedef struct
     int staging;             /**< The slot the next package goes into. */
     uint32_t package_bytes;  /**< The package coming in. */
     uint32_t received;       /**< Its bytes so far. */
-    uint32_t erased_to;      /**< The slot's erased bytes so far. */
+    uint32_t assets_crc;     /**< The CRC-32 of the asset pack the firmware keeps. */
+    bool keeps_assets;       /**< The firmware keeps an asset pack, outside the slots. */
     bool receiving;          /**< A package is coming in. */
     bool error_screen_shown; /**< The error screen is up over a running app. */
 } ErbPackageReload;
@@ -86,7 +93,8 @@ typedef struct
  *
  * @param[out] reload        The receiver.
  * @param[in]  slots         The board's slots, with erase and program set; copied.
- * @param[in]  config        What packages load with; copied.
+ * @param[in]  config        What packages load with; copied. With an asset pack outside the slots, the host is told
+ *                           of it, and sends a package without its own when it was built against the same one.
  * @param[in]  boot          From erb_package_slots_boot().
  * @param[in]  buffer        RAM for one chunk, ERB_PACKAGE_RELOAD_BUFFER_BYTES(@p chunk_bytes) long; kept.
  * @param[in]  chunk_bytes   The chunk size. A bigger one is faster and takes more RAM.
@@ -112,6 +120,16 @@ void erb_package_reload_init(ErbPackageReload* reload,
  * @return true when a new app started, so anything the board looked up in the old one needs looking up again.
  */
 bool erb_package_reload_feed(ErbPackageReload* reload, const uint8_t* data, size_t length);
+
+/**
+ * @brief Whether a package is part way in. A board can keep feeding the receiver until it isn't, without a frame in
+ *        between, since the app is about to be replaced.
+ *
+ * @param[in] reload  The receiver.
+ *
+ * @return true from a package's start until its last chunk, or until it fails.
+ */
+bool erb_package_reload_receiving(const ErbPackageReload* reload);
 
 /**
  * @brief Tells the receiver the panel was tapped: a rejected package's reason goes, showing the app still running.

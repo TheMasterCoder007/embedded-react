@@ -122,6 +122,13 @@ time. The running app stays on screen and keeps running while it arrives. Then t
 
 A build error stays on your computer, and the board isn't touched.
 
+A firmware that keeps an asset pack outside its slots, such as one with a package built into its image, is sent
+only the program when a save leaves the fonts and images as they were, and the terminal says
+`assets unchanged, not sent`. A save that changes one sends the whole package. A package that reaches a
+firmware without the pack it was built against is refused with "built against an asset pack this firmware doesn't
+keep".
+The [package format page](../internals/flow-b-packages.md#hot-reload) has the details.
+
 Component state starts over on each reload, since a package's state doesn't carry across yet. Writing flash pauses the
 whole chip for a moment, so the app stutters while a package arrives. The S3's RGB panel can't keep scanning through a
 write, so its backlight goes off until the app has drawn again. Release firmware should be built without

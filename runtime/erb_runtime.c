@@ -255,6 +255,7 @@ const char* const erb_status_reasons[ERB_STATUS_COUNT_] = {
     [ERB_ERROR_NATIVE] = "native module failed",
     [ERB_ERROR_STALE_NODE] = "stale node handle",
     [ERB_ERROR_OUT_OF_NODES] = "out of nodes",
+    [ERB_ERROR_OTHER_ASSETS] = "built against an asset pack this firmware doesn't keep",
 };
 
 const char* erb_status_name(ErbStatus status)
@@ -2270,6 +2271,28 @@ static ErbStatus start(const ErbConfig* config)
     return g_erb.faulted ? g_erb.error.status : ERB_OK;
 }
 
+bool erb_package_assets(const void* package, size_t package_bytes, const void** assets, uint32_t* assets_bytes)
+{
+    ErContainer container;
+    if (!package || !erb_aligned4((uintptr_t)package)
+        || er_container_read(package, package_bytes, &container) != ER_CONTAINER_OK
+        || container.tag_length != sizeof(ERB_TAG) - 1u || memcmp(container.tag, ERB_TAG, sizeof(ERB_TAG) - 1u) != 0)
+    {
+        return false;
+    }
+    for (uint32_t index = 0; index < container.section_count; index++)
+    {
+        const ErContainerSection* section = &container.sections[index];
+        if (section->type == ER_SECTION_ASSET_PACK && erb_aligned4((uintptr_t)section->data))
+        {
+            *assets = section->data;
+            *assets_bytes = section->length;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool erb_load(const void* package, size_t package_bytes, const ErbConfig* config, ErbError* error)
 {
     ErbError local;
@@ -2694,7 +2717,8 @@ void erb_show_error_hint(const ErbError* error, const char* hint)
     error_amounts(error, amounts, sizeof(amounts));
     error_location(error, location, sizeof(location));
     const ERErrorScreen screen = {
-        .title = error->status < ERB_ERROR_BUDGET ? ERROR_TITLE_LOAD : ERROR_TITLE_RUN,
+        .title = error->status < ERB_ERROR_BUDGET || error->status == ERB_ERROR_OTHER_ASSETS ? ERROR_TITLE_LOAD
+                                                                                             : ERROR_TITLE_RUN,
         .reason = reason,
         .amounts = amounts,
         .location = location,

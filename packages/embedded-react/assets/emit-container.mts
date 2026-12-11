@@ -199,32 +199,62 @@ export function emitContainer({
 
 export const SECTION_PROGRAM = 4;
 export const SECTION_DEBUG = 5;
+export const SECTION_ASSETS_REFERENCE = 6;
+
+const ASSETS_REFERENCE_BYTES = 8; // crc32 + bytes
+
+/** The asset pack a package was built against, for one sent without it. */
+export interface AssetsReference {
+  /** The pack's CRC-32. */
+  crc: number;
+  /** Its length. */
+  bytes: number;
+}
+
+/** The reference that names @p assetPack. */
+export function assetsReferenceOf(assetPack: Uint8Array): AssetsReference {
+  return {crc: crc32(assetPack), bytes: assetPack.length};
+}
 
 /**
  * Serializes a Flow B package into an ERCF container tagged `erb`: the asset pack, the program, then the debug
- * table. Every section starts 4-aligned in the container, since the runtime reads each in place.
+ * table. Every section starts 4-aligned in the container, since the runtime reads each in place. With an assets
+ * reference in the pack's place, the firmware supplies the pack.
  *
  * @returns The container, and where each non-padding section's data starts in it.
  */
 export function emitPackageContainer({
   program,
   assetPack,
+  assetsReference,
   debug,
 }: {
   /** The program section (aot/compiler/package/writer.mts). */
   program: Uint8Array;
   /** ERPK asset pack bytes; omitted/empty → no asset section. */
   assetPack?: Uint8Array | null;
+  /** In the pack's place: the pack the firmware must keep. */
+  assetsReference?: AssetsReference | null;
   /** The debug section; omitted for a release build. */
   debug?: Uint8Array | null;
 }): {bytes: Buffer; sections: PlacedSection[]} {
   if (!program || !program.length)
     throw new Error('emitPackageContainer: program is required');
+  if (assetsReference && assetPack && assetPack.length)
+    throw new Error(
+      'emitPackageContainer: an asset pack or a reference to one, not both',
+    );
 
   const tag = 'erb';
   const sections: Section[] = [];
   if (assetPack && assetPack.length)
     sections.push([SECTION_ASSET_PACK, assetPack]);
+  if (assetsReference) {
+    const reference = Buffer.alloc(ASSETS_REFERENCE_BYTES);
+    reference.writeUInt32LE(assetsReference.crc >>> 0, 0);
+    reference.writeUInt32LE(assetsReference.bytes, 4);
+    sections.push([SECTION_ASSETS_REFERENCE, reference]);
+  }
   sections.push([SECTION_PROGRAM, program]);
   if (debug && debug.length) sections.push([SECTION_DEBUG, debug]);
 

@@ -6,6 +6,6 @@ CONFIG_ER_FLOW_B=y
 # QuickJS boot can hold the idle task off for longer than the task watchdog's timeout.
 CONFIG_ESP_TASK_WDT_PANIC=y
 
-# Flow B has no QuickJS to recurse: the thermostat used 5 KB of its main stack. Less than Flow A's 64 KiB leaves room
-# in internal RAM for a build with ERB_DEBUG_HOOK.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=61440
+# Flow B has no QuickJS to recurse: the thermostat used 5 KB of its main stack. 48 KiB leaves room in internal RAM
+# for a build with hot reload or ERB_DEBUG_HOOK.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=49152

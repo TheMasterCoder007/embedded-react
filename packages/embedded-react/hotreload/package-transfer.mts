@@ -33,19 +33,37 @@ const CHUNK_TIMEOUT_MS = 2000;
 const CHUNK_RESENDS = 5;
 const LOAD_TIMEOUT_MS = 15000; // checking a large package from flash takes a slow board a few seconds
 
+/** The asset pack a board keeps. */
+export interface KeptAssets {
+  crc: number;
+  bytes: number;
+}
+
 export type TransferReply =
-  | {kind: 'ready' | 'got'; value: number}
+  | {kind: 'ready'; value: number; assets?: KeptAssets}
+  | {kind: 'got'; value: number}
   | {kind: 'dropped' | 'ok' | 'rejected'};
+
+/** A package with its asset pack left out, and the pack it was built against. */
+export interface PackageWithoutAssets {
+  data: Buffer;
+  assets: KeptAssets;
+}
 
 export type TransferOutcome = 'ok' | 'rejected' | 'dropped' | 'timeout';
 
-const READY_LINE = /erb reload: ready (\d+)/;
+const READY_LINE = /erb reload: ready (\d+)(?: assets ([0-9a-f]{8}) (\d+))?/;
 const GOT_LINE = /erb reload: got (\d+)/;
 
 /** What a line from the device says, or null when it is only a log. */
 export function parseReply(line: string): TransferReply | null {
   const readyMatch = READY_LINE.exec(line);
-  if (readyMatch) return {kind: 'ready', value: Number(readyMatch[1])};
+  if (readyMatch) {
+    const assets = readyMatch[2]
+      ? {crc: parseInt(readyMatch[2], 16), bytes: Number(readyMatch[3])}
+      : undefined;
+    return {kind: 'ready', value: Number(readyMatch[1]), assets};
+  }
   const gotMatch = GOT_LINE.exec(line);
   if (gotMatch) return {kind: 'got', value: Number(gotMatch[1])};
   if (/dropped frame/i.test(line)) return {kind: 'dropped'};
@@ -80,6 +98,10 @@ export class PackageTransfer {
   chunkTimeoutMs: number;
   chunkResends: number;
   loadTimeoutMs: number;
+  /** The bytes the last send() chose to send: the package, or the one without its assets. */
+  sentBytes: number;
+  /** Whether that was the package without its assets. */
+  sentWithoutAssets: boolean;
   _replies: TransferReply[];
   _wake: (() => void) | null;
 
@@ -104,6 +126,8 @@ export class PackageTransfer {
     this.chunkTimeoutMs = chunkTimeoutMs;
     this.chunkResends = chunkResends;
     this.loadTimeoutMs = loadTimeoutMs;
+    this.sentBytes = 0;
+    this.sentWithoutAssets = false;
     this._replies = [];
     this._wake = null;
   }
@@ -136,7 +160,10 @@ export class PackageTransfer {
   async _begin(
     packageData: Buffer,
     timeoutMs: number,
-  ): Promise<{chunkBytes: number} | {outcome: 'rejected' | 'timeout'}> {
+  ): Promise<
+    | {chunkBytes: number; assets?: KeptAssets}
+    | {outcome: 'rejected' | 'timeout'}
+  > {
     const deadline = Date.now() + timeoutMs;
     const frame = beginFrame(packageData.length);
     while (Date.now() < deadline) {
@@ -145,7 +172,8 @@ export class PackageTransfer {
       for (;;) {
         const reply = await this._nextReply(waitUntil - Date.now());
         if (!reply || reply.kind === 'dropped') break; // send it again
-        if (reply.kind === 'ready') return {chunkBytes: reply.value};
+        if (reply.kind === 'ready')
+          return {chunkBytes: reply.value, assets: reply.assets};
         if (reply.kind === 'rejected') return {outcome: 'rejected'};
       }
     }
@@ -155,15 +183,34 @@ export class PackageTransfer {
   /**
    * Sends one package and waits for the device to load it.
    *
+   * With @p withoutAssets it offers that package first, and the device's reply says whether it keeps the asset pack it
+   * was built against. A device that doesn't gets the whole package.
+   *
    * @param options.beginTimeoutMs  How long a device may take to answer at all.
+   * @param options.withoutAssets  The same package with its asset pack left out.
    */
   async send(
-    packageData: Buffer,
-    {beginTimeoutMs = BEGIN_TIMEOUT_MS}: {beginTimeoutMs?: number} = {},
+    wholePackage: Buffer,
+    {
+      beginTimeoutMs = BEGIN_TIMEOUT_MS,
+      withoutAssets,
+    }: {beginTimeoutMs?: number; withoutAssets?: PackageWithoutAssets} = {},
   ): Promise<TransferOutcome> {
     this._replies = [];
-    const begun = await this._begin(packageData, beginTimeoutMs);
+    let packageData = withoutAssets ? withoutAssets.data : wholePackage;
+    let begun = await this._begin(packageData, beginTimeoutMs);
     if ('outcome' in begun) return begun.outcome;
+    if (
+      withoutAssets &&
+      (begun.assets?.crc !== withoutAssets.assets.crc ||
+        begun.assets.bytes !== withoutAssets.assets.bytes)
+    ) {
+      packageData = wholePackage;
+      begun = await this._begin(packageData, beginTimeoutMs);
+      if ('outcome' in begun) return begun.outcome;
+    }
+    this.sentBytes = packageData.length;
+    this.sentWithoutAssets = packageData !== wholePackage;
     const {chunkBytes} = begun;
 
     let offset = 0;
