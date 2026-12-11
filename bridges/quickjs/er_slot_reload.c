@@ -358,6 +358,11 @@ static bool keep_code(ErSlotReload* reload, uint32_t frame_bytes)
 {
     const unsigned slot = (unsigned)reload->staging;
     const uint32_t room = reload->slots.slots[slot].bytes - ERB_PACKAGE_SLOT_HEADER_BYTES;
+    /* The whole app's header didn't write, so the staging slot holds the only app a reset can run. */
+    if (!erb_package_slot_read(&reload->slots.slots[reload->active], NULL, NULL, NULL))
+    {
+        return false;
+    }
     if (frame_bytes > room || !erb_package_slot_erase(&reload->slots, slot, frame_bytes))
     {
         return false;

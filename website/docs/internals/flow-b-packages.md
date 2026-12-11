@@ -1293,8 +1293,9 @@ the pack in the other slot (`ErbPackageSlotBoot::assets`), and one that fails fa
 
 The app runs in place from the slot those saves go into, so the receiver stops it before erasing that slot. A package
 that then doesn't load, or a transfer that fails, leaves the package in the slot with the pack running, and the
-reply and the error screen say so. A transfer cut short with nothing after it leaves the app stopped until the next
-save or a reset.
+reply and the error screen say so. A package written to the other slot that faults as it starts has torn the app down
+too, so the same happens. A transfer cut short with nothing after it leaves the app stopped until the next save or a
+reset.
 
 The firmware gives `ErbPackageSlots` the `erase` and `program` functions, which only hot reload uses, and a buffer for
 one chunk. After a reload, anything it looked up in the old app, such as `erb_input_find()`, needs looking up again.

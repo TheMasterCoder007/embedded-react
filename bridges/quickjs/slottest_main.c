@@ -78,6 +78,7 @@ static char s_outcome[LINE_BYTES];
 static unsigned s_ready_lines;
 static unsigned s_got_lines;
 static unsigned s_erases;
+static bool s_fail_header_writes;
 
 static bool flash_erase(unsigned slot, uint32_t offset, uint32_t bytes, void* context)
 {
@@ -96,6 +97,10 @@ static bool flash_program(unsigned slot, uint32_t offset, const void* data, uint
     CHECK(offset % ERB_PACKAGE_SLOT_PAGE_BYTES == 0u && bytes % ERB_PACKAGE_SLOT_PAGE_BYTES == 0u,
           "programs are whole pages");
     CHECK(offset + bytes <= SLOT_BYTES, "and inside the slot");
+    if (s_fail_header_writes && offset == 0u)
+    {
+        return false;
+    }
     uint8_t* flash = (uint8_t*)s_flash[slot] + offset;
     const uint8_t* source = (const uint8_t*)data;
     for (uint32_t index = 0; index < bytes; index++)
@@ -157,6 +162,7 @@ static void reset(void)
     s_ready_lines = 0u;
     s_got_lines = 0u;
     s_erases = 0u;
+    s_fail_header_writes = false;
 }
 
 static void start_receiver(void)
@@ -588,6 +594,30 @@ static void test_bad_whole_apps(void)
     CHECK(strcmp(s_last_line, expected) == 0, "an oversize frame names both sizes");
 }
 
+static void test_header_that_wont_write(void)
+{
+    reset();
+    build_whole(&s_pack_one, "booted");
+    install(0u, 1u);
+    CHECK(er_slot_boot(&s_slots, &s_boot), "the app boots");
+    start_receiver();
+
+    /* The whole app runs from slot b, but b gets no header, so a reset runs a's app. */
+    s_fail_header_writes = true;
+    build_whole(&s_pack_two, "unsealed");
+    CHECK(send_whole() && strcmp(running_build(), "unsealed") == 0, "the whole app runs");
+    CHECK(strstr(s_outcome, "couldn't write its header") != NULL, "it says the header didn't write");
+    CHECK(!slot_valid(1u) && slot_valid(0u), "slot a keeps the only header");
+    s_fail_header_writes = false;
+
+    /* Code runs, but isn't kept over slot a, the app a reset still needs. */
+    build_code_only(&s_pack_two, "edited");
+    CHECK(send_code() && strcmp(running_build(), "edited") == 0, "code on the new assets runs");
+    CHECK(strstr(s_outcome, "couldn't keep it in flash") != NULL, "it isn't kept");
+    CHECK(slot_valid(0u) && slot_sequence(0u) == 1u, "slot a is untouched");
+    CHECK(er_slot_boot(&s_slots, &s_boot) && strcmp(running_build(), "booted") == 0, "a reset runs slot a's app");
+}
+
 int main(void)
 {
     static const EmbeddedRenderBackend backend = ER_HOST_NOOP_BACKEND;
@@ -611,6 +641,7 @@ int main(void)
     test_reloads();
     test_kept_code_that_fails_at_boot();
     test_bad_whole_apps();
+    test_header_that_wont_write();
 
     if (s_failed)
     {

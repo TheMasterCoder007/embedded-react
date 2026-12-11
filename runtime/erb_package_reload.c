@@ -29,6 +29,7 @@
 
 #define HINT_STILL_RUNNING "The last app is still running. Tap to go back to it."
 #define HINT_FELL_BACK "The last package sent with its assets is running. Tap to go back to it."
+#define HINT_RESTARTED "The last package that loaded is running again. Tap to go back to it."
 #define HINT_SAVE_AGAIN "Fix it and save again."
 
 /** @brief Longest line to the host, with its NUL. */
@@ -114,7 +115,8 @@ static void choose_staging(ErbPackageReload* reload)
 }
 
 /**
- * @brief Runs the package in the slot with the pack again, after the app was stopped for a package that didn't load.
+ * @brief Runs an earlier package again once a new one has left nothing running: stopped for it, or torn down by it
+ *        faulting as it started. That is the package in the slot with the pack, else the one that was running.
  *
  * @param[in] reload  The receiver.
  *
@@ -123,17 +125,18 @@ static void choose_staging(ErbPackageReload* reload)
 static bool fall_back(ErbPackageReload* reload)
 {
     reload->stopped = false;
+    const int last = reload->assets != ERB_PACKAGE_SLOT_NONE ? reload->assets : reload->active;
     const uint8_t* package = NULL;
     uint32_t package_bytes = 0u;
     ErbError error;
-    if (reload->assets == ERB_PACKAGE_SLOT_NONE
-        || !erb_package_slot_read(&reload->slots.slots[reload->assets], &package, &package_bytes, NULL)
+    if (last == ERB_PACKAGE_SLOT_NONE || last == reload->staging
+        || !erb_package_slot_read(&reload->slots.slots[last], &package, &package_bytes, NULL)
         || !erb_load(package, package_bytes, &reload->config, &error))
     {
         reload->active = ERB_PACKAGE_SLOT_NONE;
         return false;
     }
-    reload->active = reload->assets;
+    reload->active = last;
     choose_staging(reload);
     return true;
 }
@@ -148,11 +151,20 @@ static void report_failure(ErbPackageReload* reload, const ErbError* error)
 {
     char message[ERROR_MESSAGE_BYTES];
     erb_error_message(error, message, sizeof(message));
-    const bool fell_back = reload->stopped && fall_back(reload);
+    const bool slot_pack = reload->assets != ERB_PACKAGE_SLOT_NONE;
+    const bool fell_back = !erb_running() && fall_back(reload);
     reload->stopped = false;
-    say(reload, "hot reload: %s%s", message, fell_back ? " (running the last package sent with its assets)" : "");
+    say(reload,
+        "hot reload: %s%s",
+        message,
+        !fell_back  ? ""
+        : slot_pack ? " (running the last package sent with its assets)"
+                    : " (running the last package that loaded)");
     const bool running = erb_running();
-    erb_show_error_hint(error, fell_back ? HINT_FELL_BACK : running ? HINT_STILL_RUNNING : HINT_SAVE_AGAIN);
+    erb_show_error_hint(error,
+                        !fell_back  ? running ? HINT_STILL_RUNNING : HINT_SAVE_AGAIN
+                        : slot_pack ? HINT_FELL_BACK
+                                    : HINT_RESTARTED);
     reload->error_screen_shown = running;
     reload->receiving = false;
 }

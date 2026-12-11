@@ -407,11 +407,11 @@ static void test_boot_fault(void)
     install(0, 5u, GOOD);
     boot();
     CHECK(!send_package(build(BOOT_TRAP)), "a package that faults at boot doesn't start");
-    CHECK(erb_last_error()->status == ERB_ERROR_TRAP, "with the reason kept");
-    CHECK(!erb_running(), "the old app is gone by then");
+    CHECK(strstr(s_outcome, "running the last package sent with its assets") != NULL, "the host is told");
+    CHECK(erb_running() && s_reload.active == 0, "slot a's package runs again in its place");
     CHECK(er_error_screen_active(), "and the panel shows why");
     erb_package_reload_tap(&s_reload);
-    CHECK(er_error_screen_active(), "a tap has nothing to go back to");
+    CHECK(!er_error_screen_active(), "a tap goes back to it");
     CHECK(!slot_valid(1u) && s_reload.staging == 1, "its slot has no header");
 
     CHECK(send_package(build(GOOD)), "the next save fixes it");
@@ -720,6 +720,19 @@ static void test_kept_assets(void)
     CHECK(strcmp(s_ready_line, expected) == 0, "and the reply still names the firmware's pack");
 }
 
+static void test_boot_fault_on_kept_assets(void)
+{
+    /* With the firmware's own pack, the package that was running starts again. */
+    reset();
+    keep_assets();
+    boot();
+    CHECK(send_package(build(NO_PACK)), "a package without its pack starts");
+    CHECK(!send_package(build(BOOT_TRAP)), "one that faults at boot doesn't");
+    CHECK(strstr(s_outcome, "running the last package that loaded") != NULL, "the host is told");
+    CHECK(erb_running() && s_reload.active == 0 && s_reload.staging == 1, "slot a's package runs again");
+    er_error_screen_hide();
+}
+
 static void test_assets_in_a_slot(void)
 {
     /* With no pack of its own, the firmware offers the one in the running package's slot. */
@@ -802,6 +815,7 @@ int main(void)
     test_header_write_fails();
     test_clear_failed();
     test_kept_assets();
+    test_boot_fault_on_kept_assets();
     test_assets_in_a_slot();
     test_boot_without_pack();
 

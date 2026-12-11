@@ -226,6 +226,19 @@ static void build_with_reference(uint32_t crc, uint32_t pack_length, size_t leng
     container_seal();
 }
 
+/** @brief A container carrying @p pack and a reference to it, which no tool writes. */
+static void build_with_pack_and_reference(const TestPack* pack)
+{
+    uint8_t reference[ER_ASSETS_REFERENCE_SIZE] = {0};
+    put_u32(reference + ER_ASSETS_REFERENCE_CRC_AT, er_crc32(pack->bytes, pack->length));
+    put_u32(reference + ER_ASSETS_REFERENCE_BYTES_AT, pack->length);
+    container_begin(3u);
+    container_section(ER_SECTION_ASSET_PACK, pack->bytes, pack->length);
+    container_section(ER_SECTION_ASSETS_REFERENCE, reference, sizeof(reference));
+    container_section(ER_SECTION_BYTECODE, s_bytecode, sizeof(s_bytecode));
+    container_seal();
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Tests
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -269,6 +282,10 @@ static void test_assets_reference(void)
     build_with_reference(boot_crc, boot_pack.length, ER_ASSETS_REFERENCE_SIZE - 4u);
     CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_BAD_VERSION,
           "a short reference is malformed");
+    build_with_pack_and_reference(&boot_pack);
+    CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_BAD_ASSETS,
+          "a pack and a reference together are refused");
+    CHECK(er_image_exists("boot"), "leaving the registered pack alone");
 
     /* A copied pack's source is reused straight after, as a staging buffer is. */
     build_with_pack(&reload_pack);

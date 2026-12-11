@@ -1069,6 +1069,11 @@ static ErContainerStatus check_container(const void* buffer, size_t length, bool
     {
         return ER_CONTAINER_BAD_VERSION;
     }
+    /* A reference stands in for the pack, so a container never carries both. */
+    if (reference && find_section(container, ER_SECTION_ASSET_PACK))
+    {
+        return ER_CONTAINER_BAD_ASSETS;
+    }
     if (reference && !holds_assets(reference))
     {
         return ER_CONTAINER_OTHER_ASSETS;

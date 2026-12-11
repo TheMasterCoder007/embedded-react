@@ -36,8 +36,9 @@
  *   "hot reload: ok (...)"             the new app is running
  *   "hot reload: <reason>"             it isn't
  *
- * The whole package goes through erb_load(), so one that fails verification leaves the running app as it was. Its slot
- * gets a header only once it has loaded, so a reset always comes back to the last package that did.
+ * The whole package goes through erb_load(), so one that fails verification leaves the running app as it was. One that
+ * faults as it starts has torn the old app down, so the receiver starts an earlier package again. Its slot gets a
+ * header only once it has loaded, so a reset always comes back to the last package that did.
  *
  * The asset pack on offer is ErbConfig::assets when the firmware keeps one outside the slots. Otherwise it is the pack
  * in the slot of the last package sent with one, and that slot is kept: packages without their pack go into the other

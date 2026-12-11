@@ -28,7 +28,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {crc32} from './assets/emit-container.mts';
+import {SECTION_ASSETS_REFERENCE, crc32} from './assets/emit-container.mts';
 
 export const SLOT_HEADER_BYTES = 4096; // bytes before the package: one erase sector
 const SLOT_HEADER_PAGE_BYTES = 256; // the part of it that is written
@@ -55,6 +55,8 @@ const CONTAINER_CRC_AT = 8;
 const CONTAINER_CRC_END = 12;
 const CONTAINER_TAG_AT = 12;
 const CONTAINER_TAG_LENGTH_BYTES = 2;
+const CONTAINER_SECTION_COUNT_BYTES = 4;
+const CONTAINER_SECTION_HEADER_BYTES = 8;
 const PACKAGE_TAG = 'erb';
 
 const ESP_PARTITION_TABLE_AT = 0x8000;
@@ -260,6 +262,26 @@ function isWholePackage(bytes: Buffer): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether a whole package names the asset pack in the other slot in place of its own: a code-only save. */
+function runsOnOtherAssets(bytes: Buffer): boolean {
+  let offset =
+    CONTAINER_TAG_AT +
+    CONTAINER_TAG_LENGTH_BYTES +
+    bytes.readUInt16LE(CONTAINER_TAG_AT);
+  const sectionCount = bytes.readUInt32LE(offset);
+  offset += CONTAINER_SECTION_COUNT_BYTES;
+  for (
+    let sectionIndex = 0;
+    sectionIndex < sectionCount &&
+    offset + CONTAINER_SECTION_HEADER_BYTES <= bytes.length;
+    sectionIndex++
+  ) {
+    if (bytes.readUInt32LE(offset) === SECTION_ASSETS_REFERENCE) return true;
+    offset += CONTAINER_SECTION_HEADER_BYTES + bytes.readUInt32LE(offset + 4);
+  }
+  return false;
 }
 
 /** A slot's header page. */
@@ -694,7 +716,8 @@ export function flashSlot({
       headers.map(header => header?.sequence ?? null),
     );
     // The newest slot is what this write leaves as the fallback, so it has to be whole. A write cut short can leave
-    // a header over part of a package, and no boot may have cleared it yet.
+    // a header over part of a package, and no boot may have cleared it yet. A code-only save runs on the assets in
+    // the other slot, which this write would replace, so it can't be the fallback either.
     if (lastGood !== null) {
       const file = join(scratchDir, 'newest.bin');
       access.read(
@@ -702,9 +725,13 @@ export function flashSlot({
         headers[lastGood]!.packageBytes,
         file,
       );
-      if (!isWholePackage(readFileSync(file))) {
+      const newest = readFileSync(file);
+      const partial = !isWholePackage(newest);
+      if (partial || runsOnOtherAssets(newest)) {
         log(
-          `Slot ${SLOT_NAMES[lastGood]} holds a partial package, so it goes first`,
+          partial
+            ? `Slot ${SLOT_NAMES[lastGood]} holds a partial package, so it goes first`
+            : `Slot ${SLOT_NAMES[lastGood]} holds a code-only save that runs on the other slot's assets, so it goes first`,
         );
         const other = 1 - lastGood;
         slot = lastGood;

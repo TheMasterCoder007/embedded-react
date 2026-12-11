@@ -66,8 +66,8 @@ npx embedded-react build                                  # → dist/app.erpkg
 npx embedded-react flash --board esp32-s3 --port PORT     # the UART port
 ```
 
-`flash` runs ESP-IDF's `esptool`, writes the slot that isn't running, and resets the board into your app. From now
-on, only this step is needed for a UI change.
+`flash` runs ESP-IDF's `esptool`, writes the slot that doesn't hold the last whole app, and resets the board into
+your app. From now on, only this step is needed for a UI change.
 
 The log should read roughly:
 
