@@ -257,11 +257,13 @@ static int test_random_trees(void)
                     int parent_index = (int)random_below(RANDOM_NODES);
                     if (is_text[parent_index] || is_inside(nodes[parent_index], node))
                         continue;
+                    /* Half the moves go straight to the new parent; the rest are removed first, and
+                     * sometimes left out of the tree until a later change puts them back. */
                     ERNode* old_parent = er_get_node(node->parent_tag);
-                    if (old_parent)
+                    const bool removed_first = old_parent && one_in(2);
+                    if (removed_first)
                         er_tree_remove_child(old_parent, node);
-                    /* Sometimes left out of the tree until a later change puts it back. */
-                    if (!one_in(5))
+                    if (!removed_first || !one_in(3))
                         er_tree_append_child(nodes[parent_index], node);
                 }
                 else
@@ -407,6 +409,93 @@ static int test_flexed_column(void)
     return EXIT_SUCCESS;
 }
 
+/** @brief A root shown again after display:none gets its box back. */
+static int test_root_shown_again(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    er_node_set_props(root, &props);
+    er_tree_set_root(root);
+    er_commit();
+
+    props.display = ER_DISPLAY_NONE;
+    er_node_set_props(root, &props);
+    er_commit();
+    if (root->computed.width != 0)
+        return fail("root shown again: a hidden root kept its box");
+
+    props.display = ER_DISPLAY_FLEX;
+    er_node_set_props(root, &props);
+    er_commit();
+    if (root->computed.width != SCREEN_WIDTH || root->computed.height != SCREEN_HEIGHT)
+        return fail("root shown again: the root did not get its box back");
+
+    er_reset();
+    return EXIT_SUCCESS;
+}
+
+/** @brief ER_EVENT_LAYOUT handler that widens the node in user_data, once. */
+static void widen_other(ERNode* node, const EREventData* data, void* user_data)
+{
+    (void)node, (void)data;
+    ERNode* other = (ERNode*)user_data;
+    if (other->layout.width == 60)
+        return;
+    ERProps props = props_default();
+    props.width = 60;
+    props.height = 20;
+    er_node_set_props(other, &props);
+}
+
+/** @brief A change a layout handler makes is laid out by the next commit. */
+static int test_handler_change_is_kept(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    er_node_set_props(root, &props);
+
+    ERNode* cards[2];
+    ERNode* boxes[2];
+    for (int card_index = 0; card_index < 2; card_index++)
+    {
+        cards[card_index] = er_node_create(ER_NODE_VIEW);
+        props = props_default();
+        props.width = 100;
+        props.height = 100;
+        props.align_items = ER_ALIGN_FLEX_START;
+        er_node_set_props(cards[card_index], &props);
+        boxes[card_index] = er_node_create(ER_NODE_VIEW);
+        props = props_default();
+        props.width = 20;
+        props.height = 20;
+        er_node_set_props(boxes[card_index], &props);
+        er_tree_append_child(cards[card_index], boxes[card_index]);
+        er_tree_append_child(root, cards[card_index]);
+    }
+    er_tree_set_root(root);
+    er_commit();
+
+    /* Resizing the first box fires its handler during the subtree pass, which resizes the second. */
+    er_event_set(boxes[0], ER_EVENT_LAYOUT, widen_other, boxes[1]);
+    props = props_default();
+    props.width = 30;
+    props.height = 20;
+    er_node_set_props(boxes[0], &props);
+    er_commit();
+    er_commit();
+    if (boxes[0]->computed.width != 30 || boxes[1]->computed.width != 60)
+        return fail("handler change: a change made by a layout handler was never laid out");
+
+    er_reset();
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
@@ -415,6 +504,10 @@ int main(void)
     if (test_fixed_cards() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (test_flexed_column() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (test_root_shown_again() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (test_handler_change_is_kept() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     return test_random_trees();
 }

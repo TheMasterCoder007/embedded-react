@@ -893,8 +893,9 @@ static void mark_layout_from(ERNode* node)
         s_layout_all = true;
         return;
     }
-    /* A hidden subtree has no rects to keep right: showing it lays it out. */
-    if (node->subtree_hidden)
+    /* A hidden subtree has no rects to keep right: showing it lays it out. The root has no parent to
+     * show it from, so it is never skipped. */
+    if (node->subtree_hidden && node->tag != s_root_tag)
         return;
 
     const ERNode* solve_root = er_layout_solve_root(node);
@@ -4407,21 +4408,23 @@ static void layout_whole_tree(ERNode* root)
 /**
  * @brief Picks a marked subtree for this commit's layout.
  *
- * @param[in] root_index  Index into s_layout_roots.
+ * @param[in] roots       Tags of the marked subtrees.
+ * @param[in] root_count  Number of tags in roots.
+ * @param[in] root_index  Index into roots.
  *
  * @return The subtree's root, or NULL when it needs no pass of its own: it is gone, hidden, outside
  *         the scene, or inside another marked subtree.
  */
-static ERNode* layout_root_to_solve(uint8_t root_index)
+static ERNode* layout_root_to_solve(const uint16_t* roots, uint8_t root_count, uint8_t root_index)
 {
-    ERNode* subtree = er_get_node(s_layout_roots[root_index]);
+    ERNode* subtree = er_get_node(roots[root_index]);
     if (!subtree || subtree->subtree_hidden)
         return NULL;
     const ERNode* top = subtree;
     for (const ERNode* parent = er_get_node(top->parent_tag); parent; parent = er_get_node(top->parent_tag))
     {
-        for (uint8_t other_index = 0; other_index < s_layout_root_count; other_index++)
-            if (s_layout_roots[other_index] == parent->tag)
+        for (uint8_t other_index = 0; other_index < root_count; other_index++)
+            if (roots[other_index] == parent->tag)
                 return NULL;
         top = parent;
     }
@@ -4944,10 +4947,18 @@ static uint32_t visual_props_hash(const ERProps* props)
 /**
  * @brief Hashes what a node's props give the layout pass to measure besides its layout block.
  *
- * A Text is sized by its glyphs, so its strings and font fields count; its colour does not.
+ * A Text is sized by its glyphs, so its strings and font fields count; its colour does not. A
+ * TextInput that grows with its lines is sized by its font and border.
  */
 static uint32_t measured_props_hash(const ERNode* node, const ERProps* props)
 {
+    if (node->type == ER_NODE_TEXT_INPUT)
+    {
+        /* Its lines are as tall as its font and as wide as its box less the border. */
+        uint32_t input_hash = string_hash32(props->font_family);
+        input_hash = FNV1A32_MIX(input_hash, props->font_size);
+        return FNV1A32_MIX(input_hash, (uint16_t)props->border_width);
+    }
     if (node->type != ER_NODE_TEXT)
         return FNV1A32_OFFSET_BASIS;
     uint32_t hash = string_hash32(props->text);
@@ -5367,7 +5378,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
         ERNode* parent = er_get_node(node->parent_tag);
         mark_layout_from(parent ? parent : node);
     }
-    else if ((layout_changed && node->type == ER_NODE_TEXT) || (visual_changed && er_text_input_grows(node)))
+    else if (layout_changed && (node->type == ER_NODE_TEXT || er_text_input_grows(node)))
     {
         mark_layout_from(node);
     }
@@ -7225,6 +7236,7 @@ static void tree_detach(ERNode* child)
     ERNode* parent = er_get_node(child->parent_tag);
     if (!parent)
         return;
+    mark_layout_from(parent); /* the parent it leaves closes up around the gap */
 
     if (parent->first_child_tag == child->tag)
     {
@@ -7740,7 +7752,14 @@ void er_commit(void)
      * skips this whole block — the computed rects from the previous layout remain valid, and the
      * post-layout passes that read them would produce identical results, so they are simply not
      * re-run. render_tree() below still runs every commit to repaint dirty nodes. */
+    /* The requests are taken before any layout handler runs, so one a handler makes waits for the next
+     * commit instead of being dropped with these. */
     const bool layout_whole = (s_layout_all || er_layout_animation_has_pending());
+    uint16_t marked_roots[ER_LAYOUT_ROOTS_MAX];
+    const uint8_t marked_root_count = layout_whole ? 0U : s_layout_root_count;
+    memcpy(marked_roots, s_layout_roots, sizeof(marked_roots));
+    s_layout_all = false;
+    s_layout_root_count = 0;
     if (layout_whole)
     {
         ER_PERF_BEGIN(ER_PERF_PHASE_LAYOUT);
@@ -7751,46 +7770,46 @@ void er_commit(void)
         compute_subtree_bounds(root); /* refresh cached prune bounds; stay valid through static frames */
         s_subtree_bounds_dirty = false;
 
-        s_layout_all = false;
-        s_layout_root_count = 0;
         s_layout_pass_count++;
         ER_PERF_END(ER_PERF_PHASE_LAYOUT);
     }
-    else if (s_layout_root_count > 0U)
+    else if (marked_root_count > 0U)
     {
         /* Only the marked subtrees are solved: each keeps its box, so nothing outside it moves. */
         ER_PERF_BEGIN(ER_PERF_PHASE_LAYOUT);
-        ERNode* subtrees[ER_LAYOUT_ROOTS_MAX];
-        int subtree_count = 0;
-        for (uint8_t root_index = 0; root_index < s_layout_root_count; root_index++)
+        uint16_t solved_tags[ER_LAYOUT_ROOTS_MAX];
+        int solved_count = 0;
+        for (uint8_t root_index = 0; root_index < marked_root_count; root_index++)
         {
-            ERNode* subtree = layout_root_to_solve(root_index);
+            ERNode* subtree = layout_root_to_solve(marked_roots, marked_root_count, root_index);
             if (!subtree)
                 continue;
             er_layout_compute_subtree(subtree->tag);
             anchor_arc_children(subtree);
-            subtrees[subtree_count++] = subtree;
+            solved_tags[solved_count++] = subtree->tag;
         }
 #if ERUI_LAYOUT_VERIFY
         layout_verify_against_whole_tree(root);
 #endif
-        for (int subtree_index = 0; subtree_index < subtree_count; subtree_index++)
+        for (int solved_index = 0; solved_index < solved_count; solved_index++)
         {
-            ERNode* subtree = subtrees[subtree_index];
+            /* Looked up again each time: a layout handler of an earlier subtree may have destroyed this one. */
+            ERNode* subtree = er_get_node(solved_tags[solved_index]);
+            if (!subtree)
+                continue;
             const ERNode* parent = er_get_node(subtree->parent_tag);
             refresh_scroll_content_sizes(subtree);
-            er_layout_animation_post_layout(subtree);
-            dispatch_layout_events(subtree, parent ? parent->computed : (ERLayoutRect){0});
             if (!s_subtree_bounds_dirty)
                 refresh_subtree_bounds_from(subtree);
             /* Only these nodes can have moved: the damage pre-pass measures them and no others. */
             mark_descendants_changed(subtree);
+            er_layout_animation_post_layout(subtree);
+            dispatch_layout_events(subtree, parent ? parent->computed : (ERLayoutRect){0});
         }
         if (s_subtree_bounds_dirty)
             compute_subtree_bounds(root);
         s_subtree_bounds_dirty = false;
 
-        s_layout_root_count = 0;
         s_layout_pass_count++;
         ER_PERF_END(ER_PERF_PHASE_LAYOUT);
     }
