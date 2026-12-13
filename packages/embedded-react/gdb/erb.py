@@ -39,7 +39,7 @@ DEBUG_FILE_FORMAT = 3
 ERB_DEBUG_MAGIC = 0x44425245
 ERB_DEBUG_VERSION = 5
 ER_DEBUG_MAGIC = 0x45445245
-ER_DEBUG_VERSION = 4
+ER_DEBUG_VERSION = 5
 
 NO_FUNCTION = 0xFFFF
 NO_TAG = 0xFFFF
@@ -228,7 +228,7 @@ def screen_layout():
 
 
 def pool_layout():
-    return Layout([("records", "ptr", 1), ("count", "u16", 1), ("stride", "u16", 1), ("used_at", "u16", 1)])
+    return Layout([("records", "ptr", 1), ("count", "u32", 1), ("stride", "u32", 1), ("used_at", "u32", 1)])
 
 
 ERROR_FIELDS = [
@@ -456,9 +456,9 @@ class Engine:
             self.pools.append(
                 {
                     "records": unpack(pointer, record, pool.offsets["records"]),
-                    "count": unpack("H", record, pool.offsets["count"]),
-                    "stride": unpack("H", record, pool.offsets["stride"]),
-                    "used_at": unpack("H", record, pool.offsets["used_at"]),
+                    "count": unpack("I", record, pool.offsets["count"]),
+                    "stride": unpack("I", record, pool.offsets["stride"]),
+                    "used_at": unpack("I", record, pool.offsets["used_at"]),
                 }
             )
         self.node = {name: unpack("H", data, field("node") + 2 * index) for index, name in enumerate(NODE_FIELDS)}

@@ -250,8 +250,7 @@
 #ifndef ERUI_VECTOR_MASK_EDGES
 #define ERUI_VECTOR_MASK_EDGES 512
 #endif
-/* A vector node's storage stays under 64 KB, which a debugger's pool record can describe, and its paints under
- * 256, which a Flow B paint index can address. */
+/* A vector node's paints stay under 256, which a Flow B paint index can address. */
 #ifndef ERUI_VECTOR_TAPE_MAX
 #define ERUI_VECTOR_TAPE_MAX 8192
 #endif
