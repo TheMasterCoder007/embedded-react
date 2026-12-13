@@ -513,8 +513,9 @@ static void cover_span(float span_start, float span_end, float weight, int clip_
         span_end = (float)width;
     if (span_end <= span_start)
         return;
-    int cell_start = (int)floorf(span_start);
-    int cell_end = (int)floorf(span_end);
+    /* Both are zero or more here, where the cast is the floor. */
+    int cell_start = (int)span_start;
+    int cell_end = (int)span_end;
     int high; /* highest cell index written, for the touched-range tracker */
     if (cell_start == cell_end)
     {
