@@ -12,7 +12,7 @@
     "build:aot": "embedded-react build --aot"
   },
   "dependencies": {
-    "embedded-react": "^0.27.0",
+    "embedded-react": "^0.28.0",
     "example-device": "file:../../examples/device",
     "react": "18.3.1"
   }

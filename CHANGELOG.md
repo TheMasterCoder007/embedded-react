@@ -11,6 +11,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-13
 ### Added
 
 - `ScrollView` snap paging in both flows: `pagingEnabled` and `snapToInterval` settle a released drag on a page,
@@ -2047,7 +2048,8 @@ Initial public release.
 - Versioning foundation with a single source of truth propagated to every artifact.
 - The first publish to npm as embedded-react.
 
-[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.24.1...v0.25.0
