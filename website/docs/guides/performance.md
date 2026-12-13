@@ -67,6 +67,25 @@ a dashboard wants it at the default.
 - **One commit per frame.** The bridge batches a whole pump into one React render and one commit,
   so several animations and a timer on the same frame do not pay for several commits. This is
   automatic; the thing to avoid is doing work _between_ frames that forces extra renders.
+- **Large lists cost per child, changed or not.** A state change makes React revisit every child
+  the component renders. Children whose props are unchanged send nothing to the engine, and a
+  `React.memo` child with unchanged props does not render again, but React still visits each one
+  and compares its props to find that out, and the component builds any element it creates afresh.
+  In QuickJS on a microcontroller that is the expensive part. On the ESP32-S3, one state change in a
+  component rendering 440 plain `View` tiles cost:
+
+  | Tiles written as                   | Per update |
+  | ---------------------------------- | ---------- |
+  | inline style objects               | 955 ms     |
+  | style objects hoisted to constants | 550 ms     |
+  | a `React.memo` tile component      | 330 ms     |
+  | the tile array in `useMemo`        | 150 ms     |
+
+  Keep fast-changing state out of components that render long lists, and memoize the list when it
+  can't move. Even memoized, React walks every child, which is 113 ms of that 150 ms on the S3, so a
+  screen of hundreds of views that updates often belongs in Flow B, where a state change re-sets
+  only the nodes that read it.
+
 - **The garbage collector.** QuickJS is reference-counted first, so ordinary garbage goes at once;
   mark-sweep runs for cycles, and its trigger recomputes to 1.5× the live set after each pass. On a
   board with a large external heap that means frequent walks of the object graph over a slow bus;
