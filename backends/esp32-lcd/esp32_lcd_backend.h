@@ -17,6 +17,7 @@
 #ifndef EMBEDDED_REACT_ESP32_LCD_BACKEND_H
 #define EMBEDDED_REACT_ESP32_LCD_BACKEND_H
 
+#include "er_scene.h" /* ERRect */
 #include "esp_lcd_panel_ops.h"
 
 #include <stdbool.h>
@@ -110,30 +111,31 @@ extern "C"
     bool er_esp32_lcd_ppa_enabled(void);
 
     /**
-     * @brief Snapshots a rectangle of the framebuffer as the persistent "overlay" region.
+     * @brief Starts drawing the overlay: saves the dirty box and puts back the overlay the app drew over.
      *
-     * Captures the given rect (already composited in the framebuffer, e.g. the perf overlay) into an
-     * internal cache. er_esp32_lcd_present() puts that cache back on top wherever the app draws over
-     * it, and sends a fresh capture to every panel framebuffer, so a small always-on overlay can be
-     * drawn (expensively) just a couple of times a second yet stay flicker-free over a double-buffered
-     * panel — without enlarging the app's per-frame dirty region. Pass w<=0 or h<=0 to disable it.
+     * Call it just before drawing the overlay (whose draw dirties its rect) and pair it with
+     * er_esp32_lcd_overlay_capture(), which restores the dirty box, so the overlay never balloons the
+     * app's flush.
      *
-     * @param[in] x  Left edge of the overlay rect in framebuffer pixels.
-     * @param[in] y  Top edge of the overlay rect.
-     * @param[in] width  Width in pixels (<=0 disables the overlay).
-     * @param[in] height  Height in pixels (<=0 disables the overlay).
+     * @return true when the framebuffer holds the overlay as last captured, so only its changes need
+     *         drawing; false when it must be drawn whole (er_perf_overlay_reset()).
      */
-    void er_esp32_lcd_overlay_capture(int x, int y, int width, int height);
+    bool er_esp32_lcd_overlay_begin(void);
 
     /**
-     * @brief Saves the dirty box before the host draws the overlay into the framebuffer.
+     * @brief Snapshots the overlay just drawn in the framebuffer, e.g. the perf overlay.
      *
-     * Call immediately before rendering the overlay (whose draw dirties its rect) and pair with
-     * er_esp32_lcd_overlay_capture(), which restores the dirty box afterwards. This keeps the overlay
-     * out of the app's per-frame dirty region (it is composited separately each present), so a small
-     * corner overlay never balloons the app flush.
+     * The engine leaves the overlay's rect unpainted (er_set_reserved_rect()), and
+     * er_esp32_lcd_present() stamps the snapshot back wherever a blit still lands on it (a full
+     * repaint) and sends what changed to every panel framebuffer. So a small always-on overlay can be
+     * drawn a couple of times a second, cost nothing in between, and stay flicker-free over a
+     * page-flipped panel, without enlarging the app's per-frame dirty region.
+     *
+     * @param[in] panel  The overlay's rect in framebuffer pixels; width or height 0 disables it.
+     * @param[in] drawn  What the host drew in it since er_esp32_lcd_overlay_begin(). Ignored, and the
+     *                   whole rect taken, when the rect is new or moved.
      */
-    void er_esp32_lcd_overlay_begin(void);
+    void er_esp32_lcd_overlay_capture(const ERRect* panel, const ERRect* drawn);
 
 #ifdef __cplusplus
 }

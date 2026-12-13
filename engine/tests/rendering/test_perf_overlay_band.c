@@ -20,6 +20,8 @@
  *   - the picture matches the one a backend with no band buffer gets,
  *   - every strip is within the budget and inside the panel, and each is flushed before the next begins,
  *   - nothing is drawn outside a strip.
+ * A second draw with one line changed draws only that line's row, in both cases, and leaves the same picture
+ * as drawing the changed lines whole.
  */
 
 #include "er_scene.h"
@@ -49,9 +51,12 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static const char* const s_lines[LINE_COUNT] = {"FPS 60  LOAD 12%", "FRAME 4ms  MAX 9ms", "STACK 3/32K"};
+/** @brief The same lines with the middle one changed. */
+static const char* const s_changed_lines[LINE_COUNT] = {"FPS 60  LOAD 12%", "FRAME 5ms  MAX 9ms", "STACK 3/32K"};
 
 static uint32_t s_screen[SCREEN_WIDTH * SCREEN_HEIGHT];
 static uint32_t s_reference[SCREEN_WIDTH * SCREEN_HEIGHT];
+static uint32_t s_changed_reference[SCREEN_WIDTH * SCREEN_HEIGHT];
 static uint32_t s_band_buffer[BAND_PIXELS];
 
 /** @brief The surface the blits land on: the screen, or the band buffer while a strip is open. */
@@ -63,6 +68,9 @@ static bool s_banded;
 static bool s_strip_open;
 static ERRect s_strip;
 static ERRect s_panel;
+static ERRect s_drawn;
+/** @brief The screen rect every blit landed in, while a draw runs. */
+static ERRect s_blitted;
 static int s_strip_count;
 static bool s_strip_fault;
 
@@ -78,6 +86,20 @@ static bool blit_fits(int x, int y, int width, int height)
         s_strip_fault = true;
         return false;
     }
+    const int screen_x = s_banded ? s_strip.x + x : x;
+    const int screen_y = s_banded ? s_strip.y + y : y;
+    if (s_blitted.width <= 0)
+    {
+        s_blitted = (ERRect){screen_x, screen_y, width, height};
+        return true;
+    }
+    const int right = s_blitted.x + s_blitted.width > screen_x + width ? s_blitted.x + s_blitted.width : screen_x + width;
+    const int bottom =
+        s_blitted.y + s_blitted.height > screen_y + height ? s_blitted.y + s_blitted.height : screen_y + height;
+    s_blitted.x = s_blitted.x < screen_x ? s_blitted.x : screen_x;
+    s_blitted.y = s_blitted.y < screen_y ? s_blitted.y : screen_y;
+    s_blitted.width = right - s_blitted.x;
+    s_blitted.height = bottom - s_blitted.y;
     return true;
 }
 
@@ -167,8 +189,15 @@ static void band_flush(void* context)
     s_surface_height = 0;
 }
 
-/** @brief Draws the overlay over a plain backdrop, through strips or straight to the screen. */
-static void draw_overlay(bool banded)
+/**
+ * @brief Draws the overlay through strips or straight to the screen.
+ *
+ * @param[in] banded  Draw through strips.
+ * @param[in] lines   The lines to draw.
+ * @param[in] whole   Start from a plain backdrop and draw the whole panel; otherwise draw over the screen as
+ *                    it is, leaving the overlay to draw only what changed.
+ */
+static void draw_overlay(bool banded, const char* const* lines, bool whole)
 {
     static EmbeddedRenderBackend backend;
     memset(&backend, 0, sizeof(backend));
@@ -181,8 +210,13 @@ static void draw_overlay(bool banded)
         backend.band_flush = band_flush;
         backend.band_pixels = BAND_PIXELS;
     }
-    for (int pixel = 0; pixel < SCREEN_WIDTH * SCREEN_HEIGHT; pixel++)
-        s_screen[pixel] = BACKDROP_COLOR;
+    if (whole)
+    {
+        for (int pixel = 0; pixel < SCREEN_WIDTH * SCREEN_HEIGHT; pixel++)
+            s_screen[pixel] = BACKDROP_COLOR;
+        er_perf_overlay_reset();
+    }
+    s_blitted = (ERRect){0, 0, 0, 0};
     s_banded = banded;
     s_strip_open = false;
     s_strip_count = 0;
@@ -191,8 +225,27 @@ static void draw_overlay(bool banded)
     s_surface_height = banded ? 0 : SCREEN_HEIGHT;
 
     embedded_renderer_set_backend(&backend);
-    er_perf_overlay_draw(
-        SCREEN_WIDTH, SCREEN_HEIGHT, s_lines, LINE_COUNT, &s_panel.x, &s_panel.y, &s_panel.width, &s_panel.height);
+    er_perf_overlay_draw(SCREEN_WIDTH, SCREEN_HEIGHT, lines, LINE_COUNT, &s_panel, &s_drawn);
+}
+
+/** @brief Checks a draw of the changed lines over the first picture. Returns NULL on pass. */
+static const char* check_changed_draw(bool banded)
+{
+    draw_overlay(banded, s_lines, true);
+    draw_overlay(banded, s_changed_lines, false);
+    if (s_strip_fault || s_strip_open)
+        return "a strip was over the budget, left open, or drawn outside of";
+    if (s_drawn.width <= 0 || s_drawn.height <= 0 || s_drawn.height >= s_panel.height / 2)
+        return "a changed line did not draw its row alone";
+    if (s_blitted.x < s_drawn.x || s_blitted.y < s_drawn.y || s_blitted.x + s_blitted.width > s_drawn.x + s_drawn.width
+        || s_blitted.y + s_blitted.height > s_drawn.y + s_drawn.height)
+        return "a changed line drew outside the rect it reported";
+    if (memcmp(s_changed_reference, s_screen, sizeof(s_changed_reference)) != 0)
+        return "drawing the changed line left a different picture";
+    draw_overlay(banded, s_changed_lines, false);
+    if (s_drawn.width != 0 || s_blitted.width != 0)
+        return "lines that did not change were drawn again";
+    return NULL;
 }
 
 static int fail(const char* message)
@@ -207,13 +260,18 @@ static int fail(const char* message)
 
 int main(void)
 {
-    draw_overlay(false);
+    /* The panel only grows, so both sets of lines are drawn once first to settle its width. */
+    draw_overlay(false, s_lines, true);
+    draw_overlay(false, s_changed_lines, true);
+    memcpy(s_changed_reference, s_screen, sizeof(s_changed_reference));
+
+    draw_overlay(false, s_lines, true);
     if (s_strip_fault || s_panel.width <= 0 || s_panel.height <= 0)
         return fail("the overlay did not draw on a backend with no band buffer");
     memcpy(s_reference, s_screen, sizeof(s_reference));
     const ERRect reference_panel = s_panel;
 
-    draw_overlay(true);
+    draw_overlay(true, s_lines, true);
     if (s_strip_fault)
         return fail("a strip was over the budget, left open, or drawn outside of");
     if (s_strip_open)
@@ -233,6 +291,13 @@ int main(void)
     if (!panel_drawn)
         return fail("nothing was drawn");
 
-    printf("PASS: the perf overlay draws through strips of its own on a pixel-budget backend\n");
+    for (int banded = 0; banded <= 1; banded++)
+    {
+        const char* message = check_changed_draw(banded != 0);
+        if (message)
+            return fail(message);
+    }
+
+    printf("PASS: the perf overlay draws through strips of its own, and redraws only the lines that changed\n");
     return EXIT_SUCCESS;
 }

@@ -1263,6 +1263,23 @@ extern "C"
     void er_set_screen_bounds(int width, int height);
 
     /**
+     * @brief Leaves a screen rect to the host, which draws there itself (a performance overlay, say).
+     *
+     * A commit that paints by damage rect cuts this rect out of its passes, so the app is not drawn
+     * under it and the host's pixels there stay as they are. A full repaint still paints it, as does
+     * a commit whose rects cannot be cut (too many pieces, or a layout animation running), and so
+     * does a backend that renders in full-width strips. A host has to put its pixels back after
+     * those, which it can tell from where the backend was asked to draw. Moving or clearing the rect
+     * repaints the old area on the next commit.
+     *
+     * @param[in] x       Left edge, in screen pixels.
+     * @param[in] y       Top edge.
+     * @param[in] width   Width; 0 or less leaves no rect to the host.
+     * @param[in] height  Height; 0 or less leaves no rect to the host.
+     */
+    void er_set_reserved_rect(int x, int y, int width, int height);
+
+    /**
      * @brief Declares how many display buffers the host rotates (page-flip / multi-buffer), so er_commit()
      *        repaints enough each frame to keep every buffer correct.
      *

@@ -24,6 +24,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - An ESP32-P4 example for the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B: Flow B, hot reload, and Wi-Fi through an
   optional `wifi` native module.
 - `embedded-react flash` and `pack` take `--board esp32-p4`.
+- `er_set_reserved_rect()` leaves a screen rect to the host: commits that paint by damage rect don't draw there.
 - The thermostat demo's Flow B build has Wi-Fi, time zone and a network clock on boards with the example `wifi`
   native module, as the ESP32-P4 example has.
 - Flow B hot reload sends only the program when the save didn't change the app's assets: it runs on the asset pack in
@@ -63,6 +64,11 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B hot reload starts an earlier package again when a new one faults as it starts, in place of leaving the
   panel on the error screen with nothing behind it.
 - `er_esp32_lcd_backend_init()` takes the panel's pixel format: pass `ER_LCD_PIXEL_RGB565` to keep what you had.
+- The ESP32-S3 example's perf overlay costs nothing measurable over a scrolling list: it sits flush in the corner,
+  redraws only the lines that changed, and the app is no longer drawn under it. `er_perf_overlay_draw()` reports
+  its panel and what it drew as `ERRect`s, `er_perf_overlay_reset()` makes it draw whole, and the ESP32 LCD
+  backend's `er_esp32_lcd_overlay_begin()` and `er_esp32_lcd_overlay_capture()` follow.
+- Text cut by a damage rect draws only the glyphs inside it.
 
 - `ER_KEY_DELETE` removes the character after the cursor. It used to act as backspace.
 - Flow B packages are now format minor 31 and engine ABI 12. Firmware built before this version does not load

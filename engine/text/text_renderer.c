@@ -527,6 +527,14 @@ static void draw_cp(const BitmapFont* font,
                     bool italic)
 {
     const GlyphInfo* glyph = font_glyph(font, codepoint);
+    /* A glyph wholly outside the clip draws nothing. An italic one leans right by up to its height. */
+    const int glyph_left = cursor_x + glyph->x_offset;
+    const int glyph_top = cursor_y + glyph->y_offset;
+    const int glyph_right = glyph_left + (int)glyph->width + (italic ? (int)glyph->height + 1 : 0);
+    const int glyph_bottom = glyph_top + (int)glyph->height;
+    if (glyph_left >= clip->x + clip->width || glyph_right <= clip->x || glyph_top >= clip->y + clip->height
+        || glyph_bottom <= clip->y)
+        return;
     if (font->format != ERUI_FONT_FORMAT_1BIT)
         draw_glyph_aa(glyph, font->bitmap, font->format, cursor_x, cursor_y, clip, color, italic);
     else
@@ -720,6 +728,23 @@ static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
     const bool bold = (params->font_weight != 0U);
     const bool italic = (params->font_style != 0U);
 
+    /* Glyphs are cut to the active clip too, so a pass that shows a sliver of the text does not draw
+     * every glyph only for the blits to drop it. */
+    ERRect draw_clip = params->clip;
+    int clip_x, clip_y, clip_width, clip_height;
+    if (er_get_clip_rect(&clip_x, &clip_y, &clip_width, &clip_height))
+    {
+        const int left = draw_clip.x > clip_x ? draw_clip.x : clip_x;
+        const int top = draw_clip.y > clip_y ? draw_clip.y : clip_y;
+        const int right = draw_clip.x + draw_clip.width < clip_x + clip_width ? draw_clip.x + draw_clip.width
+                                                                              : clip_x + clip_width;
+        const int bottom = draw_clip.y + draw_clip.height < clip_y + clip_height ? draw_clip.y + draw_clip.height
+                                                                                 : clip_y + clip_height;
+        if (right <= left || bottom <= top)
+            return;
+        draw_clip = (ERRect){left, top, right - left, bottom - top};
+    }
+
     /* Lines break at the advance each glyph is drawn with, span styles and faux bold included. */
     LineBreaker breaker = {text,
                            font,
@@ -836,9 +861,9 @@ static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
                     if ((size_t)(cursor - text) >= span_end[span_index])
                         break;
                     uint32_t codepoint = utf8_next(&cursor);
-                    draw_cp(font, codepoint, pen_x, cursor_y, &params->clip, segment_color, segment_italic);
+                    draw_cp(font, codepoint, pen_x, cursor_y, &draw_clip, segment_color, segment_italic);
                     if (segment_bold)
-                        draw_cp(font, codepoint, pen_x + 1, cursor_y, &params->clip, segment_color, segment_italic);
+                        draw_cp(font, codepoint, pen_x + 1, cursor_y, &draw_clip, segment_color, segment_italic);
                     pen_x += glyph_adv(font, codepoint, segment_letter_spacing) + (segment_bold ? 1 : 0);
                 }
                 /* Text decoration for this span segment. */
@@ -863,9 +888,9 @@ static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
             /* Ellipsis glyph uses parent style. */
             if (apply_ellipsis && ellipsis_glyph)
             {
-                draw_cp(font, ellipsis_codepoint, pen_x, cursor_y, &params->clip, params->color, italic);
+                draw_cp(font, ellipsis_codepoint, pen_x, cursor_y, &draw_clip, params->color, italic);
                 if (bold)
-                    draw_cp(font, ellipsis_codepoint, pen_x + 1, cursor_y, &params->clip, params->color, italic);
+                    draw_cp(font, ellipsis_codepoint, pen_x + 1, cursor_y, &draw_clip, params->color, italic);
             }
         }
         else
@@ -877,9 +902,9 @@ static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
                 while (cursor < render_end && *cursor)
                 {
                     uint32_t codepoint = utf8_next(&cursor);
-                    draw_cp(font, codepoint, pen_x, cursor_y, &params->clip, params->color, italic);
+                    draw_cp(font, codepoint, pen_x, cursor_y, &draw_clip, params->color, italic);
                     if (bold)
-                        draw_cp(font, codepoint, pen_x + 1, cursor_y, &params->clip, params->color, italic);
+                        draw_cp(font, codepoint, pen_x + 1, cursor_y, &draw_clip, params->color, italic);
                     pen_x += glyph_adv(font, codepoint, letter_spacing) + (bold ? 1 : 0);
                 }
             }
@@ -887,9 +912,9 @@ static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
             if (apply_ellipsis && ellipsis_glyph)
             {
                 const int ellipsis_x = cursor_x + render_width;
-                draw_cp(font, ellipsis_codepoint, ellipsis_x, cursor_y, &params->clip, params->color, italic);
+                draw_cp(font, ellipsis_codepoint, ellipsis_x, cursor_y, &draw_clip, params->color, italic);
                 if (bold)
-                    draw_cp(font, ellipsis_codepoint, ellipsis_x + 1, cursor_y, &params->clip, params->color, italic);
+                    draw_cp(font, ellipsis_codepoint, ellipsis_x + 1, cursor_y, &draw_clip, params->color, italic);
             }
 
             if (params->text_decoration != ER_TEXT_DECORATION_NONE)

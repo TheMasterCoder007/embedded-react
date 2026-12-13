@@ -267,6 +267,7 @@ const ERDebug er_debug = {
 };
 static int16_t s_bounds_width = 0; /**< er_set_screen_bounds(): the largest the root may be; 0 = no limit. */
 static int16_t s_bounds_height = 0;
+static ERRect s_reserved_rect = {0, 0, 0, 0}; /**< er_set_reserved_rect(): left to the host; width 0 = none. */
 static uint64_t s_now_ms = 0;
 static uint16_t s_focused_input_tag = ER_INVALID_TAG; /**< Currently focused TextInput node. */
 static uint16_t s_input_cursor = 0U; /**< Cursor of the focused TextInput: a byte offset into its text. */
@@ -757,6 +758,38 @@ static int rects_subtract(ERRect* rects, int count, const ERDamageSet* cut)
         memcpy(rects, s_pieces, (size_t)count * sizeof(ERRect));
     }
     return count;
+}
+
+/**
+ * @brief Cuts the reserved rect (er_set_reserved_rect) out of a damage set.
+ *
+ * @param[in,out] set  The set to cut; left as it was when the pieces would not fit.
+ *
+ * @return true when the set lost some of its area.
+ */
+static bool cut_reserved_rect(ERDamageSet* set)
+{
+    static ERRect s_pieces[SYNC_RECTS_MAX];
+    static ERDamageSet s_hole;
+    const ERRect* hole = &s_reserved_rect;
+    bool overlaps = false;
+    for (uint8_t rect_index = 0U; rect_index < set->count && !overlaps; rect_index++)
+    {
+        const ERRect* rect = &set->rects[rect_index];
+        overlaps = rect->x < hole->x + hole->width && hole->x < rect->x + rect->width
+                   && rect->y < hole->y + hole->height && hole->y < rect->y + rect->height;
+    }
+    if (!overlaps)
+        return false;
+    s_hole.rects[0] = *hole;
+    s_hole.count = 1U;
+    memcpy(s_pieces, set->rects, (size_t)set->count * sizeof(ERRect));
+    const int piece_count = rects_subtract(s_pieces, set->count, &s_hole);
+    if (piece_count < 0 || piece_count > ER_DAMAGE_RECTS_MAX)
+        return false;
+    memcpy(set->rects, s_pieces, (size_t)piece_count * sizeof(ERRect));
+    set->count = (uint8_t)piece_count;
+    return true;
 }
 
 void er_force_full_repaint(void)
@@ -7388,6 +7421,24 @@ void er_set_screen_bounds(int width, int height)
     er_force_full_repaint();
 }
 
+void er_set_reserved_rect(int x, int y, int width, int height)
+{
+    const ERRect next_rect = (width <= 0 || height <= 0) ? (ERRect){0, 0, 0, 0} : (ERRect){x, y, width, height};
+    const ERRect* old_rect = &s_reserved_rect;
+    /* The host's pixels in the old rect are stale once it moves or goes, so the next commit repaints them,
+     * as it does a removed node's. */
+    if (old_rect->width > 0
+        && (old_rect->x != next_rect.x || old_rect->y != next_rect.y || old_rect->width != next_rect.width
+            || old_rect->height != next_rect.height))
+    {
+        er_damage_set_add(&s_removed_set, old_rect->x, old_rect->y, old_rect->width, old_rect->height);
+        ERNode* root = er_get_node(s_root_tag);
+        if (root)
+            set_dirty(root);
+    }
+    s_reserved_rect = next_rect;
+}
+
 void er_reset(void)
 {
     fade_cache_invalidate();
@@ -8591,6 +8642,29 @@ void er_commit(void)
     if (!render_full && !nothing_dirty && !s_prune_ok)
         er_damage_set_limit(&damage, UNPRUNED_PASS_RECTS_MAX);
 
+    /* Leave the host's reserved rect unpainted. A cut rect can leave four pieces, each a pass of its
+     * own, so only a pruned walk takes it. Full-width strips cannot leave a hole, so they paint it. */
+    const EmbeddedRenderBackend* backend = er_backend();
+    const bool bands_by_pixels = er_backend_bands_by_pixels(backend);
+    bool reserved_cut = false;
+    if (s_reserved_rect.width > 0 && !render_full && !nothing_dirty && s_prune_ok
+        && (bands_by_pixels || !backend || backend->band_height <= 0))
+    {
+        reserved_cut = cut_reserved_rect(&damage);
+        ERRect bounds;
+        if (reserved_cut && er_damage_set_bounds(&damage, &bounds))
+        {
+            render_left = bounds.x;
+            render_top = bounds.y;
+            render_right = bounds.x + bounds.width;
+            render_bottom = bounds.y + bounds.height;
+        }
+        else if (reserved_cut)
+        {
+            nothing_dirty = true;
+        }
+    }
+
     /* The render set is final here (damage pre-pass + any multi-buffer debt replay): record it as
      * this frame's repaint rects — exactly what the passes below scissor to and what the backend
      * flushes, so the summed area is the number both the raster and present phases scale with.
@@ -8620,8 +8694,7 @@ void er_commit(void)
     ER_PERF_RASTER_END(ER_PERF_RASTER_PREPASS);
     ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_RENDER);
 
-    const EmbeddedRenderBackend* backend = er_backend();
-    if (er_backend_bands_by_pixels(backend))
+    if (bands_by_pixels)
     {
         /* Banded render by pixel budget: each damage rect is banded on its own, in strips as wide as
          * the rect and as tall as fits the budget, so a small change costs its own area. The rects are
@@ -8854,6 +8927,18 @@ void er_commit(void)
             if (any_parallel)
                 s_parallel_frames++;
         }
+    }
+    if (reserved_cut)
+    {
+        /* Walk the cut rect drawing nothing, so a node under it is still stamped and keeps its paint
+         * rect, as a pass would have done. */
+        er_push_clip_rect(s_reserved_rect.x, s_reserved_rect.y, s_reserved_rect.width, s_reserved_rect.height);
+        render_tree(root,
+                    bands_by_pixels || ((s_display_buffer_count > 1) && (!buffer_is_current || sync_trimmed)),
+                    true,
+                    0,
+                    s_keyboard_avoid_y);
+        er_pop_clip_rect();
     }
 
     ER_PERF_RASTER_END(ER_PERF_RASTER_RENDER);
