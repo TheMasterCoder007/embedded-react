@@ -96,6 +96,7 @@ option(ERUI_GRADIENT "Enable gradient rasterizer (~1 KB extra)" OFF)
 option(ERUI_GRADIENT_RADIAL "Enable radial gradients (requires ERUI_GRADIENT)" OFF)
 option(ERUI_GRADIENT_CONIC "Enable conic/angular vector gradients (requires ERUI_GRADIENT)" OFF)
 option(ERUI_ONSCREEN_KEYBOARD "Built-in on-screen software keyboard for TextInput (touch-only devices)" OFF)
+option(ERUI_LAYOUT_VERIFY "Tests: check every subtree layout pass against a whole one, and stop on a difference" OFF)
 option(ERUI_PERF_STATS "Force-enable per-frame timing split + resource counters (otherwise follows ER_PERF_OVERLAY)" OFF)
 
 # TRANSLATE_ONLY: pure-integer pixel shifts, no scratch buffers needed for transforms.
@@ -196,6 +197,7 @@ target_compile_definitions(embedded-react PUBLIC
         ERUI_FADE_CACHE_WIDTH=${ERUI_FADE_CACHE_WIDTH}
         ERUI_FADE_CACHE_HEIGHT=${ERUI_FADE_CACHE_HEIGHT}
         $<$<BOOL:${ERUI_PERF_STATS}>:ER_PERF_STATS=1>
+        $<$<BOOL:${ERUI_LAYOUT_VERIFY}>:ERUI_LAYOUT_VERIFY=1>
 )
 
 foreach (pool IN LISTS ERUI_PUBLIC_POOLS)

@@ -1,0 +1,420 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/* Layout of changed subtrees only: what triggers a pass, how little it measures, and that the
+ * rects always match a pass over the whole tree. */
+
+#include "er_node_internal.h"
+#include "er_scene.h"
+#include "native_renderer.h"
+#include "text_renderer.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SCREEN_WIDTH 400
+#define SCREEN_HEIGHT 300
+#define OPACITY_OPAQUE 255U
+
+/** @brief A build that checks each subtree pass runs a whole pass after it, which measures everything. */
+#if defined(ERUI_LAYOUT_VERIFY) && ERUI_LAYOUT_VERIFY
+#define WHOLE_PASS_FOLLOWS true
+#else
+#define WHOLE_PASS_FOLLOWS false
+#endif
+
+/** @brief Nodes in the random tree, the root included. */
+#define RANDOM_NODES 48
+/** @brief Random trees built. */
+#define RANDOM_TREES 40
+/** @brief Changes made to each random tree, each followed by a commit. */
+#define RANDOM_CHANGES 150
+
+static uint32_t s_random_state = 0x2545F491U;
+
+static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ctx)
+{
+    (void)argb, (void)x, (void)y, (void)width, (void)height, (void)ctx;
+}
+
+static void copy_cb(const void* source, int stride, int x, int y, int width, int height, void* ctx)
+{
+    (void)source, (void)stride, (void)x, (void)y, (void)width, (void)height, (void)ctx;
+}
+
+static void blend_cb(const void* source, int stride, uint8_t alpha, int x, int y, int width, int height, void* ctx)
+{
+    (void)source, (void)stride, (void)alpha, (void)x, (void)y, (void)width, (void)height, (void)ctx;
+}
+
+static int fail(const char* message)
+{
+    fprintf(stderr, "FAIL: %s\n", message);
+    return EXIT_FAILURE;
+}
+
+static ERProps props_default(void)
+{
+    ERProps props;
+    er_props_default(&props);
+    props.opacity = OPACITY_OPAQUE;
+    return props;
+}
+
+/** @brief Next value of a fixed-seed generator, below @p limit. */
+static uint32_t random_below(uint32_t limit)
+{
+    s_random_state ^= s_random_state << 13;
+    s_random_state ^= s_random_state >> 17;
+    s_random_state ^= s_random_state << 5;
+    return s_random_state % limit;
+}
+
+/** @brief True one time in @p odds. */
+static bool one_in(uint32_t odds)
+{
+    return random_below(odds) == 0U;
+}
+
+/** @brief A length that is unset most of the time. */
+static int16_t random_length(uint32_t unset_odds, uint32_t limit)
+{
+    return one_in(unset_odds) ? (int16_t)random_below(limit) : ER_LAYOUT_AUTO;
+}
+
+/** @brief Random props for a node of the random tree. */
+static ERProps random_props(bool is_text)
+{
+    static const char* const texts[] = {
+        "",
+        "On",
+        "Heating",
+        "Set point 21.5",
+        "A longer line of text that wraps when it has to",
+        "Two\nlines",
+    };
+    static const float percents[] = {0.0f, 0.0f, 0.0f, 25.0f, 50.0f, 100.0f};
+
+    ERProps props = props_default();
+    props.width = random_length(3, 200);
+    props.height = random_length(3, 150);
+    if (props.width == ER_LAYOUT_AUTO)
+        props.width_percent = percents[random_below(6)];
+    if (props.height == ER_LAYOUT_AUTO)
+        props.height_percent = percents[random_below(6)];
+    props.min_width = random_length(12, 80);
+    props.max_width = random_length(12, 200);
+    props.min_height = random_length(12, 60);
+    props.max_height = random_length(12, 150);
+    props.padding = random_length(4, 12);
+    props.padding_left = random_length(10, 12);
+    props.margin = random_length(5, 10);
+    props.margin_top = random_length(10, 10);
+    props.gap = random_length(5, 10);
+    props.flex_grow = one_in(3) ? 1 : 0;
+    props.flex_shrink = one_in(3) ? 1 : 0;
+    props.flex_basis = one_in(4) ? (int16_t)random_below(60) : ER_LAYOUT_AUTO;
+    if (one_in(12))
+        props.flex_basis_percent = 30.0f;
+    props.flex_direction = (uint8_t)(one_in(2) ? ER_FLEX_ROW : ER_FLEX_COLUMN);
+    if (one_in(10))
+        props.flex_direction = (uint8_t)(one_in(2) ? ER_FLEX_ROW_REVERSE : ER_FLEX_COLUMN_REVERSE);
+    props.flex_wrap = (uint8_t)(one_in(5) ? ER_WRAP_WRAP : ER_WRAP_NOWRAP);
+    props.align_items = (uint8_t)(one_in(2) ? ER_ALIGN_STRETCH : (ER_ALIGN_FLEX_START + random_below(3)));
+    if (one_in(5))
+        props.align_self = (uint8_t)(ER_ALIGN_STRETCH + random_below(4));
+    props.justify_content = (uint8_t)(ER_JUSTIFY_FLEX_START + random_below(6));
+    if (one_in(6))
+    {
+        props.position = ER_POSITION_ABSOLUTE;
+        props.left = random_length(2, 100);
+        props.top = random_length(2, 100);
+        props.right = random_length(2, 100);
+        props.bottom = random_length(2, 100);
+        if (one_in(6))
+            props.left_percent = 10.0f;
+    }
+    else if (one_in(12))
+    {
+        props.left = (int16_t)random_below(10);
+    }
+    if (one_in(12))
+        props.display = ER_DISPLAY_NONE;
+    if (one_in(12))
+        props.overflow = ER_OVERFLOW_SCROLL;
+    if (one_in(12))
+        props.aspect_ratio = 1.5f;
+    props.background_color = 0xFF000000U | random_below(0xFFFFFFU);
+    if (is_text)
+    {
+        props.text = texts[random_below(6)];
+        props.font_size = (uint8_t)(one_in(4) ? 20 : 14);
+        props.number_of_lines = (uint8_t)random_below(3);
+        props.color = 0xFF000000U | random_below(0xFFFFFFU);
+    }
+    return props;
+}
+
+/** @brief True when @p node is @p ancestor or sits below it. */
+static bool is_inside(const ERNode* node, const ERNode* ancestor)
+{
+    for (; node; node = er_get_node(node->parent_tag))
+        if (node == ancestor)
+            return true;
+    return false;
+}
+
+/**
+ * @brief Commits, then lays the whole tree out again and compares every rect.
+ *
+ * @return true when the commit's rects were already those of a whole pass.
+ */
+static bool commit_matches_whole_pass(ERNode* root, ERNode* const* nodes, int node_count)
+{
+    static ERLayoutRect committed[RANDOM_NODES];
+    er_commit();
+    for (int node_index = 0; node_index < node_count; node_index++)
+        committed[node_index] = nodes[node_index]->computed;
+    er_tree_set_root(root); /* asks for a whole pass */
+    er_commit();
+    for (int node_index = 0; node_index < node_count; node_index++)
+    {
+        const ERLayoutRect* whole = &nodes[node_index]->computed;
+        const ERLayoutRect* subtree = &committed[node_index];
+        if (subtree->x != whole->x || subtree->y != whole->y || subtree->width != whole->width
+            || subtree->height != whole->height)
+        {
+            fprintf(stderr,
+                    "node %d: %d,%d %dx%d, a whole pass gives %d,%d %dx%d\n",
+                    node_index,
+                    subtree->x,
+                    subtree->y,
+                    subtree->width,
+                    subtree->height,
+                    whole->x,
+                    whole->y,
+                    whole->width,
+                    whole->height);
+            return false;
+        }
+    }
+    return true;
+}
+
+/** @brief Builds random trees, changes them at random, and checks every commit against a whole pass. */
+static int test_random_trees(void)
+{
+    for (int tree_index = 0; tree_index < RANDOM_TREES; tree_index++)
+    {
+        er_reset();
+        ERNode* nodes[RANDOM_NODES];
+        bool is_text[RANDOM_NODES];
+
+        nodes[0] = er_node_create(ER_NODE_VIEW);
+        is_text[0] = false;
+        ERProps root_props = props_default();
+        root_props.width = SCREEN_WIDTH;
+        root_props.height = SCREEN_HEIGHT;
+        er_node_set_props(nodes[0], &root_props);
+        for (int node_index = 1; node_index < RANDOM_NODES; node_index++)
+        {
+            is_text[node_index] = one_in(3);
+            nodes[node_index] = er_node_create(is_text[node_index] ? ER_NODE_TEXT : ER_NODE_VIEW);
+            const ERProps props = random_props(is_text[node_index]);
+            er_node_set_props(nodes[node_index], &props);
+            int parent_index = (int)random_below((uint32_t)node_index);
+            while (is_text[parent_index])
+                parent_index = (int)random_below((uint32_t)node_index);
+            er_tree_append_child(nodes[parent_index], nodes[node_index]);
+        }
+        er_tree_set_root(nodes[0]);
+        er_commit();
+
+        for (int change_index = 0; change_index < RANDOM_CHANGES; change_index++)
+        {
+            /* One to three changes per commit, so several subtrees are marked at once. */
+            const int changes = 1 + (int)random_below(3);
+            for (int change = 0; change < changes; change++)
+            {
+                const int node_index = 1 + (int)random_below(RANDOM_NODES - 1);
+                ERNode* node = nodes[node_index];
+                if (one_in(4))
+                {
+                    int parent_index = (int)random_below(RANDOM_NODES);
+                    if (is_text[parent_index] || is_inside(nodes[parent_index], node))
+                        continue;
+                    ERNode* old_parent = er_get_node(node->parent_tag);
+                    if (old_parent)
+                        er_tree_remove_child(old_parent, node);
+                    /* Sometimes left out of the tree until a later change puts it back. */
+                    if (!one_in(5))
+                        er_tree_append_child(nodes[parent_index], node);
+                }
+                else
+                {
+                    const ERProps props = random_props(is_text[node_index]);
+                    er_node_set_props(node, &props);
+                }
+            }
+            if (!commit_matches_whole_pass(nodes[0], nodes, RANDOM_NODES))
+            {
+                fprintf(stderr, "tree %d, change %d\n", tree_index, change_index);
+                return fail("random trees: a subtree pass left a rect a whole pass would not");
+            }
+        }
+    }
+    er_reset();
+    return EXIT_SUCCESS;
+}
+
+/** @brief A screen of fixed-size cards: a change inside one card lays out that card alone. */
+static int test_fixed_cards(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    props.flex_direction = ER_FLEX_ROW;
+    props.flex_wrap = ER_WRAP_WRAP;
+    er_node_set_props(root, &props);
+
+    enum
+    {
+        CARDS = 6
+    };
+    ERNode* labels[CARDS];
+    for (int card_index = 0; card_index < CARDS; card_index++)
+    {
+        ERNode* card = er_node_create(ER_NODE_VIEW);
+        props = props_default();
+        props.width = 120;
+        props.height = 90;
+        props.padding = 8;
+        er_node_set_props(card, &props);
+
+        labels[card_index] = er_node_create(ER_NODE_TEXT);
+        props = props_default();
+        props.font_size = 14;
+        props.text = "Idle";
+        er_node_set_props(labels[card_index], &props);
+        er_tree_append_child(card, labels[card_index]);
+        er_tree_append_child(root, card);
+    }
+    er_tree_set_root(root);
+    er_commit();
+
+    /* A colour is not a layout input. */
+    uint32_t passes = er_layout_pass_count();
+    props = props_default();
+    props.font_size = 14;
+    props.text = "Idle";
+    props.color = 0xFFFF0000U;
+    er_node_set_props(labels[0], &props);
+    er_commit();
+    if (er_layout_pass_count() != passes)
+        return fail("fixed cards: a colour change ran layout");
+
+    /* New text in one card measures that card's label and no other. */
+    props.text = "Heating";
+    er_node_set_props(labels[0], &props);
+    passes = er_layout_pass_count();
+    const uint32_t measures = er_text_measure_count();
+    er_commit();
+    if (er_layout_pass_count() != passes + 1U)
+        return fail("fixed cards: new text did not run layout");
+    if (!WHOLE_PASS_FOLLOWS && er_text_measure_count() - measures > 2U)
+        return fail("fixed cards: new text in one card measured the labels of the others");
+    int text_width = 0, text_height = 0;
+    er_text_measure("Heating", 14, NULL, 0, 0, &text_width, &text_height);
+    if (labels[0]->computed.height != text_height || labels[0]->computed.x != 8 || labels[0]->computed.y != 8)
+        return fail("fixed cards: the label's rect is wrong after its text changed");
+
+    /* A whole pass measures every label, which is what the subtree pass saved. */
+    const uint32_t whole_measures = er_text_measure_count();
+    er_tree_set_root(root);
+    er_commit();
+    if (er_text_measure_count() - whole_measures < (uint32_t)CARDS)
+        return fail("fixed cards: a whole pass no longer measures every label, so the check above proves nothing");
+
+    er_reset();
+    return EXIT_SUCCESS;
+}
+
+/** @brief A flex: 1 column under the root is settled by the root, so a change inside it stays inside it. */
+static int test_flexed_column(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    props.flex_direction = ER_FLEX_ROW;
+    er_node_set_props(root, &props);
+
+    ERNode* labels[2];
+    for (int column_index = 0; column_index < 2; column_index++)
+    {
+        ERNode* column = er_node_create(ER_NODE_VIEW);
+        props = props_default();
+        props.flex_grow = 1;
+        props.flex_basis = 0;
+        er_node_set_props(column, &props);
+
+        labels[column_index] = er_node_create(ER_NODE_TEXT);
+        props = props_default();
+        props.font_size = 14;
+        props.text = "Idle";
+        er_node_set_props(labels[column_index], &props);
+        er_tree_append_child(column, labels[column_index]);
+        er_tree_append_child(root, column);
+    }
+    er_tree_set_root(root);
+    er_commit();
+
+    props.text = "A longer line of text that wraps when it has to, in half the screen";
+    er_node_set_props(labels[0], &props);
+    const uint32_t measures = er_text_measure_count();
+    er_commit();
+    const uint32_t subtree_measures = er_text_measure_count() - measures;
+
+    const ERLayoutRect label_rect = labels[0]->computed;
+    const uint32_t whole_before = er_text_measure_count();
+    er_tree_set_root(root);
+    er_commit();
+    const uint32_t whole_measures = er_text_measure_count() - whole_before;
+    if (!WHOLE_PASS_FOLLOWS && subtree_measures >= whole_measures)
+        return fail("flexed column: new text in one column measured the other column too");
+    if (label_rect.width != SCREEN_WIDTH / 2 || label_rect.height != labels[0]->computed.height
+        || labels[1]->computed.x != SCREEN_WIDTH / 2)
+        return fail("flexed column: rects are wrong after the text changed");
+
+    er_reset();
+    return EXIT_SUCCESS;
+}
+
+int main(void)
+{
+    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+    embedded_renderer_set_backend(&backend);
+
+    if (test_fixed_cards() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (test_flexed_column() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    return test_random_trees();
+}

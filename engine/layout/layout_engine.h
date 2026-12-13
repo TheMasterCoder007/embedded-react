@@ -36,4 +36,25 @@
  */
 void er_layout_compute(uint16_t root_tag, int16_t width, int16_t height);
 
+/**
+ * @brief Re-solves the subtree rooted at tag inside the box it already has.
+ *
+ * Only for a node er_layout_solve_root() returned: its box is still the one a whole pass would give it.
+ *
+ * @param[in] tag  Tag of the node whose children to lay out again.
+ */
+void er_layout_compute_subtree(uint16_t tag);
+
+/**
+ * @brief Finds the nearest node, at or above the given one, whose box cannot change with what is inside it.
+ *
+ * A change at or below the given node moves nothing outside the returned node, so laying that
+ * subtree out again in its current box gives what a whole pass would.
+ *
+ * @param[in] node  Node the change is at. For a change to a node's own style, pass its parent.
+ *
+ * @return The node to re-solve from. A node with no parent is returned when nothing nearer qualifies.
+ */
+ERNode* er_layout_solve_root(ERNode* node);
+
 #endif

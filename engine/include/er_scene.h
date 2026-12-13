@@ -1229,9 +1229,11 @@ extern "C"
      * @brief Commits all pending tree mutations: runs the Yoga layout pass then paints dirty nodes.
      *
      * The layout pass is recomputed only when a prop set or tree mutation changed something that
-     * can affect a computed rect since the last commit (or when a LayoutAnimation is pending).
-     * Static frames and frames that only advance animations skip the flex + text-measure pass and
-     * just repaint dirty nodes. Use er_layout_pass_count() to observe how often layout actually ran.
+     * can affect a computed rect since the last commit (or when a LayoutAnimation is pending), and
+     * then only for the subtrees the change can move: it stops at the nearest box whose size its
+     * contents cannot change. Static frames and frames that only advance animations skip the flex +
+     * text-measure pass and just repaint dirty nodes. Use er_layout_pass_count() to observe how often
+     * layout actually ran.
      */
     void er_commit(void);
 

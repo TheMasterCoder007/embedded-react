@@ -475,7 +475,7 @@ static bool arc_set_end(ERNode* node, bool low, float value)
     /* An anchored child is a real node at a new position: re-run layout so it is re-anchored and the
      * subtree prune bounds cover its new spot (its move then damages itself through the usual path). */
     if (node->props.arc.knob == ER_ARC_KNOB_CHILD)
-        er_request_layout_pass();
+        er_request_layout_pass(node);
     return true;
 }
 

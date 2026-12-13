@@ -26,10 +26,10 @@ additions.
   detaches typed-array views, so the WASM simulator's present layer re-derives the view
   on each present. This is a workaround, in place and working — noted so it isn't
   "simplified" away.
-- **Text is re-measured whenever a commit runs layout.** The layout-dirty flag gates the
-  layout pass, but any commit that *does* run layout re-measures every `<Text>` node,
-  even if the change was unrelated. This is the top remaining per-frame layout cost (see
-  the performance backlog).
+- **Text is re-measured by each layout pass that reaches it.** A pass measures a `<Text>`
+  once per width, but nothing is kept between passes. A change now lays out only the
+  subtree it can move, so the cost is the text in that subtree; a change that reaches the
+  root still measures every content-sized `<Text>` (see the performance backlog).
 - **Performance ceiling on JS-driven drag (Flow A).** A drag whose handler runs in JS
   still costs a React render per frame — around ~24 fps on PSRAM-QuickJS hardware,
   bounded by per-event dispatch rather than rendering. The common cases are now covered:
@@ -116,9 +116,6 @@ Still to do:
   React surface needs it.
 - **Ellipsize modes** — `tail` and `clip` ship; `head` and `middle` are deferred.
 - **`textAlign: justify`** — left/center/right ship; justified text deferred.
-- **Per-container layout-dirty.** The dirty flag is whole-tree and conservative
-  (`er_node_set_props` raises it even for a pure visual change). Next: compare
-  layout-relevant fields and re-solve only the changed subtrees.
 
 ### Open API decisions
 

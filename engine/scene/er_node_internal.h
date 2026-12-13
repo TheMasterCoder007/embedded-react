@@ -639,12 +639,14 @@ void er_mark_dirty_upward_visual(ERNode* node);
 void er_mark_dirty_upward_opacity(ERNode* node);
 
 /**
- * @brief Requests a layout pass on the next er_commit() (the compositor's private layout-dirty flag).
+ * @brief Requests layout on the next er_commit() for the subtree a change at @p node can move.
  *
  * For subsystems outside the compositor whose state change moves a computed rect — e.g. an Arc value
  * animation repositioning its anchored knob child.
+ *
+ * @param[in] node  Node the change is at.
  */
-void er_request_layout_pass(void);
+void er_request_layout_pass(ERNode* node);
 
 /**
  * @brief Requests a refresh of the cached subtree paint bounds on the next er_commit().
