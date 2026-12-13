@@ -169,17 +169,29 @@ describe('the bytecode builder', () => {
       /LOADI with Bx -32769/,
     );
     expect(() => builder().abx('LOADI', 0, 1.5)).toThrow(/LOADI with Bx 1.5/);
+    // A signed Bx stops at 0x7fff, where an unsigned one goes on to 0xffff.
+    expect(() => builder().abx('LOADI', 0, 0x8000)).toThrow(
+      'AOT internal: a test has LOADI with Bx 32768, outside -32768 to 32767',
+    );
+    expect(() => builder().abx('LOOP', 0, 0xffff)).toThrow(
+      /LOOP with Bx 65535/,
+    );
+    expect(() => builder().abx('LOADK', 0, -1)).toThrow(
+      'AOT internal: a test has LOADK with Bx -1, outside 0 to 65535',
+    );
   });
 
   it('takes the largest operand each field holds', () => {
     const built = builder();
     built.abc('VPAINT', 255, 255, 255);
     built.abx('LOADI', 255, -0x8000);
+    built.abx('LOADI', 0, 0x7fff);
     built.abx('LOADK', 0, 0xffff);
     const {code} = built.finish();
-    expect(code.slice(0, 3)).toEqual([
+    expect(code.slice(0, 4)).toEqual([
       (OP.VPAINT.code | 0xffffff00) >>> 0,
       (OP.LOADI.code | 0xff00 | (0x8000 << 16)) >>> 0,
+      (OP.LOADI.code | (0x7fff << 16)) >>> 0,
       (OP.LOADK.code | (0xffff << 16)) >>> 0,
     ]);
   });

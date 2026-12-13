@@ -79,6 +79,16 @@ const MAX_LOOPS = 32;
 /** The register types that take two cells. */
 const WIDE: ReadonlySet<RegisterType> = new Set(['int64', 'double', 'node']);
 
+/** The opcodes that read Bx as a signed 16 bits (ERB_SBX): an immediate, or a branch's offset. */
+const SIGNED_BX: ReadonlySet<string> = new Set([
+  'LOADI',
+  'JMP',
+  'JT',
+  'JF',
+  'JDIRTY',
+  'LOOP',
+]);
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Classes
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -326,7 +336,7 @@ export class FunctionBuilder {
    *
    * @param name  The opcode.
    * @param operandA  A.
-   * @param operandBx  Bx, an index or a signed immediate.
+   * @param operandBx  Bx: an index, or a signed immediate or offset for the opcodes in SIGNED_BX.
    * @param extension  The extension word, for an opcode that has one.
    */
   abx(
@@ -338,7 +348,10 @@ export class FunctionBuilder {
     this.emit(
       name,
       this.fit(name, 'A', operandA, 0, 0xff) |
-        ((this.fit(name, 'Bx', operandBx, -0x8000, 0xffff) & 0xffff) << 8),
+        ((SIGNED_BX.has(name)
+          ? this.fit(name, 'Bx', operandBx, -0x8000, 0x7fff) & 0xffff
+          : this.fit(name, 'Bx', operandBx, 0, 0xffff)) <<
+          8),
       extension,
     );
   }
