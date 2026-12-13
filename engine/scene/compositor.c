@@ -5302,6 +5302,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.text_input.placeholder_color = props->placeholder_color;
             node->props.text_input.cursor_color = props->cursor_color;
             node->props.text_input.editable = props->editable ? 1U : 0U;
+            const bool wrapped_before = input_is_multiline(node);
             node->props.text_input.secure = props->secure_text_entry ? 1U : 0U;
             if (node->props.text_input.keyboard_type != props->keyboard_type)
             {
@@ -5321,11 +5322,10 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.text_input.max_length = props->max_length;
             node->props.text_input.return_key = props->return_key_type;
             node->props.text_input.submit_behavior = props->submit_behavior;
-            if (node->props.text_input.multiline != (props->multiline ? 1U : 0U))
-            {
-                node->props.text_input.multiline = props->multiline ? 1U : 0U;
+            node->props.text_input.multiline = props->multiline ? 1U : 0U;
+            /* A secure input stays on one line, so either prop can change whether it wraps. */
+            if (input_is_multiline(node) != wrapped_before)
                 mark_layout_from(node); /* its height follows its lines */
-            }
             /* The done keys on screen are this input's: the next commit repaints them. */
             if (node->tag == s_focused_input_tag)
                 s_keyboard_return_key = input_return_key(node);
@@ -7777,7 +7777,7 @@ void er_commit(void)
     {
         /* Only the marked subtrees are solved: each keeps its box, so nothing outside it moves. */
         ER_PERF_BEGIN(ER_PERF_PHASE_LAYOUT);
-        uint16_t solved_tags[ER_LAYOUT_ROOTS_MAX];
+        ERNodeRef solved_refs[ER_LAYOUT_ROOTS_MAX];
         int solved_count = 0;
         for (uint8_t root_index = 0; root_index < marked_root_count; root_index++)
         {
@@ -7786,7 +7786,7 @@ void er_commit(void)
                 continue;
             er_layout_compute_subtree(subtree->tag);
             anchor_arc_children(subtree);
-            solved_tags[solved_count++] = subtree->tag;
+            solved_refs[solved_count++] = er_node_ref(subtree);
         }
 #if ERUI_LAYOUT_VERIFY
         layout_verify_against_whole_tree(root);
@@ -7794,7 +7794,7 @@ void er_commit(void)
         for (int solved_index = 0; solved_index < solved_count; solved_index++)
         {
             /* Looked up again each time: a layout handler of an earlier subtree may have destroyed this one. */
-            ERNode* subtree = er_get_node(solved_tags[solved_index]);
+            ERNode* subtree = er_node_deref(solved_refs[solved_index]);
             if (!subtree)
                 continue;
             const ERNode* parent = er_get_node(subtree->parent_tag);

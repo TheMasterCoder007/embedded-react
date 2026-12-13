@@ -496,6 +496,129 @@ static int test_handler_change_is_kept(void)
     return EXIT_SUCCESS;
 }
 
+static int g_stranger_layouts;
+static ERNode* g_doomed_card;
+
+/** @brief ER_EVENT_LAYOUT handler of a node made in a destroyed node's slot. */
+static void count_stranger_layout(ERNode* node, const EREventData* data, void* user_data)
+{
+    (void)node, (void)data, (void)user_data;
+    g_stranger_layouts++;
+}
+
+/** @brief ER_EVENT_LAYOUT handler that destroys a card waiting its turn and fills its slots again. */
+static void replace_doomed_card(ERNode* node, const EREventData* data, void* user_data)
+{
+    (void)node, (void)data;
+    if (!g_doomed_card)
+        return;
+    er_tree_remove_child((ERNode*)user_data, g_doomed_card);
+    er_node_destroy(g_doomed_card);
+    g_doomed_card = NULL;
+    for (int stranger_index = 0; stranger_index < 2; stranger_index++)
+    {
+        ERNode* stranger = er_node_create(ER_NODE_VIEW);
+        ERProps props = props_default();
+        props.width = 10;
+        props.height = 10;
+        er_node_set_props(stranger, &props);
+        /* A box no pass gave it: a layout event for it can only come from being taken for the card. */
+        stranger->computed.width = 5;
+        er_event_set(stranger, ER_EVENT_LAYOUT, count_stranger_layout, NULL);
+    }
+}
+
+/** @brief A node made in the slot of a subtree destroyed mid-pass is not taken for that subtree. */
+static int test_slot_reuse_is_skipped(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    er_node_set_props(root, &props);
+
+    ERNode* cards[2];
+    ERNode* boxes[2];
+    for (int card_index = 0; card_index < 2; card_index++)
+    {
+        cards[card_index] = er_node_create(ER_NODE_VIEW);
+        props = props_default();
+        props.width = 100;
+        props.height = 100;
+        props.align_items = ER_ALIGN_FLEX_START;
+        er_node_set_props(cards[card_index], &props);
+        boxes[card_index] = er_node_create(ER_NODE_VIEW);
+        props = props_default();
+        props.width = 20;
+        props.height = 20;
+        er_node_set_props(boxes[card_index], &props);
+        er_tree_append_child(cards[card_index], boxes[card_index]);
+        er_tree_append_child(root, cards[card_index]);
+    }
+    er_tree_set_root(root);
+    er_commit();
+
+    /* Both cards are solved; the first box's handler then destroys the second card. */
+    g_stranger_layouts = 0;
+    g_doomed_card = cards[1];
+    er_event_set(boxes[0], ER_EVENT_LAYOUT, replace_doomed_card, root);
+    for (int card_index = 0; card_index < 2; card_index++)
+    {
+        props = props_default();
+        props.width = 30;
+        props.height = 20;
+        er_node_set_props(boxes[card_index], &props);
+    }
+    er_commit();
+    if (g_doomed_card)
+        return fail("slot reuse: the handler never ran");
+    if (g_stranger_layouts != 0)
+        return fail("slot reuse: a node in a destroyed subtree's slot was laid out as that subtree");
+
+    er_reset();
+    return EXIT_SUCCESS;
+}
+
+/** @brief Turning secure entry on or off re-sizes an input that grows with its lines. */
+static int test_secure_toggle_resizes_input(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    props.align_items = ER_ALIGN_FLEX_START;
+    er_node_set_props(root, &props);
+
+    ERNode* input = er_node_create(ER_NODE_TEXT_INPUT);
+    ERProps input_props = props_default();
+    input_props.width = 80;
+    input_props.multiline = 1;
+    input_props.text = "one two three four five six seven eight nine ten";
+    er_node_set_props(input, &input_props);
+    er_tree_append_child(root, input);
+    er_tree_set_root(root);
+    er_commit();
+    const int wrapped_height = input->computed.height;
+
+    input_props.secure_text_entry = 1;
+    er_node_set_props(input, &input_props);
+    er_commit();
+    const int secure_height = input->computed.height;
+    if (secure_height >= wrapped_height)
+        return fail("secure toggle: a secure input kept its wrapped height");
+
+    input_props.secure_text_entry = 0;
+    er_node_set_props(input, &input_props);
+    er_commit();
+    if (input->computed.height != wrapped_height)
+        return fail("secure toggle: the input did not grow back to its lines");
+
+    er_reset();
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
@@ -508,6 +631,10 @@ int main(void)
     if (test_root_shown_again() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (test_handler_change_is_kept() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (test_slot_reuse_is_skipped() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (test_secure_toggle_resizes_input() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     return test_random_trees();
 }
