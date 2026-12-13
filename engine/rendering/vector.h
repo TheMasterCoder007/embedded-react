@@ -60,26 +60,27 @@
 typedef struct ERVecCache ERVecCache;
 
 /**
- * @brief Returns the valid cache entry for (slot, origin_x, origin_y, detail), or NULL on a miss.
+ * @brief Returns the valid cache entry for (slot, detail), or NULL on a miss.
  *
- * @p detail is 0 for an untransformed node, whose entry holds screen-space edges and serves one origin.
- * A transformed node passes its flattening detail (1 or more): its entry holds layout-space edges and
- * serves any origin.
+ * @p detail is 0 for an untransformed node, whose entry holds screen-space edges. A transformed node passes
+ * its flattening detail (1 or more): its entry holds layout-space edges. Either serves any origin: replay
+ * moves the drawing from the origin it was recorded at.
  *
  * A hit refreshes the entry's LRU stamp and counts toward er_vector_cache_hits().
  */
-const ERVecCache* er_vector_cache_lookup(int slot, int origin_x, int origin_y, int detail);
+const ERVecCache* er_vector_cache_lookup(int slot, int detail);
 
 /**
- * @brief Claims an entry to record (slot, origin_x, origin_y, detail) into, or returns NULL when this render should not
- *        record: the cache is compiled out, the slot's geometry overflowed the entry before (blocked
+ * @brief Claims an entry to record (slot, detail) into at (origin_x, origin_y), or returns NULL when this render
+ *        should not record: the cache is compiled out, the slot's geometry overflowed the entry before (blocked
  *        until the slot is re-stored), or this is the FIRST render of the key — the first call arms
  *        the key and declines; only a later call with the key still intact is granted an entry.
  *
  * That last rule is the two-touch promotion: recording costs a full (unclipped) geometry build plus a
  * copy, which must never be added to an animated node's per-frame tape update — a key only proves it
- * is static by surviving from one render to the next (any er_vector_store() disarms it). The claimed
- * entry is invalid until er_vector_cache_finish(entry, true).
+ * is static by surviving from one render to the next (any er_vector_store() disarms it). The origin is not
+ * part of the key, so a node that moves between the two renders still records. The claimed entry is invalid
+ * until er_vector_cache_finish(entry, true).
  */
 ERVecCache* er_vector_cache_begin(int slot, int origin_x, int origin_y, int detail);
 

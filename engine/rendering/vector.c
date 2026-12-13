@@ -207,6 +207,9 @@ static float s_box_x[4], s_box_y[4]; /**< Screen corners of the transformed node
 /* How much finer than one layout pixel curves are flattened: 1 unless a transform scales the node up. */
 static float s_detail = 1.0f;
 static float s_edge_y_top, s_edge_y_bottom; /**< Clip rows for the current pass; edge_add drops edges outside them. */
+/* Whole pixels added to every pixel painted: a cached drawing is rasterized where it was recorded and painted where
+ * the node is now. */
+static int s_paint_move_x, s_paint_move_y;
 
 /* Edge ordering for the active-edge table: a counting sort writes indices into s_order, and s_buckets ends
  * up holding each bucket's END offset (see rasterize). Indices, not edges, so the sort moves 2 bytes
@@ -720,8 +723,13 @@ static const ERVectorGradient* resolve_grad(int gradient_number,
 /** @brief Hands @p pixel_count staged pixels of s_row, starting at clip-local @p x0, to the backend as one blend. */
 static void flush_row(int x0, int pixel_count, int row_y, int clip_x0)
 {
-    er_blit_blend(
-        s_row, (int)(sizeof(uint32_t) * (size_t)pixel_count), ER_ALPHA_OPAQUE, clip_x0 + x0, row_y, pixel_count, 1);
+    er_blit_blend(s_row,
+                  (int)(sizeof(uint32_t) * (size_t)pixel_count),
+                  ER_ALPHA_OPAQUE,
+                  clip_x0 + x0 + s_paint_move_x,
+                  row_y + s_paint_move_y,
+                  pixel_count,
+                  1);
 }
 
 /**
@@ -858,7 +866,7 @@ static void emit_row(uint32_t color, const ERVectorGradient* gradient, int row_y
                     flush_row(stretch_start, staged_count, row_y, clip_x0);
                     staged_count = 0;
                 }
-                er_blit_fill(color, clip_x0 + column, row_y, run, 1);
+                er_blit_fill(color, clip_x0 + column + s_paint_move_x, row_y + s_paint_move_y, run, 1);
                 column += run;
                 stretch_start = column;
                 continue;
@@ -3773,6 +3781,9 @@ void er_vector_render(const float* ops,
  * A transformed entry holds layout-space edges at the origin it was recorded at: each pass is shifted to
  * the current origin and mapped through the matrix into s_edges, then rasterized from there.
  *
+ * An untransformed entry holds screen-space edges. When the node has moved since, the edges are rasterized
+ * where they were recorded, against the clip moved back there, and each row is painted moved to the node.
+ *
  * @return false, having painted nothing, when the entry holds an analytic arc the current matrix cannot
  *         draw as one; the caller renders the tape instead.
  */
@@ -3796,6 +3807,11 @@ static bool replay_cache(const ERVecCache* entry,
     /* A transformed entry replays at any origin, so its geometry is shifted from the one it was built at. */
     const float shift_x = transformed ? (float)(origin_x - entry->origin_x) : 0.0f;
     const float shift_y = transformed ? (float)(origin_y - entry->origin_y) : 0.0f;
+    /* An untransformed entry is painted moved instead, by whole pixels. */
+    const int move_x = transformed ? 0 : origin_x - entry->origin_x;
+    const int move_y = transformed ? 0 : origin_y - entry->origin_y;
+    const int raster_x0 = clip_x0 - move_x, raster_y0 = clip_y0 - move_y;
+    const int raster_x1 = clip_x1 - move_x, raster_y1 = clip_y1 - move_y;
 #if ERUI_VECTOR_ANALYTIC_ARC
     if (transformed)
     {
@@ -3815,7 +3831,7 @@ static bool replay_cache(const ERVecCache* entry,
 #endif
     /* One pixel of slack around the stored bounds: coverage rounds outward to pixel cells. The
      * layout-space clip of a transformed node already has it. */
-    const VecClip build_clip = clip_in_build_space(clip_x0, clip_y0, clip_x1, clip_y1);
+    const VecClip build_clip = clip_in_build_space(raster_x0, raster_y0, raster_x1, raster_y1);
     const float slack = transformed ? 0.0f : 1.0f;
     const float reach_x0 = build_clip.x0 - slack, reach_y0 = build_clip.y0 - slack;
     const float reach_x1 = build_clip.x1 + slack, reach_y1 = build_clip.y1 + slack;
@@ -3832,8 +3848,8 @@ static bool replay_cache(const ERVecCache* entry,
         {
 #if ERUI_VECTOR_ANALYTIC_ARC
             VecArcRun arc;
-            arc.center_x = pass->arc_center_x + shift_x;
-            arc.center_y = pass->arc_center_y + shift_y;
+            arc.center_x = pass->arc_center_x + shift_x + (float)move_x;
+            arc.center_y = pass->arc_center_y + shift_y + (float)move_y;
             arc.radius = pass->arc_radius;
             arc.start_deg = pass->arc_start_deg;
             arc.sweep_deg = pass->arc_sweep_deg;
@@ -3853,8 +3869,8 @@ static bool replay_cache(const ERVecCache* entry,
         gradient = resolve_grad((pass->kind == ER_VEC_PASS_FILL) ? paint->fill_gradient : paint->stroke_gradient,
                                 gradients,
                                 gradient_count,
-                                origin_x,
-                                origin_y,
+                                origin_x - move_x,
+                                origin_y - move_y,
                                 &resolved);
 #endif
         const ERVecEdge* edges = entry->edges + pass->start;
@@ -3863,8 +3879,8 @@ static bool replay_cache(const ERVecCache* entry,
         {
             s_edge_count = 0;
             s_edge_truncated = false;
-            s_edge_y_top = (float)clip_y0;
-            s_edge_y_bottom = (float)clip_y1;
+            s_edge_y_top = (float)raster_y0;
+            s_edge_y_bottom = (float)raster_y1;
             for (int edge_index = 0; edge_index < pass->count; edge_index++)
             {
                 const ERVecEdge* edge = &edges[edge_index];
@@ -3878,18 +3894,22 @@ static bool replay_cache(const ERVecCache* entry,
             edges = s_edges;
             edge_count = s_edge_count;
         }
+        s_paint_move_x = move_x;
+        s_paint_move_y = move_y;
         if (pass->kind == ER_VEC_PASS_FILL)
             rasterize(edges,
                       edge_count,
                       paint->fill,
                       gradient,
                       paint->fill_rule == ER_VECTOR_FILL_EVENODD,
-                      clip_x0,
-                      clip_y0,
-                      clip_x1,
-                      clip_y1);
+                      raster_x0,
+                      raster_y0,
+                      raster_x1,
+                      raster_y1);
         else
-            rasterize(edges, edge_count, paint->stroke, gradient, 0, clip_x0, clip_y0, clip_x1, clip_y1);
+            rasterize(edges, edge_count, paint->stroke, gradient, 0, raster_x0, raster_y0, raster_x1, raster_y1);
+        s_paint_move_x = 0;
+        s_paint_move_y = 0;
     }
     return true;
 }
@@ -3965,7 +3985,7 @@ void er_vector_render_slot(int slot,
 #if ERUI_VECTOR_CACHE_NODES > 0
     /* A drawing whose dashes move with the node's offset, or that has an image, is rebuilt each time. */
     const bool follows_offset = tape_skips_cache(ops, op_count);
-    const ERVecCache* hit = follows_offset ? 0 : er_vector_cache_lookup(slot, origin_x, origin_y, detail);
+    const ERVecCache* hit = follows_offset ? 0 : er_vector_cache_lookup(slot, detail);
     const bool replayed = hit
                           && replay_cache(hit,
                                           paints,
@@ -3981,7 +4001,8 @@ void er_vector_render_slot(int slot,
     if (!replayed)
     {
         /* Miss. Maybe record this render — begin() only grants an entry for a tape that stayed unchanged
-         * since the previous render (two-touch), so an animated node never pays the record-mode build. */
+         * since the previous render (two-touch), so an animated node never pays the record-mode build. A node
+         * that only moved between the two still records. */
         s_recording = (hit || follows_offset) ? 0 : er_vector_cache_begin(slot, origin_x, origin_y, detail);
         s_recording_failed = false;
         render_tape(ops,

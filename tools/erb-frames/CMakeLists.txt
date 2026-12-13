@@ -43,4 +43,7 @@ endif ()
 
 add_executable(erb-frames host.c ${CMAKE_CURRENT_SOURCE_DIR}/../../backends/software/renderer_backend.c)
 target_include_directories(erb-frames PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../backends/software)
+# vector.h, a private engine header, for the vector cache's counts, and the er_diagnostics.h it pulls in.
+target_include_directories(erb-frames PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../engine/rendering
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../engine/core)
 target_link_libraries(erb-frames PRIVATE erb-runtime er-bridge-quickjs embedded-react)

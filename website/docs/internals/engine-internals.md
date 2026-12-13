@@ -231,6 +231,9 @@ outlining. It only records a tape that survived unchanged between renders, so an
 pays for it; a node whose geometry does not fit (a gauge face with 60 round-capped ticks is about
 3,000 edges) keeps rendering uncached, and a debug build says which knob to raise.
 
+An entry serves the `<Svg>` wherever it moves to: a drawing in a scrolling list or on a sliding page is
+built once, and each replay paints it moved by whole pixels from where it was recorded.
+
 A transformed `<Svg>` is cached untransformed, and each replay applies the current matrix. A drawing
 that turns every frame is flattened and stroked once. Its entry also keeps the horizontal edges an
 unturned drawing drops, so it can hold more edges than the same drawing at rest.

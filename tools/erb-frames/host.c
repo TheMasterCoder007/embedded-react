@@ -25,6 +25,7 @@
  * instead: a press at x,y, DRAG_STEPS moves to x2,y2 with a tick after each, and a release there. "x,y>x2,y2/N"
  * takes N moves, for a drag slower or faster than that. "x,y_" is a press that is never released. "~N" runs the app
  * for N ms. "#" starts a count of the pixels repainted from there to the final frame, printed as "damage N".
+ * "%" starts a count of the drawings built and replayed from the vector cache, printed as "vector N built, N replayed".
  * "@WxH" gives the running app a new screen size, and the frame is then that size. The frame is written as width *
  * height ARGB8888 words, little-endian, after the taps and a settle of settle_ms (SETTLE_MS when it is left out), so a
  * scenario can take its frame in the middle of an animation. Both flows get the same probe native module, which the
@@ -39,6 +40,7 @@
 #include "native_renderer.h"
 #include "probe_module.h"
 #include "software_backend.h"
+#include "vector.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -376,6 +378,9 @@ static bool s_damage_counted;
 /** @brief The pixels repainted since then. */
 static uint32_t s_damage_pixels;
 
+/** @brief True once the taps ask for the vector cache's counts. */
+static bool s_vector_counted;
+
 /** @brief One frame: the probe's events, the engine's clock and animations, the app's timers, then a commit. */
 static void frame(void)
 {
@@ -430,7 +435,8 @@ static void set_clock(void)
     frame();
 }
 
-/** @brief Runs the taps, drags, holds, resizes and clock sets in @p taps ("x,y x,y>x2,y2 x,y_ @WxH !clock ..."). */
+/** @brief Runs the taps, drags, holds, resizes, counts and clock sets in @p taps ("x,y x,y>x2,y2 x,y_ @WxH !clock
+ * ..."). */
 static void run_taps(const char* taps)
 {
     const char* cursor = taps;
@@ -460,6 +466,14 @@ static void run_taps(const char* taps)
             cursor += characters_read;
             s_damage_counted = true;
             s_damage_pixels = 0;
+            continue;
+        }
+        characters_read = 0;
+        if (sscanf(cursor, " %%%n", &characters_read) == 0 && characters_read)
+        {
+            cursor += characters_read;
+            s_vector_counted = true;
+            er_vector_cache_stats_reset();
             continue;
         }
         characters_read = 0;
@@ -652,6 +666,10 @@ int main(int argc, char** argv)
     if (s_damage_counted)
     {
         printf("damage %u\n", (unsigned)s_damage_pixels);
+    }
+    if (s_vector_counted)
+    {
+        printf("vector %u built, %u replayed\n", (unsigned)er_vector_cache_builds(), (unsigned)er_vector_cache_hits());
     }
     return status;
 }

@@ -98,6 +98,8 @@ static int fail(const char* message)
  *     the analytic-arc route (counted on replay too).
  *   - A replay under a partial clip paints exactly the reference pixels inside the clip and nothing
  *     outside — the moving-sibling damage-rect case the cache exists for.
+ *   - A node that moves by whole pixels replays its entry, painting the reference frame moved with it,
+ *     and a node that moves on every render still records on its second.
  *   - er_vector_store() on the slot invalidates the entry AND disarms the promotion, so a tape that
  *     changes every render (an animated dial) never records or replays.
  *   - er_vector_free() invalidates, so a re-issued slot never replays the previous node's geometry.
@@ -225,6 +227,61 @@ int main(void)
                     return fail(inside ? "partial-clip replay differs from the reference inside the clip"
                                        : "partial-clip replay painted outside the clip");
             }
+    }
+
+    /* --- a moved node replays: the reference frame, moved with it, clipped to the framebuffer and to a
+     *     partial clip --- */
+    {
+        const int moves[][2] = {{7, 5}, {-9, 13}, {21, -17}};
+#if ERUI_VECTOR_CACHE_NODES > 0
+        const uint32_t builds_before = er_vector_cache_builds();
+        const uint32_t hits_before = er_vector_cache_hits();
+#endif
+        for (int move_index = 0; move_index < 3; move_index++)
+        {
+            const int move_x = moves[move_index][0], move_y = moves[move_index][1];
+            const int clip_left = move_index == 2 ? 30 : 0, clip_top = move_index == 2 ? 24 : 0;
+            const int clip_right = move_index == 2 ? 84 : FRAMEBUFFER_WIDTH;
+            const int clip_bottom = move_index == 2 ? 70 : FRAMEBUFFER_HEIGHT;
+            memset(framebuffer, 0, sizeof(framebuffer));
+            er_vector_render_slot(slot, move_x, move_y, NULL, clip_left, clip_top, clip_right, clip_bottom);
+            for (int y = 0; y < FRAMEBUFFER_HEIGHT; y++)
+                for (int x = 0; x < FRAMEBUFFER_WIDTH; x++)
+                {
+                    const int source_x = x - move_x, source_y = y - move_y;
+                    const int inside = x >= clip_left && x < clip_right && y >= clip_top && y < clip_bottom
+                                       && source_x >= 0 && source_x < FRAMEBUFFER_WIDTH && source_y >= 0
+                                       && source_y < FRAMEBUFFER_HEIGHT;
+                    const uint32_t want = inside ? reference[source_y * FRAMEBUFFER_WIDTH + source_x] : 0u;
+                    if (framebuffer[y * FRAMEBUFFER_WIDTH + x] != want)
+                        return fail("moved replay differs from the reference frame moved with the node");
+                }
+        }
+#if ERUI_VECTOR_CACHE_NODES > 0
+        if (er_vector_cache_builds() != builds_before)
+            return fail("a moved node rebuilt its entry");
+        if (er_vector_cache_hits() != hits_before + 3)
+            return fail("a moved node did not replay from the cache");
+#endif
+    }
+
+    /* --- a node that moves on every render: armed, recorded, then replayed --- */
+    {
+        if (er_vector_store(slot, tape, tape_count, paints, 3, NULL, 0) != slot)
+            return fail("re-store changed the slot");
+#if ERUI_VECTOR_CACHE_NODES > 0
+        const uint32_t builds_before = er_vector_cache_builds();
+        const uint32_t hits_before = er_vector_cache_hits();
+#endif
+        for (int render_index = 0; render_index < 5; render_index++)
+            er_vector_render_slot(
+                slot, render_index, 2 * render_index, NULL, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT);
+#if ERUI_VECTOR_CACHE_NODES > 0
+        if (er_vector_cache_builds() != builds_before + 1)
+            return fail("a node that moves on every render did not record once");
+        if (er_vector_cache_hits() != hits_before + 3)
+            return fail("a node that moves on every render did not replay after its recording");
+#endif
     }
 
     /* --- er_vector_store() invalidates: new geometry must paint, and an every-render tape update

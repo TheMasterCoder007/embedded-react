@@ -69,10 +69,14 @@ interface Scenario {
   /** Build with no sizes named. */
   everySize?: boolean;
   listCap?: number;
-  /** Taps, drags and holds (`x,y`, `x,y>x2,y2`, `x,y>x2,y2/steps`, `x,y_`), waits (`~ms`), resizes (`@WxH`), wall clock sets (`!clock`) and the start of the damage count (`#`), in order. */
+  /** Taps, drags and holds (`x,y`, `x,y>x2,y2`, `x,y>x2,y2/steps`, `x,y_`), waits (`~ms`), resizes (`@WxH`), wall clock sets (`!clock`) and the start of the damage count (`#`) and of the vector cache's counts (`%`), in order. */
   taps?: string;
   /** The most pixels the app may repaint from the `#` in its taps to its final frame. */
   damage?: number;
+  /** The most drawings the vector cache may build from the `%` in its taps to its final frame. */
+  vectorBuilds?: number;
+  /** The fewest drawings it must replay from there. */
+  vectorReplays?: number;
   /** The size the taps leave the app at, when they resize it. */
   resized?: Size;
   /** The scenario whose golden image the frame must match, when it isn't its own. */
@@ -1141,6 +1145,28 @@ const SCENARIOS: Scenario[] = [
     listCap: 4,
     taps: '33,23 33,23 91,23',
   },
+  // A drawing in a list part way through a scroll: built once, then replayed as it moves.
+  {
+    name: 'svg-scroll',
+    file: fixture('svg-scroll'),
+    screen: PORTRAIT,
+    taps: '% 120,150>120,125/20',
+    settle: 32,
+    vectorBuilds: 1,
+    vectorReplays: 15,
+    flowA: true,
+  },
+  // A drawing on a page part way through its slide.
+  {
+    name: 'svg-slide',
+    file: fixture('svg-scroll'),
+    screen: PORTRAIT,
+    taps: '% 200,250>120,250/20',
+    settle: 64,
+    vectorBuilds: 1,
+    vectorReplays: 15,
+    flowA: true,
+  },
   // The app's own keyboard, brought up by focusing the input.
   {
     name: 'keyboard',
@@ -2021,6 +2047,20 @@ function compareScenario(
       const damage = Number(/^damage (\d+)$/m.exec(stdout)?.[1] ?? NaN);
       if (!(damage <= scenario.damage)) {
         return `repainted ${damage} pixels, over the ${scenario.damage} allowed`;
+      }
+    }
+    if (
+      scenario.vectorBuilds !== undefined ||
+      scenario.vectorReplays !== undefined
+    ) {
+      const counts = /^vector (\d+) built, (\d+) replayed$/m.exec(stdout);
+      const built = Number(counts?.[1] ?? NaN);
+      const replayed = Number(counts?.[2] ?? NaN);
+      if (!(built <= (scenario.vectorBuilds ?? Infinity))) {
+        return `built ${built} drawings, over the ${scenario.vectorBuilds} allowed`;
+      }
+      if (!(replayed >= (scenario.vectorReplays ?? 0))) {
+        return `replayed ${replayed} drawings, under the ${scenario.vectorReplays} expected`;
       }
     }
   } else {
