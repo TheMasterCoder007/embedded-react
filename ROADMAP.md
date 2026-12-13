@@ -2,23 +2,21 @@
 
 The bulk of Embedded React is built and verified — see the status table in the
 [introduction](https://embedded-react.dev/intro). This file is the single home for what's
-left: known issues, planned work toward 1.0, the performance backlog, and the
+left: known issues, what must land before 1.0, later work, the performance backlog, and the
 longer-term vision.
 
 It is intentionally honest. If something here looks unfinished, it is — the engine,
 both flows, the backends that run on hardware, and the simulators all work today, but
-this is a beta. Flow B is being rebuilt around loadable packages (see
-[Flow B](#flow-b--compiled-loadable-packages)); everything else is fixes and feature
-additions.
+this is a beta. What is left before 1.0 is settling the public surface, a handful of
+features, and examples.
 
 ---
 
 ## Known issues & caveats
 
-- **AOT animation `toValue` uses a snapshot, not live state.** A Flow B (`Animated`)
-  animation whose `toValue` depends on current state may animate toward the value
-  captured at compile/setup time rather than the live one. Tracked for the imperative /
-  animation hardening pass.
+- **Flow B animation `toValue` uses a snapshot, not live state.** An animation whose
+  `toValue` depends on current state may animate toward the value captured when the
+  animation was set up rather than the live one.
 - **Simulator asset-pack reload leaks buffers.** The engine has no asset *unregister*,
   so each hot-reload of an image/font keeps the previous pack's buffers alive (a few KB
   per changed asset). Harmless for a dev session; never happens on-device.
@@ -27,88 +25,95 @@ additions.
   on each present. This is a workaround, in place and working — noted so it isn't
   "simplified" away.
 - **Text is re-measured by each layout pass that reaches it.** A pass measures a `<Text>`
-  once per width, but nothing is kept between passes. A change now lays out only the
-  subtree it can move, so the cost is the text in that subtree; a change that reaches the
-  root still measures every content-sized `<Text>` (see the performance backlog).
+  once per width, but nothing is kept between passes. A change lays out only the subtree
+  it can move, and a one-line `<Text>` with a set width skips layout when its text
+  changes, so the cost is the content-sized text in that subtree; a change that reaches
+  the root still measures every content-sized `<Text>` (see the performance backlog).
 - **Performance ceiling on JS-driven drag (Flow A).** A drag whose handler runs in JS
   still costs a React render per frame — around ~24 fps on PSRAM-QuickJS hardware,
-  bounded by per-event dispatch rather than rendering. The common cases are now covered:
+  bounded by per-event dispatch rather than rendering. The common cases are covered:
   touch-move coalescing collapses a frame's samples into one dispatch, and `<Dial>` drags
   natively without entering JS at all (the thermostat dial measures ~47 fps on an
-  ESP32-S3). Anything still driven from `onTouchMove` keeps the old ceiling; the AOT flow
+  ESP32-S3). Anything still driven from `onTouchMove` keeps the old ceiling; Flow B
   avoids it entirely. Native-driver animations were never affected.
 
 ---
 
-## Near-term (beta → 1.0)
+## Before 1.0
 
-### Backends
+What must land before the 1.0 freeze. All of it is on the
+[1.0.0 milestone](https://github.com/TheMasterCoder007/embedded-react/milestone/1).
+
+### The public surface
+
+These change names, formats, or behavior that 1.0 then holds stable.
+
+- **One naming scheme for build flags** ([#585](https://github.com/TheMasterCoder007/embedded-react/issues/585)).
+- **One prefix and a defined set of headers for the public C API** ([#586](https://github.com/TheMasterCoder007/embedded-react/issues/586)).
+- **Review the package format before the freeze** ([#590](https://github.com/TheMasterCoder007/embedded-react/issues/590)).
+- **Settle the open API decisions** ([#588](https://github.com/TheMasterCoder007/embedded-react/issues/588)): `Animated` without the native driver, a
+  controlled `TextInput` `value`, and `Modal` `transparent`.
+- **Decide the text scope for 1.0** ([#594](https://github.com/TheMasterCoder007/embedded-react/issues/594)).
+- **Write the 1.0 stability policy** ([#587](https://github.com/TheMasterCoder007/embedded-react/issues/587)).
+
+### Features
+
+- **Warn once wherever a pool or buffer is too small**, through a log hook ([#583](https://github.com/TheMasterCoder007/embedded-react/issues/583)).
+- **Flow B: check a package's buffer sizes and vector limits** against the firmware at
+  load ([#584](https://github.com/TheMasterCoder007/embedded-react/issues/584)).
+- **Report an app's pool needs from the build** ([#591](https://github.com/TheMasterCoder007/embedded-react/issues/591)).
+- **Tell the firmware when the next frame is due** ([#592](https://github.com/TheMasterCoder007/embedded-react/issues/592)).
+- **Focus navigation** for devices without a touchscreen ([#593](https://github.com/TheMasterCoder007/embedded-react/issues/593)).
+- **Rotate and scale `Text` and `View` subtrees** larger than the transform buffer
+  ([#597](https://github.com/TheMasterCoder007/embedded-react/issues/597)).
+- **`Svg`: rotation on a group** ([#598](https://github.com/TheMasterCoder007/embedded-react/issues/598)).
+- **Flow B: `left`, `top`, `right` and `bottom` that follow state** ([#599](https://github.com/TheMasterCoder007/embedded-react/issues/599)).
+- **Flow B: keep state across a hot reload** ([#627](https://github.com/TheMasterCoder007/embedded-react/issues/627)).
+- **Built-in fonts: a build option per size, and more sizes** ([#718](https://github.com/TheMasterCoder007/embedded-react/issues/718)).
+
+### Backends and examples
 
 The backends that run on hardware (`sdl`, `esp32-lcd`, `esp32-spi-lcd`, `pico-spi-lcd`,
-`dma2d`) and power the simulators (`software`, `web`) are done. The remaining backends are
-stubs / README-only:
+`dma2d`) and power the simulators (`software`, `web`) are done, and the ESP32-S3,
+ESP32-P4, ESP32-2432S028R, RP2040 and desktop examples run end-to-end (see the
+[board guides](https://embedded-react.dev/guides)).
 
-- **`backends/framebuffer/`** — Linux `/dev/fb0` direct framebuffer (embedded Linux SBCs).
-- **`backends/opengl/`** — OpenGL ES 2.0 (Raspberry Pi, Android).
+- **Linux framebuffer backend and example** (`/dev/fb0`, embedded Linux boards)
+  ([#29](https://github.com/TheMasterCoder007/embedded-react/issues/29)).
+- **OpenGL ES backend and example** (Raspberry Pi) ([#30](https://github.com/TheMasterCoder007/embedded-react/issues/30)).
+- **STM32F746G-DISCO example**: the `dma2d` backend is done; this is a public board
+  project that wires it to a panel end to end ([#602](https://github.com/TheMasterCoder007/embedded-react/issues/602)).
+- **Ship or remove the README-only examples** (`examples/stm32h7`,
+  `examples/raspberry-pi`, `examples/dashboard-demo`, `examples/marine-display`)
+  ([#600](https://github.com/TheMasterCoder007/embedded-react/issues/600)).
+- **ESP32-S3 example: Flow B by default** ([#626](https://github.com/TheMasterCoder007/embedded-react/issues/626)).
 
-### Examples / board bring-up
+### Docs
 
-Six examples run end-to-end (see the [board guides](https://embedded-react.dev/guides)). These are README-only and need wiring:
+- **Lead with Flow B, and say when to pick Flow A** ([#625](https://github.com/TheMasterCoder007/embedded-react/issues/625)).
 
-- **`examples/stm32h7/`** — first STM32 bring-up. The backend (`backends/dma2d/`) is done;
-  what is missing is a board project that wires it to an LTDC panel end to end.
-- **`examples/raspberry-pi/`** — RPi reference app (with `backends/framebuffer/` or `opengl`).
-- **`examples/dashboard-demo/`**, **`examples/marine-display/`** — larger reference apps.
+---
 
-### Flow A — React on QuickJS (runtime)
+## Later
+
+Not needed for 1.0.
+
+### Flow A
 
 - **Wireless hot reload.** On-device hot reload ships over USB serial; a Wi-Fi transport
   would give the same edit-save-see loop without a cable.
 - **Runtime asset registration.** A `NativeUI.loadImage` / `loadFont` path for
   dynamically generated or OTA-delivered assets. `er_font_load` (blob → pool) already
-  exists for this future case; the JS-facing API does not.
-- **SDL keyboard → input.** Mouse is forwarded as touch; hardware keyboard feed into the
-  engine is still TODO (needed for `TextInput` on the desktop host).
+  exists for this; the JS-facing API does not.
+- **Hardware keyboard → input.** The on-screen keyboard works on every host; keys from a
+  hardware keyboard are not fed to a `TextInput` yet.
 
-### Flow B — compiled, loadable packages
+### Flow B
 
-The compiler produces a package in the same `.erpkg` container Flow A uses, and a fixed
-Flow B runtime in the firmware checks and runs it. There is no JS engine and no heap, and changing the
-UI needs no firmware rebuild. Tracked under the
-[`flow-b`](https://github.com/TheMasterCoder007/embedded-react/labels/flow-b) label.
-
-- **One firmware for every panel.** A package holds a layout for each of the app's
-  breakpoints, and declares no sizes. The firmware passes the panel size at boot and the
-  package picks its layout. A layout that doesn't compile fails the build.
-- **Fixed memory.** The firmware reserves one block of RAM, and the package states exactly
-  how much it needs. The program, text, vector data, and assets are read in place from
-  flash. A package that does not fit shows the error screen instead of loading.
-- **Nothing in a package can crash the device.** The runtime checks the whole package
-  before it runs: every offset and index in range, every jump valid, every native import
-  matched by signature. While running, node references are checked handles, handlers have
-  an instruction budget, and every fixed limit reports overflow. Any failure stops the app
-  and shows a red error screen with the reason and the source location.
-- **On-device hot reload** over the Flow A reload transport. The new package is checked
-  in a staging slot before the swap, and the last good package is kept for rollback.
-- **Parity with Flow A** through bounded, native versions of what Flow B lacks:
-  full list and string operations, structs,
-  `useReducer`, `useContext`, custom hooks, and `Button` / `ImageBackground` /
-  `SectionList`.
-- **Native modules** for work outside the UI (network, sensors, storage). A typed
-  TypeScript interface is implemented in C by the firmware, and the same interface works
-  in Flow A.
-
-Order: restructure the compiler (split `aot/compile.mts`, then add a typed intermediate
-representation), then build the runtime and the package output, then multi-panel packages
-and hot reload, then parity. Boards with no spare flash partition link the package into the
-firmware instead.
-
-Still to do:
-
-- Resolve the live-vs-snapshot `toValue` gap (see Known issues).
-- Imperative refs / `Animated` sequence / parallel / loop / interpolate hardening on the
-  no-PSRAM hardware path.
-- Thermostat capstone under a frame-time gate; ping-pong band buffers for banded RGB565.
+- **Live `toValue`** (see Known issues).
+- **Animation composition on the no-PSRAM boards.** Hardening `sequence`, `parallel`,
+  `loop` and `interpolate`, and imperative refs, there.
+- **Simulator: run native modules on their mocks** ([#714](https://github.com/TheMasterCoder007/embedded-react/issues/714)).
 
 ### Engine features
 
@@ -117,31 +122,14 @@ Still to do:
 - **Ellipsize modes** — `tail` and `clip` ship; `head` and `middle` are deferred.
 - **`textAlign: justify`** — left/center/right ship; justified text deferred.
 
-### Open API decisions
+### Tooling
 
-- **Non-native-driver animation.** Decide whether to support `Animated` without
-  `useNativeDriver` (needs a JS-side rAF loop calling `setValue` each frame) or require
-  `useNativeDriver: true`.
-- **Controlled `TextInput` value.** `placeholder` / `placeholderTextColor` / `editable` /
-  `cursorColor` are done; a controlled `value` still routes through
-  `er_text_input_set_text`, not `ERProps`.
-- **`Modal` `transparent` prop.** No `ERProps` field yet — handled via backdrop alpha at
-  the JS layer; formalize or record as a gap.
-
-### Tooling / simulators
-
-- **Prebuilt / auto-built SDL simulator binary.** Today `npm run sim` needs a one-time
-  CMake build of the sim binary. A scaffold + prebuilt/auto-built binary would remove the
-  step. (The WASM simulator already ships prebuilt.)
-- **Fast Refresh.** The SDL/WASM simulators preserve `useState` across reloads via a
-  Babel transform; full per-component Fast Refresh (no keying fragility) is a later
-  upgrade.
-- **Workspace packages.** The JS layer incubates in-repo at `packages/embedded-react`. Once
-  the public surface stabilizes, extract it into published workspace packages.
-
-> **Done:** `embedded-react build` now produces the device artifact from a consumer project —
-> `app.erpkg` (Flow A, bytecode compiled through the prebuilt `.wasm`, no native toolchain) and
-> `--aot` → a Flow B `app.erpkg`.
+- **Flash and pack a board that has no example** ([#713](https://github.com/TheMasterCoder007/embedded-react/issues/713)).
+- **Prebuilt SDL simulator binary.** `npm run sim` needs a one-time CMake build of the
+  SDL simulator. The WASM simulator ships prebuilt and needs only Node.
+- **Fast Refresh.** The simulators and hot-reload firmware keep `useState` across a
+  reload by keying each call; full per-component Fast Refresh (no keying fragility) is a
+  later upgrade.
 
 ---
 
@@ -150,28 +138,23 @@ Still to do:
 Catalogued optimizations — correctness is fine, these are speed/RAM wins. Roughly
 highest-impact first.
 
-- **Cache text measurement** on the node; invalidate only when text/font/size/spacing
-  props change (top remaining layout cost).
+- **Keep text measurements between layout passes**; invalidate only when text/font/size/
+  spacing props change. A pass already measures each `<Text>` once per width.
 - **Cache blurred shadow buffers** keyed on geometry (shadows are fully re-blurred every
   repaint).
-- **Cache / DDA-step scaled images** instead of re-sampling (per-pixel division) every
-  repaint.
-- **Resolve `BitmapFont*` once** when text props are set and cache on the node (currently
-  a `strncmp` registry scan per text op).
-- **Batch anti-aliased corner and 1-bit glyph blits** into a per-row buffer, one
-  `copy`/`blend` per row, instead of per-pixel / per-span.
+- **Cache scaled images** instead of re-sampling every repaint.
+- **Resolve `BitmapFont*` once** when text props are set and cache on the node, instead
+  of a registry lookup per text op.
+- **Batch anti-aliased corner blits** into a per-row buffer, one `copy`/`blend` per row,
+  instead of per-pixel / per-span.
 - **Draw only the border ring** of bordered rounded rects with an opaque background too; today
   only a transparent or translucent background gets the ring, and an opaque one is overdrawn.
 - **Clamp software-composite loops once per row** instead of a per-pixel bounds check.
-- **Step transform source coordinates incrementally** (and consider fixed-point) instead
-  of a float matrix-multiply + bilinear sample per output pixel.
+- **Step transform source coordinates incrementally** for `Text` and `View` subtrees, as
+  images and `Svg` already do, instead of a matrix-multiply per output pixel.
 - **`memset` only the live `w×h` scratch region**, not the whole slot.
-- **Right-size recursive walker stack arrays** (today each recursion level allocates
-  `uint16_t[ERUI_MAX_NODES]`); walk the sibling list in place or share scratch by depth.
 - **`er_tree_append_child` is O(n) per append → O(n²)** to build a sibling list; keep a
-  `last_child` pointer and `prev_sibling`/`parent` back-pointers.
-- **Bound the input-tick scan** (currently scans all `ERUI_MAX_NODES` slots twice for
-  momentum) with a small active-scroller list.
+  `last_child` pointer.
 - **Reduce static scratch RAM:** size slots to the largest composited node, tile large
   transformed/opacity subtrees, or share one arena across transform/opacity/shadow.
 - **Scroll by moving painted pixels** (deferred,
