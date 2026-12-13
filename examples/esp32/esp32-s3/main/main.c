@@ -464,6 +464,11 @@ static void run_app(void)
                                                         : er_runtime_container_status_name(boot.status));
     }
     ESP_LOGI(TAG, "%s", s_boot_report);
+    /* The last good app runs behind the error, so it comes down after a while or a tap. */
+    if (display && running && boot.status != ER_CONTAINER_OK)
+    {
+        hold_error_screen(touch);
+    }
 
 #if ER_HOTRELOAD
     /* Bring up the hot-reload receiver: `embedded-react dev --device <port>` sends each save over
