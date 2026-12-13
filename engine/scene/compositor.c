@@ -8800,11 +8800,6 @@ void er_commit(void)
             er_push_clip_rect(frame_x, render_top, frame_width, render_bottom - render_top);
             for (int range_index = 0; range_index < range_count; range_index++)
             {
-                const bool range_filled = scene_fills_screen_rect(root,
-                                                                  frame_x,
-                                                                  range_tops[range_index],
-                                                                  frame_width,
-                                                                  range_bottoms[range_index] - range_tops[range_index]);
                 for (int band_y = range_tops[range_index]; band_y < range_bottoms[range_index];
                      band_y += max_band_height)
                 {
@@ -8818,8 +8813,6 @@ void er_commit(void)
                         ER_PERF_RASTER_END(ER_PERF_RASTER_BLIT);
                     }
                     er_set_band(band_y, band_height);
-                    if (!range_filled)
-                        er_blit_fill(BLANK_COLOR, frame_x, band_y, frame_width, band_height);
                     render_tree(
                         root, true, false, 0, s_keyboard_avoid_y); /* whole scene shifted up to clear the keyboard */
                     er_keyboard_draw(frame_width,
