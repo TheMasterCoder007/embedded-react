@@ -645,6 +645,11 @@ static void test_whole_apps_that_throw(void)
     CHECK(!send_whole() && strcmp(running_build(), "first throw") == 0, "a whole app that throws stays");
     CHECK(slot_valid(1u) && slot_sequence(1u) == 2u, "in slot b");
 
+    /* Code on it is refused, so the host sends the whole app. */
+    build_code_only(&s_pack_two, "edited");
+    CHECK(!send_code() && strstr(s_outcome, "needs the whole app") != NULL, "code on it is refused");
+    CHECK(slot_valid(0u) && slot_sequence(0u) == 1u && slot_sequence(1u) == 2u, "and nothing is written");
+
     /* The next one goes over it, so slot a keeps the last app that loaded. */
     build_throwing_whole(&s_pack_one, "second throw");
     CHECK(!send_whole() && strcmp(running_build(), "second throw") == 0, "a second one stays too");

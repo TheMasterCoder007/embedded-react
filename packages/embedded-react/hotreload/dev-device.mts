@@ -52,16 +52,23 @@ const kb = (bytes: number) => `${(bytes / BYTES_PER_KB).toFixed(1)} KB`;
 
 /**
  * A push's terminal status, or 'senderr' when the write itself failed. A Flow A push may also be refused for naming an
- * asset pack the board doesn't hold ('otherassets') or for needing a framework it hasn't loaded ('novendor'), or
- * dropped for being larger than the board's buffer ('toolarge'). Each of those sends the whole app instead.
+ * asset pack the board doesn't hold ('otherassets'), for needing a framework it hasn't loaded ('novendor'), or for
+ * landing on a whole app that failed to start ('failedapp'), or dropped for being larger than the board's buffer
+ * ('toolarge'). Each of those sends the whole app instead.
  */
-type PushOutcome =
-  TransferOutcome | 'senderr' | 'otherassets' | 'novendor' | 'toolarge';
+export type PushOutcome =
+  | TransferOutcome
+  | 'senderr'
+  | 'otherassets'
+  | 'novendor'
+  | 'failedapp'
+  | 'toolarge';
 
 /** The Flow A outcomes that send the whole app to a package slot. */
 const NEEDS_WHOLE_APP: ReadonlySet<PushOutcome> = new Set([
   'otherassets',
   'novendor',
+  'failedapp',
   'toolarge',
 ]);
 
@@ -84,8 +91,25 @@ export function parsePushReply(
   if (/hot reload:\s*built against an asset pack/i.test(line))
     return 'otherassets';
   if (/hot reload:\s*needs the framework/i.test(line)) return 'novendor';
+  if (/hot reload:\s*needs the whole app/i.test(line)) return 'failedapp';
   if (/hot reload:/i.test(line)) return 'rejected';
   return null;
+}
+
+/**
+ * Waits for the board's reply to a push. The board refuses an oversize frame from its header, while the frame's bytes
+ * may still be going out, so a reply that sends the whole app also waits for those: its frames can't land between them.
+ *
+ * @param sending  The push's write, which never rejects.
+ * @param reply    The board's reply.
+ */
+export async function awaitPushReply(
+  sending: Promise<unknown>,
+  reply: Promise<PushOutcome>,
+): Promise<PushOutcome> {
+  const outcome = await reply;
+  if (NEEDS_WHOLE_APP.has(outcome)) await sending;
+  return outcome;
 }
 
 /** A save's package, and the same one without its asset pack when it has one. */
@@ -238,12 +262,12 @@ export async function runDeviceDevServer({
     frameBytes = container.length;
     for (let attempt = 0; ; attempt++) {
       const outcome = nextOutcome(timeoutMs);
-      uploader.send(container).catch(error => {
+      const sending = uploader.send(container).catch(error => {
         if (closing) return;
         if (settleOutcome) settleOutcome('senderr');
         else console.error(`✗ send failed: ${error.message}`);
       });
-      const result = await outcome;
+      const result = await awaitPushReply(sending, outcome);
       if (
         result === 'ok' ||
         result === 'rejected' ||
@@ -331,7 +355,9 @@ export async function runDeviceDevServer({
         ? 'its assets changed'
         : result === 'novendor'
           ? 'the board has no app'
-          : 'its code is larger than the board takes in RAM';
+          : result === 'failedapp'
+            ? 'the last whole app failed to start'
+            : 'its code is larger than the board takes in RAM';
     console.log(`  sending the whole app (${kb(wholeApp.length)}): ${why}`);
     result = await sendWholeApp(wholeApp);
     if (result === 'ok') {

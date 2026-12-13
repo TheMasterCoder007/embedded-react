@@ -1069,8 +1069,10 @@ static ErContainerStatus check_container(const void* buffer, size_t length, bool
     {
         return ER_CONTAINER_BAD_VERSION;
     }
-    /* A reference stands in for the pack, so a container never carries both. */
-    if (reference && find_section(container, ER_SECTION_ASSET_PACK))
+    /* A reference stands in for the pack, so a container never carries both. A whole app with its framework starts
+     * over with only its own assets, so it can't name the ones held either. */
+    if (reference
+        && (find_section(container, ER_SECTION_ASSET_PACK) || find_section(container, ER_SECTION_VENDOR_BYTECODE)))
     {
         return ER_CONTAINER_BAD_ASSETS;
     }

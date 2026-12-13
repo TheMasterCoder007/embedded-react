@@ -17,7 +17,8 @@
 // What the Flow A dev loop reads from the board's log lines.
 
 import {describe, it, expect} from 'vitest';
-import {parsePushReply} from '../dev-device.mts';
+import {awaitPushReply, parsePushReply} from '../dev-device.mts';
+import type {PushOutcome} from '../dev-device.mts';
 
 const FRAME_BYTES = 3_400_000;
 
@@ -52,6 +53,15 @@ describe('parsePushReply', () => {
     ).toBe('novendor');
   });
 
+  it('tells a board whose whole app failed to start from other refusals', () => {
+    expect(
+      parsePushReply(
+        'hot reload: needs the whole app, as the last one failed to start (1234 bytes)',
+        FRAME_BYTES,
+      ),
+    ).toBe('failedapp');
+  });
+
   it('reads an overflow of the frame in flight as too large', () => {
     expect(
       parsePushReply(
@@ -77,5 +87,36 @@ describe('parsePushReply', () => {
     expect(
       parsePushReply('I (100) er-hotreload: rx 256 KB', FRAME_BYTES),
     ).toBeNull();
+  });
+});
+
+describe('awaitPushReply', () => {
+  const later = () => {
+    let finish = () => {};
+    const sending = new Promise<void>(resolve => (finish = resolve));
+    return {sending, finish};
+  };
+
+  it('waits for the frame to finish going out before the whole app', async () => {
+    const {sending, finish} = later();
+    let settled = false;
+    const reply = awaitPushReply(
+      sending,
+      Promise.resolve<PushOutcome>('toolarge'),
+    ).then(outcome => {
+      settled = true;
+      return outcome;
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(settled).toBe(false);
+    finish();
+    expect(await reply).toBe('toolarge');
+  });
+
+  it('returns other replies without waiting', async () => {
+    const {sending} = later();
+    expect(
+      await awaitPushReply(sending, Promise.resolve<PushOutcome>('timeout')),
+    ).toBe('timeout');
   });
 });

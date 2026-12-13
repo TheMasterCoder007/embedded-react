@@ -42,8 +42,9 @@
  *   "hot reload: <reason> (...)"                            it isn't
  *
  * A package that passes its checks replaces the running app, so its slot gets a header even when the app then fails,
- * and boot falls back from it to the other. The next whole app then goes into the failed one's slot, so the last app
- * that loaded stays. One refused before that leaves the running app as it was.
+ * and boot falls back from it to the other. Code saves are then refused, so the host sends the whole app, which goes
+ * into the failed one's slot and leaves the last app that loaded. One refused before that leaves the running app as
+ * it was.
  */
 
 #include "er_container.h"

@@ -239,6 +239,19 @@ static void build_with_pack_and_reference(const TestPack* pack)
     container_seal();
 }
 
+/** @brief A whole app with its framework that names a pack in place of carrying one. */
+static void build_with_vendor_and_reference(const TestPack* pack)
+{
+    uint8_t reference[ER_ASSETS_REFERENCE_SIZE] = {0};
+    put_u32(reference + ER_ASSETS_REFERENCE_CRC_AT, er_crc32(pack->bytes, pack->length));
+    put_u32(reference + ER_ASSETS_REFERENCE_BYTES_AT, pack->length);
+    container_begin(3u);
+    container_section(ER_SECTION_VENDOR_BYTECODE, s_bytecode, sizeof(s_bytecode));
+    container_section(ER_SECTION_ASSETS_REFERENCE, reference, sizeof(reference));
+    container_section(ER_SECTION_BYTECODE, s_bytecode, sizeof(s_bytecode));
+    container_seal();
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Tests
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -286,6 +299,10 @@ static void test_assets_reference(void)
     CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_BAD_ASSETS,
           "a pack and a reference together are refused");
     CHECK(er_image_exists("boot"), "leaving the registered pack alone");
+    build_with_vendor_and_reference(&boot_pack);
+    CHECK(er_runtime_load_container_ex(s_container, s_container_length, true) == ER_CONTAINER_BAD_ASSETS,
+          "a framework and a reference together are refused");
+    CHECK(er_image_exists("boot"), "leaving it alone again");
 
     /* A copied pack's source is reused straight after, as a staging buffer is. */
     build_with_pack(&reload_pack);

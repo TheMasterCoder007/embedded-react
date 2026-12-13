@@ -446,11 +446,15 @@ static bool keep_code(ErSlotReload* reload, uint32_t frame_bytes)
 /** @brief Loads a bytecode-only save from RAM, against the resident vendor and the assets the board holds. */
 static bool apply_frame(ErSlotReload* reload, size_t frame_bytes)
 {
-    const ErContainerStatus status = er_hotreload_apply(reload->buffer, frame_bytes);
-    if (status == ER_CONTAINER_OK)
+    /* Kept over the last app that loaded, code on a whole app that threw would leave a reset nothing to run. */
+    if (reload->failed)
     {
-        reload->failed = false;
+        say(reload,
+            "hot reload: needs the whole app, as the last one failed to start (%lu bytes)",
+            (unsigned long)frame_bytes);
+        return false;
     }
+    const ErContainerStatus status = er_hotreload_apply(reload->buffer, frame_bytes);
     /* Code alone, on the whole app in the active slot; never written over that slot. */
     const bool keepable = status == ER_CONTAINER_OK && reload->active != ERB_PACKAGE_SLOT_NONE
                           && reload->staging != reload->active

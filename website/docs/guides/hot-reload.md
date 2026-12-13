@@ -90,9 +90,9 @@ written with `usePersistentState` survives that too. The S3's slots hold 5 MB ea
 than the RAM buffer.
 
 A corrupt upload is rejected and never disturbs the running app. A whole app that passes its checks and then throws
-stays on the board with its error on screen, and a reset falls back to the last app that loaded. The next whole app
-goes into the failed one's slot, so the last app that loaded is kept however many fail in a row. If that next one
-doesn't arrive, the board starts the last app that loaded again.
+stays on the board with its error on screen, and a reset falls back to the last app that loaded. The next save goes
+as the whole app, into the failed one's slot, so the last app that loaded is kept however many fail in a row. If that
+next one doesn't arrive, the board starts the last app that loaded again.
 
 Release firmware should be built without `ER_HOTRELOAD`; ship by building once and writing a slot with
 `embedded-react flash`, as the [ESP32-S3 guide](./boards/esp32-s3.md) describes.
