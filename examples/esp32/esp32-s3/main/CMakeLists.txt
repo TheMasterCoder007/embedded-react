@@ -52,10 +52,13 @@ idf_component_register(
 # fault_record.c's panic handler runs ahead of ESP-IDF's, which it then calls.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
 
-# Enable the on-screen performance overlay (FPS / CPU / free memory). main.c gates its host-side
-# metric gathering on ER_PERF_OVERLAY; the engine component sets the same flag so the renderer draws
-# the panel. Set here too so the host wiring is enabled regardless of requirement propagation order.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_OVERLAY=1)
+# The on-screen performance overlay (FPS / CPU / free memory), on unless built with
+# `idf.py -DER_PERF_OVERLAY=0`. main.c gates its host-side metric gathering on ER_PERF_OVERLAY; the
+# engine component reads the same switch so the renderer draws the panel.
+if(NOT DEFINED ER_PERF_OVERLAY)
+    set(ER_PERF_OVERLAY 1)
+endif()
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_OVERLAY=${ER_PERF_OVERLAY})
 
 # Engine frame diagnostics (timing split + resource counters) on the overlay — a debugging aid, OFF
 # by default: the everyday overlay shows only FPS / CPU / PSRAM / IRAM. Build with

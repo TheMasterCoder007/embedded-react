@@ -284,6 +284,12 @@ target_link_libraries(test_buffer_sync PRIVATE embedded-react)
 target_include_directories(test_buffer_sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
 add_test(NAME rendering_buffer_sync COMMAND test_buffer_sync)
 
+add_executable(test_reserved_rect test_reserved_rect.c)
+target_link_libraries(test_reserved_rect PRIVATE embedded-react)
+# test_reserved_rect needs engine/scene for er_node_internal.h (the dirty flags).
+target_include_directories(test_reserved_rect PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core ${CMAKE_CURRENT_SOURCE_DIR}/../../scene)
+add_test(NAME rendering_reserved_rect COMMAND test_reserved_rect)
+
 # test_perf_overlay_band builds the overlay itself, switched on, whatever the engine was built with.
 add_executable(test_perf_overlay_band test_perf_overlay_band.c ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering/perf_overlay.c)
 target_compile_definitions(test_perf_overlay_band PRIVATE ER_PERF_OVERLAY=1)

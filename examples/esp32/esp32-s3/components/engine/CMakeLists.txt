@@ -95,8 +95,8 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
 
 # Performance overlay (FPS/CPU/memory, bottom-right). The actual drawing lives in this component's
 # perf_overlay.c, which is a no-op stub unless ER_PERF_OVERLAY=1 reaches it — so it must be set HERE,
-# not only on the main component (which gathers the host-side metrics). Keep this in sync with
-# main/CMakeLists.txt; set both to 0 to compile the overlay out entirely.
+# not only on the main component (which gathers the host-side metrics). Both read the same switch:
+# `idf.py -DER_PERF_OVERLAY=0` compiles the overlay out entirely.
 if(NOT DEFINED ER_PERF_OVERLAY)
     set(ER_PERF_OVERLAY 1)
 endif()

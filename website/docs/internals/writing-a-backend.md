@@ -120,7 +120,8 @@ and then repainted.
 - `er_get_dirty_rect()` and `er_get_dirty_rects()` report the commit's own damage, not what was
   copied.
 - Anything drawn outside a commit, such as the perf overlay, is not in the debt. Redraw it into each
-  buffer, as before.
+  buffer, as before. If its rect is left to the host with `er_set_reserved_rect()`, commits leave it
+  alone, and only a full repaint needs it put back.
 
 Without the hook the engine re-renders the debt, as above.
 

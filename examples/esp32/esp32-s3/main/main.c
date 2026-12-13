@@ -566,25 +566,21 @@ static void run_app(void)
         er_commit(); /* lay out (if needed) + paint the changed region into the backend; times itself */
         const int64_t commit_end_us = esp_timer_get_time();
 #if ER_PERF_OVERLAY
-        /* Render the overlay text only when the metrics change (~twice a second; glyph rendering is the
-           expensive part) and snapshot that region. The backend then puts the snapshot back wherever the
-           app draws over it and sends each capture as its own tight region, so the overlay stays
-           flicker-free without per-frame text rendering and never enlarges the app's dirty box. */
+        /* Refresh the overlay when the metrics change (~twice a second): only its changed lines are drawn,
+           then snapshotted. The engine leaves the overlay's rect unpainted and the backend sends what
+           changed as its own tight region, so the overlay costs nothing between refreshes. */
         if (display && perf_overlay_refresh(frame_start_us))
         {
-            int overlay_x = 0, overlay_y = 0, overlay_width = 0, overlay_height = 0;
             int screen_width = 0, screen_height = 0;
             er_get_display_size(&screen_width, &screen_height);
-            er_esp32_lcd_overlay_begin(); /* save the app dirty box; capture restores it */
-            er_perf_overlay_draw(screen_width,
-                                 screen_height,
-                                 s_perf_lines,
-                                 s_perf_line_count,
-                                 &overlay_x,
-                                 &overlay_y,
-                                 &overlay_width,
-                                 &overlay_height);
-            er_esp32_lcd_overlay_capture(overlay_x, overlay_y, overlay_width, overlay_height);
+            if (!er_esp32_lcd_overlay_begin()) /* save the app dirty box; capture restores it */
+            {
+                er_perf_overlay_reset();
+            }
+            ERRect panel;
+            ERRect drawn;
+            er_perf_overlay_draw(screen_width, screen_height, s_perf_lines, s_perf_line_count, &panel, &drawn);
+            er_esp32_lcd_overlay_capture(&panel, &drawn);
         }
 #endif
         if (display)

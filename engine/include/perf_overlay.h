@@ -18,7 +18,7 @@
 #define EMBEDDED_REACT_PERF_OVERLAY_H
 
 /*
- * Built-in performance overlay (LVGL-style). A small metrics panel — FPS, CPU load, free memory —
+ * Built-in performance overlay. A small metrics panel — FPS, CPU load, free memory —
  * drawn in the bottom-right corner of the framebuffer, on top of the app.
  *
  * Toggle with the ER_PERF_OVERLAY preprocessor define: 0 = compiled out (zero cost), 1 = enabled.
@@ -31,6 +31,8 @@
 #define ER_PERF_OVERLAY 0
 #endif
 
+#include "er_scene.h" /* ERRect */
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -39,10 +41,13 @@ extern "C"
     /**
      * @brief Draws the performance overlay panel in the bottom-right of the framebuffer.
      *
-     * Renders a translucent box plus the given text lines using the engine's built-in font, blitting
-     * through the active render backend. Call once per frame AFTER er_commit() (so it composites on
-     * top of the app and the backend marks the region dirty for the next present). The lines are
-     * caller-owned, formatted however the host likes (e.g. "FPS 50", "CPU 55%").
+     * Renders an opaque box plus the given text lines using the engine's built-in font, blitting
+     * through the active render backend. Call it AFTER er_commit(), so it lands on top of the app. The
+     * lines are caller-owned, formatted however the host likes (e.g. "FPS 50", "CPU 55%").
+     *
+     * Only what changed is drawn: the whole panel the first time, after er_perf_overlay_reset(), or
+     * when the panel's size changes, and otherwise just the lines whose text changed. The rest of the
+     * panel must still be in the framebuffer from the last call.
      *
      * Compiles to a no-op when ER_PERF_OVERLAY == 0.
      *
@@ -50,21 +55,21 @@ extern "C"
      * @param[in]  screen_height  Framebuffer height in pixels.
      * @param[in]  lines          Array of null-terminated text lines, drawn top to bottom.
      * @param[in]  line_count     Number of lines in @p lines.
-     * @param[out] out_x          Receives the drawn panel's left edge (NULL to ignore).
-     * @param[out] out_y          Receives the drawn panel's top edge (NULL to ignore).
-     * @param[out] out_width      Receives the drawn panel's width (NULL to ignore).
-     * @param[out] out_height     Receives the drawn panel's height (NULL to ignore). 0 when nothing was
-     *                            drawn. The host can use this rect to snapshot the overlay and
-     *                            re-composite it each frame without re-rendering the text.
+     * @param[out] out_panel      Receives the panel's rect; width 0 when there is no panel. May be NULL.
+     * @param[out] out_drawn      Receives the rect this call drew, inside the panel; width 0 when nothing
+     *                            changed. May be NULL.
      */
     void er_perf_overlay_draw(int screen_width,
                               int screen_height,
                               const char* const* lines,
                               int line_count,
-                              int* out_x,
-                              int* out_y,
-                              int* out_width,
-                              int* out_height);
+                              ERRect* out_panel,
+                              ERRect* out_drawn);
+
+    /**
+     * @brief Makes the next er_perf_overlay_draw() draw the whole panel, for a framebuffer that lost it.
+     */
+    void er_perf_overlay_reset(void);
 
 #ifdef __cplusplus
 }

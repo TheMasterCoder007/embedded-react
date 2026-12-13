@@ -113,8 +113,10 @@ Keep those reads out of nodes that otherwise depend on a single state.
 The engine keeps a per-frame timing split and resource counters, retains the **worst frame seen**
 with its whole split, and can draw it in the corner of the panel. Define `ER_PERF_OVERLAY=1` for
 both the engine and the host (a compile definition, not a CMake option); the timing lines follow it.
-The ESP32-S3 example always draws the overlay, but adds these lines only when built with
-`idf.py -DER_PERF_DETAIL=1`:
+The ESP32-S3 example always draws the overlay in the bottom-right corner; `idf.py -DER_PERF_OVERLAY=0`
+leaves it out. It costs nothing you can measure: it redraws only the lines whose numbers changed,
+about twice a second, and the app is not drawn under it (`er_set_reserved_rect()`). It adds these
+lines only when built with `idf.py -DER_PERF_DETAIL=1`:
 
 ```text
 FRM 18.4 PK 2013.1      last frame / worst frame, ms

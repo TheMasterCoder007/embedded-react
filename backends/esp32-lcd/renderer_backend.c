@@ -334,14 +334,16 @@ typedef struct
      * coordinates. Copied from the framebuffer flipped last before the next present into it. */
     ERRect stale[TRIPLE_BUFFER_COUNT];
     int present_count; /**< Copy path: the first present to each panel framebuffer draws the whole screen. */
-    /* Persistent overlay: a snapshot (see er_esp32_lcd_overlay_capture) stamped back wherever the app
-     * draws over it, and presented as its own tight region after each capture — not unioned into (and
-     * ballooning) the app's dirty box. */
+    /* Persistent overlay: a snapshot (see er_esp32_lcd_overlay_capture) the engine leaves unpainted
+     * (er_set_reserved_rect), stamped back where a blit still lands on it, and presented as its own
+     * tight region after each capture — not unioned into (and ballooning) the app's dirty box. */
     fbpx_t* overlay_cache;
     int overlay_capacity; /**< Allocated capacity of overlay_cache in pixels. */
     int overlay_x, overlay_y, overlay_width, overlay_height;
     bool overlay_active;
     int overlay_presents_due; /**< Panel framebuffers still missing the last capture. */
+    ERRect overlay_fresh;     /**< What the last captures changed, still due to the panel framebuffers. */
+    ERRect overlay_touched;   /**< Where blits landed on the overlay since it was last stamped. */
     /* Saved dirty box around an overlay draw (er_esp32_lcd_overlay_begin): drawing the overlay into
      * the framebuffer to snapshot it must not leave the overlay's rect in the APP dirty box, or it
      * would balloon the app's per-frame flush (overlay corner unioned with far-away app damage). */
@@ -425,6 +427,33 @@ static bool clip_rect(int* x, int* y, int* width, int* height)
 static void mark_dirty(int x, int y, int width, int height)
 {
     taskENTER_CRITICAL(&s_blit_mux);
+    if (s_lcd.overlay_active)
+    {
+        /* Note what landed on the overlay, so only that is stamped back. */
+        const int left = x > s_lcd.overlay_x ? x : s_lcd.overlay_x;
+        const int top = y > s_lcd.overlay_y ? y : s_lcd.overlay_y;
+        const int right = x + width < s_lcd.overlay_x + s_lcd.overlay_width ? x + width
+                                                                            : s_lcd.overlay_x + s_lcd.overlay_width;
+        const int bottom = y + height < s_lcd.overlay_y + s_lcd.overlay_height ? y + height
+                                                                               : s_lcd.overlay_y + s_lcd.overlay_height;
+        if (right > left && bottom > top)
+        {
+            ERRect* touched = &s_lcd.overlay_touched;
+            if (touched->width <= 0)
+            {
+                *touched = (ERRect){left, top, right - left, bottom - top};
+            }
+            else
+            {
+                const int touched_right = touched->x + touched->width > right ? touched->x + touched->width : right;
+                const int touched_bottom = touched->y + touched->height > bottom ? touched->y + touched->height : bottom;
+                touched->x = touched->x < left ? touched->x : left;
+                touched->y = touched->y < top ? touched->y : top;
+                touched->width = touched_right - touched->x;
+                touched->height = touched_bottom - touched->y;
+            }
+        }
+    }
     if (x < s_lcd.dirty_x0)
         s_lcd.dirty_x0 = x;
     if (y < s_lcd.dirty_y0)
@@ -503,29 +532,40 @@ static void buffer_sync_cb(const ERRect* rects, int count, void* ctx)
     }
 }
 
-/** @brief The overlay's rect, logical. */
-static ERRect overlay_rect(void)
+/** @brief Stamps part of the overlay snapshot back over the framebuffer. */
+static void stamp_overlay(const ERRect* area)
 {
-    const ERRect rect = {s_lcd.overlay_x, s_lcd.overlay_y, s_lcd.overlay_width, s_lcd.overlay_height};
-    return rect;
-}
-
-/** @brief Reports whether the app region covers any of the overlay, so it drew over it. */
-static bool region_covers_overlay(const ERRect* region)
-{
-    return s_lcd.overlay_active && region->width > 0 && region->height > 0
-           && region->x < s_lcd.overlay_x + s_lcd.overlay_width && s_lcd.overlay_x < region->x + region->width
-           && region->y < s_lcd.overlay_y + s_lcd.overlay_height && s_lcd.overlay_y < region->y + region->height;
-}
-
-/** @brief Stamps the overlay snapshot back over the framebuffer, where the app may have drawn since. */
-static void stamp_overlay(void)
-{
-    for (int row = 0; row < s_lcd.overlay_height; row++)
+    if (area->width <= 0 || area->height <= 0)
     {
-        memcpy(s_lcd.framebuffer + (size_t)(s_lcd.overlay_y + row) * s_lcd.width + s_lcd.overlay_x,
-               s_lcd.overlay_cache + (size_t)row * s_lcd.overlay_width,
-               (size_t)s_lcd.overlay_width * sizeof(fbpx_t));
+        return;
+    }
+    const int column = area->x - s_lcd.overlay_x;
+    for (int row = area->y - s_lcd.overlay_y; row < area->y - s_lcd.overlay_y + area->height; row++)
+    {
+        memcpy(s_lcd.framebuffer + (size_t)(s_lcd.overlay_y + row) * s_lcd.width + area->x,
+               s_lcd.overlay_cache + (size_t)row * s_lcd.overlay_width + column,
+               (size_t)area->width * sizeof(fbpx_t));
+    }
+}
+
+/** @brief Stamps back what blits drew over the overlay, and what the last captures changed when due. */
+static void stamp_overlay_due(bool overlay_due)
+{
+    stamp_overlay(&s_lcd.overlay_touched);
+    s_lcd.overlay_touched = (ERRect){0, 0, 0, 0};
+    if (overlay_due)
+    {
+        stamp_overlay(&s_lcd.overlay_fresh);
+    }
+}
+
+/** @brief Counts one present of the last captures, forgetting them once every framebuffer has them. */
+static void overlay_presented(void)
+{
+    s_lcd.overlay_presents_due--;
+    if (s_lcd.overlay_presents_due <= 0)
+    {
+        s_lcd.overlay_fresh = (ERRect){0, 0, 0, 0};
     }
 }
 
@@ -1482,16 +1522,15 @@ void er_esp32_lcd_present(void)
         ERRect flush = has_damage ? damage : (ERRect){0, 0, 0, 0};
         union_rect(&flush, &s_lcd.synced);
         s_lcd.synced = (ERRect){0, 0, 0, 0};
-        if (overlay_due || (has_damage && region_covers_overlay(&damage)))
+        if (overlay_due || s_lcd.overlay_touched.width > 0)
         {
             flip_gate(); /* the stamp writes the back buffer too */
-            stamp_overlay();
+            stamp_overlay_due(overlay_due);
         }
         if (overlay_due)
         {
-            const ERRect overlay = overlay_rect();
-            union_rect(&flush, &overlay);
-            s_lcd.overlay_presents_due--;
+            union_rect(&flush, &s_lcd.overlay_fresh);
+            overlay_presented();
         }
 
         /* Flip: draw_bitmap with a panel-owned buffer writes back the cache over the given window
@@ -1530,10 +1569,7 @@ void er_esp32_lcd_present(void)
     ERRect bounds = {0, 0, 0, 0}; /* panel coordinates: the cache-writeback window */
     ERRect fresh = {0, 0, 0, 0};  /* panel coordinates: what this present turns in from the canonical framebuffer */
     /* Where the app drew over the overlay, put it back before the region goes out. */
-    if (region_covers_overlay(&region))
-    {
-        stamp_overlay();
-    }
+    stamp_overlay_due(false);
     if (page_flips)
     {
         flip_gate(); /* the back framebuffer may still be on screen */
@@ -1551,9 +1587,8 @@ void er_esp32_lcd_present(void)
      * overlay never enlarges the app copy. */
     if (overlay_due)
     {
-        const ERRect overlay = overlay_rect();
-        present_region(destination, &overlay, &fresh);
-        s_lcd.overlay_presents_due--;
+        present_region(destination, &s_lcd.overlay_fresh, &fresh);
+        overlay_presented();
     }
     union_rect(&bounds, &fresh);
     if (!page_flips)
@@ -1576,64 +1611,112 @@ void er_esp32_lcd_present(void)
     flip_back(bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height);
 }
 
-/** @brief Saves the current dirty box before an overlay is drawn into the framebuffer (see capture). */
-void er_esp32_lcd_overlay_begin(void)
+/** @brief Puts the dirty box back as it was before the overlay was drawn (see er_esp32_lcd_overlay_begin). */
+static void restore_dirty_box(void)
+{
+    s_lcd.dirty_x0 = s_lcd.saved_dirty_x0;
+    s_lcd.dirty_y0 = s_lcd.saved_dirty_y0;
+    s_lcd.dirty_x_end = s_lcd.saved_dirty_x_end;
+    s_lcd.dirty_y_end = s_lcd.saved_dirty_y_end;
+}
+
+/** @brief Drops the overlay: the engine paints its rect again. */
+static void overlay_drop(void)
+{
+    s_lcd.overlay_active = false;
+    s_lcd.overlay_presents_due = 0;
+    s_lcd.overlay_fresh = (ERRect){0, 0, 0, 0};
+    s_lcd.overlay_touched = (ERRect){0, 0, 0, 0};
+    er_set_reserved_rect(0, 0, 0, 0);
+}
+
+bool er_esp32_lcd_overlay_begin(void)
 {
     s_lcd.saved_dirty_x0 = s_lcd.dirty_x0;
     s_lcd.saved_dirty_y0 = s_lcd.dirty_y0;
     s_lcd.saved_dirty_x_end = s_lcd.dirty_x_end;
     s_lcd.saved_dirty_y_end = s_lcd.dirty_y_end;
+    if (!s_lcd.overlay_active)
+    {
+        return false;
+    }
+    /* Put back what the app drew over it this frame, so only the overlay's changes need drawing. */
+    stamp_overlay_due(false);
+    return true;
 }
 
-/** @brief Snapshots a framebuffer rect as the persistent overlay kept on top of the app. */
-void er_esp32_lcd_overlay_capture(int x, int y, int width, int height)
+void er_esp32_lcd_overlay_capture(const ERRect* panel, const ERRect* drawn)
 {
+    int x = panel->x;
+    int y = panel->y;
+    int width = panel->width;
+    int height = panel->height;
     if (width <= 0 || height <= 0 || !clip_rect(&x, &y, &width, &height))
     {
-        s_lcd.overlay_active = false;
-        /* Still roll back the dirty box: the overlay was drawn (dirtying its rect) but is composited
-         * separately, so it must not enlarge the app's flush. */
-        s_lcd.dirty_x0 = s_lcd.saved_dirty_x0;
-        s_lcd.dirty_y0 = s_lcd.saved_dirty_y0;
-        s_lcd.dirty_x_end = s_lcd.saved_dirty_x_end;
-        s_lcd.dirty_y_end = s_lcd.saved_dirty_y_end;
+        overlay_drop();
+        restore_dirty_box();
         return;
     }
-    const int pixel_count = width * height;
-    if (pixel_count > s_lcd.overlay_capacity)
+    const bool same_rect = s_lcd.overlay_active && x == s_lcd.overlay_x && y == s_lcd.overlay_y
+                           && width == s_lcd.overlay_width && height == s_lcd.overlay_height;
+    ERRect fresh = {x, y, width, height};
+    if (same_rect)
     {
-        fbpx_t* new_cache = (fbpx_t*)heap_caps_malloc((size_t)pixel_count * sizeof(fbpx_t), MALLOC_CAP_SPIRAM);
-        if (!new_cache)
+        /* Only what was drawn: the rest of the snapshot is what the framebuffer holds. */
+        const int left = drawn->x > x ? drawn->x : x;
+        const int top = drawn->y > y ? drawn->y : y;
+        const int right = drawn->x + drawn->width < x + width ? drawn->x + drawn->width : x + width;
+        const int bottom = drawn->y + drawn->height < y + height ? drawn->y + drawn->height : y + height;
+        fresh = (ERRect){left, top, right - left, bottom - top};
+        if (right <= left || bottom <= top)
         {
-            s_lcd.overlay_active = false;
+            s_lcd.overlay_touched = (ERRect){0, 0, 0, 0};
+            restore_dirty_box();
             return;
         }
-        if (s_lcd.overlay_cache)
-        {
-            heap_caps_free(s_lcd.overlay_cache);
-        }
-        s_lcd.overlay_cache = new_cache;
-        s_lcd.overlay_capacity = pixel_count;
     }
-    for (int row = 0; row < height; row++)
+    else
     {
-        memcpy(s_lcd.overlay_cache + (size_t)row * width,
-               s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x,
-               (size_t)width * sizeof(fbpx_t));
+        const int pixel_count = width * height;
+        if (pixel_count > s_lcd.overlay_capacity)
+        {
+            fbpx_t* new_cache = (fbpx_t*)heap_caps_malloc((size_t)pixel_count * sizeof(fbpx_t), MALLOC_CAP_SPIRAM);
+            if (!new_cache)
+            {
+                overlay_drop();
+                restore_dirty_box();
+                return;
+            }
+            if (s_lcd.overlay_cache)
+            {
+                heap_caps_free(s_lcd.overlay_cache);
+            }
+            s_lcd.overlay_cache = new_cache;
+            s_lcd.overlay_capacity = pixel_count;
+        }
+        s_lcd.overlay_x = x;
+        s_lcd.overlay_y = y;
+        s_lcd.overlay_width = width;
+        s_lcd.overlay_height = height;
+        s_lcd.overlay_fresh = (ERRect){0, 0, 0, 0};
+        s_lcd.overlay_active = true;
+        er_set_reserved_rect(x, y, width, height);
     }
-    s_lcd.overlay_x = x;
-    s_lcd.overlay_y = y;
-    s_lcd.overlay_width = width;
-    s_lcd.overlay_height = height;
-    s_lcd.overlay_active = true;
+    const int column = fresh.x - x;
+    for (int row = fresh.y - y; row < fresh.y - y + fresh.height; row++)
+    {
+        memcpy(s_lcd.overlay_cache + (size_t)row * width + column,
+               s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + fresh.x,
+               (size_t)fresh.width * sizeof(fbpx_t));
+    }
+    union_rect(&s_lcd.overlay_fresh, &fresh);
     s_lcd.overlay_presents_due = s_lcd.panel_framebuffer_count > 1 ? s_lcd.panel_framebuffer_count : 1;
+    /* The framebuffer now holds the new overlay, drawn by the host. */
+    s_lcd.overlay_touched = (ERRect){0, 0, 0, 0};
 
-    /* Roll the dirty box back to its pre-overlay state: the overlay's rect is composited every present
-     * from the cache, so it must not stay in (and balloon) the app's per-frame dirty region. */
-    s_lcd.dirty_x0 = s_lcd.saved_dirty_x0;
-    s_lcd.dirty_y0 = s_lcd.saved_dirty_y0;
-    s_lcd.dirty_x_end = s_lcd.saved_dirty_x_end;
-    s_lcd.dirty_y_end = s_lcd.saved_dirty_y_end;
+    /* Roll the dirty box back to its pre-overlay state: the overlay goes out as its own region, so it
+     * must not stay in (and balloon) the app's per-frame dirty region. */
+    restore_dirty_box();
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -1798,8 +1881,7 @@ bool er_esp32_lcd_backend_rotation_changed(void)
     s_lcd.dirty_y_end = height;
     memset(s_lcd.stale, 0, sizeof(s_lcd.stale));
     s_lcd.present_count = 0;
-    s_lcd.overlay_active = false;
-    s_lcd.overlay_presents_due = 0;
+    overlay_drop();
     return true;
 }
 
