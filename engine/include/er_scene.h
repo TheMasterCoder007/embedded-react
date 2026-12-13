@@ -1269,7 +1269,8 @@ extern "C"
      * under it and the host's pixels there stay as they are. A full repaint still paints it, as does
      * a commit whose rects cannot be cut (too many pieces, or a layout animation running), and so
      * does a backend that renders in full-width strips. A host has to put its pixels back after
-     * those, which it can tell from where the backend was asked to draw.
+     * those, which it can tell from where the backend was asked to draw. Moving or clearing the rect
+     * repaints the old area on the next commit.
      *
      * @param[in] x       Left edge, in screen pixels.
      * @param[in] y       Top edge.

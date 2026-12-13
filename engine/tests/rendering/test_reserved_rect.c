@@ -76,7 +76,9 @@ typedef enum
     STEP_IDLE_FOURTH,
     STEP_RECOLOR_WIDE_BACK,
     STEP_FULL_REPAINT,
-    STEP_RELEASE, /**< The rect goes back to the engine, which paints it from then on. */
+    STEP_RELEASE, /**< The rect goes back to the engine, which repaints it with nothing else changed. */
+    STEP_RELEASED_IDLE_FIRST,
+    STEP_RELEASED_IDLE_SECOND,
     STEP_COUNT
 } Step;
 
@@ -269,9 +271,6 @@ static void apply_step(Step step)
         case STEP_FULL_REPAINT:
             er_force_full_repaint();
             break;
-        case STEP_RELEASE:
-            set_box(s_wide, &s_wide_box, WIDE_BOX_COLOR_CHANGED);
-            break;
         default:
             break;
     }
@@ -352,7 +351,7 @@ static int run(int buffer_count, bool with_sync)
         if (step == STEP_FULL_REPAINT)
             whole_frames = 0;
         commit();
-        const bool reserved = step >= STEP_MOUNT && step < STEP_RELEASE;
+        const bool reserved = step < STEP_RELEASE;
         const bool whole_frame = whole_frames < buffer_count && reserved;
 
         if (reserved && !whole_frame && s_drew_in_reserved)

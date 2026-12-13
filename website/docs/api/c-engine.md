@@ -86,8 +86,10 @@ rendered again.
 
 A host that draws something of its own on top of the app, such as the perf overlay, can leave its
 rect to itself with `er_set_reserved_rect(x, y, width, height)`: a commit that paints by damage rect
-skips it, so the app is not drawn there only to be drawn over. A full repaint still paints it, so the
-host puts its pixels back after one. A rect on a screen edge costs the fewest extra passes.
+skips it, so the app is not drawn there only to be drawn over. A full repaint, a commit whose rects
+cannot be cut and a full-width strip backend still paint it, so the host puts its pixels back wherever
+the backend was asked to draw over it. Moving or clearing the rect repaints the old area on the next
+commit. A rect on a screen edge costs the fewest extra passes.
 
 A panel mounted against its scan direction sets `er_set_display_rotation(rotation, panel_w,
 panel_h)` once at init, with `ER_ROTATION_0`, `_90`, `_180` or `_270`. The app then runs at

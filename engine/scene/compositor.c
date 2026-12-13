@@ -7423,10 +7423,20 @@ void er_set_screen_bounds(int width, int height)
 
 void er_set_reserved_rect(int x, int y, int width, int height)
 {
-    if (width <= 0 || height <= 0)
-        s_reserved_rect = (ERRect){0, 0, 0, 0};
-    else
-        s_reserved_rect = (ERRect){x, y, width, height};
+    const ERRect next_rect = (width <= 0 || height <= 0) ? (ERRect){0, 0, 0, 0} : (ERRect){x, y, width, height};
+    const ERRect* old_rect = &s_reserved_rect;
+    /* The host's pixels in the old rect are stale once it moves or goes, so the next commit repaints them,
+     * as it does a removed node's. */
+    if (old_rect->width > 0
+        && (old_rect->x != next_rect.x || old_rect->y != next_rect.y || old_rect->width != next_rect.width
+            || old_rect->height != next_rect.height))
+    {
+        er_damage_set_add(&s_removed_set, old_rect->x, old_rect->y, old_rect->width, old_rect->height);
+        ERNode* root = er_get_node(s_root_tag);
+        if (root)
+            set_dirty(root);
+    }
+    s_reserved_rect = next_rect;
 }
 
 void er_reset(void)
