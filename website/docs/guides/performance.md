@@ -68,11 +68,11 @@ a dashboard wants it at the default.
   so several animations and a timer on the same frame do not pay for several commits. This is
   automatic; the thing to avoid is doing work _between_ frames that forces extra renders.
 - **Large lists cost per child, changed or not.** A state change makes React revisit every child
-  the component renders. The bridge skips children whose props are unchanged, and a `React.memo`
-  child with unchanged props does not render again, but React still visits each one and compares
-  its props to find that out, and the component builds any element it creates afresh. In QuickJS on
-  a microcontroller that is the expensive part. On the ESP32-S3, one state change in a component
-  rendering 440 plain `View` tiles cost:
+  the component renders. Children whose props are unchanged send nothing to the engine, and a
+  `React.memo` child with unchanged props does not render again, but React still visits each one
+  and compares its props to find that out, and the component builds any element it creates afresh.
+  In QuickJS on a microcontroller that is the expensive part. On the ESP32-S3, one state change in a
+  component rendering 440 plain `View` tiles cost:
 
   | Tiles written as                   | Per update |
   | ---------------------------------- | ---------- |
