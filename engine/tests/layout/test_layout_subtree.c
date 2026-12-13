@@ -164,6 +164,12 @@ static ERProps random_props(bool is_text)
         props.text = texts[random_below(6)];
         props.font_size = (uint8_t)(one_in(4) ? 20 : 14);
         props.number_of_lines = (uint8_t)random_below(3);
+        if (one_in(6))
+            props.line_height = 24;
+        if (one_in(6))
+            props.letter_spacing = 2;
+        if (one_in(6))
+            props.font_weight = 1;
         props.color = 0xFF000000U | random_below(0xFFFFFFU);
     }
     return props;
@@ -619,6 +625,147 @@ static int test_secure_toggle_resizes_input(void)
     return EXIT_SUCCESS;
 }
 
+/** @brief A Text with its width set and one line, or its height set too, keeps its box through new text. */
+static int test_pinned_text(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    props.align_items = ER_ALIGN_FLEX_START;
+    er_node_set_props(root, &props);
+
+    ERNode* one_line = er_node_create(ER_NODE_TEXT);
+    ERProps one_line_props = props_default();
+    one_line_props.width = 120;
+    one_line_props.number_of_lines = 1;
+    one_line_props.font_size = 14;
+    one_line_props.text = "Idle";
+    er_node_set_props(one_line, &one_line_props);
+    er_tree_append_child(root, one_line);
+
+    ERNode* boxed = er_node_create(ER_NODE_TEXT);
+    ERProps boxed_props = props_default();
+    boxed_props.width = 120;
+    boxed_props.height = 40;
+    boxed_props.font_size = 14;
+    boxed_props.text = "Idle";
+    er_node_set_props(boxed, &boxed_props);
+    er_tree_append_child(root, boxed);
+
+    ERNode* wrapping = er_node_create(ER_NODE_TEXT);
+    ERProps wrapping_props = props_default();
+    wrapping_props.width = 120;
+    wrapping_props.font_size = 14;
+    wrapping_props.text = "Idle";
+    er_node_set_props(wrapping, &wrapping_props);
+    er_tree_append_child(root, wrapping);
+
+    er_tree_set_root(root);
+    er_commit();
+    const int line_height = one_line->computed.height;
+
+    uint32_t passes = er_layout_pass_count();
+    one_line_props.text = "A longer line of text that would wrap if it could";
+    er_node_set_props(one_line, &one_line_props);
+    er_commit();
+    if (er_layout_pass_count() != passes)
+        return fail("pinned text: new text on a one-line label of a set width ran layout");
+
+    boxed_props.text = "A longer line of text that wraps inside its box";
+    boxed_props.font_size = 20;
+    er_node_set_props(boxed, &boxed_props);
+    er_commit();
+    if (er_layout_pass_count() != passes)
+        return fail("pinned text: new text and font on a label of a set size ran layout");
+
+    /* Spacing and weight make the line wider, not taller. */
+    one_line_props.letter_spacing = 2;
+    one_line_props.font_weight = 1;
+    er_node_set_props(one_line, &one_line_props);
+    er_commit();
+    if (er_layout_pass_count() != passes)
+        return fail("pinned text: new spacing on a one-line label of a set width ran layout");
+
+    /* A taller font makes the one line taller. */
+    one_line_props.font_size = 20;
+    er_node_set_props(one_line, &one_line_props);
+    er_commit();
+    if (er_layout_pass_count() != passes + 1U)
+        return fail("pinned text: a new font size on a one-line label did not run layout");
+    if (one_line->computed.height <= line_height)
+        return fail("pinned text: the one-line label did not grow with its font");
+
+    /* A label that may wrap is as tall as its lines. */
+    passes = er_layout_pass_count();
+    wrapping_props.text = "A longer line of text that wraps onto more lines";
+    er_node_set_props(wrapping, &wrapping_props);
+    er_commit();
+    if (er_layout_pass_count() != passes + 1U)
+        return fail("pinned text: new text on a wrapping label did not run layout");
+    if (wrapping->computed.height <= line_height)
+        return fail("pinned text: the wrapping label did not grow with its lines");
+
+    er_reset();
+    return EXIT_SUCCESS;
+}
+
+/** @brief Props that only change how a node looks ask for no layout. */
+static int test_appearance_props(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    er_node_set_props(root, &props);
+
+    ERNode* card = er_node_create(ER_NODE_VIEW);
+    ERProps card_props = props_default();
+    card_props.height = 60;
+    card_props.background_color = 0xFF202020U;
+    er_node_set_props(card, &card_props);
+    er_tree_append_child(root, card);
+
+    ERNode* dial = er_node_create(ER_NODE_ARC);
+    ERProps dial_props = props_default();
+    dial_props.width = 100;
+    dial_props.height = 100;
+    dial_props.arc_max = 100.0f;
+    dial_props.arc_value = 20.0f;
+    er_node_set_props(dial, &dial_props);
+    er_tree_append_child(root, dial);
+
+    er_tree_set_root(root);
+    er_commit();
+    const uint32_t passes = er_layout_pass_count();
+
+    card_props.background_color = 0xFF804020U;
+    card_props.border_color = 0xFFFFFFFFU;
+    card_props.opacity = 128;
+    card_props.transform_rotate_z = 10.0f;
+    card_props.transform_translate_x = 12.0f;
+    card_props.shadow_opacity = 0.5f;
+    card_props.shadow_radius = 4;
+    card_props.gradient_type = ER_GRADIENT_LINEAR;
+    card_props.gradient_stop_count = 2;
+    card_props.gradient_stops[1].color = 0xFF0000FFU;
+    card_props.gradient_stops[1].position = 1.0f;
+    er_node_set_props(card, &card_props);
+    dial_props.arc_value = 70.0f;
+    dial_props.arc_start_angle = 150.0f;
+    dial_props.arc_sweep_angle = 240.0f;
+    dial_props.arc_indicator_color = 0xFF40A0FFU;
+    er_node_set_props(dial, &dial_props);
+    er_commit();
+    if (er_layout_pass_count() != passes)
+        return fail("appearance props: a change that moves no rect ran layout");
+
+    er_reset();
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
@@ -635,6 +782,10 @@ int main(void)
     if (test_slot_reuse_is_skipped() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (test_secure_toggle_resizes_input() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (test_pinned_text() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (test_appearance_props() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     return test_random_trees();
 }

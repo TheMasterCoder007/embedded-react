@@ -4978,12 +4978,30 @@ static uint32_t visual_props_hash(const ERProps* props)
 }
 
 /**
+ * @brief Hashes what sets the height of a Text's lines and how many it may have.
+ *
+ * A line is as tall as the Text's own font, or its line height, whatever its spans, weight and
+ * spacing are: those only change how wide its glyphs run.
+ */
+static uint32_t text_line_hash(const ERProps* props)
+{
+    uint32_t hash = string_hash32(props->font_family);
+    hash = FNV1A32_MIX(hash, props->font_size);
+    hash = FNV1A32_MIX(hash, props->number_of_lines);
+    return FNV1A32_MIX(hash, (uint16_t)props->line_height);
+}
+
+/**
  * @brief Hashes what a node's props give the layout pass to measure besides its layout block.
  *
  * A Text is sized by its glyphs, so its strings and font fields count; its colour does not. A
  * TextInput that grows with its lines is sized by its font and border.
+ *
+ * @param[in] node       Node the props are for.
+ * @param[in] props      Incoming props.
+ * @param[in] line_hash  text_line_hash() of @p props, for a Text.
  */
-static uint32_t measured_props_hash(const ERNode* node, const ERProps* props)
+static uint32_t measured_props_hash(const ERNode* node, const ERProps* props, uint32_t line_hash)
 {
     if (node->type == ER_NODE_TEXT_INPUT)
     {
@@ -4994,13 +5012,9 @@ static uint32_t measured_props_hash(const ERNode* node, const ERProps* props)
     }
     if (node->type != ER_NODE_TEXT)
         return FNV1A32_OFFSET_BASIS;
-    uint32_t hash = string_hash32(props->text);
-    hash = FNV1A32_MIX(hash, string_hash32(props->font_family));
-    hash = FNV1A32_MIX(hash, props->font_size);
+    uint32_t hash = FNV1A32_MIX(line_hash, string_hash32(props->text));
     hash = FNV1A32_MIX(hash, props->font_weight);
     hash = FNV1A32_MIX(hash, props->font_style);
-    hash = FNV1A32_MIX(hash, props->number_of_lines);
-    hash = FNV1A32_MIX(hash, (uint16_t)props->line_height);
     hash = FNV1A32_MIX(hash, (uint16_t)props->letter_spacing);
     const uint8_t span_count = (props->span_count < ER_TEXT_MAX_SPANS) ? props->span_count : (uint8_t)ER_TEXT_MAX_SPANS;
     for (uint8_t span_index = 0; span_index < span_count; span_index++)
@@ -5015,6 +5029,24 @@ static uint32_t measured_props_hash(const ERNode* node, const ERProps* props)
     return FNV1A32_MIX(hash, span_count);
 }
 
+/**
+ * @brief Whether a Text keeps its box through a change to its strings or font.
+ *
+ * With its width and height set, nothing it draws can resize it. With its width set and one line,
+ * it is as tall as that line, which only its font fields can change.
+ *
+ * @param[in] node          Text node, with the new props applied.
+ * @param[in] line_changed  Whether the height of its lines, or how many it may have, changed.
+ */
+static bool text_keeps_box(const ERNode* node, bool line_changed)
+{
+    const bool pinned_width = (node->layout.width != ER_LAYOUT_AUTO) || (node->layout.width_percent > 0.0f);
+    const bool pinned_height = (node->layout.height != ER_LAYOUT_AUTO) || (node->layout.height_percent > 0.0f);
+    if (!pinned_width)
+        return false;
+    return pinned_height || (!line_changed && node->props.text.number_of_lines == 1U);
+}
+
 bool er_node_set_props(ERNode* node, const ERProps* props)
 {
     if (!node || !props)
@@ -5024,8 +5056,9 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
      * applied (e.g. React re-running a render with freshly-allocated but equal inline-style objects).
      * The field copies below still run so all derived state stays correct; only the expensive dirty
      * marking is gated, so an unchanged node doesn't drag the whole screen into a repaint. */
+    const uint32_t line_hash = (node->type == ER_NODE_TEXT) ? text_line_hash(props) : 0U;
     const uint32_t layout_hash =
-        FNV1A32_MIX(props_hash32(props, ER_PROPS_LAYOUT_BYTES), measured_props_hash(node, props));
+        FNV1A32_MIX(props_hash32(props, ER_PROPS_LAYOUT_BYTES), measured_props_hash(node, props, line_hash));
     const uint32_t visual_hash = visual_props_hash(props);
     const bool first_update = !node->has_props_hash;
     const bool layout_changed = first_update || layout_hash != node->layout_props_hash;
@@ -5042,6 +5075,9 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     /* Same idea for overflow, and read HERE because the cached subtree paint bounds it is compared
      * against are still the pre-change ones (see the settle below). */
     const bool previous_clips = node_clips_children(node);
+
+    /* A Text whose lines are as tall and as many as before can keep its box through new strings. */
+    const bool line_changed = (node->type == ER_NODE_TEXT) && (first_update || line_hash != node->props.text.line_hash);
 
     /* Compared after the copy: only a spec that changed can move this node among its siblings. */
     ERLayoutSpec previous_spec;
@@ -5178,6 +5214,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.text.line_height = props->line_height;
             node->props.text.letter_spacing = props->letter_spacing;
             node->props.text.opacity = props->opacity;
+            node->props.text.line_hash = line_hash;
             {
                 const uint8_t span_count =
                     (props->span_count < ER_TEXT_MAX_SPANS) ? props->span_count : (uint8_t)ER_TEXT_MAX_SPANS;
@@ -5390,7 +5427,8 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     /* Props may change layout inputs (size, flex, margins, text content/font). Layout is asked for
      * only when one of them did, and only for the subtree the change can move: a changed spec can
      * move the node among its siblings, so it starts at the parent, while a Text's new glyphs or a
-     * growing TextInput's font start at the node itself.
+     * growing TextInput's font start at the node itself. A Text whose box its glyphs cannot
+     * change asks for none (see text_keeps_box).
      *
      * How the node is DAMAGED, though, splits on which half of the props moved:
      *
@@ -5411,7 +5449,12 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
         ERNode* parent = er_get_node(node->parent_tag);
         mark_layout_from(parent ? parent : node);
     }
-    else if (layout_changed && (node->type == ER_NODE_TEXT || er_text_input_grows(node)))
+    else if (layout_changed && node->type == ER_NODE_TEXT)
+    {
+        if (!text_keeps_box(node, line_changed))
+            mark_layout_from(node);
+    }
+    else if (layout_changed && er_text_input_grows(node))
     {
         mark_layout_from(node);
     }

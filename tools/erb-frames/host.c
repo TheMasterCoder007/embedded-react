@@ -26,6 +26,7 @@
  * takes N moves, for a drag slower or faster than that. "x,y_" is a press that is never released. "~N" runs the app
  * for N ms. "#" starts a count of the pixels repainted from there to the final frame, printed as "damage N".
  * "%" starts a count of the drawings built and replayed from the vector cache, printed as "vector N built, N replayed".
+ * "^" starts a count of the layout passes run from there to the final frame, printed as "layout N".
  * "@WxH" gives the running app a new screen size, and the frame is then that size. The frame is written as width *
  * height ARGB8888 words, little-endian, after the taps and a settle of settle_ms (SETTLE_MS when it is left out), so a
  * scenario can take its frame in the middle of an animation. Both flows get the same probe native module, which the
@@ -381,6 +382,11 @@ static uint32_t s_damage_pixels;
 /** @brief True once the taps ask for the vector cache's counts. */
 static bool s_vector_counted;
 
+/** @brief True once the taps ask for the layout pass count. */
+static bool s_layout_counted;
+/** @brief The engine's layout pass count when they asked. */
+static uint32_t s_layout_passes_before;
+
 /** @brief One frame: the probe's events, the engine's clock and animations, the app's timers, then a commit. */
 static void frame(void)
 {
@@ -474,6 +480,14 @@ static void run_taps(const char* taps)
             cursor += characters_read;
             s_vector_counted = true;
             er_vector_cache_stats_reset();
+            continue;
+        }
+        characters_read = 0;
+        if (sscanf(cursor, " ^%n", &characters_read) == 0 && characters_read)
+        {
+            cursor += characters_read;
+            s_layout_counted = true;
+            s_layout_passes_before = er_layout_pass_count();
             continue;
         }
         characters_read = 0;
@@ -666,6 +680,10 @@ int main(int argc, char** argv)
     if (s_damage_counted)
     {
         printf("damage %u\n", (unsigned)s_damage_pixels);
+    }
+    if (s_layout_counted)
+    {
+        printf("layout %u\n", (unsigned)(er_layout_pass_count() - s_layout_passes_before));
     }
     if (s_vector_counted)
     {

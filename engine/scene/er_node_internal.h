@@ -261,6 +261,7 @@ typedef struct
     uint8_t span_count;                  /**< 0 = use text[]; >0 = use spans[]. */
     ERTextSpan spans[ER_TEXT_MAX_SPANS]; /**< Inline span descriptors. */
     uint8_t opacity;                     /**< 0–255. */
+    uint32_t line_hash;                  /**< Hash of what sets the height of a line, as last applied. */
 } ERTextProps;
 
 /**

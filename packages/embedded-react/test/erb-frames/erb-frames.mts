@@ -69,7 +69,7 @@ interface Scenario {
   /** Build with no sizes named. */
   everySize?: boolean;
   listCap?: number;
-  /** Taps, drags and holds (`x,y`, `x,y>x2,y2`, `x,y>x2,y2/steps`, `x,y_`), waits (`~ms`), resizes (`@WxH`), wall clock sets (`!clock`) and the start of the damage count (`#`) and of the vector cache's counts (`%`), in order. */
+  /** Taps, drags and holds (`x,y`, `x,y>x2,y2`, `x,y>x2,y2/steps`, `x,y_`), waits (`~ms`), resizes (`@WxH`), wall clock sets (`!clock`) and the start of the damage count (`#`), of the vector cache's counts (`%`) and of the layout pass count (`^`), in order. */
   taps?: string;
   /** The most pixels the app may repaint from the `#` in its taps to its final frame. */
   damage?: number;
@@ -77,6 +77,8 @@ interface Scenario {
   vectorBuilds?: number;
   /** The fewest drawings it must replay from there. */
   vectorReplays?: number;
+  /** The layout passes the app must run from the `^` in its taps to its final frame. */
+  layouts?: number;
   /** The size the taps leave the app at, when they resize it. */
   resized?: Size;
   /** The scenario whose golden image the frame must match, when it isn't its own. */
@@ -119,7 +121,7 @@ const everySize = (name: string, file: string, sizes: Size[]): Scenario[] =>
     everySize: true,
   }));
 
-// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag (of 8 moves, or of N with "/N" after it), "x,y_" is a press that is never released, "~N" runs the app for N ms, "#" starts the count of repainted pixels that `damage` limits, and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
+// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag (of 8 moves, or of N with "/N" after it), "x,y_" is a press that is never released, "~N" runs the app for N ms, "#" starts the count of repainted pixels that `damage` limits, "^" starts the count of layout passes that `layouts` gives, and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
 // takes the frame (500 when it is left out), so a scenario can sample an animation as it runs. `release` builds the
 // package for release, without its debug table.
 const SCENARIOS: Scenario[] = [
@@ -156,6 +158,34 @@ const SCENARIOS: Scenario[] = [
     file: fixture('shadow'),
     screen: PORTRAIT,
     taps: '120,255',
+    flowA: true,
+  },
+  {name: 'prop-layout', file: fixture('prop-layout'), screen: PORTRAIT},
+  // The first button changes how the card and the dial look: nothing can move, so no layout runs.
+  {
+    name: 'prop-layout-look',
+    file: fixture('prop-layout'),
+    screen: PORTRAIT,
+    taps: '^ 40,28',
+    layouts: 0,
+    flowA: true,
+  },
+  // The second gives the one-line label of a set width new text: its box stays.
+  {
+    name: 'prop-layout-fixed-text',
+    file: fixture('prop-layout'),
+    screen: PORTRAIT,
+    taps: '^ 110,28 110,28',
+    layouts: 0,
+    flowA: true,
+  },
+  // The third gives the other label longer text: it grows, and the marker beside it moves.
+  {
+    name: 'prop-layout-loose-text',
+    file: fixture('prop-layout'),
+    screen: PORTRAIT,
+    taps: '^ 180,28',
+    layouts: 1,
     flowA: true,
   },
   {name: 'spans', file: fixture('spans'), screen: PORTRAIT},
@@ -2061,6 +2091,12 @@ function compareScenario(
       }
       if (!(replayed >= (scenario.vectorReplays ?? 0))) {
         return `replayed ${replayed} drawings, under the ${scenario.vectorReplays} expected`;
+      }
+    }
+    if (scenario.layouts !== undefined) {
+      const layouts = Number(/^layout (\d+)$/m.exec(stdout)?.[1] ?? NaN);
+      if (layouts !== scenario.layouts) {
+        return `ran ${layouts} layout passes, not the ${scenario.layouts} expected`;
       }
     }
   } else {

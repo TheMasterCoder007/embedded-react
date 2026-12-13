@@ -56,7 +56,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Commits on a large static screen are faster: an idle commit no longer walks the tree, and only nodes that
   changed, or sit under one that did, are measured for damage.
 - Layout runs only for the part of the screen a change can move, and not at all for a change that moves nothing,
-  such as a colour.
+  such as a colour, or new text in a one-line `<Text>` with a set width.
 - A static `<Svg>` that scrolls or slides is drawn from the vector cache, in place of being rebuilt on every
   frame it moves.
 - Opaque circles and rings draw faster, in an `<Svg>` and in a `Dial`.
