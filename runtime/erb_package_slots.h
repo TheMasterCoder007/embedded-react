@@ -127,6 +127,25 @@ bool erb_package_slot_read(const ErbPackageSlot* slot,
                            uint32_t* package_bytes,
                            uint32_t* sequence);
 
+/** @brief The flow a slot's package was built for. */
+typedef enum
+{
+    ERB_PACKAGE_FLOW_NONE, /**< Not a container whose header reads. */
+    ERB_PACKAGE_FLOW_A,    /**< A Flow A container, tagged with the QuickJS release it targets. */
+    ERB_PACKAGE_FLOW_B,    /**< A Flow B package, tagged ERB_TAG. */
+} ErbPackageFlow;
+
+/**
+ * @brief Reads which flow a package was built for, from its container's tag. A board that runs either flow from the
+ *        same slots leaves the other flow's package alone.
+ *
+ * @param[in] package        The package.
+ * @param[in] package_bytes  Its length.
+ *
+ * @return The flow, or ERB_PACKAGE_FLOW_NONE.
+ */
+ErbPackageFlow erb_package_flow(const uint8_t* package, uint32_t package_bytes);
+
 /**
  * @brief Reads why a slot's package was given up on at boot, kept until a package is written over it.
  *

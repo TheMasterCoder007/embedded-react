@@ -190,18 +190,23 @@ static void put_u32(uint8_t* destination, uint32_t value)
     destination[3] = (uint8_t)((value >> 24) & 0xFFu);
 }
 
-static void container_begin(uint32_t section_count)
+static void container_begin_tagged(uint32_t section_count, const char* tag)
 {
-    const uint16_t tag_length = (uint16_t)(sizeof(QJS_TAG) - 1u);
+    const uint16_t tag_length = (uint16_t)strlen(tag);
     memcpy(s_container, "ERCF", 4u);
     put_u32(s_container + CONTAINER_VERSION_AT, ER_CONTAINER_FORMAT_VERSION);
     s_container_length = CONTAINER_HEADER_BYTES;
     s_container[s_container_length++] = (uint8_t)(tag_length & 0xFFu);
     s_container[s_container_length++] = (uint8_t)(tag_length >> 8);
-    memcpy(s_container + s_container_length, QJS_TAG, tag_length);
+    memcpy(s_container + s_container_length, tag, tag_length);
     s_container_length += tag_length;
     put_u32(s_container + s_container_length, section_count);
     s_container_length += 4u;
+}
+
+static void container_begin(uint32_t section_count)
+{
+    container_begin_tagged(section_count, QJS_TAG);
 }
 
 static void container_section(uint32_t type, const void* data, size_t length)
@@ -287,6 +292,15 @@ static void build_code_only(const TestPack* pack, const char* name)
     container_begin(2u);
     container_section(ER_SECTION_ASSETS_REFERENCE, reference, sizeof(reference));
     container_source(ER_SECTION_BYTECODE, source);
+    container_seal();
+}
+
+/** @brief A Flow B package, as the board's other flow leaves in a slot. Its program is never run here. */
+static void build_flow_b(void)
+{
+    static const uint8_t program[16] = {0};
+    container_begin_tagged(1u, "erb");
+    container_section(4u, program, sizeof(program));
     container_seal();
 }
 
@@ -644,6 +658,7 @@ static void test_whole_apps_that_throw(void)
     build_throwing_whole(&s_pack_two, "first throw");
     CHECK(!send_whole() && strcmp(running_build(), "first throw") == 0, "a whole app that throws stays");
     CHECK(slot_valid(1u) && slot_sequence(1u) == 2u, "in slot b");
+    CHECK(erb_package_slot_rejection(&s_slots.slots[1]) != NULL, "with a record that it failed, for `flash`");
 
     /* Code on it is refused, so the host sends the whole app. */
     build_code_only(&s_pack_two, "edited");
@@ -676,6 +691,27 @@ static void test_whole_apps_that_throw(void)
     CHECK(send_whole() && strncmp(s_outcome, "hot reload: ok (slot a", 22) == 0, "and the next goes into slot a");
 }
 
+static void test_other_flow(void)
+{
+    reset();
+    build_whole(&s_pack_one, "booted");
+    install(0u, 1u);
+    build_flow_b();
+    install(1u, 2u);
+    CHECK(er_slot_boot(&s_slots, &s_boot) && strcmp(running_build(), "booted") == 0,
+          "a newer Flow B package is passed over");
+    CHECK(s_boot.active == 0 && s_boot.rejected == ERB_PACKAGE_SLOT_NONE && s_boot.status == ER_CONTAINER_OK,
+          "with nothing rejected");
+    CHECK(slot_valid(1u) && slot_sequence(1u) == 2u, "and its header kept");
+
+    reset();
+    build_flow_b();
+    install(0u, 1u);
+    CHECK(!er_slot_boot(&s_slots, &s_boot) && s_boot.rejected == ERB_PACKAGE_SLOT_NONE,
+          "a Flow B package alone runs nothing");
+    CHECK(slot_valid(0u) && s_boot.staging == 1, "and the next app goes into the empty slot");
+}
+
 int main(void)
 {
     static const EmbeddedRenderBackend backend = ER_HOST_NOOP_BACKEND;
@@ -701,6 +737,7 @@ int main(void)
     test_bad_whole_apps();
     test_header_that_wont_write();
     test_whole_apps_that_throw();
+    test_other_flow();
 
     if (s_failed)
     {

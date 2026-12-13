@@ -66,16 +66,20 @@ bool erb_package_slots_boot(const ErbPackageSlots* slots, const ErbConfig* confi
     uint32_t lengths[ERB_PACKAGE_SLOT_COUNT] = {0u, 0u};
     uint32_t sequences[ERB_PACKAGE_SLOT_COUNT] = {0u, 0u};
     bool valid[ERB_PACKAGE_SLOT_COUNT];
+    bool other_flow[ERB_PACKAGE_SLOT_COUNT];
     for (unsigned slot = 0; slot < ERB_PACKAGE_SLOT_COUNT; slot++)
     {
         valid[slot] = erb_package_slot_read(&slots->slots[slot], &packages[slot], &lengths[slot], &sequences[slot]);
+        /* A Flow A container is left as it is, for when the board runs Flow A again. */
+        other_flow[slot] = valid[slot] && erb_package_flow(packages[slot], lengths[slot]) == ERB_PACKAGE_FLOW_A;
+        valid[slot] = valid[slot] && !other_flow[slot];
     }
 
     /* A signed difference, so the order survives the sequence wrapping. */
     const bool second_is_newer = valid[1] && (!valid[0] || (int32_t)(sequences[1] - sequences[0]) > 0);
     const int newest = second_is_newer ? 1 : 0;
     const int older = second_is_newer ? 0 : 1;
-    boot->staging = valid[newest] ? older : 0;
+    boot->staging = valid[newest] ? older : other_flow[0] ? 1 : 0;
 
     if (!valid[newest])
     {

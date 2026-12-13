@@ -28,7 +28,7 @@
 
 #define TITLE_NO_APP "No app installed"
 #define TITLE_LOAD_FAILED "Couldn't load the app"
-#define REASON_NO_APP "Neither package slot holds an app."
+#define REASON_NO_APP "Neither package slot holds a Flow A app."
 #define HINT_NO_APP "Install one with: embedded-react flash"
 #define HINT_LAST_GOOD "Running the last good app."
 #define HINT_CLEAR_FAILED "Running the last good app, but couldn't clear this one: the next flash may replace it."
@@ -113,16 +113,20 @@ bool er_slot_boot(const ErbPackageSlots* slots, ErSlotBoot* boot)
     uint32_t lengths[ERB_PACKAGE_SLOT_COUNT] = {0u, 0u};
     uint32_t sequences[ERB_PACKAGE_SLOT_COUNT] = {0u, 0u};
     bool valid[ERB_PACKAGE_SLOT_COUNT];
+    bool other_flow[ERB_PACKAGE_SLOT_COUNT];
     for (unsigned slot = 0; slot < ERB_PACKAGE_SLOT_COUNT; slot++)
     {
         valid[slot] = erb_package_slot_read(&slots->slots[slot], &containers[slot], &lengths[slot], &sequences[slot]);
+        /* A Flow B package is left as it is, for when the board runs Flow B again. */
+        other_flow[slot] = valid[slot] && erb_package_flow(containers[slot], lengths[slot]) == ERB_PACKAGE_FLOW_B;
+        valid[slot] = valid[slot] && !other_flow[slot];
     }
 
     /* A signed difference, so the order survives the sequence wrapping. */
     const bool second_is_newer = valid[1] && (!valid[0] || (int32_t)(sequences[1] - sequences[0]) > 0);
     const int newest = second_is_newer ? 1 : 0;
     const int older = second_is_newer ? 0 : 1;
-    boot->staging = valid[newest] ? older : 0;
+    boot->staging = valid[newest] ? older : other_flow[0] ? 1 : 0;
     if (!valid[newest])
     {
         return false;
@@ -334,6 +338,11 @@ static bool apply_package(ErSlotReload* reload)
     if (committed)
     {
         reload->sequence++;
+    }
+    /* `flash` reads it, so it doesn't keep this app as the fallback. */
+    if (committed && status != ER_CONTAINER_OK)
+    {
+        erb_package_slot_keep_rejection(&reload->slots, slot, er_runtime_container_status_name(status));
     }
     reload->active = (int)slot;
     reload->code = ERB_PACKAGE_SLOT_NONE;

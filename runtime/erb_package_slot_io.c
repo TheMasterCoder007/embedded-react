@@ -21,6 +21,7 @@
 #include "erb_package_slots.h"
 
 #include "er_container.h"
+#include "erb_format.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -86,6 +87,18 @@ bool erb_package_slot_read(const ErbPackageSlot* slot,
         *sequence = header.sequence;
     }
     return true;
+}
+
+ErbPackageFlow erb_package_flow(const uint8_t* package, uint32_t package_bytes)
+{
+    ErContainer container;
+    if (er_container_scan(package, package_bytes, &container) != ER_CONTAINER_OK)
+    {
+        return ERB_PACKAGE_FLOW_NONE;
+    }
+    const bool flow_b =
+        container.tag_length == sizeof(ERB_TAG) - 1u && memcmp(container.tag, ERB_TAG, sizeof(ERB_TAG) - 1u) == 0;
+    return flow_b ? ERB_PACKAGE_FLOW_B : ERB_PACKAGE_FLOW_A;
 }
 
 const char* erb_package_slot_rejection(const ErbPackageSlot* slot)

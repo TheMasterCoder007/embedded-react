@@ -211,7 +211,8 @@ npx embedded-react flash --board esp32-s3 --port PORT
 `partitions.csv` has two [package slots](../../internals/flow-b-packages.md#package-slots), `erb_a` and `erb_b`,
 5 MB each, the same ones the Flow A build uses. `embedded-react flash` writes the one that isn't running, and the
 last good package stays until a new one passes verification. Switching flows leaves the other flow's app in a slot;
-each firmware refuses the other's, and runs its own from the other slot if it is there.
+each firmware passes over the other's without touching it, and runs its own from the other slot if it is there. The
+next save or `flash` writes over the other flow's app first.
 
 The layer also makes a hang reset the board (`CONFIG_ESP_TASK_WDT_PANIC`). To check the error screen, add
 `-DER_BOARD_CRASH_TEST=1` to the build for a panic 5 seconds after boot, or `=2` for a hang. Each shows the error
