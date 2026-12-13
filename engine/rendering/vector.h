@@ -93,6 +93,12 @@ void er_vector_cache_invalidate_slot(int slot);
 /** @brief Drops every cache entry (part of er_vector_reset()). */
 void er_vector_cache_reset(void);
 
+/** @brief Cached passes painted from their coverage runs since the last reset, for tests and tuning. */
+uint32_t er_vector_run_pass_count(void);
+
+/** @brief Zeroes er_vector_run_pass_count(). */
+void er_vector_run_pass_count_reset(void);
+
 /** @brief Renders served from the cache since the last stats reset (0 when compiled out). */
 uint32_t er_vector_cache_hits(void);
 

@@ -136,7 +136,8 @@ endif ()
 set(ERUI_PUBLIC_POOLS
         ERUI_MAX_NODES ERUI_MAX_ANIMATIONS ERUI_MAX_OPACITY_DEPTH ER_DAMAGE_RECTS_MAX ERUI_IMAGE_REGISTRY_MAX
         ERUI_SCRATCH_WIDTH ERUI_SCRATCH_HEIGHT ERUI_SCRATCH_BAND_HEIGHT ERUI_TRANSFORM_WIDTH ERUI_TRANSFORM_HEIGHT
-        ERUI_VECTOR_TAPE_MAX ERUI_VECTOR_PAINTS_MAX ERUI_VECTOR_GRADIENTS_MAX ERUI_VECTOR_CACHE_NODES)
+        ERUI_VECTOR_TAPE_MAX ERUI_VECTOR_PAINTS_MAX ERUI_VECTOR_GRADIENTS_MAX ERUI_VECTOR_CACHE_NODES
+        ERUI_VECTOR_CACHE_RUN_BYTES)
 set(ERUI_PRIVATE_POOLS
         ERUI_MAX_IMAGE_ROW_PIXELS ERUI_FONT_POOL_BYTES ERUI_MAX_TEXT_INPUTS
         ERUI_MAX_ANIMATION_VALUES ERUI_MAX_ANIMATION_GROUPS ERUI_MAX_VALUE_BINDINGS
@@ -151,7 +152,9 @@ endforeach ()
 # Vector edge cache (vector_cache.c): keeps rasterizer geometry for static <Svg> nodes so repainting one
 # under a moving sibling's damage skips the tape parse / flatten / stroke-outline every frame. How many
 # nodes it holds, ERUI_VECTOR_CACHE_NODES, is a profile pool (0 compiles it out); these size each entry.
-# ~NODES x (EDGES x 20 + PASSES x 52) B of .bss.
+# An entry also keeps the coverage its passes rasterize to, so a replay skips the scanline pass too; that
+# pool, ERUI_VECTOR_CACHE_RUN_BYTES, is a profile pool as well.
+# ~NODES x (EDGES x 20 + PASSES x 92 + RUN_BYTES) B of .bss.
 set(ERUI_VECTOR_CACHE_EDGES "4096" CACHE STRING "Vector cache: edges per cached node (sum over its passes)")
 set(ERUI_VECTOR_CACHE_PASSES "48" CACHE STRING "Vector cache: rasterize passes per cached node")
 

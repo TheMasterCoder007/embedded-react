@@ -80,9 +80,13 @@ static void over_premul(
     *destination = 0xFF000000U | (red << 16) | (green << 8) | blue;
 }
 
+static int s_fill_calls = 0;
+static uint32_t s_snapshot_a[SCREEN * SCREEN];
+
 static void fb_fill(uint32_t argb, int x, int y, int width, int height, void* ctx)
 {
     (void)ctx;
+    s_fill_calls++;
     const uint32_t alpha = (argb >> 24) & 0xFFU;
     if (alpha == 0U)
         return;
@@ -828,11 +832,64 @@ static void test_span_cache(void)
     CHECK(er_arc_span_cache_misses() == misses_after, "an uncacheable radius does not evict a cache entry");
 }
 
+/** @brief Draws one full-circle sector over a cleared screen, plain or as a conic ramp of its one colour. */
+static void draw_ring(float center_x, float center_y, float inner_radius, float outer_radius, bool as_ramp)
+{
+    static const uint32_t color = 0xFF3070C0U;
+    static const ERGradientStop stops[2] = {{0xFF3070C0U, 0.0f}, {0xFF3070C0U, 1.0f}};
+    for (int index = 0; index < SCREEN * SCREEN; index++)
+        s_framebuffer[index] = 0xFF102030U;
+    ERArcSector sector;
+    memset(&sector, 0, sizeof(sector));
+    sector.center_x = center_x;
+    sector.center_y = center_y;
+    sector.inner_radius = inner_radius;
+    sector.outer_radius = outer_radius;
+    sector.end_deg = 360.0f;
+    sector.color = color;
+    if (as_ramp)
+    {
+        sector.gradient_type = ER_GRADIENT_CONIC;
+        sector.gradient_stops = stops;
+        sector.gradient_stop_count = 2U;
+    }
+    sector.clip_x0 = 10;
+    sector.clip_y0 = 6;
+    sector.clip_x1 = SCREEN - 30;
+    sector.clip_y1 = SCREEN;
+    er_arc_fill_sector(&sector);
+}
+
+/** @brief An opaque disc or ring fills its covered runs, and paints what the per-pixel rows paint. */
+static void test_row_fills(void)
+{
+    static const float rings[][4] = {
+        {120.0f, 120.0f, 0.0f, 100.0f},  /* disc */
+        {120.5f, 119.5f, 0.0f, 100.5f},  /* disc between pixels */
+        {120.0f, 120.0f, 60.0f, 110.0f}, /* wide ring */
+        {117.3f, 122.8f, 40.4f, 99.7f},  /* ring off the pixel grid */
+        {120.0f, 120.0f, 0.4f, 100.0f},  /* a hole narrower than a pixel */
+        {120.0f, 120.0f, 96.0f, 100.0f}, /* thin ring: runs too short to fill */
+        {200.0f, 20.0f, 30.0f, 90.0f},   /* cut by the clip */
+    };
+    for (size_t ring = 0; ring < sizeof(rings) / sizeof(rings[0]); ring++)
+    {
+        s_fill_calls = 0;
+        draw_ring(rings[ring][0], rings[ring][1], rings[ring][2], rings[ring][3], true);
+        CHECK(s_fill_calls == 0, "a ramp paints every row per pixel");
+        memcpy(s_snapshot_a, s_framebuffer, sizeof(s_snapshot_a));
+        draw_ring(rings[ring][0], rings[ring][1], rings[ring][2], rings[ring][3], false);
+        CHECK(memcmp(s_snapshot_a, s_framebuffer, sizeof(s_snapshot_a)) == 0,
+              "filled runs paint the same pixels as per-pixel rows");
+        if (ring < 5)
+            CHECK(s_fill_calls > 0, "an opaque ring fills its covered runs");
+    }
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - <Svg> arc ↔ native arc parity (issue #87's follow-up: retarget ER_VECTOR_OP_ARC at the shared analytic core)
  ---------------------------------------------------------------------------------------------------------------------*/
 
-static uint32_t s_snapshot_a[SCREEN * SCREEN];
 static uint32_t s_snapshot_b[SCREEN * SCREEN];
 
 /** @brief Builds an <Svg> node at (20,20) 200x200 carrying one stroked arc, and commits. */
@@ -1522,6 +1579,7 @@ int main(void)
     test_child_knob();
     test_overhang();
     test_span_cache();
+    test_row_fills();
     test_svg_native_parity();
     test_svg_circle_route();
     test_svg_fallbacks();

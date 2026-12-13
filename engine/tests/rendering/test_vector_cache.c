@@ -18,6 +18,7 @@
 #include "vector.h"
 
 #include <math.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,6 +63,19 @@ static void copy_cb(const void* source, int stride, int x, int y, int width, int
     (void)ctx;
 }
 
+/** @brief A premultiplied pixel over another, so a transparent pixel leaves what is under it. */
+static uint32_t blend_pixel(uint32_t source, uint32_t target)
+{
+    const uint32_t keep = 255U - (source >> 24);
+    uint32_t result = 0U;
+    for (int shift = 0; shift < 32; shift += 8)
+    {
+        const uint32_t channel = ((source >> shift) & 0xFFU) + (((target >> shift) & 0xFFU) * keep + 127U) / 255U;
+        result |= (channel > 255U ? 255U : channel) << shift;
+    }
+    return result;
+}
+
 static void blend_cb(const void* source, int stride, uint8_t alpha, int x, int y, int width, int height, void* ctx)
 {
     (void)alpha;
@@ -74,8 +88,11 @@ static void blend_cb(const void* source, int stride, uint8_t alpha, int x, int y
             const int framebuffer_y = y + row, framebuffer_x = x + column;
             if (framebuffer_y >= 0 && framebuffer_x >= 0 && framebuffer_y < test_context->framebuffer_height
                 && framebuffer_x < test_context->framebuffer_width)
-                test_context->framebuffer[framebuffer_y * test_context->framebuffer_width + framebuffer_x] =
-                    source_pixels[row * pitch + column];
+            {
+                uint32_t* target =
+                    &test_context->framebuffer[framebuffer_y * test_context->framebuffer_width + framebuffer_x];
+                *target = blend_pixel(source_pixels[row * pitch + column], *target);
+            }
         }
 }
 
@@ -83,6 +100,221 @@ static int fail(const char* message)
 {
     fprintf(stderr, "FAIL: %s\n", message);
     return EXIT_FAILURE;
+}
+
+#if ERUI_VECTOR_CACHE_NODES > 0 && ERUI_VECTOR_CACHE_RUN_BYTES > 0
+#define RUNS_ON 1
+#else
+#define RUNS_ON 0
+#endif
+
+static uint32_t s_framebuffer[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+static uint32_t s_reference[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+
+/** @brief Renders @p slot moved by (@p move_x, @p move_y) under a clip and compares it with s_reference moved alike. */
+static bool
+matches_reference(int slot, int move_x, int move_y, int clip_left, int clip_top, int clip_right, int clip_bottom)
+{
+    memset(s_framebuffer, 0, sizeof(s_framebuffer));
+    er_vector_render_slot(slot, move_x, move_y, NULL, clip_left, clip_top, clip_right, clip_bottom);
+    for (int y = 0; y < FRAMEBUFFER_HEIGHT; y++)
+        for (int x = 0; x < FRAMEBUFFER_WIDTH; x++)
+        {
+            const int source_x = x - move_x, source_y = y - move_y;
+            const bool inside = x >= clip_left && x < clip_right && y >= clip_top && y < clip_bottom && source_x >= 0
+                                && source_x < FRAMEBUFFER_WIDTH && source_y >= 0 && source_y < FRAMEBUFFER_HEIGHT;
+            const uint32_t want = inside ? s_reference[source_y * FRAMEBUFFER_WIDTH + source_x] : 0U;
+            if (s_framebuffer[y * FRAMEBUFFER_WIDTH + x] != want)
+                return false;
+        }
+    return true;
+}
+
+/**
+ * @brief Checks that a cached drawing painted from its coverage runs matches the uncached render.
+ *
+ * Covers a translucent even-odd fill with a translucent stroke, a gradient fill, a round-capped partial arc,
+ * a translucent disc and a large opaque one, whole, moved and under clips that cut rows and runs.
+ */
+static int test_runs(void)
+{
+    TestCtx test_context = {s_framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
+    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    embedded_renderer_set_backend(&backend);
+    er_vector_reset();
+
+    const float tape[] = {/* a star that crosses itself, even-odd */
+                          ER_VECTOR_OP_SHAPE,
+                          0,
+                          ER_VECTOR_OP_MOVE,
+                          30.5f,
+                          6.25f,
+                          ER_VECTOR_OP_LINE,
+                          48.0f,
+                          58.5f,
+                          ER_VECTOR_OP_LINE,
+                          4.75f,
+                          25.0f,
+                          ER_VECTOR_OP_LINE,
+                          57.25f,
+                          26.5f,
+                          ER_VECTOR_OP_LINE,
+                          11.0f,
+                          57.0f,
+                          ER_VECTOR_OP_CLOSE,
+                          /* a gradient quad */
+                          ER_VECTOR_OP_SHAPE,
+                          1,
+                          ER_VECTOR_OP_MOVE,
+                          66.3f,
+                          8.0f,
+                          ER_VECTOR_OP_LINE,
+                          121.0f,
+                          12.6f,
+                          ER_VECTOR_OP_LINE,
+                          117.4f,
+                          49.0f,
+                          ER_VECTOR_OP_LINE,
+                          70.0f,
+                          44.2f,
+                          ER_VECTOR_OP_CLOSE,
+                          /* a partial arc with round caps */
+                          ER_VECTOR_OP_SHAPE,
+                          2,
+                          ER_VECTOR_OP_ARC,
+                          94.0f,
+                          92.0f,
+                          24.0f,
+                          0.6f,
+                          4.1f,
+                          0,
+                          /* a large opaque disc under a translucent one */
+                          ER_VECTOR_OP_SHAPE,
+                          3,
+                          ER_VECTOR_OP_ARC,
+                          40.0f,
+                          88.0f,
+                          34.0f,
+                          0.0f,
+                          6.2832f,
+                          0,
+                          ER_VECTOR_OP_SHAPE,
+                          4,
+                          ER_VECTOR_OP_ARC,
+                          52.5f,
+                          80.5f,
+                          21.5f,
+                          0.0f,
+                          6.2832f,
+                          0};
+    const int tape_count = (int)(sizeof(tape) / sizeof(tape[0]));
+    const ERVectorPaint paints[5] = {
+        {0x803355AAU, 0xA0FFFFFFU, 3.0f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_EVENODD, 0, 0},
+        {0x00000000U, 0xFF101010U, 1.5f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 1, 0},
+        {0x00000000U, 0xC022CC44U, 7.0f, 0.0f, ER_VECTOR_CAP_ROUND, ER_VECTOR_JOIN_ROUND, ER_VECTOR_FILL_NONZERO, 0, 0},
+        {0xFF884422U, 0xFFDDDDDDU, 4.0f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 0, 0},
+        {0x6020A0F0U, 0x90FFFF00U, 2.5f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 0, 0},
+    };
+    ERVectorGradient gradient;
+    memset(&gradient, 0, sizeof(gradient));
+    gradient.type = ER_GRADIENT_LINEAR;
+    gradient.stop_count = 2;
+    gradient.stops[0].color = 0xFFFF0000U;
+    gradient.stops[0].position = 0.0f;
+    gradient.stops[1].color = 0x400000FFU;
+    gradient.stops[1].position = 1.0f;
+    gradient.ax = 66.0f;
+    gradient.ay = 8.0f;
+    gradient.bx = 121.0f;
+    gradient.by = 49.0f;
+
+    const int slot = er_vector_store(-1, tape, tape_count, paints, 5, &gradient, 1);
+    if (slot < 0)
+        return fail("runs: no storage slot");
+
+    /* The uncached render is the reference; the next records, and the one after builds the runs. */
+    memset(s_reference, 0, sizeof(s_reference));
+    test_context.framebuffer = s_reference;
+    er_vector_render_slot(slot, 0, 0, NULL, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT);
+    test_context.framebuffer = s_framebuffer;
+    er_vector_run_pass_count_reset();
+    for (int render_index = 0; render_index < 3; render_index++)
+        if (!matches_reference(slot, 0, 0, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT))
+            return fail("runs: a whole render differs from the reference");
+#if RUNS_ON
+    /* Two replays of the star's fill and stroke, the quad's stroke and three arcs, plus the quad's fill where
+     * gradients are built in. */
+    if (er_vector_run_pass_count() != 12U && er_vector_run_pass_count() != 14U)
+        return fail("runs: a replay did not paint every pass from its runs");
+#else
+    if (er_vector_run_pass_count() != 0U)
+        return fail("runs: counted with the runs compiled out");
+#endif
+
+    const int moves[][2] = {{0, 0}, {7, 5}, {-9, 13}, {21, -17}, {-40, -33}};
+    const int clips[][4] = {{0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT},
+                            {30, 24, 84, 70},
+                            {41, 0, 42, FRAMEBUFFER_HEIGHT},
+                            {0, 77, FRAMEBUFFER_WIDTH, 78},
+                            {17, 60, 111, 127},
+                            {90, 90, 91, 91}};
+    for (int move_index = 0; move_index < 5; move_index++)
+        for (int clip_index = 0; clip_index < 6; clip_index++)
+            if (!matches_reference(slot,
+                                   moves[move_index][0],
+                                   moves[move_index][1],
+                                   clips[clip_index][0],
+                                   clips[clip_index][1],
+                                   clips[clip_index][2],
+                                   clips[clip_index][3]))
+                return fail("runs: a moved or clipped replay differs from the reference");
+    er_vector_free(slot);
+
+    /* Hatching that is all edge: more coverage than an entry holds, so some passes stay on their edges. */
+    enum
+    {
+        HATCH_SHAPES = 5,
+        HATCH_LINES = 60
+    };
+    static float hatch[HATCH_SHAPES * (2 + HATCH_LINES * 6)];
+    int hatch_count = 0;
+    for (int shape_index = 0; shape_index < HATCH_SHAPES; shape_index++)
+    {
+        hatch[hatch_count++] = ER_VECTOR_OP_SHAPE;
+        hatch[hatch_count++] = 0;
+        for (int line_index = 0; line_index < HATCH_LINES; line_index++)
+        {
+            const float offset = (float)line_index * 2.1f + (float)shape_index * 0.37f;
+            hatch[hatch_count++] = ER_VECTOR_OP_MOVE;
+            hatch[hatch_count++] = offset;
+            hatch[hatch_count++] = 1.0f;
+            hatch[hatch_count++] = ER_VECTOR_OP_LINE;
+            hatch[hatch_count++] = offset + 3.3f;
+            hatch[hatch_count++] = 126.0f;
+        }
+    }
+    const ERVectorPaint hatch_paint = {
+        0x00000000U, 0x70FFFFFFU, 1.3f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 0, 0};
+    const int hatch_slot = er_vector_store(-1, hatch, hatch_count, &hatch_paint, 1, NULL, 0);
+    if (hatch_slot < 0)
+        return fail("runs: no slot for the hatching");
+    memset(s_reference, 0, sizeof(s_reference));
+    test_context.framebuffer = s_reference;
+    er_vector_render_slot(hatch_slot, 0, 0, NULL, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT);
+    test_context.framebuffer = s_framebuffer;
+    er_vector_run_pass_count_reset();
+    for (int render_index = 0; render_index < 3; render_index++)
+        if (!matches_reference(hatch_slot, 0, 0, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT))
+            return fail("runs: the hatching differs from the reference");
+    if (!matches_reference(hatch_slot, -6, 9, 20, 10, 100, 90))
+        return fail("runs: the moved hatching differs from the reference");
+#if RUNS_ON && ERUI_VECTOR_CACHE_RUN_BYTES == 49152
+    /* Three replays of five passes, of which the pool holds some and not all. */
+    if (er_vector_run_pass_count() == 0U || er_vector_run_pass_count() >= 3U * HATCH_SHAPES)
+        return fail("runs: the hatching did not fall back to edges for the passes that did not fit");
+#endif
+    er_vector_free(hatch_slot);
+    return EXIT_SUCCESS;
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -443,6 +675,10 @@ int main(void)
 #endif
         er_vector_free(big_slot);
     }
+
+    if (test_runs() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    embedded_renderer_set_backend(&backend);
 
     /* --- empty / invalid slots are safe no-ops --- */
     er_vector_render_slot(-1, 0, 0, NULL, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT);

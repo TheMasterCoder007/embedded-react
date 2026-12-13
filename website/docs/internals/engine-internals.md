@@ -208,20 +208,21 @@ The vector rasterizer's buffers stay in **internal RAM** on a PSRAM board (the s
 them per pixel), so they are sized to fit there: with `MCU_PSRAM`, about 100 KB of scanline scratch,
 plus about 36 KB of per-node storage and 170 KB of edge cache.
 
-| Flag                        | `MCU` | `MCU_PSRAM` | `DESKTOP` | Bounds                                                                                     |
-| --------------------------- | ----- | ----------- | --------- | ------------------------------------------------------------------------------------------ |
-| `ERUI_MAX_VECTOR_NODES`     | 2     | 8           | 64        | `<Svg>` nodes with geometry at once                                                        |
-| `ERUI_VECTOR_PAINTS_MAX`    | 16    | 16          | 128       | Shapes per `<Svg>`                                                                         |
-| `ERUI_VECTOR_GRADIENTS_MAX` | 2     | 8           | 128       | Gradients per `<Svg>`                                                                      |
-| `ERUI_VECTOR_TAPE_MAX`      | 256   | 1024        | 8192      | Op-tape floats stored per node                                                             |
-| `ERUI_VECTOR_MAX_POINTS`    | 256   | 2048        | 4096      | Flattened vertices in one shape                                                            |
-| `ERUI_VECTOR_MAX_EDGES`     | 512   | 2048        | 4096      | Edges in one rasterise pass (about 32 bytes each)                                          |
-| `ERUI_VECTOR_MAX_SUBPATHS`  | 8     | 256         | 1024      | Contours or holes in one shape                                                             |
-| `ERUI_VECTOR_MAX_ROW`       | 240   | 1024        | 4096      | The widest vector node, in pixels                                                          |
-| `ERUI_VECTOR_MASK_EDGES`    | 64    | 512         | 512       | Edges of the clips and masks on one shape; 0 compiles them out                             |
-| `ERUI_VECTOR_CACHE_NODES`   | 0     | 2           | 2         | Static `<Svg>`s whose edges are cached at once, about 85 KB each; 0 compiles the cache out |
-| `ERUI_VECTOR_GRAD_LUT`      | 256   | 256         | 256       | Gradient colour-ramp entries; 64 to 128 is fine on a tight board                           |
-| `ERUI_VECTOR_CACHE_EDGES`   | 4096  | 4096        | 4096      | Cached edges per node, summed over its passes                                              |
+| Flag                          | `MCU` | `MCU_PSRAM` | `DESKTOP` | Bounds                                                                      |
+| ----------------------------- | ----- | ----------- | --------- | --------------------------------------------------------------------------- |
+| `ERUI_MAX_VECTOR_NODES`       | 2     | 8           | 64        | `<Svg>` nodes with geometry at once                                         |
+| `ERUI_VECTOR_PAINTS_MAX`      | 16    | 16          | 128       | Shapes per `<Svg>`                                                          |
+| `ERUI_VECTOR_GRADIENTS_MAX`   | 2     | 8           | 128       | Gradients per `<Svg>`                                                       |
+| `ERUI_VECTOR_TAPE_MAX`        | 256   | 1024        | 8192      | Op-tape floats stored per node                                              |
+| `ERUI_VECTOR_MAX_POINTS`      | 256   | 2048        | 4096      | Flattened vertices in one shape                                             |
+| `ERUI_VECTOR_MAX_EDGES`       | 512   | 2048        | 4096      | Edges in one rasterise pass (about 32 bytes each)                           |
+| `ERUI_VECTOR_MAX_SUBPATHS`    | 8     | 256         | 1024      | Contours or holes in one shape                                              |
+| `ERUI_VECTOR_MAX_ROW`         | 240   | 1024        | 4096      | The widest vector node, in pixels                                           |
+| `ERUI_VECTOR_MASK_EDGES`      | 64    | 512         | 512       | Edges of the clips and masks on one shape; 0 compiles them out              |
+| `ERUI_VECTOR_CACHE_NODES`     | 0     | 2           | 2         | Static `<Svg>`s cached at once, about 135 KB each; 0 compiles the cache out |
+| `ERUI_VECTOR_CACHE_RUN_BYTES` | 0     | 49152       | 49152     | Cached coverage per node, so a redraw skips rasterizing; 0 keeps edges only |
+| `ERUI_VECTOR_GRAD_LUT`        | 256   | 256         | 256       | Gradient colour-ramp entries; 64 to 128 is fine on a tight board            |
+| `ERUI_VECTOR_CACHE_EDGES`     | 4096  | 4096        | 4096      | Cached edges per node, summed over its passes                               |
 
 The last two are the same for every profile.
 

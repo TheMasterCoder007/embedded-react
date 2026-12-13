@@ -32,7 +32,8 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 #if defined(ERUI_PROFILE_MCU) + defined(ERUI_PROFILE_MCU_PSRAM) + defined(ERUI_PROFILE_DESKTOP) != 1
-#error "Define exactly one engine profile: ERUI_PROFILE_MCU, ERUI_PROFILE_MCU_PSRAM or ERUI_PROFILE_DESKTOP (CMake: -DERUI_PROFILE=MCU|MCU_PSRAM|DESKTOP)"
+#error                                                                                                                 \
+    "Define exactly one engine profile: ERUI_PROFILE_MCU, ERUI_PROFILE_MCU_PSRAM or ERUI_PROFILE_DESKTOP (CMake: -DERUI_PROFILE=MCU|MCU_PSRAM|DESKTOP)"
 #endif
 
 #if defined(ERUI_PROFILE_MCU)
@@ -104,9 +105,13 @@
 #ifndef ERUI_VECTOR_GRADIENTS_MAX
 #define ERUI_VECTOR_GRADIENTS_MAX 2
 #endif
-/* 0 compiles the edge cache out: each cached node costs about 85 KB. */
+/* 0 compiles the vector cache out: each cached node costs about 85 KB, plus its coverage runs. */
 #ifndef ERUI_VECTOR_CACHE_NODES
 #define ERUI_VECTOR_CACHE_NODES 0
+#endif
+/* Coverage runs kept per cached node; 0 keeps edges only. */
+#ifndef ERUI_VECTOR_CACHE_RUN_BYTES
+#define ERUI_VECTOR_CACHE_RUN_BYTES 0
 #endif
 
 #elif defined(ERUI_PROFILE_MCU_PSRAM)
@@ -190,6 +195,9 @@
 #ifndef ERUI_VECTOR_CACHE_NODES
 #define ERUI_VECTOR_CACHE_NODES 2
 #endif
+#ifndef ERUI_VECTOR_CACHE_RUN_BYTES
+#define ERUI_VECTOR_CACHE_RUN_BYTES 49152
+#endif
 
 #else /* ERUI_PROFILE_DESKTOP */
 
@@ -262,6 +270,9 @@
 #endif
 #ifndef ERUI_VECTOR_CACHE_NODES
 #define ERUI_VECTOR_CACHE_NODES 2
+#endif
+#ifndef ERUI_VECTOR_CACHE_RUN_BYTES
+#define ERUI_VECTOR_CACHE_RUN_BYTES 49152
 #endif
 
 #endif

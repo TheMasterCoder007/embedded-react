@@ -50,6 +50,9 @@
 /** @brief Pixels per blended chunk: bounds the per-worker row scratch to 1 KB regardless of arc size. */
 #define ARC_ROW_CHUNK 256
 
+/** @brief A fully covered run of an opaque sector at least this long goes out as one fill. */
+#define ARC_ROW_FILL_MIN 32
+
 /** @brief Colour-ramp entries for a gradient-painted sector (built once per sector call). */
 #define ARC_GRADIENT_RAMP_SIZE 128
 
@@ -177,6 +180,47 @@ static inline float half_chord(const ArcSpanEntry* entry, float radius, float ro
     return (float)entry->half_chords[row] * (1.0f / ARC_SPAN_FIXED_ONE);
 }
 
+/** @brief The half-chords of one row, and what a pixel needs to be fully inside the ring on it. */
+typedef struct
+{
+    float center_x;
+    float outer_plus, outer_minus, inner_plus, inner_minus; /**< Half-chords; below zero where the row misses. */
+    bool has_hole;                                          /**< The ring has an inner radius. */
+} ArcRow;
+
+/** @brief Whether the ring covers the pixel at column @p x in full: the per-pixel loop's tests, with no fringe. */
+static inline bool row_covers_fully(const ArcRow* arc_row, int x)
+{
+    const float abs_column_offset = fabsf((float)x + 0.5f - arc_row->center_x);
+    if (abs_column_offset > arc_row->outer_plus || abs_column_offset < arc_row->inner_minus)
+        return false;
+    if (abs_column_offset >= arc_row->outer_minus)
+        return false;
+    return !(arc_row->has_hole && abs_column_offset <= arc_row->inner_plus);
+}
+
+/**
+ * @brief The end (exclusive, at most @p limit) of the run of fully covered pixels that starts at column @p x.
+ *
+ * The end is guessed from the chords and then settled with row_covers_fully(), so the run holds exactly the
+ * pixels the per-pixel loop would give full coverage. A run left of a hole is guessed to end before the centre,
+ * where the covered pixels are still in one stretch.
+ */
+static int full_run_end(const ArcRow* arc_row, int x, int limit)
+{
+    const bool left_of_hole =
+        arc_row->has_hole && arc_row->inner_plus >= 0.0f && (float)x + 0.5f - arc_row->center_x < 0.0f;
+    const float edge =
+        left_of_hole ? arc_row->center_x - arc_row->inner_plus : arc_row->center_x + arc_row->outer_minus;
+    const float guess = ceilf(edge - 0.5f);
+    int run_end = guess < (float)limit ? (guess > (float)(x + 1) ? (int)guess : x + 1) : limit;
+    while (run_end > x + 1 && !row_covers_fully(arc_row, run_end - 1))
+        run_end--;
+    while (run_end < limit && row_covers_fully(arc_row, run_end))
+        run_end++;
+    return run_end;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -265,7 +309,8 @@ void er_arc_sector_bbox(float center_x,
     *y1 += padding;
 }
 
-void er_arc_fill_sector(const ERArcSector* sector)
+/** @brief Rasterizes one sector, to the backend or, with @p sink, as rows of coverage. */
+static void rasterize_sector(const ERArcSector* sector, ERArcRowSink sink)
 {
     if (!sector)
         return;
@@ -390,6 +435,10 @@ void er_arc_fill_sector(const ERArcSector* sector)
                 : NULL;
     }
 
+    /* A plain opaque ring or disc: its fully covered runs are one colour, with nothing to blend. */
+    const bool fills_runs =
+        !conic && !radial && full_circle && gap_count == 0 && (sector->color >> 24) == ER_ALPHA_OPAQUE;
+
     for (int y = y_start; y < y_end; y++)
     {
         const float row_offset = (float)y + 0.5f - sector->center_y;
@@ -400,6 +449,13 @@ void er_arc_fill_sector(const ERArcSector* sector)
         const float chord_outer_minus = radius_used[1] ? half_chord(entries[1], outer_minus_half, row_offset) : -1.0f;
         const float chord_inner_plus = radius_used[2] ? half_chord(entries[2], inner_plus_half, row_offset) : -1.0f;
         const float chord_inner_minus = radius_used[3] ? half_chord(entries[3], inner_minus_half, row_offset) : -1.0f;
+
+        const ArcRow arc_row = {sector->center_x,
+                                chord_outer_plus,
+                                chord_outer_minus,
+                                chord_inner_plus,
+                                chord_inner_minus,
+                                inner_radius > 0.0f};
 
         /* Column intervals (pixel-centre x): the whole chord, or the two sides of the hole. */
         float interval_start0, interval_end0, interval_start1, interval_end1;
@@ -434,14 +490,23 @@ void er_arc_fill_sector(const ERArcSector* sector)
                 last_center < (float)(sector->clip_x1 - 1)
                     ? (last_center > (float)(sector->clip_x0 - 1) ? (int)ceilf(last_center) + 1 : sector->clip_x0)
                     : sector->clip_x1;
-            for (int chunk_start = column_start; chunk_start < column_end; chunk_start += ARC_ROW_CHUNK)
+            int chunk_start = column_start;
+            while (chunk_start < column_end)
             {
                 int chunk_end = chunk_start + ARC_ROW_CHUNK;
                 if (chunk_end > column_end)
                     chunk_end = column_end;
                 bool painted_any = false;
-                for (int x = chunk_start; x < chunk_end; x++)
+                int fill_end = chunk_start; /* past the last fully covered run found */
+                int x;
+                for (x = chunk_start; x < chunk_end; x++)
                 {
+                    if (fills_runs && x >= fill_end && row_covers_fully(&arc_row, x))
+                    {
+                        fill_end = full_run_end(&arc_row, x, column_end);
+                        if (fill_end - x >= ARC_ROW_FILL_MIN)
+                            break;
+                    }
                     const float column_offset = (float)x + 0.5f - sector->center_x;
                     const float abs_column_offset = fabsf(column_offset);
                     uint32_t* out = &row[x - chunk_start];
@@ -549,15 +614,39 @@ void er_arc_fill_sector(const ERArcSector* sector)
                     *out = er_px_scale_premul(premultiplied, (uint32_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f));
                     painted_any = true;
                 }
-                if (painted_any)
+                if (painted_any && sink)
+                    sink(y, chunk_start, row, x - chunk_start);
+                else if (painted_any)
                     er_blit_blend(row,
-                                  (int)(sizeof(uint32_t) * (size_t)(chunk_end - chunk_start)),
+                                  (int)(sizeof(uint32_t) * (size_t)(x - chunk_start)),
                                   ER_ALPHA_OPAQUE,
                                   chunk_start,
                                   y,
-                                  chunk_end - chunk_start,
+                                  x - chunk_start,
                                   1);
+                if (x < chunk_end)
+                {
+                    if (sink)
+                        sink(y, x, NULL, fill_end - x);
+                    else
+                        er_blit_fill(sector->color, x, y, fill_end - x, 1);
+                    chunk_start = fill_end;
+                }
+                else
+                {
+                    chunk_start = chunk_end;
+                }
             }
         }
     }
+}
+
+void er_arc_fill_sector(const ERArcSector* sector)
+{
+    rasterize_sector(sector, NULL);
+}
+
+void er_arc_cover_sector(const ERArcSector* sector, ERArcRowSink sink)
+{
+    rasterize_sector(sector, sink);
 }
