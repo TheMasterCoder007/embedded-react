@@ -37,8 +37,7 @@
 static ImageEntry s_entries[ERUI_IMAGE_REGISTRY_MAX];
 
 /** @brief The pool, for er_debug. */
-const ERDebugPool er_debug_image_pool = {
-    s_entries, ERUI_IMAGE_REGISTRY_MAX, sizeof(ImageEntry), offsetof(ImageEntry, in_use), 0u};
+const ERDebugPool er_debug_image_pool = ER_DEBUG_POOL(s_entries, ERUI_IMAGE_REGISTRY_MAX, ImageEntry, in_use);
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public

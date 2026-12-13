@@ -23,6 +23,7 @@
 #define ER_DEBUG_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -34,7 +35,7 @@ extern "C"
 #define ER_DEBUG_MAGIC 0x45445245u
 
 /** @brief Raised when a field of ERDebug or ERDebugPool changes, or a prop of ERDebugProp. */
-#define ER_DEBUG_VERSION 4u
+#define ER_DEBUG_VERSION 5u
 
     /** @brief The engine's pools, in ERDebug::pools. */
     typedef enum
@@ -54,11 +55,17 @@ extern "C"
     typedef struct
     {
         const void* records;
-        uint16_t count;   /**< Records in the array. */
-        uint16_t stride;  /**< Bytes from one record to the next. */
-        uint16_t used_at; /**< The in-use bool's offset in a record. */
-        uint16_t reserved;
+        uint32_t count;   /**< Records in the array. */
+        uint32_t stride;  /**< Bytes from one record to the next. */
+        uint32_t used_at; /**< The in-use bool's offset in a record. */
     } ERDebugPool;
+
+/** @brief A size for an ERDebugPool field: the build fails if it doesn't fit a uint32_t. */
+#define ER_DEBUG_FIT(value) ((uint32_t)((value) + 0u * sizeof(char[((value) <= 0xFFFFFFFFu) ? 1 : -1])))
+
+/** @brief An ERDebugPool for an array of count records of a type, whose bool member used is set while in use. */
+#define ER_DEBUG_POOL(records, count, type, used)                                                                      \
+    {(records), ER_DEBUG_FIT(count), ER_DEBUG_FIT(sizeof(type)), ER_DEBUG_FIT(offsetof(type, used))}
 
     /**
      * @brief The props a debugger shows for a node, in ERDebugNodeFields::props. A LAYOUT_ prop is an int16_t,

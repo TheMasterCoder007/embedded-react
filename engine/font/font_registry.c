@@ -47,8 +47,7 @@ typedef struct
 static RegistryEntry s_entries[FONT_REGISTRY_MAX];
 
 /** @brief The pool, for er_debug: one record per family. */
-const ERDebugPool er_debug_font_pool = {
-    s_entries, FONT_REGISTRY_MAX, sizeof(RegistryEntry), offsetof(RegistryEntry, in_use), 0u};
+const ERDebugPool er_debug_font_pool = ER_DEBUG_POOL(s_entries, FONT_REGISTRY_MAX, RegistryEntry, in_use);
 
 static bool s_initialised = false;
 

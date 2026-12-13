@@ -90,6 +90,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A Flow B package whose effects keep queuing each other faults as an update loop in place of hanging.
 - The Flow B compiler refuses an `<Svg>` whose state sets the paint of a shape past the 256th, in place of
   painting another shape.
+- The debugger reads `<Svg>` nodes in builds with large vector limits, such as the simulators. A build whose pools
+  are too large for the debugger fails rather than misreading them.
 
 ## [0.27.0] - 2026-12-02
 ### Changed

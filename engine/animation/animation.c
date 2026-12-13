@@ -204,12 +204,10 @@ static ERAnimationGroup s_groups[ERUI_MAX_ANIMATION_GROUPS];
 static ERAnimationValue s_anim_values[ERUI_MAX_ANIMATION_VALUES];
 
 /** @brief The pools, for er_debug. */
-const ERDebugPool er_debug_animation_pool = {
-    s_animations, ERUI_MAX_ANIMATIONS, sizeof(ERAnimation), offsetof(ERAnimation, active), 0u};
-const ERDebugPool er_debug_group_pool = {
-    s_groups, ERUI_MAX_ANIMATION_GROUPS, sizeof(ERAnimationGroup), offsetof(ERAnimationGroup, active), 0u};
-const ERDebugPool er_debug_value_pool = {
-    s_anim_values, ERUI_MAX_ANIMATION_VALUES, sizeof(ERAnimationValue), offsetof(ERAnimationValue, in_use), 0u};
+const ERDebugPool er_debug_animation_pool = ER_DEBUG_POOL(s_animations, ERUI_MAX_ANIMATIONS, ERAnimation, active);
+const ERDebugPool er_debug_group_pool = ER_DEBUG_POOL(s_groups, ERUI_MAX_ANIMATION_GROUPS, ERAnimationGroup, active);
+const ERDebugPool er_debug_value_pool =
+    ER_DEBUG_POOL(s_anim_values, ERUI_MAX_ANIMATION_VALUES, ERAnimationValue, in_use);
 static uint16_t s_next_handle = 1; /**< Monotonically increasing handle counter; wraps avoiding 0. */
 
 /*----------------------------------------------------------------------------------------------------------------------

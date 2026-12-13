@@ -101,9 +101,9 @@ extern volatile bool er_debug_halted;
 /* Beside the display's rotation. */
 extern ERDebugScreen er_debug_screen;
 
-static const ERDebugPool s_debug_node_pool = {s_nodes, ERUI_MAX_NODES, sizeof(ERNode), offsetof(ERNode, in_use), 0u};
-static const ERDebugPool s_debug_input_pool = {
-    s_input_buffers, ERUI_MAX_TEXT_INPUTS, sizeof(ERInputBuffer), offsetof(ERInputBuffer, in_use), 0u};
+static const ERDebugPool s_debug_node_pool = ER_DEBUG_POOL(s_nodes, ERUI_MAX_NODES, ERNode, in_use);
+static const ERDebugPool s_debug_input_pool =
+    ER_DEBUG_POOL(s_input_buffers, ERUI_MAX_TEXT_INPUTS, ERInputBuffer, in_use);
 
 /* clang-format off */
 /** @brief Each ERDebugProp's offset in a node, for er_debug. */

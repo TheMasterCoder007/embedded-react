@@ -25,7 +25,7 @@ import type {
 import {App, DebugError, Target} from './values.mts';
 
 const ER_DEBUG_MAGIC = 0x45445245;
-const ER_DEBUG_VERSION = 4;
+const ER_DEBUG_VERSION = 5;
 const POINTER_BYTES = 4;
 const POOL_COUNT = 8;
 const TEXT_INPUTS_POOL = 7;
@@ -42,7 +42,7 @@ const ENGINE = {
   node: 8 + POOL_COUNT * POINTER_BYTES,
 };
 /** ERDebugPool's fields. */
-const POOL = {records: 0, count: 4, stride: 6, usedAt: 8};
+const POOL = {records: 0, count: 4, stride: 8, usedAt: 12};
 /** ERDebugNodeFields' offsets, in its order. */
 const NODE_FIELDS = [
   'tag',
@@ -435,9 +435,9 @@ export function nodeTree(app: App, engineAddress: number): TreeNode[] {
   const poolAddress = target.u32(engineAddress + ENGINE.pools);
   const pool = {
     records: target.u32(poolAddress + POOL.records),
-    count: target.u16(poolAddress + POOL.count),
-    stride: target.u16(poolAddress + POOL.stride),
-    usedAt: target.u16(poolAddress + POOL.usedAt),
+    count: target.u32(poolAddress + POOL.count),
+    stride: target.u32(poolAddress + POOL.stride),
+    usedAt: target.u32(poolAddress + POOL.usedAt),
   };
 
   const inputsAddress = target.u32(
@@ -445,8 +445,8 @@ export function nodeTree(app: App, engineAddress: number): TreeNode[] {
   );
   const inputs = {
     records: target.u32(inputsAddress + POOL.records),
-    count: target.u16(inputsAddress + POOL.count),
-    stride: target.u16(inputsAddress + POOL.stride),
+    count: target.u32(inputsAddress + POOL.count),
+    stride: target.u32(inputsAddress + POOL.stride),
   };
   const stringAt = (kind: 'string' | 'input', value: number): string => {
     if (kind === 'string') {
