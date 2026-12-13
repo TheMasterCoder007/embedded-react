@@ -324,9 +324,9 @@ int main(void)
         er_tree_set_root(root);
         er_commit();
 
-        /* alpha=0 blend produces no visible change; framebuffer stays at zero. */
-        if (px(&test_context, 0, 0) != 0x00000000U)
-            return fail("opacity=0: pixel should remain transparent");
+        /* alpha=0 draws nothing: the pixel keeps the opaque black the engine blanks a bare root to. */
+        if (px(&test_context, 0, 0) != 0xFF000000U)
+            return fail("opacity=0: pixel should show the blank screen");
 
         er_tree_remove_child(root, child);
         er_node_destroy(child);

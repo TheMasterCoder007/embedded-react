@@ -7493,6 +7493,55 @@ void er_reset(void)
     er_input_reset();
 }
 
+/** @brief What a repaint shows where the scene draws nothing. */
+#define BLANK_COLOR 0xFF000000U
+
+/** @brief How far below the root a node that fills a rect is looked for. */
+#define BLANK_FILL_SEARCH_DEPTH 4
+
+/**
+ * @brief Reports whether the node, or a plain view under it, fills the rect with opaque pixels.
+ *
+ * Only looks through views that sit still, at full opacity, with the rect inside their box, so nothing between
+ * the root and the node that fills can clip, move or fade it.
+ *
+ * @param[in] node   Node to test, with its subtree.
+ * @param[in] rect   Rect in layout space.
+ * @param[in] depth  Levels left to look through.
+ *
+ * @return true when every pixel of the rect is drawn opaque.
+ */
+static bool subtree_fills_rect(const ERNode* node, const ERRect* rect, int depth)
+{
+    if (node_covers_opaque(node, 0, 0, rect->x, rect->y, rect->width, rect->height))
+        return true;
+    if (depth <= 0 || node->type != ER_NODE_VIEW || node->layout.display == ER_DISPLAY_NONE || node->subtree_hidden
+        || node->has_transform || node->transform_translate_x != 0 || node->transform_translate_y != 0
+        || node->props.view.opacity != ER_ALPHA_OPAQUE)
+        return false;
+    if (rect->x < node->animated.x || rect->y < node->animated.y
+        || rect->x + rect->width > node->animated.x + node->animated.width
+        || rect->y + rect->height > node->animated.y + node->animated.height)
+        return false;
+    for (const ERNode* child = er_node_first_child(node); child; child = er_node_next_sibling(child))
+        if (subtree_fills_rect(child, rect, depth - 1))
+            return true;
+    return false;
+}
+
+/**
+ * @brief Reports whether the scene draws opaque pixels over all of a screen rect.
+ *
+ * Where it does not, the framebuffer or band buffer still holds old pixels, so the rect is filled
+ * with BLANK_COLOR before the scene paints over it.
+ */
+static bool scene_fills_screen_rect(const ERNode* root, int x, int y, int width, int height)
+{
+    /* The scene is drawn shifted up by the keyboard avoidance, so look at the rect where it sits in layout. */
+    const ERRect layout_rect = {x, y + s_keyboard_avoid_y, width, height};
+    return subtree_fills_rect(root, &layout_rect, BLANK_FILL_SEARCH_DEPTH);
+}
+
 /**
  * @brief One worker's share of a sliced parallel render: a horizontal band of the repaint region.
  */
@@ -7500,6 +7549,7 @@ typedef struct
 {
     ERNode* root;
     bool full_recomposite; /**< Multi-buffer replay: repaint everything inside the clip. */
+    bool blank;            /**< Fill each slice with BLANK_COLOR first, and repaint everything in it. */
     int left;              /**< Repaint region bounds (screen space). */
     int right;
     int top;
@@ -7529,44 +7579,10 @@ static void render_slice_job(int worker, void* arg)
     if (slice_top >= slice_bottom)
         return;
     er_push_clip_rect(job->left, slice_top, job->right - job->left, slice_bottom - slice_top);
-    render_tree(job->root, job->full_recomposite, false, 0, job->keyboard_avoid_y);
+    if (job->blank)
+        er_blit_fill(BLANK_COLOR, job->left, slice_top, job->right - job->left, slice_bottom - slice_top);
+    render_tree(job->root, job->full_recomposite || job->blank, false, 0, job->keyboard_avoid_y);
     er_pop_clip_rect();
-}
-
-/** @brief What a strip shows where the scene draws nothing. */
-#define BAND_BLANK_COLOR 0xFF000000U
-
-/** @brief How far below the root a node that fills a rect is looked for. */
-#define BAND_FILL_SEARCH_DEPTH 4
-
-/**
- * @brief Reports whether the node, or a plain view under it, fills the rect with opaque pixels.
- *
- * Only looks through views that sit still, at full opacity, with the rect inside their box, so nothing between
- * the root and the node that fills can clip, move or fade it.
- *
- * @param[in] node   Node to test, with its subtree.
- * @param[in] rect   Screen rect.
- * @param[in] depth  Levels left to look through.
- *
- * @return true when every pixel of the rect is drawn opaque.
- */
-static bool subtree_fills_rect(const ERNode* node, const ERRect* rect, int depth)
-{
-    if (node_covers_opaque(node, 0, 0, rect->x, rect->y, rect->width, rect->height))
-        return true;
-    if (depth <= 0 || node->type != ER_NODE_VIEW || node->layout.display == ER_DISPLAY_NONE || node->subtree_hidden
-        || node->has_transform || node->transform_translate_x != 0 || node->transform_translate_y != 0
-        || node->props.view.opacity != ER_ALPHA_OPAQUE)
-        return false;
-    if (rect->x < node->animated.x || rect->y < node->animated.y
-        || rect->x + rect->width > node->animated.x + node->animated.width
-        || rect->y + rect->height > node->animated.y + node->animated.height)
-        return false;
-    for (const ERNode* child = er_node_first_child(node); child; child = er_node_next_sibling(child))
-        if (subtree_fills_rect(child, rect, depth - 1))
-            return true;
-    return false;
 }
 
 /** @brief Reports whether the backend renders through a band buffer. */
@@ -7595,7 +7611,7 @@ static void render_rect_banded(const EmbeddedRenderBackend* backend, ERNode* roo
     const int strip_rows = band_strip_rows(backend, rect->width);
     const int rect_bottom = rect->y + rect->height;
     /* The band buffer holds the last strip, so a rect the scene doesn't fill is blanked first. */
-    const bool scene_fills_rect = subtree_fills_rect(root, rect, BAND_FILL_SEARCH_DEPTH);
+    const bool scene_fills_rect = scene_fills_screen_rect(root, rect->x, rect->y, rect->width, rect->height);
     er_push_clip_rect(rect->x, rect->y, rect->width, rect->height);
     for (int strip_top = rect->y; strip_top < rect_bottom; strip_top += strip_rows)
     {
@@ -7608,7 +7624,7 @@ static void render_rect_banded(const EmbeddedRenderBackend* backend, ERNode* roo
         }
         er_set_band_rect(rect->x, strip_top, rect->width, strip_height);
         if (!scene_fills_rect)
-            er_blit_fill(BAND_BLANK_COLOR, rect->x, strip_top, rect->width, strip_height);
+            er_blit_fill(BLANK_COLOR, rect->x, strip_top, rect->width, strip_height);
         render_tree(root, true, false, 0, s_keyboard_avoid_y);
         er_keyboard_draw((int)root->computed.width, (int)root->computed.height);
         if (backend->band_flush)
@@ -8852,6 +8868,8 @@ void er_commit(void)
                 ParallelRenderJob job;
                 job.root = root;
                 job.full_recomposite = full_recomposite;
+                job.blank = !scene_fills_screen_rect(
+                    root, render_left, render_top, render_right - render_left, render_bottom - render_top);
                 job.left = render_left;
                 job.right = render_right;
                 job.top = render_top;
@@ -8877,7 +8895,12 @@ void er_commit(void)
                                       0,
                                       s_bounds_width > 0 ? s_bounds_width : INT16_MAX,
                                       s_bounds_height > 0 ? s_bounds_height : INT16_MAX);
-                render_tree(root, full_recomposite, false, 0, s_keyboard_avoid_y);
+                const bool blank = !scene_fills_screen_rect(
+                    root, render_left, render_top, render_right - render_left, render_bottom - render_top);
+                if (blank)
+                    er_blit_fill(
+                        BLANK_COLOR, render_left, render_top, render_right - render_left, render_bottom - render_top);
+                render_tree(root, full_recomposite || blank, false, 0, s_keyboard_avoid_y);
                 er_keyboard_draw((int)root->computed.width, (int)root->computed.height);
                 if (bounded)
                     er_pop_clip_rect();
@@ -8897,11 +8920,15 @@ void er_commit(void)
             for (uint8_t rect_index = 0U; rect_index < damage.count; rect_index++)
             {
                 const ERRect* rect = &damage.rects[rect_index];
+                /* The framebuffer still holds the old pixels, so a rect the scene does not cover is blanked
+                 * and everything over it repaints. */
+                const bool blank = !scene_fills_screen_rect(root, rect->x, rect->y, rect->width, rect->height);
                 if (can_parallel && rect->height >= worker_count * ER_PARALLEL_MIN_ROWS)
                 {
                     ParallelRenderJob job;
                     job.root = root;
                     job.full_recomposite = full_recomposite;
+                    job.blank = blank;
                     job.left = rect->x;
                     job.right = rect->x + rect->width;
                     job.top = rect->y;
@@ -8916,8 +8943,13 @@ void er_commit(void)
                 else
                 {
                     er_push_clip_rect(rect->x, rect->y, rect->width, rect->height);
-                    render_tree(
-                        root, full_recomposite, false, 0, s_keyboard_avoid_y); /* scene shifted up for keyboard */
+                    if (blank)
+                        er_blit_fill(BLANK_COLOR, rect->x, rect->y, rect->width, rect->height);
+                    render_tree(root,
+                                full_recomposite || blank,
+                                false,
+                                0,
+                                s_keyboard_avoid_y); /* scene shifted up for keyboard */
                     er_pop_clip_rect();
                 }
                 er_push_clip_rect(rect->x, rect->y, rect->width, rect->height);

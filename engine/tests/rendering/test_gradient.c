@@ -63,6 +63,9 @@ typedef struct
 static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ctx)
 {
     TestCtx* test_context = ctx;
+    /* The engine blanks what the scene leaves bare to opaque black: left out, so alpha reads as coverage. */
+    if (argb == 0xFF000000U)
+        return;
     test_context->fill_calls++;
     const uint32_t alpha = (argb >> 24) & 0xFFu;
     const uint32_t red = ((argb >> 16) & 0xFFu) * alpha / CHANNEL_MAX;

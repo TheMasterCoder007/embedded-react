@@ -104,7 +104,7 @@ static void box_add(int x, int y, int width, int height)
 /**
  * @brief Backend fill_rect that records the drawn rectangle.
  *
- * @param[in] argb    Fill color (unused).
+ * @param[in] argb    Fill color.
  * @param[in] x       Left edge.
  * @param[in] y       Top edge.
  * @param[in] width   Width.
@@ -113,8 +113,10 @@ static void box_add(int x, int y, int width, int height)
  */
 static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ctx)
 {
-    (void)argb;
     (void)ctx;
+    /* The engine blanks the bare screen to opaque black: only the node's own draws count. */
+    if (argb == 0xFF000000U)
+        return;
     box_add(x, y, width, height);
 }
 

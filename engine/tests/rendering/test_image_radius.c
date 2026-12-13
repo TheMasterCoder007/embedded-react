@@ -271,11 +271,11 @@ static ERProps props_default(void)
 }
 
 /**
- * @brief Renders one node at the test box over a transparent root and returns the framebuffer's coverage.
+ * @brief Renders one node at the test box over a bare root and returns the framebuffer's coverage.
  *
  * @param[in]  type      ER_NODE_VIEW (the reference) or ER_NODE_IMAGE.
  * @param[in]  shape     Props carrying the radii (and, for an image, its source); position and size are set here.
- * @param[out] coverage  Receives each pixel's premultiplied alpha.
+ * @param[out] coverage  Receives each pixel's red: the node is white and the engine blanks the rest to black.
  */
 static void
 render_coverage(ERNodeType type, const ERProps* shape, uint8_t coverage[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT])
@@ -304,7 +304,7 @@ render_coverage(ERNodeType type, const ERProps* shape, uint8_t coverage[FRAMEBUF
     er_commit();
 
     for (int pixel_index = 0; pixel_index < FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT; pixel_index++)
-        coverage[pixel_index] = (uint8_t)(s_test_context.framebuffer[pixel_index] >> 24);
+        coverage[pixel_index] = (uint8_t)((s_test_context.framebuffer[pixel_index] >> 16) & 0xFFu);
 
     er_tree_remove_child(root, node);
     er_node_destroy(node);
