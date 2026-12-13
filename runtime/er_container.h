@@ -50,11 +50,17 @@
 /** @brief Section types. */
 enum
 {
-    ER_SECTION_PADDING = 0,         /**< Alignment padding; skipped. */
-    ER_SECTION_BYTECODE = 1,        /**< The app, as QuickJS bytecode. */
-    ER_SECTION_ASSET_PACK = 2,      /**< An ERPK asset pack (see er_assets.h). */
-    ER_SECTION_VENDOR_BYTECODE = 3, /**< The framework half of the hot-reload split, as QuickJS bytecode. */
+    ER_SECTION_PADDING = 0,          /**< Alignment padding; skipped. */
+    ER_SECTION_BYTECODE = 1,         /**< The app, as QuickJS bytecode. */
+    ER_SECTION_ASSET_PACK = 2,       /**< An ERPK asset pack (see er_assets.h). */
+    ER_SECTION_VENDOR_BYTECODE = 3,  /**< The framework half of the hot-reload split, as QuickJS bytecode. */
+    ER_SECTION_ASSETS_REFERENCE = 6, /**< In place of the asset pack: the pack the runtime already holds. */
 };
+
+/** @brief An assets reference section: the pack's CRC-32 (er_crc32) and its length. Flow B's is the same. */
+#define ER_ASSETS_REFERENCE_CRC_AT 0u
+#define ER_ASSETS_REFERENCE_BYTES_AT 4u
+#define ER_ASSETS_REFERENCE_SIZE 8u
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Types
@@ -63,13 +69,15 @@ enum
 /** @brief Result of reading or loading a container (see er_container_status_name). */
 typedef enum
 {
-    ER_CONTAINER_OK = 0,      /**< Read (or loaded and ran) cleanly. */
-    ER_CONTAINER_BAD_MAGIC,   /**< Not an ERCF container. */
-    ER_CONTAINER_BAD_VERSION, /**< Unsupported container format version (or malformed structure). */
-    ER_CONTAINER_BAD_CRC,     /**< Integrity check failed — corrupt or partially written. */
-    ER_CONTAINER_BAD_QUICKJS, /**< Built for a different QuickJS version than this firmware (er_runtime). */
-    ER_CONTAINER_LOAD_FAILED, /**< No bytecode section, or the app threw on evaluation (er_runtime). */
-    ER_CONTAINER_BAD_ASSETS,  /**< An asset pack is malformed, or couldn't be loaded (er_runtime). */
+    ER_CONTAINER_OK = 0,       /**< Read (or loaded and ran) cleanly. */
+    ER_CONTAINER_BAD_MAGIC,    /**< Not an ERCF container. */
+    ER_CONTAINER_BAD_VERSION,  /**< Unsupported container format version (or malformed structure). */
+    ER_CONTAINER_BAD_CRC,      /**< Integrity check failed — corrupt or partially written. */
+    ER_CONTAINER_BAD_QUICKJS,  /**< Built for a different QuickJS version than this firmware (er_runtime). */
+    ER_CONTAINER_LOAD_FAILED,  /**< No bytecode section, or the app threw on evaluation (er_runtime). */
+    ER_CONTAINER_BAD_ASSETS,   /**< An asset pack is malformed, or couldn't be loaded (er_runtime). */
+    ER_CONTAINER_OTHER_ASSETS, /**< Sent without its asset pack, and the runtime doesn't hold that pack (er_runtime). */
+    ER_CONTAINER_NO_VENDOR,    /**< A hot reload of the app alone, with no framework loaded to run it (er_runtime). */
 } ErContainerStatus;
 
 /** @brief One section of a container. @ref data points into the container buffer. */

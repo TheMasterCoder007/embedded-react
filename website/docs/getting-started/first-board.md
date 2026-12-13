@@ -55,17 +55,17 @@ idf.py set-target esp32s3
 idf.py build flash monitor
 ```
 
-With no app loaded yet, the panel shows **"No config loaded"**. That is the firmware working.
+With no app installed yet, the panel shows **"No app installed"**. That is the firmware working.
 
 **2. Build your app and write it to the board.** From your app project:
 
 ```bash
 npx embedded-react build
-parttool.py write_partition --partition-name=config --input dist/app.erpkg
+npx embedded-react flash --board esp32-s3 --port PORT
 ```
 
-`parttool.py` ships with ESP-IDF. The board restarts into your app, and the log shows
-`config loaded`. From now on, repeat only step 2.
+`flash` writes the app into one of the board's two package slots and resets it, and the log shows
+`app running from slot a`. From now on, repeat only step 2.
 
 :::info[Hot reload on the device]
 Firmware built with `-DER_HOTRELOAD=1` accepts live updates over USB: `npm run dev:device`

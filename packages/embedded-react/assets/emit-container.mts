@@ -130,6 +130,7 @@ export function emitContainer({
   bytecode,
   vendorBytecode,
   assetPack,
+  assetsReference,
   qjsTag,
 }: {
   /** QuickJS bytecode blob (.qbc) for the app. */
@@ -139,12 +140,18 @@ export function emitContainer({
   vendorBytecode?: Uint8Array | null;
   /** ERPK asset pack bytes; omitted/empty → no asset section. */
   assetPack?: Uint8Array | null;
+  /** In the pack's place, for a hot reload: the pack the runtime already holds. */
+  assetsReference?: AssetsReference | null;
   /** QuickJS release tag the bytecode targets (e.g. "v0.15.0"). */
   qjsTag: string;
 }): Buffer {
   if (!bytecode || !bytecode.length)
     throw new Error('emitContainer: bytecode is required');
   if (!qjsTag) throw new Error('emitContainer: qjsTag is required');
+  if (assetsReference && assetPack && assetPack.length)
+    throw new Error(
+      'emitContainer: an asset pack or a reference to one, not both',
+    );
 
   // Build the body (everything after the crc32 field) first, then prepend magic+version+crc.
   const body = new Writer();
@@ -155,6 +162,7 @@ export function emitContainer({
     sections.push([SECTION_VENDOR_BYTECODE, vendorBytecode]);
   if (assetPack && assetPack.length)
     sections.push([SECTION_ASSET_PACK, assetPack]);
+  if (assetsReference) sections.push(assetsReferenceSection(assetsReference));
   sections.push([SECTION_BYTECODE, bytecode]);
 
   // 4-align the asset pack's first byte relative to the container (see the alignment contract above)
@@ -216,6 +224,14 @@ export function assetsReferenceOf(assetPack: Uint8Array): AssetsReference {
   return {crc: crc32(assetPack), bytes: assetPack.length};
 }
 
+/** The section that names @p reference in a pack's place. */
+function assetsReferenceSection(reference: AssetsReference): Section {
+  const data = Buffer.alloc(ASSETS_REFERENCE_BYTES);
+  data.writeUInt32LE(reference.crc >>> 0, 0);
+  data.writeUInt32LE(reference.bytes, 4);
+  return [SECTION_ASSETS_REFERENCE, data];
+}
+
 /**
  * Serializes a Flow B package into an ERCF container tagged `erb`: the asset pack, the program, then the debug
  * table. Every section starts 4-aligned in the container, since the runtime reads each in place. With an assets
@@ -249,12 +265,7 @@ export function emitPackageContainer({
   const sections: Section[] = [];
   if (assetPack && assetPack.length)
     sections.push([SECTION_ASSET_PACK, assetPack]);
-  if (assetsReference) {
-    const reference = Buffer.alloc(ASSETS_REFERENCE_BYTES);
-    reference.writeUInt32LE(assetsReference.crc >>> 0, 0);
-    reference.writeUInt32LE(assetsReference.bytes, 4);
-    sections.push([SECTION_ASSETS_REFERENCE, reference]);
-  }
+  if (assetsReference) sections.push(assetsReferenceSection(assetsReference));
   sections.push([SECTION_PROGRAM, program]);
   if (debug && debug.length) sections.push([SECTION_DEBUG, debug]);
 

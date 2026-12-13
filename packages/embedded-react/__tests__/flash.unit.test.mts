@@ -234,15 +234,43 @@ describe('checking a package', () => {
     expect(() => checkPackage(packageBytes())).not.toThrow();
   });
 
+  it('takes a Flow A container for a board that runs Flow A', () => {
+    const flowA = Buffer.from(
+      emitContainer({
+        bytecode: Buffer.alloc(8),
+        vendorBytecode: Buffer.alloc(8),
+        qjsTag: 'v0.15.0',
+      }),
+    );
+    expect(() => checkPackage(flowA, BOARDS['esp32-s3'])).not.toThrow();
+    expect(() => checkPackage(flowA, BOARDS['esp32-2432s028r'])).toThrow(
+      /Flow A container \(built for v0\.15\.0\), and this board runs Flow B/,
+    );
+  });
+
+  it('refuses a Flow A container without its framework section', () => {
+    const appOnly = Buffer.from(
+      emitContainer({bytecode: Buffer.alloc(8), qjsTag: 'v0.15.0'}),
+    );
+    expect(() => checkPackage(appOnly, BOARDS['esp32-s3'])).toThrow(
+      /no framework section/,
+    );
+  });
+
+  it('refuses sections that run past the end, with a CRC that matches', () => {
+    const bytes = packageBytes();
+    const tagEnd = 14 + bytes.readUInt16LE(12);
+    bytes.writeUInt32LE(99, tagEnd);
+    bytes.writeUInt32LE(crc32(bytes.subarray(12)), 8);
+    expect(() => checkPackage(bytes)).toThrow(/sections run past its end/);
+    const tagOnly = Buffer.from(bytes.subarray(0, tagEnd));
+    tagOnly.writeUInt32LE(crc32(tagOnly.subarray(12)), 8);
+    expect(() => checkPackage(tagOnly)).toThrow(/sections run past its end/);
+  });
+
   it('refuses anything else', () => {
     expect(() => checkPackage(Buffer.from('not a package'))).toThrow(
       /Not a package/,
-    );
-    const flowA = Buffer.from(
-      emitContainer({bytecode: Buffer.alloc(8), qjsTag: 'v0.15.0'}),
-    );
-    expect(() => checkPackage(flowA)).toThrow(
-      /Flow A container \(built for v0\.15\.0\)/,
     );
     const corrupt = packageBytes();
     corrupt[corrupt.length - 1] ^= 1;
@@ -404,7 +432,7 @@ describe('flashing', () => {
       lastGood: 'a',
     });
     expect(logged).toContain(
-      "The package last written to slot b didn't load at boot: stale node handle in function 1 at 7",
+      "The package last written to slot b didn't load: stale node handle in function 1 at 7",
     );
   });
 
@@ -426,7 +454,7 @@ describe('flashing', () => {
     });
     expect(written.slot).toBe('b');
     expect(logged).toContain(
-      "The package last written to slot b didn't load at boot: the app stopped: boom",
+      "The package last written to slot b didn't load: the app stopped: boom",
     );
   });
 
@@ -453,6 +481,204 @@ describe('flashing', () => {
     });
     expect(board.writes.map(write => write.address)).not.toContain(0x180000);
     expect(logged[0]).toMatch(/Slot b holds a partial package/);
+  });
+
+  it('writes over a newest code-only save, keeping the assets it runs on', () => {
+    const codeOnly = Buffer.from(
+      emitPackageContainer({
+        program: Buffer.alloc(32, 0x5a),
+        assetsReference: {crc: 0x12345678, bytes: 4096},
+      }).bytes,
+    );
+    const logged = [];
+    const board = fakeBoard({
+      0x8000: partitionTable(espSlots),
+      ...installed(0x180000, 8),
+      0x2c0000: slotHeader(codeOnly.length, 9),
+      [0x2c0000 + SLOT_HEADER_BYTES]: codeOnly,
+    });
+    const written = flashSlot({
+      packageBytes: packageBytes(),
+      board: BOARDS['esp32-2432s028r'],
+      run: board.run,
+      log: line => logged.push(line),
+    });
+    expect(written).toEqual({
+      address: 0x2c0000,
+      sequence: 10,
+      slot: 'b',
+      lastGood: 'a',
+    });
+    expect(board.writes.map(write => write.address)).not.toContain(0x180000);
+    expect(logged[0]).toMatch(
+      /Slot b holds a code-only save that runs on the other slot/,
+    );
+  });
+
+  it('does the same for a Flow A code-only save', () => {
+    const qjsTag = 'v0.15.0';
+    const wholeApp = Buffer.from(
+      emitContainer({
+        bytecode: Buffer.alloc(8),
+        vendorBytecode: Buffer.alloc(8),
+        assetPack: Buffer.alloc(16, 1),
+        qjsTag,
+      }),
+    );
+    const codeOnly = Buffer.from(
+      emitContainer({
+        bytecode: Buffer.alloc(8),
+        assetsReference: {crc: 0x12345678, bytes: 16},
+        qjsTag,
+      }),
+    );
+    const s3Slots = [
+      ['erb_a', 0x310000, 0x500000],
+      ['erb_b', 0x810000, 0x500000],
+    ];
+    const board = fakeBoard({
+      0x8000: partitionTable(s3Slots),
+      0x310000: slotHeader(codeOnly.length, 5),
+      [0x310000 + SLOT_HEADER_BYTES]: codeOnly,
+      0x810000: slotHeader(wholeApp.length, 4),
+      [0x810000 + SLOT_HEADER_BYTES]: wholeApp,
+    });
+    const written = flashSlot({
+      packageBytes: wholeApp,
+      board: BOARDS['esp32-s3'],
+      run: board.run,
+    });
+    expect(written).toEqual({
+      address: 0x310000,
+      sequence: 6,
+      slot: 'a',
+      lastGood: 'b',
+    });
+  });
+
+  it('and for a Flow A code-only save of an app with no assets', () => {
+    const qjsTag = 'v0.15.0';
+    const wholeApp = Buffer.from(
+      emitContainer({
+        bytecode: Buffer.alloc(8),
+        vendorBytecode: Buffer.alloc(8),
+        qjsTag,
+      }),
+    );
+    const codeOnly = Buffer.from(
+      emitContainer({bytecode: Buffer.alloc(8, 1), qjsTag}),
+    );
+    const logged = [];
+    const board = fakeBoard({
+      0x8000: partitionTable([
+        ['erb_a', 0x310000, 0x500000],
+        ['erb_b', 0x810000, 0x500000],
+      ]),
+      0x310000: slotHeader(wholeApp.length, 4),
+      [0x310000 + SLOT_HEADER_BYTES]: wholeApp,
+      0x810000: slotHeader(codeOnly.length, 5),
+      [0x810000 + SLOT_HEADER_BYTES]: codeOnly,
+    });
+    const written = flashSlot({
+      packageBytes: wholeApp,
+      board: BOARDS['esp32-s3'],
+      run: board.run,
+      log: line => logged.push(line),
+    });
+    expect(written).toEqual({
+      address: 0x810000,
+      sequence: 6,
+      slot: 'b',
+      lastGood: 'a',
+    });
+    expect(logged[0]).toMatch(/Slot b holds a code-only save/);
+  });
+
+  it("writes over the other flow's newest package, keeping this flow's app", () => {
+    const qjsTag = 'v0.15.0';
+    const flowA = Buffer.from(
+      emitContainer({
+        bytecode: Buffer.alloc(8),
+        vendorBytecode: Buffer.alloc(8),
+        qjsTag,
+      }),
+    );
+    const logged = [];
+    const board = fakeBoard({
+      0x8000: partitionTable([
+        ['erb_a', 0x310000, 0x500000],
+        ['erb_b', 0x810000, 0x500000],
+      ]),
+      0x310000: slotHeader(flowA.length, 4),
+      [0x310000 + SLOT_HEADER_BYTES]: flowA,
+      0x810000: slotHeader(packageBytes().length, 5),
+      [0x810000 + SLOT_HEADER_BYTES]: packageBytes(),
+    });
+    const written = flashSlot({
+      packageBytes: flowA,
+      board: BOARDS['esp32-s3'],
+      run: board.run,
+      log: line => logged.push(line),
+    });
+    expect(written).toEqual({
+      address: 0x810000,
+      sequence: 6,
+      slot: 'b',
+      lastGood: 'a',
+    });
+    expect(logged[0]).toMatch(/Slot b holds the other flow's package/);
+  });
+
+  it("names no last good package when both slots hold the other flow's", () => {
+    const flowA = Buffer.from(
+      emitContainer({
+        bytecode: Buffer.alloc(8),
+        vendorBytecode: Buffer.alloc(8),
+        qjsTag: 'v0.15.0',
+      }),
+    );
+    const board = fakeBoard({
+      0x8000: partitionTable([
+        ['erb_a', 0x310000, 0x500000],
+        ['erb_b', 0x810000, 0x500000],
+      ]),
+      0x310000: slotHeader(flowA.length, 4),
+      [0x310000 + SLOT_HEADER_BYTES]: flowA,
+      0x810000: slotHeader(flowA.length, 5),
+      [0x810000 + SLOT_HEADER_BYTES]: flowA,
+    });
+    expect(
+      flashSlot({
+        packageBytes: packageBytes(),
+        board: BOARDS['esp32-s3'],
+        run: board.run,
+      }),
+    ).toEqual({address: 0x810000, sequence: 6, slot: 'b', lastGood: null});
+  });
+
+  it('writes over a newest app that failed to start in a hot reload', () => {
+    const failedPages = rejectedPages('app load failed');
+    slotHeader(packageBytes().length, 9).copy(failedPages);
+    const logged = [];
+    const board = fakeBoard({
+      0x8000: partitionTable(espSlots),
+      ...installed(0x180000, 8),
+      0x2c0000: failedPages,
+      [0x2c0000 + SLOT_HEADER_BYTES]: packageBytes(),
+    });
+    const written = flashSlot({
+      packageBytes: packageBytes(),
+      board: BOARDS['esp32-2432s028r'],
+      run: board.run,
+      log: line => logged.push(line),
+    });
+    expect(written).toEqual({
+      address: 0x2c0000,
+      sequence: 10,
+      slot: 'b',
+      lastGood: 'a',
+    });
+    expect(logged[0]).toMatch(/Slot b holds an app that failed to start/);
   });
 
   it('writes over it with no last good package to name, when the other slot is empty', () => {
@@ -791,9 +1017,9 @@ describe('packing', () => {
         sequence: 3,
         outDir: outputDirectory,
       });
-      expect(packed.address).toBe(0x710000);
+      expect(packed.address).toBe(0x810000);
       expect(packed.file.endsWith('app.slot-b.bin')).toBe(true);
-      expect(readSlotSequence(readFileSync(packed.file), 0x200000)).toBe(3);
+      expect(readSlotSequence(readFileSync(packed.file), 0x500000)).toBe(3);
     }));
 
   it('writes an RP2040 slot image as a UF2, at the slot', () =>

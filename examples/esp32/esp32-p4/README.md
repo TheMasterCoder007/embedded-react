@@ -15,7 +15,7 @@ build, hot reload, the backend, Wi-Fi and the `wifi` native module, the pinout, 
 
 ```
 CMakeLists.txt            top-level IDF project; uses the local checkout, or fetches embedded-react when copied out
-sdkconfig.defaults        ESP32-P4, PSRAM, 32 MB flash, a 60 KB main task stack, DSI interrupts safe during flash writes
+sdkconfig.defaults        ESP32-P4, PSRAM, 32 MB quad I/O flash, a 60 KB main task stack, DSI interrupts safe during flash writes
 partitions.csv            nvs, factory (4 MB) and the two package slots, erb_a and erb_b (4 MB each)
 main/
   main.c                  host: rotation, panel, backend, touch, the package from its slot, Wi-Fi, frame loop

@@ -231,8 +231,9 @@ static void load_package(bool touch)
     {
         snprintf(s_boot_report,
                  sizeof(s_boot_report),
-                 "package running from slot %c; slot %c is staging%s%s%s%s%s",
+                 "package running from slot %c%s; slot %c is staging%s%s%s%s%s",
                  'a' + boot.active,
+                 boot.assets == ERB_PACKAGE_SLOT_NONE ? "" : " on the other slot's assets",
                  'a' + boot.staging,
                  message[0] ? "; rejected the newest: " : "",
                  message,

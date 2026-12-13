@@ -144,8 +144,13 @@ er_hotreload_feed(ErHotReload* parser, const uint8_t* data, size_t data_length, 
                 /* Too big for our buffer (or a false magic claiming a bogus length): drop and resync
                  * from the next byte rather than skipping payload_len bytes, which could swallow a real
                  * frame that follows a bogus header. */
+                const size_t payload_length = parser->payload_length;
                 er_hr_rescan(parser);
                 *consumed = byte_index + 1u;
+                if (out_length)
+                {
+                    *out_length = payload_length;
+                }
                 return ER_HOTRELOAD_OVERFLOW;
             }
             parser->payload_received = 0u;

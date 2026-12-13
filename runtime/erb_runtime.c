@@ -983,11 +983,13 @@ static ErbStatus settle(void)
 {
     uint32_t passes = 0;
     ErbVmPlace last_change = {.function = ERB_NONE};
-    uint32_t passes_alone = 0; /* Update passes since an effect changed a state. */
+    uint32_t passes_alone = 0;   /* Update passes since an effect changed a state. */
+    uint32_t effects_alone = 0u; /* Effects since the last update pass. */
     for (;;)
     {
         while (g_erb.program.dirty_words && any_dirty())
         {
+            effects_alone = 0u;
             if (++passes > ERB_MAX_UPDATE_PASSES)
             {
                 /* An update that ran alone for most of the passes is looping by itself. */
@@ -1020,6 +1022,11 @@ static ErbStatus settle(void)
         if (!s_queue_effects)
         {
             return ERB_OK;
+        }
+        /* Between update passes a program runs each effect at most twice, so past that effects queue each other. */
+        if (++effects_alone > 2u * g_erb.program.function_count)
+        {
+            return erb_rt_fault(ERB_ERROR_UPDATE_LOOP, "effects keep queuing each other", NULL, ERB_NONE, 0u);
         }
         ErbEvent effect;
         queue_pop(&effect);

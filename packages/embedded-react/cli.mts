@@ -717,7 +717,7 @@ async function buildContainer(
       ')',
   );
   console.log(
-    "  Upload app.erpkg to your device's config region (er_runtime_load_container), or run it on the desktop host.",
+    '  Install it in a package slot with `embedded-react flash --board esp32-s3`, or run it on the desktop host.',
   );
   console.log(
     '  Tip: `embedded-react dev --device <port>` hot-reloads this app live over USB on every save.',
@@ -790,7 +790,7 @@ function readPackageOrExit(cwd: string, explicit?: string): Buffer {
   const path = resolve(cwd, explicit ?? 'dist/app.erpkg');
   if (!existsSync(path)) {
     console.error(
-      `No package at ${path}. Build one with: embedded-react build --aot`,
+      `No package at ${path}. Build one with: embedded-react build (Flow A) or embedded-react build --aot (Flow B)`,
     );
     process.exit(1);
   }

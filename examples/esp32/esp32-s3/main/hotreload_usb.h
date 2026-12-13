@@ -18,8 +18,8 @@
 #define HOTRELOAD_USB_H
 
 /*
- * hotreload_usb — the ESP32-S3 per-board shim for on-device hot reload (the thin transport hook the
- * portable er_hotreload parser plugs into).
+ * hotreload_usb — the ESP32-S3 shim for on-device hot reload: it reads the native USB port and feeds the portable
+ * receiver (er_slot_reload.h), from the frame loop.
  *
  * Transport: the chip's native USB-Serial-JTAG (GPIO19/20), on this board's "USB" port. The console is
  * bound to it (CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG, sdkconfig.defaults), which keeps the port enumerated
@@ -29,40 +29,33 @@
  * stays on the separate CH343/UART0 port. (Routing GPIO19/20 to USB instead of CAN — driving the CH422G
  * USB_SEL line low, required for the port to enumerate at all — is handled in board.c.)
  *
- * Memory model (single buffer, no flicker): one PSRAM staging buffer. er_hotreload_apply loads with
- * copy_assets=true, so the new app's assets are copied into their own block and its bytecode into the JS
- * heap — nothing references the staging buffer afterward. That lets the RX task refill the buffer with
- * the next upload while the old app keeps running (and stays on screen): no teardown until the moment a
- * complete frame is applied, and no second full-size buffer to starve the JS heap.
- *
- * Concurrency (keeps er_runtime single-threaded): a background RX task reads + parses bytes; the load
- * (the only thing that touches er_runtime) runs on the frame-loop task via er_hotreload_usb_pump().
+ * A save that changes only code arrives in a PSRAM buffer while the app keeps running. A whole app goes into the
+ * package slot that isn't running, with the backlight off while flash is written: the RGB panel can't keep scanning
+ * through a write.
  */
+
+#include "er_slot_reload.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 
 /**
- * @brief Starts the hot-reload receiver: attaches the USB-Serial-JTAG driver, allocates the PSRAM
- *        staging buffer, and spawns the background RX task.
+ * @brief Starts the receiver: allocates the PSRAM buffer and attaches the USB-Serial-JTAG driver. Call once after
+ *        er_slot_boot(). Returns false, leaving hot reload off, when that fails; the installed app still runs.
  *
- * Call once after er_runtime_init() succeeds. Returns false (and leaves hot reload off) if PSRAM/driver
- * setup fails; the firmware then just runs the flashed config.
- *
- * @param[in] max_container_bytes  Largest .erpkg this device will accept in one upload; one buffer of
- *                                 this size is allocated in PSRAM. Keep it just above your biggest app so
- *                                 the JS heap keeps the rest of PSRAM.
+ * @param[in] slots      The board's slots, as er_slot_boot() had them.
+ * @param[in] boot       From er_slot_boot().
+ * @param[in] max_bytes  The largest code-only save it takes in RAM; one buffer this size is allocated in PSRAM. A
+ * larger one goes to a slot.
  *
  * @return true if the receiver is running.
  */
-bool er_hotreload_usb_start(size_t max_container_bytes);
+bool er_hotreload_usb_start(const ErbPackageSlots* slots, const ErSlotBoot* boot, size_t max_bytes);
 
 /**
- * @brief Frame-loop hook: loads a freshly received container, if one is ready.
+ * @brief Frame-loop hook: hands the receiver what the USB port has, and waits out a package part way in.
  *
- * Call once per frame from the task that owns er_runtime (before commit/present). When a complete upload
- * has arrived it loads the new container (er_hotreload_apply); the old app stays on screen until then.
- * No-op on frames with nothing pending.
+ * Call once per frame from the task that owns er_runtime.
  */
 void er_hotreload_usb_pump(void);
 

@@ -2197,6 +2197,17 @@ static void test_timers_and_effects(void)
     }
     CHECK(!load() && s_error.status == ERB_ERROR_UPDATE_LOOP, "an update that loops after an effect is a fault");
     CHECK(s_error.function == ERB_NONE, "with no function either");
+
+    /* An effect that queues itself without changing a state never reaches an update pass. */
+    base();
+    {
+        const uint32_t boot[] = {OP_ABX(EFFECT, 0, FUNCTION_EFFECT), OP_ABC(RET, 0, 0, 0)};
+        tpkg_set_code(&s_package_spec, FUNCTION_BOOT, NULL, 0, boot, 2);
+        const uint32_t effect[] = {OP_ABX(EFFECT, 0, FUNCTION_EFFECT), OP_ABC(RET, 0, 0, 0)};
+        tpkg_set_code(&s_package_spec, FUNCTION_EFFECT, NULL, 0, effect, 2);
+    }
+    CHECK(!load() && s_error.status == ERB_ERROR_UPDATE_LOOP, "an effect that keeps queuing itself is a fault");
+    CHECK(!erb_running() && er_error_screen_active(), "and the app stops on the error screen");
 }
 
 /*----------------------------------------------------------------------------------------------------------------------

@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-// flash — writes a Flow B package into one of a board's two package slots.
+// flash — writes a Flow B package, or on a board that runs Flow A a Flow A container, into one of its two package
+// slots.
 //
 // A slot holds a header in an erase sector of its own, then the package. The firmware
 // (runtime/erb_package_slots.c) runs the valid slot with the newest sequence and falls back to the other, so a
@@ -27,7 +28,11 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {crc32} from './assets/emit-container.mts';
+import {
+  SECTION_ASSETS_REFERENCE,
+  SECTION_VENDOR_BYTECODE,
+  crc32,
+} from './assets/emit-container.mts';
 
 export const SLOT_HEADER_BYTES = 4096; // bytes before the package: one erase sector
 const SLOT_HEADER_PAGE_BYTES = 256; // the part of it that is written
@@ -54,6 +59,10 @@ const CONTAINER_CRC_AT = 8;
 const CONTAINER_CRC_END = 12;
 const CONTAINER_TAG_AT = 12;
 const CONTAINER_TAG_LENGTH_BYTES = 2;
+const CONTAINER_SECTION_COUNT_BYTES = 4;
+const CONTAINER_SECTION_HEADER_BYTES = 8;
+/** Enough of a package's first bytes for its tag, which names a QuickJS release or "erb". */
+const TAG_READ_BYTES = 64;
 const PACKAGE_TAG = 'erb';
 
 const ESP_PARTITION_TABLE_AT = 0x8000;
@@ -106,9 +115,13 @@ export interface Slot {
   bytes: number;
 }
 
-export type Board =
+export type Board = (
   | {tool: 'esptool'; chip: string; slots: Slot[]}
-  | {tool: 'picotool'; slots: Slot[]};
+  | {tool: 'picotool'; slots: Slot[]}
+) & {
+  /** Its example also builds a Flow A firmware, which boots a Flow A container from the same slots. */
+  flowA?: boolean;
+};
 
 /** What a tool's run came to, as spawnSync reports it. */
 export interface ToolResult {
@@ -162,9 +175,10 @@ export const BOARDS: Record<string, Board> = {
     tool: 'esptool',
     chip: 'esp32s3',
     slots: [
-      {address: 0x510000, bytes: 0x200000},
-      {address: 0x710000, bytes: 0x200000},
+      {address: 0x310000, bytes: 0x500000},
+      {address: 0x810000, bytes: 0x500000},
     ],
+    flowA: true,
   },
   'esp32-p4': {
     tool: 'esptool',
@@ -196,8 +210,8 @@ export function boardByName(name: string | undefined): Board {
   return board;
 }
 
-/** Checks the bytes are a whole Flow B package, so a stale or Flow A file never reaches a slot. */
-export function checkPackage(bytes: Buffer): void {
+/** A container's tag and the types of its sections. Throws when the bytes aren't a container or don't hold together. */
+function readContainer(bytes: Buffer): {tag: string; sectionTypes: number[]} {
   if (
     bytes.length < CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES ||
     bytes.toString('latin1', 0, CONTAINER_MAGIC_BYTES) !== CONTAINER_MAGIC
@@ -210,15 +224,55 @@ export function checkPackage(bytes: Buffer): void {
   ) {
     throw new Error('This package is corrupt: its CRC does not match.');
   }
-  const tagBytes = bytes.readUInt16LE(CONTAINER_TAG_AT);
-  const tag = bytes.toString(
-    'latin1',
-    CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES,
-    CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES + tagBytes,
+  const corrupt = new Error(
+    'This package is corrupt: its sections run past its end.',
   );
-  if (tag !== PACKAGE_TAG) {
+  const tagStart = CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES;
+  const tagEnd = tagStart + bytes.readUInt16LE(CONTAINER_TAG_AT);
+  if (tagEnd + CONTAINER_SECTION_COUNT_BYTES > bytes.length) throw corrupt;
+  const sectionCount = bytes.readUInt32LE(tagEnd);
+  const sectionTypes: number[] = [];
+  let offset = tagEnd + CONTAINER_SECTION_COUNT_BYTES;
+  for (let sectionIndex = 0; sectionIndex < sectionCount; sectionIndex++) {
+    if (offset + CONTAINER_SECTION_HEADER_BYTES > bytes.length) throw corrupt;
+    sectionTypes.push(bytes.readUInt32LE(offset));
+    offset += CONTAINER_SECTION_HEADER_BYTES + bytes.readUInt32LE(offset + 4);
+  }
+  if (offset > bytes.length) throw corrupt;
+  return {tag: bytes.toString('latin1', tagStart, tagEnd), sectionTypes};
+}
+
+/** A container's tag, from its first bytes alone, or null when they don't start a container. */
+function containerTag(bytes: Buffer): string | null {
+  const tagStart = CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES;
+  if (
+    bytes.length < tagStart ||
+    bytes.toString('latin1', 0, CONTAINER_MAGIC_BYTES) !== CONTAINER_MAGIC
+  ) {
+    return null;
+  }
+  const tagEnd = tagStart + bytes.readUInt16LE(CONTAINER_TAG_AT);
+  return tagEnd <= bytes.length
+    ? bytes.toString('latin1', tagStart, tagEnd)
+    : null;
+}
+
+/**
+ * Checks the bytes are a whole package, so a stale file never reaches a slot. A Flow A container needs its framework
+ * section, as code saves run on the framework a slot holds. With @p board, a Flow A container is refused unless the
+ * board runs Flow A.
+ */
+export function checkPackage(bytes: Buffer, board?: Board): void {
+  const {tag, sectionTypes} = readContainer(bytes);
+  if (tag === PACKAGE_TAG) return;
+  if (board && !board.flowA) {
     throw new Error(
-      `This is a Flow A container (built for ${tag}), not a Flow B package. Build one with: embedded-react build --aot`,
+      `This is a Flow A container (built for ${tag}), and this board runs Flow B packages. Build one with: embedded-react build --aot`,
+    );
+  }
+  if (!sectionTypes.includes(SECTION_VENDOR_BYTECODE)) {
+    throw new Error(
+      'This Flow A container has no framework section, so a package slot cannot start it. Build one with: embedded-react build',
     );
   }
 }
@@ -243,14 +297,27 @@ export function flashStamp(
 export const flashStampPath = (packagePath: string): string =>
   `${packagePath}.flashed`;
 
-/** Whether the bytes are a whole Flow B package. */
-function isWholePackage(bytes: Buffer): boolean {
+/**
+ * What a slot holds, for a package of the flow @p flowB names: a whole package, a code-only save that runs on what the
+ * other slot holds, the other flow's package, or a package a write cut short.
+ */
+function slotPackageKind(
+  bytes: Buffer,
+  flowB: boolean,
+): 'whole' | 'code-only' | 'other-flow' | 'partial' {
+  let container: ReturnType<typeof readContainer>;
   try {
-    checkPackage(bytes);
-    return true;
+    container = readContainer(bytes);
   } catch {
-    return false;
+    return 'partial';
   }
+  const {tag, sectionTypes} = container;
+  if ((tag === PACKAGE_TAG) !== flowB) return 'other-flow';
+  // A save names the assets in the other slot, and in Flow A it also runs on that slot's framework.
+  return sectionTypes.includes(SECTION_ASSETS_REFERENCE) ||
+    (tag !== PACKAGE_TAG && !sectionTypes.includes(SECTION_VENDOR_BYTECODE))
+    ? 'code-only'
+    : 'whole';
 }
 
 /** A slot's header page. */
@@ -613,7 +680,7 @@ export function packSlot({
       `--sequence takes a whole number from 0 to ${SEQUENCE_MAX}, got: ${sequence}`,
     );
   }
-  checkPackage(packageBytes);
+  checkPackage(packageBytes, board);
   const {address, bytes} = board.slots[slot];
   const image = slotImage(packageBytes, sequence);
   if (image.length > bytes) {
@@ -661,7 +728,7 @@ export function flashSlot({
   log?: (line: string) => void;
   sleep?: (ms: number) => unknown;
 }): {address: number; sequence: number; slot: string; lastGood: string | null} {
-  checkPackage(packageBytes);
+  checkPackage(packageBytes, board);
   const access =
     board.tool === 'picotool'
       ? picoAccess({board, run, sleep})
@@ -684,8 +751,22 @@ export function flashSlot({
     let {slot, sequence, lastGood} = pickSlot(
       headers.map(header => header?.sequence ?? null),
     );
-    // The newest slot is what this write leaves as the fallback, so it has to be whole. A write cut short can leave
-    // a header over part of a package, and no boot may have cleared it yet.
+    // The newest slot is what this write leaves as the fallback, so it has to be a whole package of this flow that
+    // started. A write cut short can leave a header over part of a package, and no boot may have cleared it yet. A
+    // code-only save runs on what the other slot holds, which this write would replace, so it can't be the fallback
+    // either.
+    const flowB = readContainer(packageBytes).tag === PACKAGE_TAG;
+    /** Whether a slot's package is of the flow being written, from its first bytes. */
+    const sameFlow = (index: number): boolean => {
+      const file = join(scratchDir, `tag-${index}.bin`);
+      access.read(
+        slots[index].address + SLOT_HEADER_BYTES,
+        Math.min(TAG_READ_BYTES, headers[index]!.packageBytes),
+        file,
+      );
+      const tag = containerTag(readFileSync(file));
+      return tag !== null && (tag === PACKAGE_TAG) === flowB;
+    };
     if (lastGood !== null) {
       const file = join(scratchDir, 'newest.bin');
       access.read(
@@ -693,20 +774,29 @@ export function flashSlot({
         headers[lastGood]!.packageBytes,
         file,
       );
-      if (!isWholePackage(readFileSync(file))) {
-        log(
-          `Slot ${SLOT_NAMES[lastGood]} holds a partial package, so it goes first`,
-        );
+      const kind = slotPackageKind(readFileSync(file), flowB);
+      // A hot reload that failed to start keeps a header, and a rejection that says so.
+      const failed =
+        kind === 'whole' && readSlotRejection(headerPages[lastGood]);
+      if (kind !== 'whole' || failed) {
+        const holds = {
+          whole: 'an app that failed to start',
+          partial: 'a partial package',
+          'code-only': 'a code-only save that runs on the other slot',
+          'other-flow': "the other flow's package",
+        }[kind];
+        log(`Slot ${SLOT_NAMES[lastGood]} holds ${holds}, so it goes first`);
         const other = 1 - lastGood;
         slot = lastGood;
-        lastGood = headers[other] ? other : null;
+        // The other flow's package is no fallback for this one.
+        lastGood = headers[other] && sameFlow(other) ? other : null;
       }
     }
     // With a header that wouldn't clear too: writing a new package erases it, so it is about this one.
     const rejection = readSlotRejection(headerPages[slot]);
     if (rejection) {
       log(
-        `The package last written to slot ${SLOT_NAMES[slot]} didn't load at boot: ${rejection}`,
+        `The package last written to slot ${SLOT_NAMES[slot]} didn't load: ${rejection}`,
       );
     }
     const {address, bytes} = slots[slot];

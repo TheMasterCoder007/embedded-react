@@ -164,6 +164,36 @@ static void install(unsigned slot, uint32_t sequence, int kind)
     memcpy(image, header, sizeof(header));
 }
 
+/** @brief Writes a Flow A container to a slot, as the board's other flow leaves one. Its bytecode is never run here. */
+static void install_flow_a(unsigned slot, uint32_t sequence)
+{
+    static const char tag[] = "v0.15.0";
+    uint8_t container[48];
+    uint32_t length = 0u;
+    memcpy(container, "ERCF", 4u);
+    const uint32_t version = ER_CONTAINER_FORMAT_VERSION;
+    memcpy(container + 4u, &version, 4u);
+    length = 12u;
+    const uint16_t tag_length = (uint16_t)(sizeof(tag) - 1u);
+    memcpy(container + length, &tag_length, 2u);
+    memcpy(container + length + 2u, tag, tag_length);
+    length += 2u + tag_length;
+    const uint32_t section[3] = {1u, 4u, 0u}; /* one bytecode section of 4 bytes */
+    const uint32_t section_count = 1u;
+    memcpy(container + length, &section_count, 4u);
+    memcpy(container + length + 4u, section, sizeof(section));
+    length += 4u + (uint32_t)sizeof(section);
+    const uint32_t crc = er_crc32(container + 12u, length - 12u);
+    memcpy(container + 8u, &crc, 4u);
+
+    uint8_t* image = (uint8_t*)s_flash[slot];
+    memset(image, 0xFF, ERB_PACKAGE_SLOT_HEADER_BYTES);
+    memcpy(image + ERB_PACKAGE_SLOT_HEADER_BYTES, container, length);
+    uint32_t header[4] = {ERB_PACKAGE_SLOT_MAGIC, sequence, length, 0u};
+    header[3] = er_crc32((const uint8_t*)header, 12u);
+    memcpy(image, header, sizeof(header));
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Tests
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -402,6 +432,24 @@ static void test_nothing_loads(void)
     CHECK(s_invalidated == NO_INVALIDATE, "and it is kept too");
 }
 
+static void test_other_flow(void)
+{
+    reset();
+    install(0, 5u, GOOD);
+    install_flow_a(1, 6u);
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &s_boot) && s_boot.active == 0,
+          "a newer Flow A container is passed over");
+    CHECK(s_boot.rejected == ERB_PACKAGE_SLOT_NONE && s_boot.error.status == ERB_OK, "with nothing rejected");
+    CHECK(s_invalidated == NO_INVALIDATE && erb_package_slot_read(&s_slots.slots[1], NULL, NULL, NULL),
+          "and its header kept");
+
+    reset();
+    install_flow_a(0, 6u);
+    CHECK(!erb_package_slots_boot(&s_slots, &s_config, &s_boot) && s_boot.error.status == ERB_ERROR_NO_PACKAGE,
+          "a Flow A container alone runs nothing");
+    CHECK(s_invalidated == NO_INVALIDATE && s_boot.staging == 1, "and the next package goes into the empty slot");
+}
+
 int main(void)
 {
     EmbeddedRenderBackend backend;
@@ -417,6 +465,7 @@ int main(void)
     test_clear_fails();
     test_rejection_record();
     test_nothing_loads();
+    test_other_flow();
 
     if (s_failed)
     {

@@ -116,12 +116,13 @@ endif ()
 # Bridge library — thin adapter over er_scene.h (native_ui_bridge.c), plus the portable QuickJS host
 # core (er_runtime.c: context lifecycle, console/screen/persist globals, container load, pump/reset/error,
 # and the hot-reload apply step). Hosts (desktop, MCU firmware) build on er_runtime with a few lines of
-# glue — see er_runtime.h.
+# glue — see er_runtime.h. er_slot_reload.c boots from the package slots and hot reloads into them.
 # ---------------------------------------------------------------------------
 add_library(er-bridge-quickjs STATIC
         native_ui_bridge.c
         er_runtime.c
         er_js_alloc.c
+        er_slot_reload.c
 )
 
 # ---------------------------------------------------------------------------
@@ -206,6 +207,28 @@ if (ER_BRIDGE_QUICKJS_CONTAINERTEST)
     if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         enable_testing()
         add_test(NAME container-load COMMAND er-bridge-quickjs-containertest)
+    endif ()
+endif ()
+
+# ---------------------------------------------------------------------------
+# Slot reload test: boot from the package slots, and hot reload into RAM or the other slot. Compiles its
+# apps, so it needs the parser.
+# ---------------------------------------------------------------------------
+option(ER_BRIDGE_QUICKJS_SLOTTEST "Build the slot reload test" ON)
+
+if (ER_BRIDGE_QUICKJS_LITE AND ER_BRIDGE_QUICKJS_SLOTTEST)
+    message(STATUS "er-bridge-quickjs-slottest skipped (ER_BRIDGE_QUICKJS_LITE build has no parser)")
+    set(ER_BRIDGE_QUICKJS_SLOTTEST OFF)
+endif ()
+
+if (ER_BRIDGE_QUICKJS_SLOTTEST)
+    add_executable(er-bridge-quickjs-slottest slottest_main.c)
+    target_link_libraries(er-bridge-quickjs-slottest PRIVATE er-bridge-quickjs)
+    target_include_directories(er-bridge-quickjs-slottest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../runtime/tests)
+
+    if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+        enable_testing()
+        add_test(NAME slot-reload COMMAND er-bridge-quickjs-slottest)
     endif ()
 endif ()
 

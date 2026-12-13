@@ -284,12 +284,19 @@ const char* er_runtime_container_status_name(ErContainerStatus status);
  *        bad hot reload is visible, like a bad boot config).
  *
  * Picks the reload mode from the container: one carrying a vendor section is a full reload (resets the
- * runtime first, once the container passes the checks er_runtime_load_container makes before touching the
- * engine, so one that fails them keeps the resident context); an app-only frame reloads incrementally against the
+ * runtime and drops every registered image and font first, once the container passes the checks
+ * er_runtime_load_container makes before touching the engine, so one that fails them keeps the resident context); an
+ * app-only frame reloads incrementally against the
  * resident vendor with no reset (see er_runtime_container_has_vendor). Shared by every board's shim so they stay thin.
  * MUST be called from the task that owns the runtime and frame loop. It loads with copy_assets=true, so @p erpkg does
  * NOT need to stay live afterward — the receiver may immediately reuse the staging buffer for the next upload (which is
  * what lets the old UI stay on screen during a reload, no teardown).
+ *
+ * A container may carry an assets reference (ER_SECTION_ASSETS_REFERENCE) in place of its asset pack, so a save that
+ * leaves the assets as they were doesn't resend them. It loads when the last pack this runtime registered has the
+ * reference's length and CRC, and otherwise fails with ER_CONTAINER_OTHER_ASSETS, with no panel and the app still
+ * running, so the host can send the whole container instead. So does an app-only frame when no vendor section has run
+ * in this context (ER_CONTAINER_NO_VENDOR), as on a board with no app yet.
  *
  * @param[in] erpkg         Container bytes received in a frame (the er_hotreload parser's staging buffer).
  * @param[in] erpkg_length  Payload length from er_hotreload_feed.
@@ -297,6 +304,20 @@ const char* er_runtime_container_status_name(ErContainerStatus status);
  * @return ER_CONTAINER_OK, or the specific load failure (already shown on-screen + returned for logging).
  */
 ErContainerStatus er_hotreload_apply(const void* erpkg, size_t erpkg_length);
+
+/**
+ * @brief Like er_hotreload_apply, for a container that stays where it is, such as one in a package slot: its assets
+ *        are read in place, with no copy.
+ *
+ * @param[in]  erpkg         Container bytes; must stay live while the app runs.
+ * @param[in]  erpkg_length  Its length, or an upper bound.
+ * @param[out] replaced      Set when the container passed its checks and the running app was let go, so the runtime
+ *                           reads from @p erpkg even if the load then failed; else the running app reads where it did.
+ *                           May be NULL.
+ *
+ * @return As for er_hotreload_apply.
+ */
+ErContainerStatus er_hotreload_apply_in_place(const void* erpkg, size_t erpkg_length, bool* replaced);
 
 /**
  * @brief Evaluates an app from a compiled QuickJS bytecode blob (JS_ReadObject), then pumps once.
@@ -421,6 +442,12 @@ bool er_runtime_follows_screen_size(void);
  * @return true on success.
  */
 bool er_runtime_reset(void);
+
+/**
+ * @brief Drops every registered image and font, and the asset pack an assets reference matches. Call it before loading
+ *        a whole app whose old assets are about to be overwritten, so none stay pointing at them.
+ */
+void er_runtime_forget_assets(void);
 
 /**
  * @brief Reports whether the JS heap can account for bytes — i.e. whether the GC and
