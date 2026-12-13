@@ -40,6 +40,9 @@
 #define ERUI_VECTOR_CACHE_PASSES 48 /**< Rasterize passes cached per node (fill + stroke per shape, + arcs). */
 #endif
 
+/** @brief Run sets a pass can hold: one, or an analytic arc's fill and stroke. */
+#define ER_VEC_PASS_RUN_SETS 2
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Entry layout
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -53,6 +56,28 @@ typedef struct
     float x0, y0, x1, y1;
     int direction; /**< +1 if the edge originally went downward (y increasing), else -1. */
 } ERVecEdge;
+
+/**
+ * @brief The coverage of one paint of a pass, row by row, as it was rasterized at the entry's origin.
+ *
+ * Each row is a 16-bit byte count, then tokens that run rightwards from @c x0: a header byte with the kind
+ * in its top two bits and a length of 1 to 63 in the rest (0 puts the length in the next two bytes), and
+ * for ER_VEC_RUN_COVER one coverage byte, 1 to 254, per pixel.
+ */
+typedef struct
+{
+    bool built;     /**< The rows are stored; false replays the pass from its edges or arc. */
+    int32_t start;  /**< First byte in the entry's run pool. */
+    int32_t x0, y0; /**< Where the first row and every row's first token start. */
+    int32_t rows;
+} ERVecRuns;
+
+enum
+{
+    ER_VEC_RUN_GAP = 0,  /**< Uncovered pixels. */
+    ER_VEC_RUN_FULL = 1, /**< Fully covered pixels. */
+    ER_VEC_RUN_COVER = 2 /**< Partly covered pixels, a coverage byte each. */
+};
 
 /** @brief What one cached pass replays as. */
 enum
@@ -76,7 +101,8 @@ typedef struct
     float bounds_x0, bounds_y0, bounds_x1,
         bounds_y1; /**< Ink bounds — replay skips the pass when a clip cannot see it. */
     float arc_center_x, arc_center_y, arc_radius, arc_start_deg, arc_sweep_deg; /**< ARC only. */
-    bool arc_full; /**< ARC only: sweep covers the whole circle. */
+    bool arc_full;                        /**< ARC only: sweep covers the whole circle. */
+    ERVecRuns runs[ER_VEC_PASS_RUN_SETS]; /**< Screen-space entries only. ARC: fill, then stroke. */
 } ERVecPass;
 
 /**
@@ -96,8 +122,11 @@ struct ERVecCache
     uint32_t stamp;
     int pass_count;
     int edge_count;
+    bool runs_tried; /**< The passes' runs were built, as far as they fit. */
+    int32_t run_bytes;
     ERVecPass passes[ERUI_VECTOR_CACHE_PASSES];
     ERVecEdge edges[ERUI_VECTOR_CACHE_EDGES];
+    uint8_t run_pool[ERUI_VECTOR_CACHE_RUN_BYTES > 0 ? ERUI_VECTOR_CACHE_RUN_BYTES : 1];
 };
 
 #endif

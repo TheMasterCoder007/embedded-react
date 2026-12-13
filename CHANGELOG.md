@@ -59,6 +59,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A static `<Svg>` that scrolls or slides is drawn from the vector cache, in place of being rebuilt on every
   frame it moves.
 - Opaque circles and rings draw faster, in an `<Svg>` and in a `Dial`.
+- A static `<Svg>` keeps what it rasterized to, so redrawing it as it scrolls or slides skips the rasterizer.
 - Flow B hot reload starts an earlier package again when a new one faults as it starts, in place of leaving the
   panel on the error screen with nothing behind it.
 - `er_esp32_lcd_backend_init()` takes the panel's pixel format: pass `ER_LCD_PIXEL_RGB565` to keep what you had.

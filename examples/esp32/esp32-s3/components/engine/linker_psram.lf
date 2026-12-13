@@ -28,7 +28,7 @@
 # a deliberate middle ground: a replay DOES read cached edges in the scanline crossing loop, but the
 # active set per row is small and cache-fronted, and the alternative the cache replaces (re-flattening
 # and re-stroking the tape every repaint) costs far more. If a profiled replay is still slow here,
-# move this entry up to (default) to keep the pool internal — at ~85 KB per ERUI_VECTOR_CACHE_NODES.
+# move this entry up to (default) to keep the pool internal — at ~135 KB per ERUI_VECTOR_CACHE_NODES.
 # scratch_pool.o (the opacity-composite strips) is INTERNAL: strip pixels are read-modify-written
 # 3-4 times per composited pixel per nesting level, and PSRAM RMW measured ~90 cycles/px on this
 # board (commit time: 220x24 badge fade +3.5 ms) vs single-digit cycles from internal DRAM. The

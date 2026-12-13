@@ -278,6 +278,19 @@ static bool s_recording_failed; /**< The recording overflowed/truncated; entry w
 #else
 #define VEC_RECORDING() false
 #endif
+/* Coverage runs: a screen-space entry also keeps what its passes rasterized to, and replays that. */
+#if ERUI_VECTOR_CACHE_NODES > 0 && ERUI_VECTOR_CACHE_RUN_BYTES > 0
+#define VEC_RUNS 1
+#else
+#define VEC_RUNS 0
+#endif
+#define VEC_RUN_SHORT_MAX 63                       /**< Longest run whose length fits its header byte. */
+#define VEC_RUN_KIND_SHIFT 6                       /**< A header byte's kind sits above its length. */
+#define VEC_RUN_INK 0xFF000000U                    /**< What a pass is rasterized in to read its coverage. */
+#define VEC_RUN_UNIT (1.0f / ER_CHANNEL_MAX_FLOAT) /**< A coverage byte back as a coverage. */
+#define VEC_RUN_REACH 16000.0f                     /**< Runs are kept for ink within this of the origin. */
+#define VEC_RUN_ROW_HEADER 2                       /**< Bytes of a row's byte count. */
+
 /* A transformed recording keeps its edges in layout space: edge_add leaves them unmapped. */
 #define VEC_EDGES_IN_LAYOUT() (VEC_RECORDING() && s_transform != 0)
 
@@ -616,11 +629,12 @@ static uint32_t vimg_sample(const ImageEntry* image, float image_x, float image_
     return vimg_mix(top, bottom, weight_y);
 }
 
-#if ERUI_GRADIENT
-/* Vector gradient fill. Reuses gradient.c's always-compiled colour helpers, forward-declared here
- * to keep this TU decoupled from the node internals that gradient.h would pull in. */
+/* gradient.c's always-compiled colour helpers, forward-declared here to keep this TU decoupled from the
+ * node internals that gradient.h would pull in. */
 uint32_t er_gradient_eval_stops(const ERGradientStop* stops, int count, float position);
 uint32_t er_gradient_premul(uint32_t straight_argb);
+
+#if ERUI_GRADIENT
 
 /* Precomputed colour ramp: ERUI_VECTOR_GRAD_LUT premultiplied-ARGB entries sampled across t∈[0,1), rebuilt
  * once per gradient shape (build_grad_lut). The per-pixel sampler then indexes this instead of re-running the
@@ -1065,6 +1079,184 @@ static void mask_apply_row(int row_y, int clip_x0, int low, int high)
 }
 #endif /* ERUI_VECTOR_MASK_EDGES > 0 */
 
+#if VEC_RUNS
+/*----------------------------------------------------------------------------------------------------------------------
+ - Coverage runs: writing
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+static ERVecCache* s_run_entry;
+static ERVecRuns* s_run_target; /**< The run set a pass is being rasterized into, in place of the target. */
+static int32_t s_run_row_start; /**< Where the open row's byte count sits in the pool. */
+static int s_run_cursor;        /**< Column the open row's next token starts at. */
+static bool s_run_failed;       /**< The run set did not fit, or its rows came out of order. */
+
+/** @brief Appends a byte to the run pool. */
+static void run_byte(uint32_t value)
+{
+    if (s_run_entry->run_bytes >= ERUI_VECTOR_CACHE_RUN_BYTES)
+    {
+        s_run_failed = true;
+        return;
+    }
+    s_run_entry->run_pool[s_run_entry->run_bytes++] = (uint8_t)value;
+}
+
+/** @brief Appends a token's header. */
+static void run_token(uint32_t kind, int length)
+{
+    if (length <= VEC_RUN_SHORT_MAX)
+    {
+        run_byte((kind << VEC_RUN_KIND_SHIFT) | (uint32_t)length);
+        return;
+    }
+    if (length > UINT16_MAX)
+        s_run_failed = true;
+    run_byte(kind << VEC_RUN_KIND_SHIFT);
+    run_byte((uint32_t)length & 0xFFU);
+    run_byte((uint32_t)length >> 8);
+}
+
+/** @brief Writes the open row's byte count. */
+static void run_row_close(void)
+{
+    if (s_run_target->rows == 0 || s_run_failed)
+        return;
+    const int32_t length = s_run_entry->run_bytes - s_run_row_start - VEC_RUN_ROW_HEADER;
+    if (length > UINT16_MAX)
+    {
+        s_run_failed = true;
+        return;
+    }
+    s_run_entry->run_pool[s_run_row_start] = (uint8_t)((uint32_t)length & 0xFFU);
+    s_run_entry->run_pool[s_run_row_start + 1] = (uint8_t)((uint32_t)length >> 8);
+}
+
+/** @brief One pixel's coverage byte: from a coverage row, from premultiplied pixels, or full with neither. */
+static inline uint32_t run_value(const float* cover, const uint32_t* pixels, int index)
+{
+    if (pixels)
+        return pixels[index] >> 24;
+    if (!cover)
+        return ER_CHANNEL_MAX;
+    const float coverage = cover[index];
+    if (coverage <= 0.0f)
+        return 0U;
+    if (coverage >= VEC_FULL_COVERAGE)
+        return ER_CHANNEL_MAX;
+    return (uint32_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f); /* as emit_row quantizes it */
+}
+
+/**
+ * @brief Appends @p count pixels of row @p row_y, from column @p x, to the run set being built.
+ *
+ * Rows arrive top to bottom and a row's pixels left to right; rows in between are stored empty.
+ */
+static void run_put(int row_y, int x, const float* cover, const uint32_t* pixels, int count)
+{
+    ERVecRuns* runs = s_run_target;
+    const int open_row = runs->y0 + runs->rows - 1;
+    if (row_y < open_row || row_y < runs->y0)
+    {
+        s_run_failed = true;
+        return;
+    }
+    while (runs->y0 + runs->rows <= row_y && !s_run_failed)
+    {
+        run_row_close();
+        s_run_row_start = s_run_entry->run_bytes;
+        run_byte(0U);
+        run_byte(0U);
+        runs->rows++;
+        s_run_cursor = runs->x0;
+    }
+    int index = 0;
+    while (index < count && !s_run_failed)
+    {
+        const uint32_t first = run_value(cover, pixels, index);
+        const bool flat = first == 0U || first == ER_CHANNEL_MAX;
+        int end = index + 1;
+        while (end < count)
+        {
+            const uint32_t value = run_value(cover, pixels, end);
+            if (flat ? value != first : (value == 0U || value == ER_CHANNEL_MAX))
+                break;
+            end++;
+        }
+        if (first != 0U)
+        {
+            const int start_x = x + index;
+            if (start_x < s_run_cursor)
+            {
+                s_run_failed = true;
+                return;
+            }
+            if (start_x > s_run_cursor)
+                run_token(ER_VEC_RUN_GAP, start_x - s_run_cursor);
+            run_token(flat ? ER_VEC_RUN_FULL : ER_VEC_RUN_COVER, end - index);
+            if (!flat)
+                for (int pixel = index; pixel < end; pixel++)
+                    run_byte(run_value(cover, pixels, pixel));
+            s_run_cursor = x + end;
+        }
+        index = end;
+    }
+}
+
+/** @brief Starts a run set whose rows begin at (@p x0, @p y0). */
+static void run_begin(ERVecCache* entry, ERVecRuns* runs, int x0, int y0)
+{
+    runs->built = false;
+    runs->start = entry->run_bytes;
+    runs->x0 = x0;
+    runs->y0 = y0;
+    runs->rows = 0;
+    s_run_entry = entry;
+    s_run_target = runs;
+    s_run_row_start = 0;
+    s_run_cursor = x0;
+    s_run_failed = false;
+}
+
+/** @brief Ends the run set. @return false, with its bytes given back, when it did not fit. */
+static bool run_end(void)
+{
+    ERVecRuns* runs = s_run_target;
+    run_row_close();
+    s_run_target = 0;
+    if (s_run_failed)
+    {
+        s_run_entry->run_bytes = runs->start;
+        return false;
+    }
+    runs->built = true;
+    return true;
+}
+
+/** @brief Takes a rasterized row's coverage into the run set, and leaves the row clean. */
+static void run_cover_row(int row_y, int clip_x0, int low, int high)
+{
+    run_put(row_y, clip_x0 + low, &s_cover[low], 0, high - low);
+    memset(&s_cover[low], 0, sizeof(float) * (size_t)(high - low));
+}
+
+/**
+ * @brief The pixel box a run set covers, from ink bounds grown by @p margin.
+ *
+ * @return false when the ink is too far out or too wide a row to keep.
+ */
+static bool run_box(float bounds_x0, float bounds_y0, float bounds_x1, float bounds_y1, float margin, int box[4])
+{
+    if (!(bounds_x0 > -VEC_RUN_REACH && bounds_y0 > -VEC_RUN_REACH && bounds_x1 < VEC_RUN_REACH
+          && bounds_y1 < VEC_RUN_REACH))
+        return false;
+    box[0] = (int)floorf(bounds_x0 - margin);
+    box[1] = (int)floorf(bounds_y0 - margin);
+    box[2] = (int)ceilf(bounds_x1 + margin) + 1;
+    box[3] = (int)ceilf(bounds_y1 + margin) + 1;
+    return box[2] - box[0] <= ERUI_VECTOR_MAX_ROW;
+}
+#endif /* VEC_RUNS */
+
 /* Indices of edges crossing the current scanline (the active-edge table). */
 static int s_active[ERUI_VECTOR_MAX_EDGES];
 
@@ -1278,6 +1470,13 @@ static void rasterize(const ERVecEdge* edges,
         }
         if (s_row_high > s_row_low)
         {
+#if VEC_RUNS
+            if (s_run_target)
+            {
+                run_cover_row(row_y, clip_x0, s_row_low, s_row_high);
+                continue;
+            }
+#endif
 #if ERUI_VECTOR_MASK_EDGES > 0
             if (s_mask_group_count > 0 && !s_mask_failed)
                 mask_apply_row(row_y, clip_x0, s_row_low, s_row_high);
@@ -1318,6 +1517,8 @@ static bool record_pass(uint8_t kind, int paint_index)
     pass->paint = (uint16_t)paint_index;
     pass->start = entry->edge_count;
     pass->count = s_edge_count;
+    pass->runs[0].built = false;
+    pass->runs[1].built = false;
     float bounds_x0 = VEC_UNBOUNDED, bounds_y0 = VEC_UNBOUNDED, bounds_x1 = -VEC_UNBOUNDED, bounds_y1 = -VEC_UNBOUNDED;
     for (int edge_index = 0; edge_index < s_edge_count; edge_index++)
     {
@@ -2482,6 +2683,50 @@ static bool arc_run_to_screen(VecArcRun* arc, const ERVectorPaint* paint)
     return true;
 }
 
+/**
+ * @brief Describes one paint of a matched arc run to the analytic core: its fill (a disc) or its stroke (a ring).
+ *
+ * @return false when the paint has no such part.
+ */
+static bool arc_run_sector(const VecArcRun* arc,
+                           const ERVectorPaint* paint,
+                           float stroke_scale,
+                           bool stroke,
+                           int clip_x0,
+                           int clip_y0,
+                           int clip_x1,
+                           int clip_y1,
+                           ERArcSector* sector)
+{
+    memset(sector, 0, sizeof(*sector));
+    sector->center_x = arc->center_x;
+    sector->center_y = arc->center_y;
+    sector->start_deg = arc->start_deg;
+    sector->end_deg = arc->start_deg + arc->sweep_deg;
+    sector->clip_x0 = clip_x0;
+    sector->clip_y0 = clip_y0;
+    sector->clip_x1 = clip_x1;
+    sector->clip_y1 = clip_y1;
+    if (!stroke)
+    {
+        if (((paint->fill >> 24) & 0xFFU) == 0U)
+            return false;
+        sector->outer_radius = arc->radius; /* reached only when full (arc_paint_ok) → a disc */
+        sector->inner_radius = 0.0f;
+        sector->cap = ER_ARC_CAP_BUTT;
+        sector->color = paint->fill;
+        return true;
+    }
+    if (((paint->stroke >> 24) & 0xFFU) == 0U || !(paint->stroke_width > 0.0f))
+        return false;
+    const float half_width = paint->stroke_width * 0.5f * stroke_scale;
+    sector->outer_radius = arc->radius + half_width;
+    sector->inner_radius = arc->radius - half_width;
+    sector->cap = (paint->cap == ER_VECTOR_CAP_ROUND) ? ER_ARC_CAP_ROUND : ER_ARC_CAP_BUTT;
+    sector->color = paint->stroke;
+    return true;
+}
+
 /** @brief Paints a matched arc run through the analytic core: fill (disc) then stroke (ring). */
 static void arc_run_draw(const VecArcRun* arc,
                          const ERVectorPaint* paint,
@@ -2492,33 +2737,9 @@ static void arc_run_draw(const VecArcRun* arc,
                          int clip_y1)
 {
     ERArcSector sector;
-    memset(&sector, 0, sizeof(sector));
-    sector.center_x = arc->center_x;
-    sector.center_y = arc->center_y;
-    sector.start_deg = arc->start_deg;
-    sector.end_deg = arc->start_deg + arc->sweep_deg;
-    sector.clip_x0 = clip_x0;
-    sector.clip_y0 = clip_y0;
-    sector.clip_x1 = clip_x1;
-    sector.clip_y1 = clip_y1;
-
-    if (((paint->fill >> 24) & 0xFFU) != 0U)
-    {
-        sector.outer_radius = arc->radius; /* reached only when full (arc_paint_ok) → a disc */
-        sector.inner_radius = 0.0f;
-        sector.cap = ER_ARC_CAP_BUTT;
-        sector.color = paint->fill;
-        er_arc_fill_sector(&sector);
-    }
-    if (((paint->stroke >> 24) & 0xFFU) != 0U && paint->stroke_width > 0.0f)
-    {
-        const float half_width = paint->stroke_width * 0.5f * stroke_scale;
-        sector.outer_radius = arc->radius + half_width;
-        sector.inner_radius = arc->radius - half_width;
-        sector.cap = (paint->cap == ER_VECTOR_CAP_ROUND) ? ER_ARC_CAP_ROUND : ER_ARC_CAP_BUTT;
-        sector.color = paint->stroke;
-        er_arc_fill_sector(&sector);
-    }
+    for (int part = 0; part < 2; part++)
+        if (arc_run_sector(arc, paint, stroke_scale, part == 1, clip_x0, clip_y0, clip_x1, clip_y1, &sector))
+            er_arc_fill_sector(&sector);
 }
 
 static uint32_t s_analytic_arcs = 0U;
@@ -2540,6 +2761,8 @@ static bool record_arc(const VecArcRun* arc, int paint_index, const ERVectorPain
     pass->paint = (uint16_t)paint_index;
     pass->start = 0;
     pass->count = 0;
+    pass->runs[0].built = false;
+    pass->runs[1].built = false;
     /* Ink reach: the radius, plus half the stroke width when one is drawn (arc_paint_ok already
      * limited caps/joins to styles that stay inside it). */
     float reach = arc->radius;
@@ -3771,6 +3994,262 @@ void er_vector_render(const float* ops,
                 clip_y1);
 }
 
+#if VEC_RUNS
+/*----------------------------------------------------------------------------------------------------------------------
+ - Coverage runs: building and replaying
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+static uint32_t s_run_passes = 0U;
+
+/** @brief Takes one stretch of an arc's row into the run set being built. */
+static void run_arc_row(int y, int x, const uint32_t* pixels, int count)
+{
+    run_put(y, x, 0, pixels, count);
+}
+
+/**
+ * @brief Rasterizes each pass of a screen-space entry once, whole, into coverage runs.
+ *
+ * A pass that does not fit the entry's run pool, or is too wide a row to keep, stays on its edges or arc.
+ */
+static void runs_build(ERVecCache* entry, const ERVectorPaint* paints, int paint_count)
+{
+    entry->runs_tried = true;
+    for (int pass_index = 0; pass_index < entry->pass_count; pass_index++)
+    {
+        ERVecPass* pass = &entry->passes[pass_index];
+        if ((int)pass->paint >= paint_count)
+            continue;
+        const ERVectorPaint* paint = &paints[pass->paint];
+        int box[4];
+        if (pass->kind == ER_VEC_PASS_ARC)
+        {
+#if ERUI_VECTOR_ANALYTIC_ARC
+            /* The arc core's fringe reaches a pixel past the radius. */
+            if (!run_box(pass->bounds_x0, pass->bounds_y0, pass->bounds_x1, pass->bounds_y1, 2.0f, box))
+                continue;
+            VecArcRun arc = {0};
+            arc.center_x = pass->arc_center_x;
+            arc.center_y = pass->arc_center_y;
+            arc.radius = pass->arc_radius;
+            arc.start_deg = pass->arc_start_deg;
+            arc.sweep_deg = pass->arc_sweep_deg;
+            arc.full = pass->arc_full;
+            const int32_t bytes_before = entry->run_bytes;
+            for (int part = 0; part < ER_VEC_PASS_RUN_SETS; part++)
+            {
+                ERArcSector sector;
+                if (!arc_run_sector(&arc, paint, 1.0f, part == 1, box[0], box[1], box[2], box[3], &sector))
+                    continue;
+                sector.color = VEC_RUN_INK;
+                run_begin(entry, &pass->runs[part], box[0], box[1]);
+                er_arc_cover_sector(&sector, run_arc_row);
+                if (!run_end())
+                {
+                    /* Both parts or neither: the pass replays one way. */
+                    pass->runs[0].built = false;
+                    entry->run_bytes = bytes_before;
+                    break;
+                }
+            }
+#endif
+            continue;
+        }
+        if (!run_box(pass->bounds_x0, pass->bounds_y0, pass->bounds_x1, pass->bounds_y1, 0.0f, box))
+            continue;
+        run_begin(entry, &pass->runs[0], box[0], box[1]);
+        rasterize(entry->edges + pass->start,
+                  pass->count,
+                  VEC_RUN_INK,
+                  NULL,
+                  pass->kind == ER_VEC_PASS_FILL && paint->fill_rule == ER_VECTOR_FILL_EVENODD,
+                  box[0],
+                  box[1],
+                  box[2],
+                  box[3]);
+        (void)run_end();
+    }
+}
+
+/** @brief Reads a token's header. @return The byte after it. */
+static inline const uint8_t* run_read(const uint8_t* token, uint32_t* kind, int* length)
+{
+    *kind = (uint32_t)token[0] >> VEC_RUN_KIND_SHIFT;
+    *length = token[0] & VEC_RUN_SHORT_MAX;
+    if (*length != 0)
+        return token + 1;
+    *length = token[1] | (token[2] << 8);
+    return token + 3;
+}
+
+/**
+ * @brief Paints a pass from its coverage runs: each row's coverage is set out as the rasterizer leaves it,
+ *        and emitted the same way.
+ */
+static void runs_replay(const ERVecCache* entry,
+                        const ERVecRuns* runs,
+                        uint32_t color,
+                        const ERVectorGradient* gradient,
+                        int clip_x0,
+                        int clip_y0,
+                        int clip_x1,
+                        int clip_y1)
+{
+    if (!gradient && ((color >> 24) & 0xFFU) == 0U)
+        return;
+    const int width = clip_x1 - clip_x0;
+    if (width <= 0)
+        return;
+    if (width > ERUI_VECTOR_MAX_ROW)
+    {
+        ERUI_VECTOR_WARN_ONCE("ERUI_VECTOR_MAX_ROW", ERUI_VECTOR_MAX_ROW);
+        return;
+    }
+#if ERUI_GRADIENT
+    if (gradient)
+        build_grad_lut(gradient);
+#endif
+    const uint8_t* row = entry->run_pool + runs->start;
+    const int row_end = runs->y0 + runs->rows < clip_y1 ? runs->y0 + runs->rows : clip_y1;
+    for (int row_y = runs->y0; row_y < row_end; row_y++)
+    {
+        const uint8_t* token = row + VEC_RUN_ROW_HEADER;
+        row = token + (row[0] | (row[1] << 8));
+        if (row_y < clip_y0)
+            continue;
+        int column = runs->x0, low = width, high = 0;
+        while (token < row && column < clip_x1)
+        {
+            uint32_t kind;
+            int length;
+            token = run_read(token, &kind, &length);
+            const uint8_t* cover = token;
+            int start = column, end = column + length;
+            column = end;
+            if (kind == ER_VEC_RUN_COVER)
+                token += length;
+            if (kind == ER_VEC_RUN_GAP)
+                continue;
+            if (start < clip_x0)
+            {
+                cover += clip_x0 - start;
+                start = clip_x0;
+            }
+            if (end > clip_x1)
+                end = clip_x1;
+            if (end <= start)
+                continue;
+            float* cells = &s_cover[start - clip_x0];
+            const int count = end - start;
+            if (kind == ER_VEC_RUN_FULL)
+                for (int cell = 0; cell < count; cell++)
+                    cells[cell] = 1.0f;
+            else
+                for (int cell = 0; cell < count; cell++)
+                    cells[cell] = (float)cover[cell] * VEC_RUN_UNIT;
+            if (start - clip_x0 < low)
+                low = start - clip_x0;
+            if (end - clip_x0 > high)
+                high = end - clip_x0;
+        }
+        if (high > low)
+            emit_row(color, gradient, row_y, clip_x0, low, high);
+    }
+}
+
+#if ERUI_VECTOR_ANALYTIC_ARC
+/**
+ * @brief Paints one paint of an analytic arc from its coverage runs, as the arc core blends it.
+ *
+ * @p fills_rows lets long opaque stretches go out as fills, which the arc core does for a whole circle.
+ */
+static void runs_replay_arc(const ERVecCache* entry,
+                            const ERVecRuns* runs,
+                            uint32_t color,
+                            bool fills_rows,
+                            int clip_x0,
+                            int clip_y0,
+                            int clip_x1,
+                            int clip_y1)
+{
+    const uint32_t solid = er_gradient_premul(color);
+    const bool opaque = fills_rows && (color >> 24) == ER_ALPHA_OPAQUE;
+    const uint8_t* row = entry->run_pool + runs->start;
+    const int row_end = runs->y0 + runs->rows < clip_y1 ? runs->y0 + runs->rows : clip_y1;
+    for (int row_y = runs->y0; row_y < row_end; row_y++)
+    {
+        const uint8_t* token = row + VEC_RUN_ROW_HEADER;
+        row = token + (row[0] | (row[1] << 8));
+        if (row_y < clip_y0)
+            continue;
+        int column = runs->x0;
+        int stretch_start = 0, staged_count = 0; /* pixels staged in s_row, from column stretch_start */
+        while (token < row && column < clip_x1)
+        {
+            uint32_t kind;
+            int length;
+            token = run_read(token, &kind, &length);
+            const uint8_t* cover = token;
+            int start = column, end = column + length;
+            column = end;
+            if (kind == ER_VEC_RUN_COVER)
+                token += length;
+            if (start < clip_x0)
+            {
+                cover += clip_x0 - start;
+                start = clip_x0;
+            }
+            if (end > clip_x1)
+                end = clip_x1;
+            const bool fills = kind == ER_VEC_RUN_FULL && opaque && end - start >= VEC_ROW_FILL_MIN;
+            if ((kind == ER_VEC_RUN_GAP || fills || end <= start) && staged_count > 0)
+            {
+                flush_row(stretch_start, staged_count, row_y, 0);
+                staged_count = 0;
+            }
+            if (kind == ER_VEC_RUN_GAP || end <= start)
+                continue;
+            if (fills)
+            {
+                er_blit_fill(color, start + s_paint_move_x, row_y + s_paint_move_y, end - start, 1);
+                continue;
+            }
+            for (int pixel = start; pixel < end; pixel++)
+            {
+                if (staged_count == ERUI_VECTOR_MAX_ROW)
+                {
+                    flush_row(stretch_start, staged_count, row_y, 0);
+                    staged_count = 0;
+                }
+                if (staged_count == 0)
+                    stretch_start = pixel;
+                s_row[staged_count++] =
+                    kind == ER_VEC_RUN_FULL ? solid : er_px_scale_premul(solid, (uint32_t)cover[pixel - start]);
+            }
+        }
+        if (staged_count > 0)
+            flush_row(stretch_start, staged_count, row_y, 0);
+    }
+}
+#endif /* ERUI_VECTOR_ANALYTIC_ARC */
+#endif /* VEC_RUNS */
+
+uint32_t er_vector_run_pass_count(void)
+{
+#if VEC_RUNS
+    return s_run_passes;
+#else
+    return 0U;
+#endif
+}
+
+void er_vector_run_pass_count_reset(void)
+{
+#if VEC_RUNS
+    s_run_passes = 0U;
+#endif
+}
+
 #if ERUI_VECTOR_CACHE_NODES > 0
 /**
  * @brief Paints a cache entry: replays each recorded pass whose ink bounds reach the clip.
@@ -3784,11 +4263,13 @@ void er_vector_render(const float* ops,
  *
  * An untransformed entry holds screen-space edges. When the node has moved since, the edges are rasterized
  * where they were recorded, against the clip moved back there, and each row is painted moved to the node.
+ * Its first replay also rasterizes every pass whole into coverage runs, which later replays paint from in
+ * place of rasterizing again.
  *
  * @return false, having painted nothing, when the entry holds an analytic arc the current matrix cannot
  *         draw as one; the caller renders the tape instead.
  */
-static bool replay_cache(const ERVecCache* entry,
+static bool replay_cache(ERVecCache* entry,
                          const ERVectorPaint* paints,
                          int paint_count,
                          const ERVectorGradient* gradients,
@@ -3830,6 +4311,10 @@ static bool replay_cache(const ERVecCache* entry,
         }
     }
 #endif
+#if VEC_RUNS
+    if (!transformed && !entry->runs_tried)
+        runs_build(entry, paints, paint_count);
+#endif
     /* One pixel of slack around the stored bounds: coverage rounds outward to pixel cells. The
      * layout-space clip of a transformed node already has it. */
     const VecClip build_clip = clip_in_build_space(raster_x0, raster_y0, raster_x1, raster_y1);
@@ -3848,6 +4333,30 @@ static bool replay_cache(const ERVecCache* entry,
         if (pass->kind == ER_VEC_PASS_ARC)
         {
 #if ERUI_VECTOR_ANALYTIC_ARC
+#if VEC_RUNS
+            if (!transformed && (pass->runs[0].built || pass->runs[1].built))
+            {
+                s_paint_move_x = move_x;
+                s_paint_move_y = move_y;
+                if (pass->runs[0].built)
+                    runs_replay_arc(
+                        entry, &pass->runs[0], paint->fill, pass->arc_full, raster_x0, raster_y0, raster_x1, raster_y1);
+                if (pass->runs[1].built)
+                    runs_replay_arc(entry,
+                                    &pass->runs[1],
+                                    paint->stroke,
+                                    pass->arc_full,
+                                    raster_x0,
+                                    raster_y0,
+                                    raster_x1,
+                                    raster_y1);
+                s_paint_move_x = 0;
+                s_paint_move_y = 0;
+                s_analytic_arcs++;
+                s_run_passes++;
+                continue;
+            }
+#endif
             VecArcRun arc;
             arc.center_x = pass->arc_center_x + shift_x + (float)move_x;
             arc.center_y = pass->arc_center_y + shift_y + (float)move_y;
@@ -3897,7 +4406,22 @@ static bool replay_cache(const ERVecCache* entry,
         }
         s_paint_move_x = move_x;
         s_paint_move_y = move_y;
-        if (pass->kind == ER_VEC_PASS_FILL)
+#if VEC_RUNS
+        if (!transformed && pass->runs[0].built)
+        {
+            runs_replay(entry,
+                        &pass->runs[0],
+                        pass->kind == ER_VEC_PASS_FILL ? paint->fill : paint->stroke,
+                        gradient,
+                        raster_x0,
+                        raster_y0,
+                        raster_x1,
+                        raster_y1);
+            s_run_passes++;
+        }
+        else
+#endif
+            if (pass->kind == ER_VEC_PASS_FILL)
             rasterize(edges,
                       edge_count,
                       paint->fill,
@@ -3986,7 +4510,8 @@ void er_vector_render_slot(int slot,
 #if ERUI_VECTOR_CACHE_NODES > 0
     /* A drawing whose dashes move with the node's offset, or that has an image, is rebuilt each time. */
     const bool follows_offset = tape_skips_cache(ops, op_count);
-    const ERVecCache* hit = follows_offset ? 0 : er_vector_cache_lookup(slot, detail);
+    /* A hit builds the entry's coverage runs on its first replay. */
+    ERVecCache* hit = follows_offset ? 0 : (ERVecCache*)er_vector_cache_lookup(slot, detail);
     const bool replayed = hit
                           && replay_cache(hit,
                                           paints,

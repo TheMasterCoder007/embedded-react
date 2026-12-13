@@ -101,6 +101,23 @@ typedef struct
 void er_arc_fill_sector(const ERArcSector* sector);
 
 /**
+ * @brief Takes one stretch of a sector's row, left to right and top to bottom.
+ *
+ * @param[in] y       Row.
+ * @param[in] x       First column.
+ * @param[in] pixels  The stretch as premultiplied pixels, or NULL when the sector covers all of it in full.
+ * @param[in] count   Pixels in the stretch.
+ */
+typedef void (*ERArcRowSink)(int y, int x, const uint32_t* pixels, int count);
+
+/**
+ * @brief Rasterizes one sector into @p sink in place of the backend.
+ *
+ * With an opaque black @c color each pixel's alpha is its coverage, 0 to 255.
+ */
+void er_arc_cover_sector(const ERArcSector* sector, ERArcRowSink sink);
+
+/**
  * @brief Half-chord of a circle of radius @p radius on the row whose centre lies @p row_offset pixels from the circle
  *        centre, served from the shared per-radius row-span cache when it fits.
  *

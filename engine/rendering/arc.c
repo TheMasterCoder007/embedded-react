@@ -309,7 +309,8 @@ void er_arc_sector_bbox(float center_x,
     *y1 += padding;
 }
 
-void er_arc_fill_sector(const ERArcSector* sector)
+/** @brief Rasterizes one sector, to the backend or, with @p sink, as rows of coverage. */
+static void rasterize_sector(const ERArcSector* sector, ERArcRowSink sink)
 {
     if (!sector)
         return;
@@ -613,7 +614,9 @@ void er_arc_fill_sector(const ERArcSector* sector)
                     *out = er_px_scale_premul(premultiplied, (uint32_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f));
                     painted_any = true;
                 }
-                if (painted_any)
+                if (painted_any && sink)
+                    sink(y, chunk_start, row, x - chunk_start);
+                else if (painted_any)
                     er_blit_blend(row,
                                   (int)(sizeof(uint32_t) * (size_t)(x - chunk_start)),
                                   ER_ALPHA_OPAQUE,
@@ -623,7 +626,10 @@ void er_arc_fill_sector(const ERArcSector* sector)
                                   1);
                 if (x < chunk_end)
                 {
-                    er_blit_fill(sector->color, x, y, fill_end - x, 1);
+                    if (sink)
+                        sink(y, x, NULL, fill_end - x);
+                    else
+                        er_blit_fill(sector->color, x, y, fill_end - x, 1);
                     chunk_start = fill_end;
                 }
                 else
@@ -633,4 +639,14 @@ void er_arc_fill_sector(const ERArcSector* sector)
             }
         }
     }
+}
+
+void er_arc_fill_sector(const ERArcSector* sector)
+{
+    rasterize_sector(sector, NULL);
+}
+
+void er_arc_cover_sector(const ERArcSector* sector, ERArcRowSink sink)
+{
+    rasterize_sector(sector, sink);
 }

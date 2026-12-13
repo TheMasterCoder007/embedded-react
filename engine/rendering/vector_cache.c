@@ -29,7 +29,8 @@
  * re-tessellating, but a target with the internal RAM to spare should keep this pool there.
  *
  * Footprint: ERUI_VECTOR_CACHE_NODES x (ERUI_VECTOR_CACHE_EDGES x sizeof(ERVecEdge)
- *            + ERUI_VECTOR_CACHE_PASSES x sizeof(ERVecPass)); zero when ERUI_VECTOR_CACHE_NODES=0.
+ *            + ERUI_VECTOR_CACHE_PASSES x sizeof(ERVecPass) + ERUI_VECTOR_CACHE_RUN_BYTES); zero when
+ *            ERUI_VECTOR_CACHE_NODES=0.
  *
  * Invalidation is eager and lives with the store's mutators: er_vector_store()/er_vector_free() call
  * er_vector_cache_invalidate_slot(), er_vector_reset() calls er_vector_cache_reset(). An entry is
@@ -138,6 +139,8 @@ ERVecCache* er_vector_cache_begin(int slot, int origin_x, int origin_y, int deta
     entry->stamp = ++s_tick;
     entry->pass_count = 0;
     entry->edge_count = 0;
+    entry->runs_tried = false;
+    entry->run_bytes = 0;
     s_recording = entry;
     return entry;
 }
