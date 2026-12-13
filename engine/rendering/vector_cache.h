@@ -82,10 +82,10 @@ typedef struct
 /**
  * @brief One cached node: the pass list plus the edge pool the passes index into.
  *
- * Valid while (slot, origin_x, origin_y, detail) still describe the node: any er_vector_store()/er_vector_free()
- * on the slot invalidates it eagerly, and an untransformed node that moved rebuilds (its edges bake the screen
- * origin in). A transformed node's entry (detail > 0) holds layout-space edges, horizontal ones included, and
- * replays through any matrix at any origin.
+ * Valid while (slot, detail) still describe the node: any er_vector_store()/er_vector_free() on the slot
+ * invalidates it eagerly. An untransformed node's entry (detail 0) holds screen-space edges with the origin
+ * baked in, and replays at another origin by painting them moved. A transformed node's entry (detail > 0) holds
+ * layout-space edges, horizontal ones included, and replays through any matrix at any origin.
  */
 struct ERVecCache
 {

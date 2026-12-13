@@ -20,7 +20,7 @@
  * replayed into each buffer of a multi-buffer display) used to re-parse, re-flatten and re-stroke its
  * whole tape every time; this pool keeps the finished edge lists so those repaints go straight to the
  * scanline rasterize. vector.c records into and replays from these entries (er_vector_render_slot);
- * this file owns only the storage, the (slot, origin) keying and the LRU.
+ * this file owns only the storage, the (slot, detail) keying and the LRU.
  *
  * A separate translation unit — like vector_store.c — so a target can place the pool independently of
  * vector.c's hot scratch. NOTE the trade-off is different from the store's: cached edges are read in
@@ -33,9 +33,9 @@
  *
  * Invalidation is eager and lives with the store's mutators: er_vector_store()/er_vector_free() call
  * er_vector_cache_invalidate_slot(), er_vector_reset() calls er_vector_cache_reset(). An entry is
- * additionally keyed on the node origin (origin_x, origin_y) — edges bake the screen position in — so a node that
- * moved simply misses and rebuilds. A transformed node's entry is keyed on its flattening detail instead: its
- * edges stay in layout space and take the matrix on replay.
+ * additionally keyed on its detail: 0 for screen-space edges, or a transformed node's flattening detail, whose
+ * edges stay in layout space and take the matrix on replay. The node origin is not part of the key: an entry
+ * records the origin its edges were built at, and replay moves the drawing from there.
  */
 
 #include "vector_cache.h" /* the entry layout + pool-size tunables (shared with vector.c only) */
@@ -55,9 +55,8 @@ static ERVecCache s_entries[ERUI_VECTOR_CACHE_NODES];
  */
 typedef struct
 {
-    bool armed;   /**< A previous render already missed on (origin_x, origin_y) and no store has intervened since. */
+    bool armed;   /**< A previous render already missed on this detail and no store has intervened since. */
     bool blocked; /**< Geometry overflowed the entry; do not record again for this tape. */
-    int origin_x, origin_y;
     int detail;
 } VecCachePending;
 
@@ -78,14 +77,6 @@ static void ensure_init(void)
         s_entries[entry_index].slot = -1;
 }
 
-/** @brief Whether a stored key serves a render: the same detail, and for screen-space edges the same origin. */
-static bool key_matches(int key_origin_x, int key_origin_y, int key_detail, int origin_x, int origin_y, int detail)
-{
-    if (key_detail != detail)
-        return false;
-    return detail != 0 || (key_origin_x == origin_x && key_origin_y == origin_y);
-}
-
 /** @brief The entry currently caching @p slot, valid or not (NULL when none). */
 static ERVecCache* entry_for_slot(int slot)
 {
@@ -95,14 +86,13 @@ static ERVecCache* entry_for_slot(int slot)
     return 0;
 }
 
-const ERVecCache* er_vector_cache_lookup(int slot, int origin_x, int origin_y, int detail)
+const ERVecCache* er_vector_cache_lookup(int slot, int detail)
 {
     if (slot < 0)
         return 0;
     ensure_init();
     ERVecCache* entry = entry_for_slot(slot);
-    if (entry && entry->valid
-        && key_matches(entry->origin_x, entry->origin_y, entry->detail, origin_x, origin_y, detail))
+    if (entry && entry->valid && entry->detail == detail)
     {
         entry->stamp = ++s_tick;
         s_hits++;
@@ -119,15 +109,12 @@ ERVecCache* er_vector_cache_begin(int slot, int origin_x, int origin_y, int deta
     VecCachePending* pending = &s_pending[slot];
     if (pending->blocked)
         return 0;
-    if (!pending->armed
-        || !key_matches(pending->origin_x, pending->origin_y, pending->detail, origin_x, origin_y, detail))
+    if (!pending->armed || pending->detail != detail)
     {
         /* First touch of this key: arm it and decline. Recording is only granted on the NEXT render —
          * if the tape changes in between, the store's invalidate disarms, so an animated node (whose
          * tape updates every frame) never reaches a recording. This is the two-touch promotion. */
         pending->armed = true;
-        pending->origin_x = origin_x;
-        pending->origin_y = origin_y;
         pending->detail = detail;
         return 0;
     }
@@ -237,11 +224,9 @@ void er_vector_cache_stats_reset(void)
 
 #else /* ERUI_VECTOR_CACHE_NODES == 0 — no pool, no state; every call is a cheap no-op */
 
-const ERVecCache* er_vector_cache_lookup(int slot, int origin_x, int origin_y, int detail)
+const ERVecCache* er_vector_cache_lookup(int slot, int detail)
 {
     (void)slot;
-    (void)origin_x;
-    (void)origin_y;
     (void)detail;
     return 0;
 }
