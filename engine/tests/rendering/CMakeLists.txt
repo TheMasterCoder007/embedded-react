@@ -54,6 +54,12 @@ target_link_libraries(test_translate_subtree PRIVATE embedded-react)
 target_include_directories(test_translate_subtree PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
 add_test(NAME rendering_translate_subtree COMMAND test_translate_subtree)
 
+add_executable(test_clean_subtrees test_clean_subtrees.c)
+target_link_libraries(test_clean_subtrees PRIVATE embedded-react)
+# test_clean_subtrees needs engine/scene for er_node_internal.h (the dirty flags).
+target_include_directories(test_clean_subtrees PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../scene)
+add_test(NAME rendering_clean_subtrees COMMAND test_clean_subtrees)
+
 add_executable(test_occlusion test_occlusion.c)
 target_link_libraries(test_occlusion PRIVATE embedded-react)
 # test_occlusion needs engine/core for renderer_internal.h (er_force_full_repaint).

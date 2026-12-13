@@ -155,8 +155,6 @@ highest-impact first.
 
 - **Cache text measurement** on the node; invalidate only when text/font/size/spacing
   props change (top remaining layout cost).
-- **Skip clean subtrees in the render walk.** Track a `subtree_dirty` bit and cache
-  sorted child order instead of descending the whole tree every frame.
 - **Cache blurred shadow buffers** keyed on geometry (shadows are fully re-blurred every
   repaint).
 - **Cache / DDA-step scaled images** instead of re-sampling (per-pixel division) every
@@ -175,8 +173,6 @@ highest-impact first.
   `uint16_t[ERUI_MAX_NODES]`); walk the sibling list in place or share scratch by depth.
 - **`er_tree_append_child` is O(n) per append → O(n²)** to build a sibling list; keep a
   `last_child` pointer and `prev_sibling`/`parent` back-pointers.
-- **Skip the zIndex insertion-sort** when all children have `zIndex == 0`, or cache the
-  sorted order.
 - **Bound the input-tick scan** (currently scans all `ERUI_MAX_NODES` slots twice for
   momentum) with a small active-scroller list.
 - **Reduce static scratch RAM:** size slots to the largest composited node, tile large
