@@ -37,17 +37,17 @@ the tree that change can reach. A node with a set width and height keeps its box
 inside it, so a change below it lays out that subtree alone; a change that can resize the root's
 children lays out the whole tree.
 
-| Change                                                              | Layout                 |
-| ------------------------------------------------------------------- | ---------------------- |
-| Colours, opacity, transforms, borders, shadows, gradients           | none                   |
-| A `Dial`'s value, angles and colours                                | none                   |
-| Text or font on a `<Text>` with a set width and height              | none                   |
-| Text on a `<Text>` with a set width and `numberOfLines={1}`         | none                   |
-| Font size, family, weight or `lineHeight` on that one-line `<Text>` | from the `<Text>`      |
-| Text or font on any other `<Text>`                                  | from the `<Text>`      |
-| Size, margin, padding, flex and position props                      | from the node's parent |
-| A node added, removed or moved                                      | from its parent        |
-| Animations, scroll offsets, the text cursor                         | none                   |
+| Change                                                                                | Layout                 |
+| ------------------------------------------------------------------------------------- | ---------------------- |
+| Colours, opacity, transforms, borders, shadows, gradients                             | none                   |
+| A `Dial`'s value, angles and colours                                                  | none                   |
+| Text or font on a `<Text>` with a set width and height                                | none                   |
+| Text, weight or letter spacing on a `<Text>` with a set width and `numberOfLines={1}` | none                   |
+| Font size, family or `lineHeight` on that one-line `<Text>`                           | from the `<Text>`      |
+| Text or font on any other `<Text>`                                                    | from the `<Text>`      |
+| Size, margin, padding, flex and position props                                        | from the node's parent |
+| A node added, removed or moved                                                        | from its parent        |
+| Animations, scroll offsets, the text cursor                                           | none                   |
 
 A `setProps` with identical values flags nothing. Text measurement, the expensive part, is memoised
 within a pass so a deep tree does not re-measure the same string on the way down. For a label that

@@ -166,6 +166,10 @@ static ERProps random_props(bool is_text)
         props.number_of_lines = (uint8_t)random_below(3);
         if (one_in(6))
             props.line_height = 24;
+        if (one_in(6))
+            props.letter_spacing = 2;
+        if (one_in(6))
+            props.font_weight = 1;
         props.color = 0xFF000000U | random_below(0xFFFFFFU);
     }
     return props;
@@ -675,6 +679,14 @@ static int test_pinned_text(void)
     er_commit();
     if (er_layout_pass_count() != passes)
         return fail("pinned text: new text and font on a label of a set size ran layout");
+
+    /* Spacing and weight make the line wider, not taller. */
+    one_line_props.letter_spacing = 2;
+    one_line_props.font_weight = 1;
+    er_node_set_props(one_line, &one_line_props);
+    er_commit();
+    if (er_layout_pass_count() != passes)
+        return fail("pinned text: new spacing on a one-line label of a set width ran layout");
 
     /* A taller font makes the one line taller. */
     one_line_props.font_size = 20;

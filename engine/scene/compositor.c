@@ -4978,28 +4978,17 @@ static uint32_t visual_props_hash(const ERProps* props)
 }
 
 /**
- * @brief Hashes what sets the height of a Text's lines and how many it may have: its font fields and
- *        those of its spans, and none of its strings.
+ * @brief Hashes what sets the height of a Text's lines and how many it may have.
+ *
+ * A line is as tall as the Text's own font, or its line height, whatever its spans, weight and
+ * spacing are: those only change how wide its glyphs run.
  */
 static uint32_t text_line_hash(const ERProps* props)
 {
     uint32_t hash = string_hash32(props->font_family);
     hash = FNV1A32_MIX(hash, props->font_size);
-    hash = FNV1A32_MIX(hash, props->font_weight);
-    hash = FNV1A32_MIX(hash, props->font_style);
     hash = FNV1A32_MIX(hash, props->number_of_lines);
-    hash = FNV1A32_MIX(hash, (uint16_t)props->line_height);
-    hash = FNV1A32_MIX(hash, (uint16_t)props->letter_spacing);
-    const uint8_t span_count = (props->span_count < ER_TEXT_MAX_SPANS) ? props->span_count : (uint8_t)ER_TEXT_MAX_SPANS;
-    for (uint8_t span_index = 0; span_index < span_count; span_index++)
-    {
-        const ERTextSpan* span = &props->spans[span_index];
-        hash = FNV1A32_MIX(hash, span->font_size);
-        hash = FNV1A32_MIX(hash, span->font_weight);
-        hash = FNV1A32_MIX(hash, span->font_style);
-        hash = FNV1A32_MIX(hash, (uint16_t)span->letter_spacing);
-    }
-    return FNV1A32_MIX(hash, span_count);
+    return FNV1A32_MIX(hash, (uint16_t)props->line_height);
 }
 
 /**
@@ -5024,10 +5013,20 @@ static uint32_t measured_props_hash(const ERNode* node, const ERProps* props, ui
     if (node->type != ER_NODE_TEXT)
         return FNV1A32_OFFSET_BASIS;
     uint32_t hash = FNV1A32_MIX(line_hash, string_hash32(props->text));
+    hash = FNV1A32_MIX(hash, props->font_weight);
+    hash = FNV1A32_MIX(hash, props->font_style);
+    hash = FNV1A32_MIX(hash, (uint16_t)props->letter_spacing);
     const uint8_t span_count = (props->span_count < ER_TEXT_MAX_SPANS) ? props->span_count : (uint8_t)ER_TEXT_MAX_SPANS;
     for (uint8_t span_index = 0; span_index < span_count; span_index++)
-        hash = FNV1A32_MIX(hash, string_hash32(props->spans[span_index].text));
-    return hash;
+    {
+        const ERTextSpan* span = &props->spans[span_index];
+        hash = FNV1A32_MIX(hash, string_hash32(span->text));
+        hash = FNV1A32_MIX(hash, span->font_size);
+        hash = FNV1A32_MIX(hash, span->font_weight);
+        hash = FNV1A32_MIX(hash, span->font_style);
+        hash = FNV1A32_MIX(hash, (uint16_t)span->letter_spacing);
+    }
+    return FNV1A32_MIX(hash, span_count);
 }
 
 /**
@@ -5037,7 +5036,7 @@ static uint32_t measured_props_hash(const ERNode* node, const ERProps* props, ui
  * it is as tall as that line, which only its font fields can change.
  *
  * @param[in] node          Text node, with the new props applied.
- * @param[in] line_changed  Whether its font fields changed, and not only its strings.
+ * @param[in] line_changed  Whether the height of its lines, or how many it may have, changed.
  */
 static bool text_keeps_box(const ERNode* node, bool line_changed)
 {
