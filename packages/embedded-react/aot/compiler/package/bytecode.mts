@@ -358,12 +358,18 @@ export class FunctionBuilder {
 
   private emit(name: string, operands: number, extension?: number): void {
     const opcode = OP[name];
-    this.code.push((opcode.code | (operands << 8)) >>> 0);
+    const word = (opcode.code | (operands << 8)) >>> 0;
     if (opcode.words === 2) {
-      this.code.push(
-        this.fit(name, 'extension', extension ?? 0, -0x80000000, 0xffffffff) >>>
-          0,
+      const checked = this.fit(
+        name,
+        'extension',
+        extension ?? 0,
+        -0x80000000,
+        0xffffffff,
       );
+      this.code.push(word, checked >>> 0);
+    } else {
+      this.code.push(word);
     }
   }
 

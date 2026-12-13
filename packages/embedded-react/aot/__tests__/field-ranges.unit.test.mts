@@ -181,18 +181,38 @@ describe('the bytecode builder', () => {
     );
   });
 
+  it('refuses an extension word past 32 bits, and writes none of its instruction', () => {
+    const built = builder();
+    expect(() => built.abc('ROWGET', 0, 0, 0, 0x100000000)).toThrow(
+      'AOT internal: a test has ROWGET with extension 4294967296, outside -2147483648 to 4294967295',
+    );
+    expect(() => built.abx('JDIRTY', 0, 0, -0x80000001)).toThrow(
+      /JDIRTY with extension -2147483649/,
+    );
+    expect(() => built.abc('ROWGET', 0, 0, 0, 0.5)).toThrow(
+      /ROWGET with extension 0.5/,
+    );
+    expect(built.position).toBe(0);
+  });
+
   it('takes the largest operand each field holds', () => {
     const built = builder();
     built.abc('VPAINT', 255, 255, 255);
     built.abx('LOADI', 255, -0x8000);
     built.abx('LOADI', 0, 0x7fff);
     built.abx('LOADK', 0, 0xffff);
+    built.abc('ROWGET', 0, 0, 0, 0xffffffff);
+    built.abx('JDIRTY', 0, 0, -0x80000000);
     const {code} = built.finish();
-    expect(code.slice(0, 4)).toEqual([
+    expect(code.slice(0, 8)).toEqual([
       (OP.VPAINT.code | 0xffffff00) >>> 0,
       (OP.LOADI.code | 0xff00 | (0x8000 << 16)) >>> 0,
       (OP.LOADI.code | (0x7fff << 16)) >>> 0,
       (OP.LOADK.code | (0xffff << 16)) >>> 0,
+      OP.ROWGET.code,
+      0xffffffff,
+      OP.JDIRTY.code,
+      0x80000000,
     ]);
   });
 });
