@@ -88,6 +88,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   the build needs.
 - The ESP32-2432S028R example's hot reload firmware boots again: its receiver comes from the heap.
 - A Flow B package whose effects keep queuing each other faults as an update loop in place of hanging.
+- The Flow B compiler refuses an `<Svg>` whose state sets the paint of a shape past the 256th, in place of
+  painting another shape.
 
 ## [0.27.0] - 2026-12-02
 ### Changed

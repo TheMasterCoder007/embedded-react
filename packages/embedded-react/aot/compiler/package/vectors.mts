@@ -77,6 +77,9 @@ const HALF_TURN_DEGREES = 180;
 /** The bound a damage hint's edges are kept within. */
 const DIRTY_BOUND = 1e9;
 
+/** How many paints, and gradients, state can set in a drawing: VPAINT and VGRAD take the index in a byte. */
+const STATE_DRIVEN_MAX = 256;
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Classes
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -460,6 +463,14 @@ function setPaints(
     code: number,
     value: () => Register,
   ): void => {
+    if (index >= STATE_DRIVEN_MAX) {
+      throw aotError(
+        opcode === 'VPAINT'
+          ? `AOT: a state-driven <Svg> sets the paint of shape ${index + 1} from state, but state can set the paints of only its first ${STATE_DRIVEN_MAX} shapes`
+          : `AOT: a state-driven <Svg> sets gradient ${index + 1} from state, but state can set only its first ${STATE_DRIVEN_MAX} gradients`,
+        'move the shapes state paints to the start of the drawing, or split it into more than one <Svg>.',
+      );
+    }
     set = true;
     codegen.scoped(() => builder.abc(opcode, value().index, index, code));
   };
