@@ -32,11 +32,27 @@ render      composite each damaged rectangle, back to front
 present     the backend pushes the changed rows to the panel
 ```
 
-**Layout.** Any prop change, tree mutation, or node removal flags the next commit for layout, and
-layout then re-solves the whole tree from the root; a color change triggers it as much as a size
-change does. A `setProps` with identical values flags nothing. Frames where only animations, scroll
-offsets, or the text cursor changed skip layout entirely. Text measurement, the expensive part, is
-memoised within a pass so a deep tree does not re-measure the same string on the way down.
+**Layout.** A commit runs layout only when a change can move a rectangle, and only for the part of
+the tree that change can reach. A node with a set width and height keeps its box whatever happens
+inside it, so a change below it lays out that subtree alone; a change that can resize the root's
+children lays out the whole tree.
+
+| Change                                                              | Layout                 |
+| ------------------------------------------------------------------- | ---------------------- |
+| Colours, opacity, transforms, borders, shadows, gradients           | none                   |
+| A `Dial`'s value, angles and colours                                | none                   |
+| Text or font on a `<Text>` with a set width and height              | none                   |
+| Text on a `<Text>` with a set width and `numberOfLines={1}`         | none                   |
+| Font size, family, weight or `lineHeight` on that one-line `<Text>` | from the `<Text>`      |
+| Text or font on any other `<Text>`                                  | from the `<Text>`      |
+| Size, margin, padding, flex and position props                      | from the node's parent |
+| A node added, removed or moved                                      | from its parent        |
+| Animations, scroll offsets, the text cursor                         | none                   |
+
+A `setProps` with identical values flags nothing. Text measurement, the expensive part, is memoised
+within a pass so a deep tree does not re-measure the same string on the way down. For a label that
+state rewrites often, such as a clock or a counter, give it a width and `numberOfLines={1}` so its
+updates skip layout.
 
 **Damage.** The engine tracks up to 16 **disjoint** dirty rectangles per commit (`ER_DAMAGE_RECTS_MAX`),
 not one bounding box. A dial updating in the top-left corner and a clock in the bottom-right
