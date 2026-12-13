@@ -106,10 +106,10 @@ static int frame_difference(const uint32_t* first, const uint32_t* second, int p
     return largest;
 }
 
-/** @brief A pixel's alpha: with a white paint, how much of the pixel was drawn. */
+/** @brief How much of a pixel a white paint over black drew, read from its red channel. */
 static int alpha_at(int x, int y)
 {
-    return (int)(get_pixel(x, y) >> 24);
+    return (int)((get_pixel(x, y) >> 16) & 0xFFU);
 }
 
 /*----------------------------------------------------------------------------------------------------------------------

@@ -72,8 +72,8 @@ marshalling and pure logic go in a co-located unit test; anything that exercises
 through to the engine goes in a runtime test.
 
 Runtime tests have their own traps. `NativeUI.tick()` advances time but never paints; use
-`NativeUI.commit()` before reading pixels. The root has no background, so put a backdrop under what
-you measure. And esbuild drops a call whose result is unused, so assert that something throws
+`NativeUI.commit()` before reading pixels. Where no view covers it, the engine paints opaque black, so
+read colours over that or over a backdrop. And esbuild drops a call whose result is unused, so assert that something throws
 through a call whose value is consumed, or the call vanishes from the bundle. The unit tier must
 not call `compileToBytecode`: the simulator wasm is not built in CI's unit job.
 
