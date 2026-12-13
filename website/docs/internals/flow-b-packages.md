@@ -1190,7 +1190,9 @@ Flow A firmware on the ESP32-S3 boots a Flow A container from the same slots, in
 `bridges/quickjs/er_slot_reload.h`. Its hot reload writes a whole app into staging as described below, and keeps a
 code-only save in staging too: a container with the bytecode and a reference to the other slot's asset pack. At boot
 that code runs on the whole app in the other slot, or the whole app runs alone if it doesn't load, and the slot with
-the assets isn't written until a whole app replaces them.
+the assets isn't written until a whole app replaces them. A whole app that throws as it starts stays active until the
+next one, which goes into its slot rather than over the last app that loaded. `flash` refuses a Flow A container
+without its framework section, since code saves run on the framework a slot holds.
 
 There is no separate record of which slot is which. The valid slot with the newest sequence is **active**, and
 the other is **staging**. A new package goes in staging with the next sequence, so writing one never touches the

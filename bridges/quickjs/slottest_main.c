@@ -248,18 +248,32 @@ static void build_pack(TestPack* pack, const char* image)
     tpack_image(pack, image, 0u);
 }
 
-/** @brief A whole app: its pack on a 4-byte boundary, the vendor, then the app named @p name. */
-static void build_whole(const TestPack* pack, const char* name)
+/** @brief A whole app: its pack on a 4-byte boundary, the vendor, then the app's @p source. */
+static void build_whole_source(const TestPack* pack, const char* source)
 {
     static const uint8_t zeros[4];
-    char source[128];
-    app_source(source, sizeof(source), name);
     container_begin(4u);
     container_section(ER_SECTION_PADDING, zeros, (4u - ((s_container_length + 2u * SECTION_HEADER_BYTES) & 3u)) & 3u);
     container_section(ER_SECTION_ASSET_PACK, pack->bytes, pack->length);
     container_source(ER_SECTION_VENDOR_BYTECODE, VENDOR_SOURCE);
     container_source(ER_SECTION_BYTECODE, source);
     container_seal();
+}
+
+/** @brief A whole app named @p name. */
+static void build_whole(const TestPack* pack, const char* name)
+{
+    char source[128];
+    app_source(source, sizeof(source), name);
+    build_whole_source(pack, source);
+}
+
+/** @brief A whole app named @p name that throws once it has run. */
+static void build_throwing_whole(const TestPack* pack, const char* name)
+{
+    char source[128];
+    snprintf(source, sizeof(source), "globalThis.__build = '%s'; throw new Error('boom');", name);
+    build_whole_source(pack, source);
 }
 
 /** @brief The app named @p name alone, naming @p pack in place of its assets. */
@@ -618,6 +632,45 @@ static void test_header_that_wont_write(void)
     CHECK(er_slot_boot(&s_slots, &s_boot) && strcmp(running_build(), "booted") == 0, "a reset runs slot a's app");
 }
 
+static void test_whole_apps_that_throw(void)
+{
+    reset();
+    build_whole(&s_pack_one, "booted");
+    install(0u, 1u);
+    CHECK(er_slot_boot(&s_slots, &s_boot), "the app boots");
+    start_receiver();
+
+    /* It replaced the app, so it stays on screen with its slot active. */
+    build_throwing_whole(&s_pack_two, "first throw");
+    CHECK(!send_whole() && strcmp(running_build(), "first throw") == 0, "a whole app that throws stays");
+    CHECK(slot_valid(1u) && slot_sequence(1u) == 2u, "in slot b");
+
+    /* The next one goes over it, so slot a keeps the last app that loaded. */
+    build_throwing_whole(&s_pack_one, "second throw");
+    CHECK(!send_whole() && strcmp(running_build(), "second throw") == 0, "a second one stays too");
+    CHECK(slot_valid(0u) && slot_sequence(0u) == 1u, "slot a is untouched");
+    CHECK(slot_valid(1u) && slot_sequence(1u) == 3u, "it went into slot b");
+
+    /* One that doesn't arrive starts the last app that loaded again, and leaves slot b without a header. */
+    build_whole(&s_pack_two, "corrupt");
+    s_container[s_container_length - 1u] ^= 0xFFu;
+    CHECK(!send_whole() && strcmp(running_build(), "booted") == 0, "a corrupt one brings slot a's app back");
+    CHECK(strstr(s_outcome, "running the last app that loaded") != NULL, "it says so");
+
+    /* A reset runs slot a's app as well. */
+    CHECK(er_slot_boot(&s_slots, &s_boot) && strcmp(running_build(), "booted") == 0, "a reset runs slot a's app");
+    start_receiver();
+
+    /* After a fix, saves go to the other slot again. */
+    build_throwing_whole(&s_pack_two, "third throw");
+    CHECK(!send_whole() && slot_valid(1u) && slot_sequence(1u) == 2u, "another one goes into slot b");
+    build_whole(&s_pack_two, "fixed");
+    CHECK(send_whole() && strcmp(running_build(), "fixed") == 0, "the fixed app runs");
+    CHECK(slot_valid(0u) && slot_sequence(0u) == 1u, "from slot b, past slot a's app");
+    build_whole(&s_pack_one, "next");
+    CHECK(send_whole() && strncmp(s_outcome, "hot reload: ok (slot a", 22) == 0, "and the next goes into slot a");
+}
+
 int main(void)
 {
     static const EmbeddedRenderBackend backend = ER_HOST_NOOP_BACKEND;
@@ -642,6 +695,7 @@ int main(void)
     test_kept_code_that_fails_at_boot();
     test_bad_whole_apps();
     test_header_that_wont_write();
+    test_whole_apps_that_throw();
 
     if (s_failed)
     {

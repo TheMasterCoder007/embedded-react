@@ -209,11 +209,50 @@ void er_slot_boot_show_error(const ErSlotBoot* boot)
  - Frames
  ---------------------------------------------------------------------------------------------------------------------*/
 
+/**
+ * @brief Stops a whole app that threw as it started, so the next one goes into its slot and the last app that loaded
+ *        stays in the other.
+ */
+static void stop_failed(ErSlotReload* reload)
+{
+    er_runtime_reset();
+    er_runtime_forget_assets();
+    reload->staging = reload->active;
+    reload->active = reload->staging == 0 ? 1 : 0;
+    reload->code = ERB_PACKAGE_SLOT_NONE;
+    reload->failed = false;
+    reload->stopped = true;
+}
+
+/**
+ * @brief Starts the last app that loaded again, after the package meant to replace a failed one didn't start.
+ *
+ * @return true when it runs.
+ */
+static bool restart_last(ErSlotReload* reload)
+{
+    if (!reload->stopped)
+    {
+        return false;
+    }
+    reload->stopped = false;
+    const uint8_t* container = NULL;
+    uint32_t length = 0u;
+    if (!erb_package_slot_read(&reload->slots.slots[reload->active], &container, &length, NULL)
+        || !load_again(container, length))
+    {
+        reload->active = ERB_PACKAGE_SLOT_NONE;
+        return false;
+    }
+    return true;
+}
+
 /** @brief Gives up on the package coming in, with the reason as the host's line. */
 static void fail(ErSlotReload* reload, const char* reason)
 {
     reload->receiving = false;
-    say(reload, "hot reload: %s", reason);
+    const bool restarted = restart_last(reload);
+    say(reload, "hot reload: %s%s", reason, restarted ? " (running the last app that loaded)" : "");
 }
 
 /**
@@ -225,7 +264,8 @@ static void fail(ErSlotReload* reload, const char* reason)
  */
 static void begin(ErSlotReload* reload, uint32_t package_bytes)
 {
-    const uint32_t slot_bytes = reload->slots.slots[reload->staging].bytes;
+    const int target = reload->failed ? reload->active : reload->staging;
+    const uint32_t slot_bytes = reload->slots.slots[target].bytes;
     const uint32_t room = slot_bytes > ERB_PACKAGE_SLOT_HEADER_BYTES ? slot_bytes - ERB_PACKAGE_SLOT_HEADER_BYTES : 0u;
     if (package_bytes == 0u || package_bytes > room)
     {
@@ -243,6 +283,10 @@ static void begin(ErSlotReload* reload, uint32_t package_bytes)
     {
         fail(reload, "the running app's slot has no header: reset the board before saving again");
         return;
+    }
+    if (reload->failed)
+    {
+        stop_failed(reload);
     }
     /* The host sends begin again while it waits, and nothing is written yet, so the slot is still erased. */
     const bool erased = reload->receiving && reload->received == 0u && reload->package_bytes == package_bytes;
@@ -274,12 +318,16 @@ static bool apply_package(ErSlotReload* reload)
     const ErContainerStatus status = er_hotreload_apply_in_place(container, reload->package_bytes, &replaced);
     if (!replaced)
     {
+        const bool restarted = restart_last(reload);
         say(reload,
-            "hot reload: %s (%lu bytes)",
+            "hot reload: %s (%lu bytes%s)",
             er_runtime_container_status_name(status),
-            (unsigned long)reload->package_bytes);
+            (unsigned long)reload->package_bytes,
+            restarted ? "; running the last app that loaded" : "");
         return false;
     }
+    reload->stopped = false;
+    reload->failed = status != ER_CONTAINER_OK;
 
     const unsigned other = slot == 0u ? 1u : 0u;
     const bool committed = erb_package_slot_commit(&reload->slots, slot, reload->package_bytes, reload->sequence + 1u);
@@ -399,6 +447,10 @@ static bool keep_code(ErSlotReload* reload, uint32_t frame_bytes)
 static bool apply_frame(ErSlotReload* reload, size_t frame_bytes)
 {
     const ErContainerStatus status = er_hotreload_apply(reload->buffer, frame_bytes);
+    if (status == ER_CONTAINER_OK)
+    {
+        reload->failed = false;
+    }
     /* Code alone, on the whole app in the active slot; never written over that slot. */
     const bool keepable = status == ER_CONTAINER_OK && reload->active != ERB_PACKAGE_SLOT_NONE
                           && reload->staging != reload->active

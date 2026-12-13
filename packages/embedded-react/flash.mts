@@ -28,7 +28,11 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {SECTION_ASSETS_REFERENCE, crc32} from './assets/emit-container.mts';
+import {
+  SECTION_ASSETS_REFERENCE,
+  SECTION_VENDOR_BYTECODE,
+  crc32,
+} from './assets/emit-container.mts';
 
 export const SLOT_HEADER_BYTES = 4096; // bytes before the package: one erase sector
 const SLOT_HEADER_PAGE_BYTES = 256; // the part of it that is written
@@ -204,11 +208,8 @@ export function boardByName(name: string | undefined): Board {
   return board;
 }
 
-/**
- * Checks the bytes are a whole package, so a stale file never reaches a slot. With @p board, a Flow A container is
- * refused unless the board runs Flow A.
- */
-export function checkPackage(bytes: Buffer, board?: Board): void {
+/** A container's tag and the types of its sections. Throws when the bytes aren't a container or don't hold together. */
+function readContainer(bytes: Buffer): {tag: string; sectionTypes: number[]} {
   if (
     bytes.length < CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES ||
     bytes.toString('latin1', 0, CONTAINER_MAGIC_BYTES) !== CONTAINER_MAGIC
@@ -221,15 +222,40 @@ export function checkPackage(bytes: Buffer, board?: Board): void {
   ) {
     throw new Error('This package is corrupt: its CRC does not match.');
   }
-  const tagBytes = bytes.readUInt16LE(CONTAINER_TAG_AT);
-  const tag = bytes.toString(
-    'latin1',
-    CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES,
-    CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES + tagBytes,
+  const corrupt = new Error(
+    'This package is corrupt: its sections run past its end.',
   );
-  if (tag !== PACKAGE_TAG && board && !board.flowA) {
+  const tagStart = CONTAINER_TAG_AT + CONTAINER_TAG_LENGTH_BYTES;
+  const tagEnd = tagStart + bytes.readUInt16LE(CONTAINER_TAG_AT);
+  if (tagEnd + CONTAINER_SECTION_COUNT_BYTES > bytes.length) throw corrupt;
+  const sectionCount = bytes.readUInt32LE(tagEnd);
+  const sectionTypes: number[] = [];
+  let offset = tagEnd + CONTAINER_SECTION_COUNT_BYTES;
+  for (let sectionIndex = 0; sectionIndex < sectionCount; sectionIndex++) {
+    if (offset + CONTAINER_SECTION_HEADER_BYTES > bytes.length) throw corrupt;
+    sectionTypes.push(bytes.readUInt32LE(offset));
+    offset += CONTAINER_SECTION_HEADER_BYTES + bytes.readUInt32LE(offset + 4);
+  }
+  if (offset > bytes.length) throw corrupt;
+  return {tag: bytes.toString('latin1', tagStart, tagEnd), sectionTypes};
+}
+
+/**
+ * Checks the bytes are a whole package, so a stale file never reaches a slot. A Flow A container needs its framework
+ * section, as code saves run on the framework a slot holds. With @p board, a Flow A container is refused unless the
+ * board runs Flow A.
+ */
+export function checkPackage(bytes: Buffer, board?: Board): void {
+  const {tag, sectionTypes} = readContainer(bytes);
+  if (tag === PACKAGE_TAG) return;
+  if (board && !board.flowA) {
     throw new Error(
       `This is a Flow A container (built for ${tag}), and this board runs Flow B packages. Build one with: embedded-react build --aot`,
+    );
+  }
+  if (!sectionTypes.includes(SECTION_VENDOR_BYTECODE)) {
+    throw new Error(
+      'This Flow A container has no framework section, so a package slot cannot start it. Build one with: embedded-react build',
     );
   }
 }
@@ -254,34 +280,23 @@ export function flashStamp(
 export const flashStampPath = (packagePath: string): string =>
   `${packagePath}.flashed`;
 
-/** Whether the bytes are a whole package, of either flow. */
-function isWholePackage(bytes: Buffer): boolean {
+/**
+ * What a slot holds: a whole package, a code-only save that runs on what the other slot holds, or a package a write
+ * cut short.
+ */
+function slotPackageKind(bytes: Buffer): 'whole' | 'code-only' | 'partial' {
+  let container: ReturnType<typeof readContainer>;
   try {
-    checkPackage(bytes);
-    return true;
+    container = readContainer(bytes);
   } catch {
-    return false;
+    return 'partial';
   }
-}
-
-/** Whether a whole package names the asset pack in the other slot in place of its own: a code-only save. */
-function runsOnOtherAssets(bytes: Buffer): boolean {
-  let offset =
-    CONTAINER_TAG_AT +
-    CONTAINER_TAG_LENGTH_BYTES +
-    bytes.readUInt16LE(CONTAINER_TAG_AT);
-  const sectionCount = bytes.readUInt32LE(offset);
-  offset += CONTAINER_SECTION_COUNT_BYTES;
-  for (
-    let sectionIndex = 0;
-    sectionIndex < sectionCount &&
-    offset + CONTAINER_SECTION_HEADER_BYTES <= bytes.length;
-    sectionIndex++
-  ) {
-    if (bytes.readUInt32LE(offset) === SECTION_ASSETS_REFERENCE) return true;
-    offset += CONTAINER_SECTION_HEADER_BYTES + bytes.readUInt32LE(offset + 4);
-  }
-  return false;
+  const {tag, sectionTypes} = container;
+  // A save names the assets in the other slot, and in Flow A it also runs on that slot's framework.
+  return sectionTypes.includes(SECTION_ASSETS_REFERENCE) ||
+    (tag !== PACKAGE_TAG && !sectionTypes.includes(SECTION_VENDOR_BYTECODE))
+    ? 'code-only'
+    : 'whole';
 }
 
 /** A slot's header page. */
@@ -716,8 +731,8 @@ export function flashSlot({
       headers.map(header => header?.sequence ?? null),
     );
     // The newest slot is what this write leaves as the fallback, so it has to be whole. A write cut short can leave
-    // a header over part of a package, and no boot may have cleared it yet. A code-only save runs on the assets in
-    // the other slot, which this write would replace, so it can't be the fallback either.
+    // a header over part of a package, and no boot may have cleared it yet. A code-only save runs on what the other
+    // slot holds, which this write would replace, so it can't be the fallback either.
     if (lastGood !== null) {
       const file = join(scratchDir, 'newest.bin');
       access.read(
@@ -725,13 +740,12 @@ export function flashSlot({
         headers[lastGood]!.packageBytes,
         file,
       );
-      const newest = readFileSync(file);
-      const partial = !isWholePackage(newest);
-      if (partial || runsOnOtherAssets(newest)) {
+      const kind = slotPackageKind(readFileSync(file));
+      if (kind !== 'whole') {
         log(
-          partial
+          kind === 'partial'
             ? `Slot ${SLOT_NAMES[lastGood]} holds a partial package, so it goes first`
-            : `Slot ${SLOT_NAMES[lastGood]} holds a code-only save that runs on the other slot's assets, so it goes first`,
+            : `Slot ${SLOT_NAMES[lastGood]} holds a code-only save that runs on the other slot, so it goes first`,
         );
         const other = 1 - lastGood;
         slot = lastGood;

@@ -42,7 +42,8 @@
  *   "hot reload: <reason> (...)"                            it isn't
  *
  * A package that passes its checks replaces the running app, so its slot gets a header even when the app then fails,
- * and boot falls back from it to the other. One refused before that leaves the running app as it was.
+ * and boot falls back from it to the other. The next whole app then goes into the failed one's slot, so the last app
+ * that loaded stays. One refused before that leaves the running app as it was.
  */
 
 #include "er_container.h"
@@ -94,6 +95,8 @@ typedef struct
     uint32_t package_bytes; /**< The package coming in. */
     uint32_t received;      /**< Its bytes so far. */
     bool receiving;         /**< A package is coming in. */
+    bool failed;            /**< The whole app in the active slot threw as it started. */
+    bool stopped;           /**< That app was stopped for a package going into its slot. */
 } ErSlotReload;
 
 /*----------------------------------------------------------------------------------------------------------------------

@@ -87,6 +87,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - The ESP32-S3 example's Flow B hot reload firmware boots again: its main stack no longer takes the internal RAM
   the build needs.
 - The ESP32-2432S028R example's hot reload firmware boots again: its receiver comes from the heap.
+- A Flow B package whose effects keep queuing each other faults as an update loop in place of hanging.
 
 ## [0.27.0] - 2026-12-02
 ### Changed
