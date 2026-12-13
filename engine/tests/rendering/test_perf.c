@@ -239,13 +239,25 @@ static int check_phase_split(int screen)
     if (perf_frame.phase_us[ER_PERF_PHASE_RASTER] == 0U)
         return fail("idle frame did not time the raster phase (the damage pre-pass still runs)");
 
-    /* A recolour changes no layout input, yet er_node_set_props conservatively marks layout dirty, so
-     * the solver DOES run again. Worth pinning: this is precisely the kind of cost the split is here
-     * to make visible — the frame is not "just a repaint" and the numbers must not pretend it is. */
+    /* A recolour changes no layout input, so the solver stays out of the frame. */
     recolour(box, 0xFF22CC88U);
     frame();
     if (!er_perf_get_last(&perf_frame))
         return fail("no frame recorded for the recolour frame");
+    if (perf_frame.phase_us[ER_PERF_PHASE_LAYOUT] != 0U)
+        return fail("a recolour reported layout time although the solver never ran");
+
+    /* A new size is a layout input: the solver runs again and its time is the layout phase's. */
+    ERProps wider = props_default();
+    wider.width = 40;
+    wider.height = 30;
+    wider.margin_left = 20;
+    wider.margin_top = 20;
+    wider.background_color = 0xFF22CC88U;
+    er_node_set_props(box, &wider);
+    frame();
+    if (!er_perf_get_last(&perf_frame))
+        return fail("no frame recorded for the resize frame");
     if (perf_frame.phase_us[ER_PERF_PHASE_LAYOUT] != g_step)
         return fail("a setProps-driven relayout was not attributed to the layout phase");
 

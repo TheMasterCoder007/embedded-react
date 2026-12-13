@@ -40,6 +40,15 @@
 #include <stddef.h>
 #include <string.h>
 
+/* Test builds: check every subtree layout pass against a whole one. */
+#ifndef ERUI_LAYOUT_VERIFY
+#define ERUI_LAYOUT_VERIFY 0
+#endif
+#if ERUI_LAYOUT_VERIFY
+#include <stdio.h>
+#include <stdlib.h>
+#endif
+
 /* Occlusion culling: skip layers that a fully opaque node painted on top of them completely covers.
  * On by default (the engine CMake plumbs the option through); the fallback keeps consumers that
  * compile the sources directly — the ESP-IDF / Pico components — from having to know about it. */
@@ -354,7 +363,15 @@ static ERDamageSet s_removed_set;
  * a tree mutation, or a node destroy). Animations mutate render-only props and never set this,
  * so a static or purely animation-driven frame skips the entire layout pass. Initialised true
  * so the first commit always lays out. */
-static bool s_layout_dirty = true;
+static bool s_layout_all = true;
+
+/** @brief Subtrees a commit can re-solve on their own before it falls back to the whole tree. */
+#define ER_LAYOUT_ROOTS_MAX 8
+
+/* The subtrees to re-solve when the whole tree does not need it: each is a node whose own box
+ * cannot change with what is inside it (er_layout_solve_root). */
+static uint16_t s_layout_roots[ER_LAYOUT_ROOTS_MAX];
+static uint8_t s_layout_root_count = 0;
 /* Cached subtree paint bounds (sub_* / subtree_prunable) need recomputing, but nothing moved: set by
  * er_request_subtree_bounds_pass() so an animation-only frame can refresh them without a layout pass. */
 static bool s_subtree_bounds_dirty = false;
@@ -851,22 +868,63 @@ static void mark_reflow_upward(ERNode* node)
     }
 }
 
-/**
- * @brief Flags the scene as needing a layout pass on the next er_commit().
- *
- * Called from every mutation that can change a node's computed rect: prop sets, text-span
- * changes, tree append/remove, root changes, and node destruction. Render-only mutations
- * (animations, scroll offset, cursor blink) deliberately do NOT call this, so frames that
- * only repaint without moving anything skip the layout pass entirely.
- */
-static void mark_layout_dirty(void)
+/** @brief Flags the whole scene as needing a layout pass on the next er_commit(). */
+static void mark_layout_all(void)
 {
-    s_layout_dirty = true;
+    s_layout_all = true;
 }
 
-void er_request_layout_pass(void)
+/**
+ * @brief Flags the subtree a change can move as needing layout on the next er_commit().
+ *
+ * Called from every mutation that can change a node's computed rect: prop sets, text-span
+ * changes, tree append/remove and node destruction. Render-only mutations (animations, scroll
+ * offset, cursor blink) deliberately do NOT call this, so frames that only repaint without moving
+ * anything skip the layout pass entirely.
+ *
+ * @param[in] node  Node the change is at. For a change to a node's own style, pass its parent.
+ */
+static void mark_layout_from(ERNode* node)
 {
-    mark_layout_dirty();
+    if (s_layout_all)
+        return;
+    if (!node)
+    {
+        s_layout_all = true;
+        return;
+    }
+    /* A hidden subtree has no rects to keep right: showing it lays it out. The root has no parent to
+     * show it from, so it is never skipped. */
+    if (node->subtree_hidden && node->tag != s_root_tag)
+        return;
+
+    const ERNode* solve_root = er_layout_solve_root(node);
+    const ERNode* top = solve_root;
+    for (const ERNode* parent = er_get_node(top->parent_tag); parent; parent = er_get_node(top->parent_tag))
+        top = parent;
+    /* A subtree outside the scene is laid out when it is attached. */
+    if (top->tag != s_root_tag)
+        return;
+    if (solve_root == top)
+    {
+        s_layout_all = true;
+        return;
+    }
+
+    for (uint8_t root_index = 0; root_index < s_layout_root_count; root_index++)
+        if (s_layout_roots[root_index] == solve_root->tag)
+            return;
+    if (s_layout_root_count == ER_LAYOUT_ROOTS_MAX)
+    {
+        s_layout_all = true;
+        return;
+    }
+    s_layout_roots[s_layout_root_count++] = solve_root->tag;
+}
+
+void er_request_layout_pass(ERNode* node)
+{
+    mark_layout_from(node);
 }
 
 void er_request_subtree_bounds_pass(void)
@@ -2117,9 +2175,10 @@ static bool s_prune_ok = false;
  * er_request_subtree_bounds_pass() asks; otherwise the previous layout's bounds remain valid because
  * positions do not move.
  *
- * @param[in,out] node  Node whose subtree bounds to (re)compute.
+ * @param[in,out] node     Node whose subtree bounds to (re)compute.
+ * @param[in]     descend  Recompute the descendants first. Otherwise the children's cached bounds are used.
  */
-static void compute_subtree_bounds(ERNode* node)
+static void update_subtree_bounds(ERNode* node, bool descend)
 {
     if (!node)
         return;
@@ -2156,7 +2215,8 @@ static void compute_subtree_bounds(ERNode* node)
             child_tag = child->next_sibling_tag;
             continue;
         }
-        compute_subtree_bounds(child);
+        if (descend)
+            update_subtree_bounds(child, true);
         if (child->subtree_complex_transform)
             complex_transform = true;
         if (!clips)
@@ -2182,6 +2242,41 @@ static void compute_subtree_bounds(ERNode* node)
     node->subtree_height = (int16_t)(bottom - top);
     node->subtree_prunable = prunable;
     node->subtree_complex_transform = complex_transform;
+}
+
+/**
+ * @brief Recomputes cached subtree paint bounds for the whole subtree (post-order).
+ *
+ * @param[in,out] node  Node whose subtree bounds to (re)compute.
+ */
+static void compute_subtree_bounds(ERNode* node)
+{
+    update_subtree_bounds(node, true);
+}
+
+/**
+ * @brief Recomputes cached subtree paint bounds after layout ran for one subtree only.
+ *
+ * The subtree is recomputed, then each ancestor from its children's cached bounds, up to the first
+ * one that comes out the same.
+ *
+ * @param[in,out] subtree  Root of the subtree that was laid out.
+ */
+static void refresh_subtree_bounds_from(ERNode* subtree)
+{
+    compute_subtree_bounds(subtree);
+    for (ERNode* ancestor = er_get_node(subtree->parent_tag); ancestor; ancestor = er_get_node(ancestor->parent_tag))
+    {
+        const int16_t before_x = ancestor->subtree_x, before_y = ancestor->subtree_y;
+        const int16_t before_width = ancestor->subtree_width, before_height = ancestor->subtree_height;
+        const bool before_prunable = ancestor->subtree_prunable;
+        const bool before_complex = ancestor->subtree_complex_transform;
+        update_subtree_bounds(ancestor, false);
+        if (before_x == ancestor->subtree_x && before_y == ancestor->subtree_y
+            && before_width == ancestor->subtree_width && before_height == ancestor->subtree_height
+            && before_prunable == ancestor->subtree_prunable && before_complex == ancestor->subtree_complex_transform)
+            break;
+    }
 }
 
 /* Banded opacity compositing: when a composite region exceeds one scratch strip, the subtree
@@ -4292,6 +4387,86 @@ static void dispatch_layout_events(ERNode* node, ERLayoutRect parent_rect)
     }
 }
 
+/**
+ * @brief Lays the whole tree out from the root and anchors every child knob.
+ *
+ * @param[in,out] root  The scene root.
+ */
+static void layout_whole_tree(ERNode* root)
+{
+    int16_t root_width = (root->layout.width != ER_LAYOUT_AUTO) ? root->layout.width : 0;
+    int16_t root_height = (root->layout.height != ER_LAYOUT_AUTO) ? root->layout.height : 0;
+    if (s_bounds_width > 0 && root_width > s_bounds_width)
+        root_width = s_bounds_width;
+    if (s_bounds_height > 0 && root_height > s_bounds_height)
+        root_height = s_bounds_height;
+
+    er_layout_compute(s_root_tag, root_width, root_height);
+    anchor_arc_children(root);
+}
+
+/**
+ * @brief Picks a marked subtree for this commit's layout.
+ *
+ * @param[in] roots       Tags of the marked subtrees.
+ * @param[in] root_count  Number of tags in roots.
+ * @param[in] root_index  Index into roots.
+ *
+ * @return The subtree's root, or NULL when it needs no pass of its own: it is gone, hidden, outside
+ *         the scene, or inside another marked subtree.
+ */
+static ERNode* layout_root_to_solve(const uint16_t* roots, uint8_t root_count, uint8_t root_index)
+{
+    ERNode* subtree = er_get_node(roots[root_index]);
+    if (!subtree || subtree->subtree_hidden)
+        return NULL;
+    const ERNode* top = subtree;
+    for (const ERNode* parent = er_get_node(top->parent_tag); parent; parent = er_get_node(top->parent_tag))
+    {
+        for (uint8_t other_index = 0; other_index < root_count; other_index++)
+            if (roots[other_index] == parent->tag)
+                return NULL;
+        top = parent;
+    }
+    return (top != subtree && top->tag == s_root_tag) ? subtree : NULL;
+}
+
+#if ERUI_LAYOUT_VERIFY
+/**
+ * @brief Test builds: lays the whole tree out after a subtree pass and stops if any rect differs.
+ *
+ * @param[in,out] root  The scene root.
+ */
+static void layout_verify_against_whole_tree(ERNode* root)
+{
+    static ERLayoutRect subtree_pass_rects[ERUI_MAX_NODES];
+    for (uint16_t tag = 0U; tag < (uint16_t)ERUI_MAX_NODES; tag++)
+        subtree_pass_rects[tag] = s_nodes[tag].computed;
+    layout_whole_tree(root);
+    for (uint16_t tag = 0U; tag < (uint16_t)ERUI_MAX_NODES; tag++)
+    {
+        const ERLayoutRect* partial = &subtree_pass_rects[tag];
+        const ERLayoutRect* whole = &s_nodes[tag].computed;
+        if (!s_nodes[tag].in_use
+            || (partial->x == whole->x && partial->y == whole->y && partial->width == whole->width
+                && partial->height == whole->height))
+            continue;
+        fprintf(stderr,
+                "layout verify: node %u is %d,%d %dx%d after a subtree pass, %d,%d %dx%d after a whole one\n",
+                (unsigned)tag,
+                partial->x,
+                partial->y,
+                partial->width,
+                partial->height,
+                whole->x,
+                whole->y,
+                whole->width,
+                whole->height);
+        abort();
+    }
+}
+#endif
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -4550,7 +4725,10 @@ void er_node_destroy(ERNode* node)
 #endif
     }
     /* A destroyed node that was still linked into the tree changes its siblings' layout. */
-    mark_layout_dirty();
+    if (node->tag == s_root_tag)
+        mark_layout_all();
+    else if (node->parent_tag != ER_INVALID_TAG)
+        mark_layout_from(er_get_node(node->parent_tag));
     /* Guard against overflow (would only occur on a double-free bug in the caller). */
     if (s_free_count < (uint16_t)ERUI_MAX_NODES)
         s_free_list[s_free_count++] = node->tag;
@@ -4766,6 +4944,44 @@ static uint32_t visual_props_hash(const ERProps* props)
                        props_range_hash32(props, offsetof(ERProps, spans) + sizeof(props->spans), sizeof(ERProps)));
 }
 
+/**
+ * @brief Hashes what a node's props give the layout pass to measure besides its layout block.
+ *
+ * A Text is sized by its glyphs, so its strings and font fields count; its colour does not. A
+ * TextInput that grows with its lines is sized by its font and border.
+ */
+static uint32_t measured_props_hash(const ERNode* node, const ERProps* props)
+{
+    if (node->type == ER_NODE_TEXT_INPUT)
+    {
+        /* Its lines are as tall as its font and as wide as its box less the border. */
+        uint32_t input_hash = string_hash32(props->font_family);
+        input_hash = FNV1A32_MIX(input_hash, props->font_size);
+        return FNV1A32_MIX(input_hash, (uint16_t)props->border_width);
+    }
+    if (node->type != ER_NODE_TEXT)
+        return FNV1A32_OFFSET_BASIS;
+    uint32_t hash = string_hash32(props->text);
+    hash = FNV1A32_MIX(hash, string_hash32(props->font_family));
+    hash = FNV1A32_MIX(hash, props->font_size);
+    hash = FNV1A32_MIX(hash, props->font_weight);
+    hash = FNV1A32_MIX(hash, props->font_style);
+    hash = FNV1A32_MIX(hash, props->number_of_lines);
+    hash = FNV1A32_MIX(hash, (uint16_t)props->line_height);
+    hash = FNV1A32_MIX(hash, (uint16_t)props->letter_spacing);
+    const uint8_t span_count = (props->span_count < ER_TEXT_MAX_SPANS) ? props->span_count : (uint8_t)ER_TEXT_MAX_SPANS;
+    for (uint8_t span_index = 0; span_index < span_count; span_index++)
+    {
+        const ERTextSpan* span = &props->spans[span_index];
+        hash = FNV1A32_MIX(hash, string_hash32(span->text));
+        hash = FNV1A32_MIX(hash, span->font_size);
+        hash = FNV1A32_MIX(hash, span->font_weight);
+        hash = FNV1A32_MIX(hash, span->font_style);
+        hash = FNV1A32_MIX(hash, (uint16_t)span->letter_spacing);
+    }
+    return FNV1A32_MIX(hash, span_count);
+}
+
 bool er_node_set_props(ERNode* node, const ERProps* props)
 {
     if (!node || !props)
@@ -4775,7 +4991,8 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
      * applied (e.g. React re-running a render with freshly-allocated but equal inline-style objects).
      * The field copies below still run so all derived state stays correct; only the expensive dirty
      * marking is gated, so an unchanged node doesn't drag the whole screen into a repaint. */
-    const uint32_t layout_hash = props_hash32(props, ER_PROPS_LAYOUT_BYTES);
+    const uint32_t layout_hash =
+        FNV1A32_MIX(props_hash32(props, ER_PROPS_LAYOUT_BYTES), measured_props_hash(node, props));
     const uint32_t visual_hash = visual_props_hash(props);
     const bool first_update = !node->has_props_hash;
     const bool layout_changed = first_update || layout_hash != node->layout_props_hash;
@@ -4792,6 +5009,10 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     /* Same idea for overflow, and read HERE because the cached subtree paint bounds it is compared
      * against are still the pre-change ones (see the settle below). */
     const bool previous_clips = node_clips_children(node);
+
+    /* Compared after the copy: only a spec that changed can move this node among its siblings. */
+    ERLayoutSpec previous_spec;
+    memcpy(&previous_spec, &node->layout, sizeof(previous_spec));
 
     /* Copy all layout fields. */
     ERLayoutSpec* spec = &node->layout;
@@ -5032,6 +5253,9 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             strncpy(arc_props->image_name, props->image_name, ER_IMAGE_NAME_MAX);
             arc_props->image_name[ER_IMAGE_NAME_MAX] = '\0';
             const bool shape_changed = (memcmp(&before, arc_props, sizeof(before)) != 0);
+            /* A child knob sits where the arc's shape puts it. */
+            if (shape_changed && (before.knob == ER_ARC_KNOB_CHILD || arc_props->knob == ER_ARC_KNOB_CHILD))
+                mark_layout_from(node);
             /* A native drag owns the value while the finger is down: a React re-render mid-drag (e.g. the
              * readout updating from onChange) must not snap the knob back to the value it rendered with. */
             if (node->arc_drag_finger < 0)
@@ -5078,6 +5302,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.text_input.placeholder_color = props->placeholder_color;
             node->props.text_input.cursor_color = props->cursor_color;
             node->props.text_input.editable = props->editable ? 1U : 0U;
+            const bool wrapped_before = input_is_multiline(node);
             node->props.text_input.secure = props->secure_text_entry ? 1U : 0U;
             if (node->props.text_input.keyboard_type != props->keyboard_type)
             {
@@ -5097,11 +5322,10 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.text_input.max_length = props->max_length;
             node->props.text_input.return_key = props->return_key_type;
             node->props.text_input.submit_behavior = props->submit_behavior;
-            if (node->props.text_input.multiline != (props->multiline ? 1U : 0U))
-            {
-                node->props.text_input.multiline = props->multiline ? 1U : 0U;
-                mark_layout_dirty(); /* its height follows its lines */
-            }
+            node->props.text_input.multiline = props->multiline ? 1U : 0U;
+            /* A secure input stays on one line, so either prop can change whether it wraps. */
+            if (input_is_multiline(node) != wrapped_before)
+                mark_layout_from(node); /* its height follows its lines */
             /* The done keys on screen are this input's: the next commit repaints them. */
             if (node->tag == s_focused_input_tag)
                 s_keyboard_return_key = input_return_key(node);
@@ -5130,9 +5354,10 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
      * the node back to its static value mid-animation. No-op when nothing is bound to this node. */
     er_animation_reapply_bound(node);
 
-    /* Props may change layout inputs (size, flex, margins, text content/font). Conservatively
-     * request a layout pass; only when something actually changed (see the hash gate above) —
-     * an identical setProps invalidates nothing.
+    /* Props may change layout inputs (size, flex, margins, text content/font). Layout is asked for
+     * only when one of them did, and only for the subtree the change can move: a changed spec can
+     * move the node among its siblings, so it starts at the parent, while a Text's new glyphs or a
+     * growing TextInput's font start at the node itself.
      *
      * How the node is DAMAGED, though, splits on which half of the props moved:
      *
@@ -5148,9 +5373,17 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
      *
      * A node that has never painted is always treated as a visual change: nothing can be "moved"
      * relative to a paint that never happened, so its box is the only thing that can put it on screen. */
+    if (first_update || memcmp(&previous_spec, &node->layout, sizeof(previous_spec)) != 0)
+    {
+        ERNode* parent = er_get_node(node->parent_tag);
+        mark_layout_from(parent ? parent : node);
+    }
+    else if (layout_changed && (node->type == ER_NODE_TEXT || er_text_input_grows(node)))
+    {
+        mark_layout_from(node);
+    }
     if (props_changed)
     {
-        mark_layout_dirty();
         if (visual_changed || !node->has_last_paint)
             er_mark_dirty_upward(node);
         else
@@ -5344,7 +5577,7 @@ void er_text_input_set_text(ERNode* node, const char* text)
     strncpy(er_input_text(node), text, ER_TEXT_MAX);
     er_input_text(node)[ER_TEXT_MAX] = '\0';
     if (input_grown_lines(node) != lines_before)
-        mark_layout_dirty();
+        mark_layout_from(node);
     if (node->is_focused)
     {
         /* A cursor at the end stays there; one in the text stays where it is, on a whole character. */
@@ -5431,7 +5664,7 @@ void er_node_set_text_spans(ERNode* node, const ERTextSpan* spans, uint8_t count
     const bool single_line = (node->props.text.number_of_lines == 1U);
     if (!(pinned_width && (single_line || pinned_height)))
     {
-        mark_layout_dirty();
+        mark_layout_from(node);
     }
     er_mark_dirty_upward(node);
 }
@@ -5469,7 +5702,7 @@ void er_drop_text(const char* string)
         {
             /* The next props compare against nothing, so the same string counts as a change. */
             node->has_props_hash = false;
-            mark_layout_dirty();
+            mark_layout_from(node);
             er_mark_dirty_upward(node);
         }
     }
@@ -6066,7 +6299,7 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
     {
         er_mark_dirty_upward(node);
         if (input_grown_lines(node) != lines_before)
-            mark_layout_dirty();
+            mark_layout_from(node);
         const EREventHandler* handler = &node->events[ER_EVENT_CHANGE_TEXT];
         if (handler->callback)
         {
@@ -7003,6 +7236,7 @@ static void tree_detach(ERNode* child)
     ERNode* parent = er_get_node(child->parent_tag);
     if (!parent)
         return;
+    mark_layout_from(parent); /* the parent it leaves closes up around the gap */
 
     if (parent->first_child_tag == child->tag)
     {
@@ -7060,7 +7294,7 @@ void er_tree_append_child(ERNode* parent, ERNode* child)
 
     child->next_sibling_tag = ER_INVALID_TAG;
     mark_reflow_upward(parent);
-    mark_layout_dirty();
+    mark_layout_from(parent);
     propagate_hidden(child, parent->subtree_hidden);
 }
 
@@ -7111,7 +7345,7 @@ void er_tree_insert_before(ERNode* parent, ERNode* child, ERNode* before)
     }
 
     mark_reflow_upward(parent); /* the chain above must repaint too — see er_tree_append_child */
-    mark_layout_dirty();
+    mark_layout_from(parent);
     propagate_hidden(child, parent->subtree_hidden);
 }
 
@@ -7127,7 +7361,7 @@ void er_tree_remove_child(ERNode* parent, ERNode* child)
     tree_detach(child);
     child->parent_tag = ER_INVALID_TAG;
     mark_reflow_upward(parent); /* the chain above must repaint too — see er_tree_append_child */
-    mark_layout_dirty();
+    mark_layout_from(parent);
     propagate_hidden(child, true);
 }
 
@@ -7136,11 +7370,11 @@ void er_tree_set_root(ERNode* root)
     if (!root)
     {
         s_root_tag = ER_INVALID_TAG;
-        mark_layout_dirty();
+        mark_layout_all();
         return;
     }
     s_root_tag = root->tag;
-    mark_layout_dirty();
+    mark_layout_all();
     propagate_hidden(root, false); /* a new root is on screen: its subtree is no longer detached */
     er_force_full_repaint();       /* whole new scene: repaint everything */
 }
@@ -7150,7 +7384,7 @@ void er_set_screen_bounds(int width, int height)
     /* A size past int16 is the largest limit there is. 0 would mean no limit at all. */
     s_bounds_width = width <= 0 ? 0 : width > INT16_MAX ? INT16_MAX : (int16_t)width;
     s_bounds_height = height <= 0 ? 0 : height > INT16_MAX ? INT16_MAX : (int16_t)height;
-    mark_layout_dirty();
+    mark_layout_all();
     er_force_full_repaint();
 }
 
@@ -7189,7 +7423,8 @@ void er_reset(void)
     er_damage_set_clear(&s_removed_set);
     er_damage_set_clear(&s_last_paint_set);
     s_force_full_repaint = true;
-    s_layout_dirty = true;
+    s_layout_all = true;
+    s_layout_root_count = 0;
     s_subtree_bounds_dirty = false; /* the next commit's layout pass recomputes them */
     s_measure_all = true;
     s_orphan_dirty = false;
@@ -7511,32 +7746,70 @@ void er_commit(void)
 #endif
 
     /* Layout fast path: the flex solver and per-Text-node measurement only run when something
-     * that affects a computed rect changed since the last commit (mark_layout_dirty), or when a
+     * that affects a computed rect changed since the last commit (mark_layout_from), or when a
      * LayoutAnimation config is pending and must be evaluated against fresh rects. Animations
      * mutate render-only props and never move computed rects, so a static or animation-only frame
      * skips this whole block — the computed rects from the previous layout remain valid, and the
      * post-layout passes that read them would produce identical results, so they are simply not
      * re-run. render_tree() below still runs every commit to repaint dirty nodes. */
-    const bool layout_ran = (s_layout_dirty || er_layout_animation_has_pending());
-    if (layout_ran)
+    /* The requests are taken before any layout handler runs, so one a handler makes waits for the next
+     * commit instead of being dropped with these. */
+    const bool layout_whole = (s_layout_all || er_layout_animation_has_pending());
+    uint16_t marked_roots[ER_LAYOUT_ROOTS_MAX];
+    const uint8_t marked_root_count = layout_whole ? 0U : s_layout_root_count;
+    memcpy(marked_roots, s_layout_roots, sizeof(marked_roots));
+    s_layout_all = false;
+    s_layout_root_count = 0;
+    if (layout_whole)
     {
         ER_PERF_BEGIN(ER_PERF_PHASE_LAYOUT);
-        int16_t root_width = (root->layout.width != ER_LAYOUT_AUTO) ? root->layout.width : 0;
-        int16_t root_height = (root->layout.height != ER_LAYOUT_AUTO) ? root->layout.height : 0;
-        if (s_bounds_width > 0 && root_width > s_bounds_width)
-            root_width = s_bounds_width;
-        if (s_bounds_height > 0 && root_height > s_bounds_height)
-            root_height = s_bounds_height;
-
-        er_layout_compute(s_root_tag, root_width, root_height);
-        anchor_arc_children(root);
+        layout_whole_tree(root);
         refresh_scroll_content_sizes(root);
         er_layout_animation_post_layout(root);
         dispatch_layout_events(root, (ERLayoutRect){0});
         compute_subtree_bounds(root); /* refresh cached prune bounds; stay valid through static frames */
         s_subtree_bounds_dirty = false;
 
-        s_layout_dirty = false;
+        s_layout_pass_count++;
+        ER_PERF_END(ER_PERF_PHASE_LAYOUT);
+    }
+    else if (marked_root_count > 0U)
+    {
+        /* Only the marked subtrees are solved: each keeps its box, so nothing outside it moves. */
+        ER_PERF_BEGIN(ER_PERF_PHASE_LAYOUT);
+        ERNodeRef solved_refs[ER_LAYOUT_ROOTS_MAX];
+        int solved_count = 0;
+        for (uint8_t root_index = 0; root_index < marked_root_count; root_index++)
+        {
+            ERNode* subtree = layout_root_to_solve(marked_roots, marked_root_count, root_index);
+            if (!subtree)
+                continue;
+            er_layout_compute_subtree(subtree->tag);
+            anchor_arc_children(subtree);
+            solved_refs[solved_count++] = er_node_ref(subtree);
+        }
+#if ERUI_LAYOUT_VERIFY
+        layout_verify_against_whole_tree(root);
+#endif
+        for (int solved_index = 0; solved_index < solved_count; solved_index++)
+        {
+            /* Looked up again each time: a layout handler of an earlier subtree may have destroyed this one. */
+            ERNode* subtree = er_node_deref(solved_refs[solved_index]);
+            if (!subtree)
+                continue;
+            const ERNode* parent = er_get_node(subtree->parent_tag);
+            refresh_scroll_content_sizes(subtree);
+            if (!s_subtree_bounds_dirty)
+                refresh_subtree_bounds_from(subtree);
+            /* Only these nodes can have moved: the damage pre-pass measures them and no others. */
+            mark_descendants_changed(subtree);
+            er_layout_animation_post_layout(subtree);
+            dispatch_layout_events(subtree, parent ? parent->computed : (ERLayoutRect){0});
+        }
+        if (s_subtree_bounds_dirty)
+            compute_subtree_bounds(root);
+        s_subtree_bounds_dirty = false;
+
         s_layout_pass_count++;
         ER_PERF_END(ER_PERF_PHASE_LAYOUT);
     }
@@ -7729,9 +8002,10 @@ void er_commit(void)
                                    render_bottom);
         }
 #endif
-        /* A node moves on screen when layout runs, or when it or an ancestor changes (a scroll, a translate).
-         * On any other commit a clean node under clean ancestors is where it was painted, and is not measured. */
-        const bool measure_all = s_measure_all || layout_ran || er_layout_animation_is_active();
+        /* A node moves on screen when layout runs over it, or when it or an ancestor changes (a scroll, a
+         * translate). On any other commit a clean node under clean ancestors is where it was painted, and is
+         * not measured. A layout pass over a few subtrees flagged their nodes itself. */
+        const bool measure_all = s_measure_all || layout_whole || er_layout_animation_is_active();
         s_measure_all = false;
         if (!measure_all)
         {

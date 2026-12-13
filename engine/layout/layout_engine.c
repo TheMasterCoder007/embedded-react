@@ -2000,21 +2000,127 @@ compute_layout(const uint16_t tag, const int16_t width, const int16_t height, co
     }
 }
 
-/*----------------------------------------------------------------------------------------------------------------------
- - Functions: Public
- ---------------------------------------------------------------------------------------------------------------------*/
-
-void er_layout_compute(uint16_t root_tag, int16_t width, int16_t height)
+/** @brief Whether an inset edge is set, as inset_px() reads it. */
+static bool inset_is_set(const int16_t pixels, const float percent)
 {
-    /* Advance the measure-cache generation so every measure_content() call this pass
-     * starts with a clean slate. gen 0 is reserved as "never valid" (a fresh
-     * s_measure_cache is zero-initialized), so skip it on wraparound; a wrap also means
-     * every table slot could coincidentally hold stale gen 1 already, so clear it. */
+    return (percent != 0.0f && percent == percent) || pixels != ER_LAYOUT_AUTO;
+}
+
+/**
+ * @brief Whether Pass 7 sizes an absolute child without measuring what is inside it.
+ *
+ * @param[in] spec  The child's layout spec.
+ *
+ * @return true when each axis has a length, a percentage or both of its insets.
+ */
+static bool absolute_is_pinned(const ERLayoutSpec* spec)
+{
+    const bool width_pinned =
+        spec->width != ER_LAYOUT_AUTO || spec->width_percent > 0.0f
+        || (inset_is_set(spec->left, spec->left_percent) && inset_is_set(spec->right, spec->right_percent));
+    const bool height_pinned =
+        spec->height != ER_LAYOUT_AUTO || spec->height_percent > 0.0f
+        || (inset_is_set(spec->top, spec->top_percent) && inset_is_set(spec->bottom, spec->bottom_percent));
+    return width_pinned && height_pinned;
+}
+
+/**
+ * @brief Whether a flow child's box comes from its parent's box alone, never from what is inside it.
+ *
+ * Holds only while the parent's own box is settled. The main size needs a basis, a length or a
+ * percentage, so Pass 1 never measures it. The cross size needs a length, a percentage or an
+ * aspect ratio, or the child is stretched across a single line, which takes the parent's cross size.
+ *
+ * @param[in] parent_spec  The parent's layout spec.
+ * @param[in] child_spec   The child's layout spec.
+ *
+ * @return true when the child's contents cannot change its box.
+ */
+static bool flow_box_follows_parent(const ERLayoutSpec* parent_spec, const ERLayoutSpec* child_spec)
+{
+    const bool is_row = is_row_dir(parent_spec->flex_direction);
+    const bool main_set = child_spec->flex_basis_percent > 0.0f || child_spec->flex_basis != ER_LAYOUT_AUTO
+                          || (is_row ? child_spec->width_percent : child_spec->height_percent) > 0.0f
+                          || (is_row ? child_spec->width : child_spec->height) != ER_LAYOUT_AUTO;
+    if (!main_set)
+        return false;
+    if ((is_row ? child_spec->height_percent : child_spec->width_percent) > 0.0f
+        || (is_row ? child_spec->height : child_spec->width) != ER_LAYOUT_AUTO || child_spec->aspect_ratio > 0.0f)
+        return true;
+    uint8_t align = (child_spec->align_self != ER_ALIGN_AUTO) ? child_spec->align_self : parent_spec->align_items;
+    if (align == ER_ALIGN_AUTO)
+        align = ER_ALIGN_STRETCH;
+    return parent_spec->flex_wrap == ER_WRAP_NOWRAP && align == ER_ALIGN_STRETCH;
+}
+
+/** @brief Starts a new pass for the measure cache. */
+static void next_measure_generation(void)
+{
+    /* Generation 0 is "never valid" (a fresh s_measure_cache is zeroed), so skip it on wraparound.
+     * A wrap also means a slot could hold a stale generation 1 already, so clear the table. */
     s_measure_generation++;
     if (s_measure_generation == 0U)
     {
         memset(s_measure_cache, 0, sizeof(s_measure_cache));
         s_measure_generation = 1U;
     }
+}
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Functions: Public
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+ERNode* er_layout_solve_root(ERNode* node)
+{
+    /* Lowest node of an unbroken run of boxes that follow their parents' boxes. It is the answer
+     * once the run reaches a box that is settled on its own. */
+    ERNode* run_start = NULL;
+    for (;;)
+    {
+        ERNode* parent = er_get_node(node->parent_tag);
+        if (!parent)
+            return run_start ? run_start : node;
+
+        const ERLayoutSpec* spec = &node->layout;
+        if (spec->display == ER_DISPLAY_NONE)
+        {
+            run_start = NULL;
+        }
+        else if (spec->position == ER_POSITION_ABSOLUTE)
+        {
+            /* Nothing measures an absolute child, so its parent's box cannot change either way. */
+            if (absolute_is_pinned(spec))
+                return run_start ? run_start : node;
+            return parent;
+        }
+        else if (spec->width != ER_LAYOUT_AUTO && spec->height != ER_LAYOUT_AUTO)
+        {
+            return run_start ? run_start : node;
+        }
+        else if (flow_box_follows_parent(&parent->layout, spec))
+        {
+            if (!run_start)
+                run_start = node;
+        }
+        else
+        {
+            run_start = NULL;
+        }
+        node = parent;
+    }
+}
+
+void er_layout_compute_subtree(uint16_t tag)
+{
+    const ERNode* node = er_get_node(tag);
+    if (!node)
+        return;
+    next_measure_generation();
+    compute_layout(tag, node->computed.width, node->computed.height, node->computed.x, node->computed.y);
+}
+
+void er_layout_compute(uint16_t root_tag, int16_t width, int16_t height)
+{
+    next_measure_generation();
     compute_layout(root_tag, width, height, 0, 0);
 }

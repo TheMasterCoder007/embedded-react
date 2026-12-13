@@ -52,7 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S engine -B engine/build-ci -DERUI_PROFILE=DESKTOP
+        run: cmake -S engine -B engine/build-ci -DERUI_PROFILE=DESKTOP -DERUI_LAYOUT_VERIFY=ON
       - name: Build
         run: cmake --build engine/build-ci
       - name: Test
@@ -153,7 +153,7 @@ jobs:
       # the test injects a zero-returning allocator to reproduce the mechanism instead. A shadow in the bridge
       # is an error, through a CMake option rather than CFLAGS, which would reach QuickJS's own shadows.
       - name: Configure
-        run: cmake -S bridges/quickjs -B bridges/quickjs/build-ci -DCMAKE_BUILD_TYPE=Release -DER_BRIDGE_WERROR_SHADOW=ON
+        run: cmake -S bridges/quickjs -B bridges/quickjs/build-ci -DCMAKE_BUILD_TYPE=Release -DER_BRIDGE_WERROR_SHADOW=ON -DERUI_LAYOUT_VERIFY=ON
       - name: Build
         run: cmake --build bridges/quickjs/build-ci -j
       - name: Test
