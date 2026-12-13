@@ -19,10 +19,12 @@ import {describe, expect, it} from 'vitest';
 import {compilePackage} from '../compile.mts';
 import {FunctionBuilder, OP} from '../compiler/package/bytecode.mts';
 import {PaintField, Table} from '../compiler/package/format.mts';
+import {ByteWriter} from '../compiler/package/writer.mts';
 import type {CompileOptions} from '../compiler/options.mts';
 
-// A drawing with more paints than a byte indexes: its fixed paints keep their places, and a paint state sets past
-// 255 is refused, as VPAINT takes the index in a byte.
+// Values too big for their field are refused, never wrapped: instruction operands, a package's byte and 16-bit
+// fields, and a drawing with more paints than a byte indexes, whose fixed paints keep their places while a paint
+// state sets past 255 is refused, as VPAINT takes the index in a byte.
 
 const OPTIONS: CompileOptions = {
   filename: 'App.tsx',
@@ -180,5 +182,26 @@ describe('the bytecode builder', () => {
       (OP.LOADI.code | 0xff00 | (0x8000 << 16)) >>> 0,
       (OP.LOADK.code | (0xffff << 16)) >>> 0,
     ]);
+  });
+});
+
+describe('the package writer', () => {
+  it('refuses a value too big for its field, rather than wrapping it', () => {
+    const writer = new ByteWriter();
+    expect(() => writer.u8(256)).toThrow(
+      'AOT internal: a package field holds 0 to 255, not 256',
+    );
+    expect(() => writer.u8(-1)).toThrow(/0 to 255, not -1/);
+    expect(() => writer.u16(0x10000)).toThrow(/0 to 65535, not 65536/);
+    expect(() => writer.u16(-1)).toThrow(/0 to 65535, not -1/);
+    expect(() => writer.u16(2.5)).toThrow(/0 to 65535, not 2.5/);
+    expect(writer.length).toBe(0);
+  });
+
+  it('takes the largest value each field holds', () => {
+    const writer = new ByteWriter();
+    writer.u8(0xff);
+    writer.u16(0xffff);
+    expect([...writer.done()]).toEqual([0xff, 0xff, 0xff]);
   });
 });

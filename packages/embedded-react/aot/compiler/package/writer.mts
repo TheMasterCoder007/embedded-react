@@ -395,11 +395,13 @@ export class ByteWriter {
 
   // Each writer reserves before it touches the buffer, since reserving may replace it.
   u8(value: number): void {
+    checkFits(value, 0, 0xff);
     const at = this.reserve(1);
     this.view.setUint8(at, value);
   }
 
   u16(value: number): void {
+    checkFits(value, 0, 0xffff);
     const at = this.reserve(2);
     this.view.setUint16(at, value, true);
   }
@@ -475,6 +477,21 @@ class Bodies {
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
  ---------------------------------------------------------------------------------------------------------------------*/
+
+/**
+ * Refuses a value too big for its field, which would wrap to another value.
+ *
+ * @param value  The value.
+ * @param min  The field's least value.
+ * @param max  Its greatest.
+ */
+function checkFits(value: number, min: number, max: number): void {
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(
+      `AOT internal: a package field holds ${min} to ${max}, not ${value}`,
+    );
+  }
+}
 
 /**
  * A table with a header array: its count, the `first`/`count` header of each group, then every group's records.
