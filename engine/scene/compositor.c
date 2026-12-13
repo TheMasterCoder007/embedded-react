@@ -73,6 +73,7 @@ static inline bool cursor_blink_on(uint64_t now_ms)
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static ERNode s_nodes[ERUI_MAX_NODES];
+static uint8_t s_node_flagged[ERUI_MAX_NODES];
 static uint16_t s_next_tag = 0;
 static uint16_t s_free_list[ERUI_MAX_NODES]; /**< LIFO stack of destroyed node slots available for reuse. */
 static uint16_t s_free_count = 0;            /**< Number of entries currently in s_free_list. */
@@ -357,6 +358,12 @@ static bool s_layout_dirty = true;
 /* Cached subtree paint bounds (sub_* / subtree_prunable) need recomputing, but nothing moved: set by
  * er_request_subtree_bounds_pass() so an animation-only frame can refresh them without a layout pass. */
 static bool s_subtree_bounds_dirty = false;
+
+/* The last commit did not measure every node, or painted without measuring: the next pre-pass measures them all. */
+static bool s_measure_all = true;
+
+/* The flag sweep left a dirty node under a clean parent. An idle commit walks the tree to reach it. */
+static bool s_orphan_dirty = false;
 
 /* Diagnostic: number of times the layout pass has actually run inside er_commit(). Exposed via
  * er_layout_pass_count() so callers (and tests) can confirm static frames skip layout. */
@@ -775,6 +782,17 @@ void er_display_present(void)
         s_current_buffer = (s_current_buffer + 1) % s_display_buffer_count;
 }
 
+/**
+ * @brief Marks a node for repaint.
+ *
+ * @param[in,out] node  Node to mark.
+ */
+static void set_dirty(ERNode* node)
+{
+    node->dirty = true;
+    s_node_flagged[node->tag] = 1U;
+}
+
 /* Global content generation: advanced by every mutation that changes rendered subtree content
  * (er_mark_dirty_upward and friends). The fade cache stores the generation it captured at; any
  * bump invalidates it. Deliberately coarse — a content change anywhere invalidates the one
@@ -800,7 +818,7 @@ void er_mark_dirty_upward_visual(ERNode* node)
 
     while (node)
     {
-        node->dirty = true;
+        set_dirty(node);
         node = er_get_node(node->parent_tag);
     }
 }
@@ -828,7 +846,7 @@ static void mark_reflow_upward(ERNode* node)
         return; /* same reasoning as er_mark_dirty_upward_visual: a hidden node can never clear it */
     while (node)
     {
-        node->dirty = true;
+        set_dirty(node);
         node = er_get_node(node->parent_tag);
     }
 }
@@ -1327,7 +1345,7 @@ static void propagate_hidden(ERNode* node, bool ancestor_hidden)
         }
         else
         {
-            node->dirty = true;
+            set_dirty(node);
             node->source_dirty = true;
         }
     }
@@ -4421,7 +4439,7 @@ ERNode* er_node_create(ERNodeType type)
     node->next_sibling_tag = ER_INVALID_TAG;
     node->type = type;
     node->in_use = true;
-    node->dirty = true;
+    set_dirty(node);
     node->vector_slot = -1; /* memset cleared it to 0, which is a valid slot; -1 = "no geometry". */
     node->input_slot = input_slot;
 
@@ -5159,6 +5177,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             clip_rect_to_clippers(node, &bounds_x, &bounds_y, &bounds_width, &bounds_height);
             note_vacated_rect(node, bounds_x, bounds_y, bounds_width, bounds_height);
             node->overflow_toggled = true;
+            s_node_flagged[node->tag] = 1U;
         }
         else
         {
@@ -7143,6 +7162,7 @@ void er_reset(void)
      * reset (by a handler that reset the scene mid-dispatch, say) must stop resolving to its old node. */
     for (int tag = 0; tag < (int)ERUI_MAX_NODES; tag++)
         s_nodes[tag].in_use = false;
+    memset(s_node_flagged, 0, sizeof(s_node_flagged));
     for (int slot = 0; slot < (int)ERUI_MAX_TEXT_INPUTS; slot++)
         s_input_buffers[slot].in_use = false;
     s_next_tag = 0;
@@ -7171,6 +7191,8 @@ void er_reset(void)
     s_force_full_repaint = true;
     s_layout_dirty = true;
     s_subtree_bounds_dirty = false; /* the next commit's layout pass recomputes them */
+    s_measure_all = true;
+    s_orphan_dirty = false;
 
     /* Reset the multi-buffer debt: every rotating buffer owes a full frame again (new scene). */
     s_current_buffer = 0;
@@ -7364,6 +7386,38 @@ static void commit_error_screen(void)
     er_damage_set_add(&s_last_paint_set, 0, 0, screen_width, screen_height);
 }
 
+/**
+ * @brief Flags every descendant of a node as possibly moved by it.
+ *
+ * A flagged node's whole subtree is flagged with it, so a subtree that is already flagged is skipped.
+ *
+ * @param[in] changed  Node that changed.
+ */
+static void mark_descendants_changed(const ERNode* changed)
+{
+    ERNode* node = er_get_node(changed->first_child_tag);
+    while (node)
+    {
+        ERNode* next = NULL;
+        if (!node->ancestor_changed)
+        {
+            node->ancestor_changed = true;
+            s_node_flagged[node->tag] = 1U;
+            next = er_get_node(node->first_child_tag);
+        }
+        while (!next)
+        {
+            next = er_get_node(node->next_sibling_tag);
+            if (next)
+                break;
+            node = er_get_node(node->parent_tag);
+            if (!node || node == changed)
+                return;
+        }
+        node = next;
+    }
+}
+
 void er_commit(void)
 {
     if (er_error_screen_active())
@@ -7540,7 +7594,8 @@ void er_commit(void)
         /* Full repaint requested: this commit's OWN damage is the whole screen. For multi-buffer that is
          * folded into every buffer's debt below (so each rotating buffer repaints fully when next
          * rendered); for single-buffer it simply repaints the one framebuffer. */
-        root->dirty = true;
+        set_dirty(root);
+        s_measure_all = true; /* this commit paints without measuring */
     }
     else
     {
@@ -7596,7 +7651,7 @@ void er_commit(void)
                                       || keyboard_strip.x != s_keyboard_painted_strip.x
                                       || keyboard_strip.width != s_keyboard_painted_strip.width);
             if (uncovers || (panel_color >> 24) != 0xFFU)
-                root->dirty = true;
+                set_dirty(root);
             for (int strip_index = 0; strip_index < 2; strip_index++)
             {
                 const ERRect* strip = &strips[strip_index];
@@ -7674,13 +7729,32 @@ void er_commit(void)
                                    render_bottom);
         }
 #endif
+        /* A node moves on screen when layout runs, or when it or an ancestor changes (a scroll, a translate).
+         * On any other commit a clean node under clean ancestors is where it was painted, and is not measured. */
+        const bool measure_all = s_measure_all || layout_ran || er_layout_animation_is_active();
+        s_measure_all = false;
+        if (!measure_all)
+        {
+            for (uint16_t tag = 0U; tag < (uint16_t)ERUI_MAX_NODES; tag++)
+            {
+                if (!s_node_flagged[tag])
+                    continue;
+                const ERNode* node = er_get_node(tag);
+                if (node && node->source_dirty)
+                    mark_descendants_changed(node);
+            }
+        }
         for (uint16_t tag = 0U; tag < (uint16_t)ERUI_MAX_NODES; tag++)
         {
+            if (!measure_all && !s_node_flagged[tag])
+                continue; /* no flag set: neither changed nor under a node that did */
             ERNode* node = er_get_node(tag);
             if (!node)
                 continue;
 
             if (node->subtree_hidden && !(node->type == ER_NODE_MODAL && node->modal_scrim_shown))
+                continue;
+            if (!measure_all && !node->source_dirty && !node->overflow_toggled && !node->ancestor_changed)
                 continue;
             if (node->overflow_toggled)
             {
@@ -8068,7 +8142,11 @@ void er_commit(void)
         {
             nothing_dirty = true; /* nothing changed this commit (or changes clamped off-screen) */
         }
-        /* !trackable: render_full stays true (repaint the whole root rect). */
+        else
+        {
+            /* !trackable: render_full stays true (repaint the whole root rect). The loop stopped early. */
+            s_measure_all = true;
+        }
     }
 
     /* --- Multi-buffer (page-flip) damage debt --------------------------------------------------------------
@@ -8200,7 +8278,7 @@ void er_commit(void)
             render_bottom = render_top + root->computed.height;
             render_full = true;
             nothing_dirty = false;
-            root->dirty = true; /* full recomposite of the whole screen into the stale buffer */
+            set_dirty(root); /* full recomposite of the whole screen into the stale buffer */
         }
         else if (debt->set.count > 0U)
         {
@@ -8411,10 +8489,12 @@ void er_commit(void)
         {
             /* Nothing to paint — but still walk once, unclipped, so any node whose damage clamped
              * off-screen (e.g. dirtied while scrolled out of view) is reached, stamped, and has its
-             * stale flags cleared in the post-pass. The walk is marked occluded, which is exactly
+             * stale flags cleared in the post-pass. A tree with no dirty node has none to reach, and
+             * is not walked. The walk is marked occluded, which is exactly
              * "do the bookkeeping, emit nothing": parent_dirty = false alone would not do it, since
              * the dirty chain reaches the ROOT and its background would repaint the whole screen. */
-            render_tree(root, false, true, 0, s_keyboard_avoid_y);
+            if (root->dirty || s_orphan_dirty)
+                render_tree(root, false, true, 0, s_keyboard_avoid_y);
         }
         else if (render_full)
         {
@@ -8541,23 +8621,41 @@ void er_commit(void)
         }
     }
 
-    /* Sequential post-pass: clear the dirty flags of every node painted this commit. The paint
+    /* Sequential post-pass: clear the dirty flags of every node painted this commit. A node with no flag
+     * set has none to clear. The paint
      * traversal itself only stamps painted_seq (an idempotent same-value write), so concurrent
      * workers never race on flag mutation, and a dirty node that was NOT painted (e.g. scrolled
      * offscreen) keeps its flags — exactly the previous clear-during-paint semantics. */
+    bool orphan_dirty = false;
     for (int tag = 0; tag < (int)ERUI_MAX_NODES; tag++)
     {
+        if (!s_node_flagged[tag])
+            continue;
         ERNode* pool_node = &s_nodes[tag];
         if (!pool_node->in_use)
+        {
+            s_node_flagged[tag] = 0U;
             continue;
+        }
 
         pool_node->overflow_toggled = false;
+        pool_node->ancestor_changed = false;
         if (pool_node->painted_sequence == s_commit_sequence || pool_node->subtree_hidden)
         {
             pool_node->dirty = false;
             pool_node->source_dirty = false;
         }
+        else if (pool_node->dirty)
+        {
+            /* Left dirty. Its parent may be cleared later in this loop. */
+            const ERNode* parent = er_get_node(pool_node->parent_tag);
+            if (parent && (!parent->dirty || parent->painted_sequence == s_commit_sequence || parent->subtree_hidden))
+                orphan_dirty = true;
+        }
+        if (!pool_node->dirty && !pool_node->source_dirty)
+            s_node_flagged[tag] = 0U;
     }
+    s_orphan_dirty = orphan_dirty;
 
     /* Publish only when this commit painted, so the accessors keep reporting the last commit that did
      * (both stay in step with s_last_paint_set above).
