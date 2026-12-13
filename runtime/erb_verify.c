@@ -142,6 +142,12 @@ static bool in_bounds(uint32_t offset, uint32_t length, uint32_t limit)
     return offset <= limit && length <= limit - offset;
 }
 
+/** @brief True when a byte operand indexes a pool of `count`, which may hold more than a byte can index. */
+static bool in_pool(uint8_t index, uint32_t count)
+{
+    return index < count;
+}
+
 static bool is_start(uint32_t program_counter)
 {
     return erb_bit_get(s_starts, program_counter);
@@ -2716,7 +2722,7 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
         case ERB_OP_VPAINT:
         {
             const uint8_t type = operand_c == ERB_VECTOR_PAINT_STROKE_WIDTH ? ERB_TYPE_FLOAT : ERB_TYPE_INT;
-            if (operand_b >= ERUI_VECTOR_PAINTS_MAX || operand_c >= ERB_VECTOR_PAINT_COUNT_
+            if (!in_pool(operand_b, ERUI_VECTOR_PAINTS_MAX) || operand_c >= ERB_VECTOR_PAINT_COUNT_
                 || !reg_is(context, operand_a, type))
                 BAD("VPAINT paint, field or register");
             break;
@@ -2729,7 +2735,8 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
                               && operand_c < ERB_VECTOR_GRADIENT_STOPS + 2u * ER_VECTOR_GRADIENT_MAX_STOPS;
             const uint8_t type =
                 geometry || (stop && (operand_c - ERB_VECTOR_GRADIENT_STOPS) % 2u) ? ERB_TYPE_FLOAT : ERB_TYPE_INT;
-            if (operand_b >= ERUI_VECTOR_GRADIENTS_MAX || !(geometry || stop) || !reg_is(context, operand_a, type))
+            if (!in_pool(operand_b, ERUI_VECTOR_GRADIENTS_MAX) || !(geometry || stop)
+                || !reg_is(context, operand_a, type))
                 BAD("VGRAD gradient, field or register");
             break;
         }

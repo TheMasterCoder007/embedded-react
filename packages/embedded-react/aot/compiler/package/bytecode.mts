@@ -314,7 +314,9 @@ export class FunctionBuilder {
   ): void {
     this.emit(
       name,
-      (operandA & 0xff) | ((operandB & 0xff) << 8) | ((operandC & 0xff) << 16),
+      this.fit(name, 'A', operandA, 0, 0xff) |
+        (this.fit(name, 'B', operandB, 0, 0xff) << 8) |
+        (this.fit(name, 'C', operandC, 0, 0xff) << 16),
       extension,
     );
   }
@@ -333,15 +335,49 @@ export class FunctionBuilder {
     operandBx: number,
     extension?: number,
   ): void {
-    this.emit(name, (operandA & 0xff) | ((operandBx & 0xffff) << 8), extension);
+    this.emit(
+      name,
+      this.fit(name, 'A', operandA, 0, 0xff) |
+        ((this.fit(name, 'Bx', operandBx, -0x8000, 0xffff) & 0xffff) << 8),
+      extension,
+    );
   }
 
   private emit(name: string, operands: number, extension?: number): void {
     const opcode = OP[name];
     this.code.push((opcode.code | (operands << 8)) >>> 0);
     if (opcode.words === 2) {
-      this.code.push((extension ?? 0) >>> 0);
+      this.code.push(
+        this.fit(name, 'extension', extension ?? 0, -0x80000000, 0xffffffff) >>>
+          0,
+      );
     }
+  }
+
+  /**
+   * An operand, checked to fit its field: one that doesn't would wrap to another value.
+   *
+   * @param name  The opcode.
+   * @param field  The operand's field.
+   * @param value  The operand.
+   * @param min  The field's least value.
+   * @param max  Its greatest.
+   *
+   * @returns The operand.
+   */
+  private fit(
+    name: string,
+    field: string,
+    value: number,
+    min: number,
+    max: number,
+  ): number {
+    if (!Number.isInteger(value) || value < min || value > max) {
+      throw new Error(
+        `AOT internal: ${this.what} has ${name} with ${field} ${value}, outside ${min} to ${max}`,
+      );
+    }
+    return value;
   }
 
   /** A label to branch to, placed later. */
