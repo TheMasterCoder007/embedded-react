@@ -31,6 +31,7 @@ import type {IrStaticDecl} from './ir/functions.mts';
 import type {IrSlotStore, IrSource} from './ir/source.mts';
 import type {IrStmt} from './ir/statements.mts';
 import type {NativeModule} from './native-modules.mts';
+import type {ResolveInstances} from './classes.mts';
 import type {SlotWidths, WideSlot} from './ir/types.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -503,6 +504,8 @@ export interface Env {
   alertBase?: Env;
   /** The slots of the class instances' fields, which every component reaches. */
   fields?: StateTable;
+  /** Replaces a component's uses of the class instances its props and contexts hold. */
+  resolveInstances?: ResolveInstances;
 }
 
 /**

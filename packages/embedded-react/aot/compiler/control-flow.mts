@@ -474,7 +474,7 @@ function expandComponent(
 ): IrElement {
   // Look up the component and keep the call-site children that render something.
   const componentName = (element.openingElement.name as t.JSXIdentifier).name;
-  const functionNode = output.components.get(componentName)!;
+  const declared = output.components.get(componentName)!;
   const childNodes = inlineFragments(element.children).filter(
     child =>
       !(child.type === 'JSXText' && !child.value.trim()) &&
@@ -485,7 +485,7 @@ function expandComponent(
   );
 
   // How the body refers to children: destructured `{ children }` (a local) or whole `props` → props.children.
-  const parameter = functionNode.params[0];
+  const parameter = declared.params[0];
   let childrenRef: ChildrenRef | null = null;
   if (parameter?.type === 'ObjectPattern') {
     for (const property of parameter.properties as t.ObjectProperty[]) {
@@ -521,14 +521,16 @@ function expandComponent(
     functionProps,
     lists: listProps,
   };
+  const boundNames: string[] = [];
   for (const [name, descriptor] of bindParams(
-    functionNode,
+    declared,
     extractProps(element.openingElement, scope, environment),
     moduleScope,
   )) {
     // The children binding comes from the slot, not from a value prop.
     if (childrenRef?.kind === 'local' && name === childrenRef?.name) continue;
     bindProp(name, descriptor, tables, environment, state);
+    boundNames.push(name);
   }
 
   // Capture the call-site children with the caller's scope and env, for wherever the body renders them.
@@ -549,15 +551,26 @@ function expandComponent(
 
   // Fold the child body's static consts as lowerApp does for App; they shadow same-named module consts.
   let contextNames = new Set<string>();
-  if (functionNode.body.type === 'BlockStatement') {
+  if (declared.body.type === 'BlockStatement') {
     // As in App: the body's own names, hook bindings included, shadow module ones before anything folds.
-    for (const name of declaredNames(functionNode.body.body)) {
+    for (const name of declaredNames(declared.body.body)) {
       delete childScope[name];
     }
 
     // A value read from a context binds as a prop does, from the nearest provider above the instance.
-    contextNames = bindContextUses(functionNode.body, environment, tables);
+    contextNames = bindContextUses(declared.body, environment, tables);
+  }
 
+  // A class instance a prop or a context holds is known here, so its fields and methods are resolved here.
+  const functionNode =
+    environment.resolveInstances?.(
+      declared,
+      [...boundNames, ...contextNames],
+      childScope,
+      environment.shadowedClock,
+    ) ?? declared;
+
+  if (functionNode.body.type === 'BlockStatement') {
     for (const statement of functionNode.body.body) {
       if (
         statement.type !== 'VariableDeclaration' ||

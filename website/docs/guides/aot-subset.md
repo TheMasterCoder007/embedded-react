@@ -263,8 +263,16 @@ const counter = new Counter(2);
   a getter, or a method that only works out a value. A method that sets a field can't be called in render.
 - Setting a field doesn't render again, as in React. The screen shows the new value when a state changes.
 - A field is set in a statement of its own, `this.count += 1;`, or as what a method returns: `return this.id++;`.
+- An instance can be a prop, a context's value, or a field of an object passed as either:
+  `<ThemeProvider themeService={theme}>`, then `<ThemeContext.Provider value={themeService}>`. A component is
+  compiled where it is rendered, so the compiler knows which instance it was given, and one rendered in two places
+  with two instances reads the right one in each. Use the instance through the prop or the context value, a
+  `const` made from it, or a destructure of it; `service?.next()` works too. Name it in a hook's dependencies if
+  you like: it never changes, so nothing runs again for it.
+- Which instance a prop or a context holds is settled at build time. A choice the app makes as it runs,
+  `dark ? darkTheme : lightTheme`, is refused: pass one instance and keep what changes in a field of it.
 
-Not supported: `new` in a handler, a loop or render; passing an instance to a component or a function; `async`
+Not supported: `new` in a handler, a loop or render; passing an instance to a function as an argument; `async`
 methods; and a class declared inside a function.
 
 ## Styles and colours

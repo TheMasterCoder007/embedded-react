@@ -20,6 +20,10 @@
  * leaves each field with a starting value. A field nothing sets becomes a module const; one that is set becomes a
  * slot, kept like a state's but never re-rendering. Each method an instance is asked for becomes a helper of its
  * own, with `this` replaced by that instance's fields.
+ *
+ * An instance named on its own is a value the compile folds, so it passes through props and contexts. A component
+ * is inlined where it is rendered, which is where the instance each of its names holds is known: its reads, writes
+ * and calls of that instance are replaced there, in a copy of the component.
  */
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -29,7 +33,8 @@
 import {traverse, types} from '@babel/core';
 import {aotError, locateError} from './diagnostics.mts';
 import {collectState, isFn} from './collect.mts';
-import {evalStatic, hasBinding} from './static-eval.mts';
+import {isContainer} from './boot.mts';
+import {evalStatic, hasBinding, InstanceValue} from './static-eval.mts';
 import type {NodePath} from '@babel/core';
 import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
@@ -41,6 +46,14 @@ import type {Caps, FunctionNode, Scope, StateTable} from './types.mts';
 
 /** Joins an instance and a field in the field's name, which no JS name or object path can be. */
 const FIELD_SEPARATOR = '::';
+
+/** The hooks whose last argument lists what they depend on. */
+const DEPENDENCY_HOOKS = new Set([
+  'useEffect',
+  'useLayoutEffect',
+  'useMemo',
+  'useCallback',
+]);
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Interfaces
@@ -141,7 +154,28 @@ export interface LoweredClasses {
   states: t.BlockStatement;
   /** The fields nothing sets, each now a module const. */
   constants: {key: string; node: t.Node}[];
+  /** Each instance the app names on its own, as the value its name folds to. */
+  instances: Scope;
+  /** Replaces a component's uses of the instances its names hold (see ResolveInstances). */
+  resolve: ResolveInstances;
 }
+
+/**
+ * Replaces each read, write and call a component makes of an instance one of its names holds.
+ *
+ * @param functionNode  The component.
+ * @param names  The names it binds from its props and from contexts.
+ * @param constants  What each name folds to where the component is rendered.
+ * @param marks  Nodes marked before lowering, whose copies are marked too.
+ *
+ * @returns The component, or a copy of it with the uses replaced.
+ */
+export type ResolveInstances = (
+  functionNode: FunctionNode,
+  names: Iterable<string>,
+  constants: Scope,
+  marks: WeakSet<t.Node>,
+) => FunctionNode;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables
@@ -210,6 +244,97 @@ function readsThis(node: t.Node): boolean {
     );
   });
 }
+
+/**
+ * Whether a folded value is an instance, or holds one at any depth.
+ *
+ * @param value  The value.
+ *
+ * @returns Whether it does.
+ */
+const holdsInstance = (value: unknown): boolean =>
+  value instanceof InstanceValue ||
+  (isContainer(value) && Object.values(value).some(holdsInstance));
+
+/**
+ * An expression with the wrappers that leave its value alone taken off.
+ *
+ * @param node  The expression.
+ *
+ * @returns The expression inside.
+ */
+function unwrapped(node: t.Node): t.Node {
+  let inner = node;
+  while (
+    inner.type === 'ParenthesizedExpression' ||
+    inner.type === 'TSAsExpression' ||
+    inner.type === 'TSSatisfiesExpression' ||
+    inner.type === 'TSNonNullExpression'
+  ) {
+    inner = inner.expression;
+  }
+  return inner;
+}
+
+/**
+ * The value an object literal gives a key.
+ *
+ * @param object  The object.
+ * @param name  The key.
+ *
+ * @returns The value's expression, or null.
+ */
+function propertyOf(object: t.ObjectExpression, name: string): t.Node | null {
+  for (const property of object.properties) {
+    if (
+      property.type === 'ObjectProperty' &&
+      nameOfKey(property.key, property.computed) === name
+    ) {
+      return property.value;
+    }
+  }
+  return null;
+}
+
+/**
+ * A deep copy of a node, with each copy of a marked node marked too.
+ *
+ * @param node  The node.
+ * @param marks  The marked nodes.
+ *
+ * @returns The copy.
+ */
+function cloneMarked<T extends t.Node>(node: T, marks: WeakSet<t.Node>): T {
+  const copy = types.cloneNode(node, true);
+  const carry = (from: unknown, to: unknown): void => {
+    if (!from || typeof from !== 'object' || !to) return;
+    if (Array.isArray(from)) {
+      from.forEach((each, index) => carry(each, (to as unknown[])[index]));
+      return;
+    }
+    const fromNode = from as t.Node;
+    if (typeof fromNode.type !== 'string') return;
+    if (marks.has(fromNode)) marks.add(to as t.Node);
+    for (const key of types.VISITOR_KEYS[fromNode.type] ?? []) {
+      carry(
+        (fromNode as unknown as Record<string, unknown>)[key],
+        (to as Record<string, unknown>)[key],
+      );
+    }
+  };
+  carry(node, copy);
+  return copy;
+}
+
+/**
+ * The name an instance folds from where the compiler names it, which no JS name can be or hide.
+ *
+ * @param instance  The instance.
+ *
+ * @returns The name.
+ */
+const valueKey = (instance: {display: string}): string =>
+  `${instance.display}${FIELD_SEPARATOR}`;
 
 /**
  * The name a field of an instance is kept under.
@@ -485,6 +610,8 @@ export function lowerClasses(ast: t.File): LoweredClasses {
   const lowered: LoweredClasses = {
     states: {type: 'BlockStatement', body: [], directives: []},
     constants: [],
+    instances: {},
+    resolve: functionNode => functionNode,
   };
 
   const declarationOf = (statement: t.Statement): t.Node | null | undefined =>
@@ -563,6 +690,91 @@ export function lowerClasses(ast: t.File): LoweredClasses {
   const instancesByName = new Map<string, Instance>();
   const instancesByNode = new Map<t.Node, Instance>();
   const displays = new Set<string>(classesByName.keys());
+
+  // The instances the app names on their own, with the instances their fields hold.
+  const escaped = new Set<Instance>();
+  const escape = (instance: Instance): void => {
+    if (escaped.has(instance)) return;
+    escaped.add(instance);
+    for (const field of instance.fields.values()) {
+      if (field.kind === 'instance') escape(field.instance);
+    }
+  };
+
+  // Every name a member is set through, outside a constructor's own statements. An instance passed on is used
+  // where its component is inlined, after its fields are settled, so a field with one of these names is a slot.
+  // A name set straight on `this` is a field of that class's instances; any other may be any instance's.
+  const writtenNames = new Set<string>();
+  const writtenOnThis = new Map<string, Set<ClassRecord>>();
+  const collectWrittenNames = (
+    node: unknown,
+    within: ClassRecord | null,
+  ): void => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach(each => collectWrittenNames(each, within));
+      return;
+    }
+    const astNode = node as t.Node;
+    if (typeof astNode.type !== 'string') return;
+    const inside = classesByNode.get(astNode) ?? within;
+    if (astNode.type === 'ClassMethod' && astNode.kind === 'constructor') {
+      for (const statement of astNode.body.body) {
+        collectWrittenNames(
+          statement.type === 'ExpressionStatement' &&
+            statement.expression.type === 'AssignmentExpression'
+            ? statement.expression.right
+            : statement,
+          inside,
+        );
+      }
+      return;
+    }
+    const written =
+      astNode.type === 'AssignmentExpression'
+        ? astNode.left
+        : astNode.type === 'UpdateExpression'
+          ? astNode.argument
+          : null;
+    for (
+      let reached = written && unwrapped(written);
+      reached?.type === 'MemberExpression';
+      reached = unwrapped(reached.object)
+    ) {
+      const name = nameOfKey(reached.property, reached.computed);
+      if (name === null) continue;
+      if (inside && unwrapped(reached.object).type === 'ThisExpression') {
+        if (!writtenOnThis.has(name)) writtenOnThis.set(name, new Set());
+        writtenOnThis.get(name)!.add(inside);
+      } else {
+        writtenNames.add(name);
+      }
+    }
+    for (const [key, child] of Object.entries(astNode)) {
+      if (key !== 'loc' && key !== 'extra') collectWrittenNames(child, inside);
+    }
+  };
+  collectWrittenNames(program.body, null);
+
+  /**
+   * Whether a field of an instance passed on may be set where this pass doesn't see.
+   *
+   * @param instance  The instance.
+   * @param name  The field.
+   *
+   * @returns Whether it may.
+   */
+  const mayBeSet = (instance: Instance, name: string): boolean => {
+    if (!escaped.has(instance)) return false;
+    if (writtenNames.has(name)) return true;
+    const setters = writtenOnThis.get(name);
+    for (let record = instance.classRecord; setters && record;) {
+      if (setters.has(record)) return true;
+      if (!record.parent) break;
+      record = record.parent;
+    }
+    return false;
+  };
 
   /**
    * The member of an instance a name reaches, from a class of its chain up.
@@ -1260,6 +1472,8 @@ export function lowerClasses(ast: t.File): LoweredClasses {
   }
 
   const writtenKeys = new Set<string>();
+  // The fields kept as slots, once the fields are settled.
+  let slotKeys: Set<string> | null = null;
   const helpers = new Map<string, PendingHelper>();
   const pending: PendingHelper[] = [];
   let temporaries = 0;
@@ -1644,6 +1858,13 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       }
 
       const key = fieldKey(field.holder, field.name);
+      if (slotKeys && !slotKeys.has(key)) {
+        throw refusal(
+          `AOT: field "${what}" is set here, but nothing was seen to set it when the classes were compiled`,
+          'set the field by its name: write the instance, a dot, then the field, with no casts between.',
+          node,
+        );
+      }
       writtenKeys.add(key);
       replaceWrite(
         path,
@@ -1665,6 +1886,72 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     return {
       AssignmentExpression: visitWrite,
       UpdateExpression: visitWrite,
+      // Which instance a name holds never changes, so a hook doesn't depend on it: `useEffect(…, [service])`.
+      CallExpression(path: NodePath<t.CallExpression>): void {
+        const {callee} = path.node;
+        const hook =
+          callee.type === 'Identifier'
+            ? callee.name
+            : callee.type === 'MemberExpression' &&
+                callee.object.type === 'Identifier' &&
+                callee.object.name === 'React'
+              ? nameOfKey(callee.property, callee.computed)
+              : null;
+        const dependencies = path.node.arguments.at(-1);
+        if (
+          hook === null ||
+          !DEPENDENCY_HOOKS.has(hook) ||
+          path.node.arguments.length < 2 ||
+          dependencies?.type !== 'ArrayExpression'
+        ) {
+          return;
+        }
+        dependencies.elements = dependencies.elements.filter(
+          element =>
+            !element ||
+            element.type === 'SpreadElement' ||
+            targetOf(element, path.scope)?.kind !== 'instance',
+        );
+      },
+      // `const {count, bus} = counter` reads each field by its name.
+      VariableDeclarator(path: NodePath<t.VariableDeclarator>): void {
+        const {id, init} = path.node;
+        if (id.type !== 'ObjectPattern' || !init) return;
+        const target = targetOf(init, path.scope);
+        if (target?.kind !== 'instance') return;
+        const {scope} = path;
+        path.replaceWithMultiple(
+          id.properties.map(property => {
+            const name =
+              property.type === 'ObjectProperty'
+                ? nameOfKey(property.key, property.computed)
+                : null;
+            if (property.type !== 'ObjectProperty' || name === null) {
+              throw refusal(
+                `AOT: instance "${target.instance.display}" can only be destructured by its fields' names`,
+                'name each field: const {count, step} = counter.',
+                property,
+              );
+            }
+            const bound =
+              property.value.type === 'AssignmentPattern'
+                ? property.value.left
+                : property.value;
+            return types.variableDeclarator(
+              bound as t.LVal,
+              {
+                type: 'MemberExpression',
+                object: types.cloneNode(init, true),
+                property: identifier(name, property.key),
+                computed: false,
+                loc: property.loc,
+              } as t.MemberExpression,
+            );
+          }),
+        );
+        // The names are bound by the new declarations.
+        scope.crawl();
+      },
       MemberExpression(path: NodePath<t.MemberExpression>): void {
         const {node, parentPath} = path;
         const target = targetOf(node, path.scope);
@@ -1729,16 +2016,59 @@ export function lowerClasses(ast: t.File): LoweredClasses {
           } as t.ArrowFunctionExpression);
           return;
         }
-        throw refusal(
-          `AOT: instance "${target.instance.display}" can only be used through its fields and methods`,
-          'read a field or call a method on it. Passing an instance on is not supported yet.',
-          node,
-        );
+        // An instance a field or an object holds, named on its own, is a value.
+        escape(target.instance);
+        path.replaceWith(identifier(valueKey(target.instance), node));
       },
     };
   };
 
+  /**
+   * What a module-level name holds, when that is an instance or an object written out that may hold one.
+   *
+   * @param node  The expression.
+   * @param scope  Where it is read.
+   *
+   * @returns The instance, the object, or null.
+   */
+  const moduleValueOf = (
+    node: t.Node,
+    scope: NodePath['scope'],
+  ): Instance | t.ObjectExpression | null => {
+    const inner = unwrapped(node);
+    if (inner.type === 'ObjectExpression') return inner;
+    if (inner.type === 'MemberExpression') {
+      const object = moduleValueOf(inner.object, scope);
+      const name = nameOfKey(inner.property, inner.computed);
+      if (!object || !('type' in object) || name === null) return null;
+      const value = propertyOf(object, name);
+      return value && moduleValueOf(value, scope.getProgramParent());
+    }
+    if (inner.type !== 'Identifier') return null;
+    const binding = scope.getBinding(inner.name);
+    const bound = binding?.path.node;
+    if (!binding || !bound) return null;
+    const named =
+      instancesByNode.get(bound) ?? classesByNode.get(bound)?.staticInstance;
+    if (named) return named;
+    if (
+      binding.kind !== 'const' ||
+      binding.scope.block.type !== 'Program' ||
+      bound.type !== 'VariableDeclarator' ||
+      bound.id.type !== 'Identifier' ||
+      !bound.init
+    ) {
+      return null;
+    }
+    return moduleValueOf(bound.init, binding.scope);
+  };
+
   // Every use of an instance by its name, in the app and in the classes' own methods.
+  const moduleVisitors = memberVisitors((node, scope) => {
+    if (node.type === 'ObjectExpression') return null;
+    const value = moduleValueOf(node, scope);
+    return value && !('type' in value) ? value : null;
+  }, null);
   traverse.cache.clear();
   traverse(ast, {
     Class(path) {
@@ -1754,9 +2084,6 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     },
     ClassMethod(path) {
       if (path.node.kind === 'constructor') path.skip();
-    },
-    VariableDeclarator(path) {
-      if (instancesByNode.has(path.node)) path.skip();
     },
     NewExpression(path) {
       const {callee} = path.node;
@@ -1789,58 +2116,63 @@ export function lowerClasses(ast: t.File): LoweredClasses {
           path.node,
         );
       }
-      if (!instance) return;
-      throw refusal(
-        `AOT: instance "${instance.display}" can only be used through its fields and methods`,
-        'read a field or call a method on it. Passing an instance on is not supported yet.',
-        path.node,
-      );
+      // Named on its own, it is a value: the compile folds which instance it is.
+      if (instance) escape(instance);
     },
-    ...memberVisitors((node, scope) => {
-      if (node.type !== 'Identifier') return null;
-      const bound = scope.getBinding(node.name)?.path.node;
-      if (!bound) return null;
-      return (
-        instancesByNode.get(bound) ??
-        classesByNode.get(bound)?.staticInstance ??
-        null
-      );
-    }, null),
+    ...moduleVisitors,
+    VariableDeclarator(path) {
+      if (instancesByNode.has(path.node)) {
+        path.skip();
+        return;
+      }
+      moduleVisitors.VariableDeclarator(path);
+    },
   });
 
-  // Each helper asked for has its `this` replaced, which may ask for more.
-  const made: t.Statement[] = [];
-  for (let next = pending.shift(); next; next = pending.shift()) {
-    const {declaration, functionNode, holder, owner} = next;
-    made.push(declaration);
+  /**
+   * Replaces `this` in each helper asked for, which may ask for more.
+   *
+   * @returns The helpers' declarations.
+   */
+  const madeHelpers = (): t.Statement[] => {
+    const made: t.Statement[] = [];
+    for (let next = pending.shift(); next; next = pending.shift()) {
+      const {declaration, functionNode, holder, owner} = next;
+      made.push(declaration);
+      traverse.cache.clear();
+      traverse(types.file(types.program([declaration])), {
+        Function(path) {
+          if (path.node !== functionNode && !path.isArrowFunctionExpression()) {
+            path.skip();
+          }
+        },
+        ThisExpression(path) {
+          throw refusal(
+            'AOT: `this` can only be used to reach a field or a method',
+            "write this.field or this.method(). A method can't pass its own instance on.",
+            path.node,
+          );
+        },
+        ...memberVisitors(
+          node => (node.type === 'ThisExpression' ? holder : null),
+          {holder, owner},
+        ),
+      });
+    }
     traverse.cache.clear();
-    traverse(types.file(types.program([declaration])), {
-      Function(path) {
-        if (path.node !== functionNode && !path.isArrowFunctionExpression()) {
-          path.skip();
-        }
-      },
-      ThisExpression(path) {
-        throw refusal(
-          'AOT: `this` can only be used to reach a field or a method',
-          'write this.field or this.method(). Passing the instance on is not supported yet.',
-          path.node,
-        );
-      },
-      ...memberVisitors(
-        node => (node.type === 'ThisExpression' ? holder : null),
-        {holder, owner},
-      ),
-    });
-  }
+    return made;
+  };
+  const made = madeHelpers();
 
   // The classes and the instances are gone. A field nothing sets is a const where its instance was made.
+  const settled = new Set<string>();
   const constantsOf = (made: Instance[]): t.Statement[] =>
     made.flatMap(instance =>
       [...instance.fields].flatMap(([name, field]): t.Statement[] => {
         if (field.kind !== 'slot') return [];
         const key = fieldKey(instance, name);
-        if (writtenKeys.has(key)) {
+        if (writtenKeys.has(key) || mayBeSet(instance, name)) {
+          settled.add(key);
           if (field.initial.type === 'ArrayExpression') {
             throw arrayIsSet(key, field.node);
           }
@@ -1892,6 +2224,189 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     return madeHere ? constantsOf(madeHere) : [statement];
   });
   program.body.push(...made);
+  slotKeys = settled;
+
+  // An instance named on its own folds to itself, by the name it is reached by.
+  const instancesByDisplay = new Map<string, Instance>();
+  for (const instance of escaped) {
+    instancesByDisplay.set(instance.display, instance);
+    lowered.instances[valueKey(instance)] = new InstanceValue(instance.display);
+  }
+  for (const [name, instance] of instancesByName) {
+    if (escaped.has(instance)) {
+      lowered.instances[name] = lowered.instances[valueKey(instance)];
+    }
+  }
+
+  lowered.resolve = (functionNode, names, constants, marks) => {
+    // With no instance named on its own, none reaches a component but by its module name, replaced above.
+    if (!escaped.size) return functionNode;
+    const held = new Set(
+      [...names].filter(
+        name => hasBinding(constants, name) && holdsInstance(constants[name]),
+      ),
+    );
+    const copy = cloneMarked(functionNode, marks);
+
+    /** What a name the component binds, or a member of one, folds to. */
+    const valueOf = (node: t.Node, scope: NodePath['scope']): unknown => {
+      const inner = unwrapped(node);
+      if (inner.type === 'MemberExpression') {
+        const object = valueOf(inner.object, scope);
+        const name = nameOfKey(inner.property, inner.computed);
+        if (name === null) return undefined;
+        // An instance a field of another holds.
+        if (object instanceof InstanceValue) {
+          const field = instancesByDisplay
+            .get(object.display)
+            ?.fields.get(name);
+          return field?.kind === 'instance'
+            ? lowered.instances[valueKey(field.instance)]
+            : undefined;
+        }
+        return isContainer(object) && Object.hasOwn(object, name)
+          ? (object as Record<string, unknown>)[name]
+          : undefined;
+      }
+      if (inner.type !== 'Identifier') return undefined;
+      const binding = scope.getBinding(inner.name);
+      // A module's name.
+      if (!binding) {
+        return hasBinding(constants, inner.name)
+          ? constants[inner.name]
+          : undefined;
+      }
+      if (binding.scope.block === copy && held.has(inner.name)) {
+        return constants[inner.name];
+      }
+
+      // A const made from one: `const service = props.service`, or a destructure of it.
+      const bound = binding.path.node;
+      if (
+        binding.kind !== 'const' ||
+        bound?.type !== 'VariableDeclarator' ||
+        !bound.init
+      ) {
+        return undefined;
+      }
+      if (bound.id.type === 'Identifier') {
+        return valueOf(bound.init, binding.path.scope);
+      }
+      if (bound.id.type !== 'ObjectPattern') return undefined;
+      for (const property of bound.id.properties) {
+        if (property.type !== 'ObjectProperty') continue;
+        const target =
+          property.value.type === 'AssignmentPattern'
+            ? property.value.left
+            : property.value;
+        if (target.type !== 'Identifier' || target.name !== inner.name) {
+          continue;
+        }
+        const object = valueOf(bound.init, binding.path.scope);
+        const key = nameOfKey(property.key, property.computed);
+        return isContainer(object) && key !== null && Object.hasOwn(object, key)
+          ? (object as Record<string, unknown>)[key]
+          : undefined;
+      }
+      return undefined;
+    };
+
+    /** `service?.field` with the `?.` taken off wherever what it guards is an instance, which is always there. */
+    const unguarded = (
+      node: t.Expression,
+      scope: NodePath['scope'],
+    ): {node: t.Expression; isPlain: boolean} => {
+      if (node.type === 'OptionalMemberExpression') {
+        const object = unguarded(node.object, scope);
+        const isPlain =
+          object.isPlain &&
+          (!node.optional ||
+            valueOf(object.node, scope) instanceof InstanceValue);
+        return {
+          node: {
+            ...node,
+            type: isPlain ? 'MemberExpression' : node.type,
+            object: object.node,
+          } as t.Expression,
+          isPlain,
+        };
+      }
+      if (node.type === 'OptionalCallExpression') {
+        const callee = unguarded(node.callee, scope);
+        const isPlain = callee.isPlain && !node.optional;
+        return {
+          node: {
+            ...node,
+            type: isPlain ? 'CallExpression' : node.type,
+            callee: callee.node,
+          } as t.Expression,
+          isPlain,
+        };
+      }
+      return {node, isPlain: true};
+    };
+    const visitGuarded = (
+      path: NodePath<t.OptionalMemberExpression | t.OptionalCallExpression>,
+    ): void => {
+      const {node, isPlain} = unguarded(path.node, path.scope);
+      if (isPlain) path.replaceWith(node);
+    };
+
+    /** Whether a name is a const made in a handler or a block from an instance, which nothing is left to hold. */
+    const isInnerAlias = (name: string, scope: NodePath['scope']): boolean => {
+      const binding = scope.getBinding(name);
+      return (
+        binding !== undefined &&
+        binding.scope.block !== copy &&
+        binding.kind === 'const' &&
+        binding.path.node?.type === 'VariableDeclarator' &&
+        binding.path.node.id.type === 'Identifier' &&
+        valueOf(binding.path.node.id, scope) instanceof InstanceValue
+      );
+    };
+
+    const statement: t.Statement =
+      copy.type === 'FunctionDeclaration'
+        ? copy
+        : types.variableDeclaration('const', [
+            types.variableDeclarator(types.identifier('component'), copy),
+          ]);
+    const visitors = memberVisitors((node, scope) => {
+      const value = valueOf(node, scope);
+      return value instanceof InstanceValue
+        ? (instancesByDisplay.get(value.display) ?? null)
+        : null;
+    }, null);
+    const aliases: NodePath[] = [];
+    traverse.cache.clear();
+    traverse(types.file(types.program([statement])), {
+      ...visitors,
+      OptionalMemberExpression: visitGuarded,
+      OptionalCallExpression: visitGuarded,
+      VariableDeclarator(path) {
+        const {id} = path.node;
+        if (id.type === 'Identifier' && isInnerAlias(id.name, path.scope)) {
+          aliases.push(path);
+          path.skip();
+          return;
+        }
+        visitors.VariableDeclarator(path);
+      },
+      Identifier(path) {
+        if (
+          path.isReferencedIdentifier() &&
+          isInnerAlias(path.node.name, path.scope)
+        ) {
+          const value = valueOf(path.node, path.scope) as InstanceValue;
+          path.replaceWith(identifier(valueKey(value), path.node));
+        }
+      },
+    });
+    // Each use of such a const is replaced by now.
+    for (const alias of aliases) alias.remove();
+    program.body.push(...madeHelpers());
+    return copy;
+  };
 
   return lowered;
 }
