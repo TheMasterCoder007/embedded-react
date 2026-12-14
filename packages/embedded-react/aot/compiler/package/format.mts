@@ -26,7 +26,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 export const FORMAT_MAJOR = 1;
-export const FORMAT_MINOR = 31;
+export const FORMAT_MINOR = 32;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
 export const ENGINE_ABI = 12;
@@ -110,6 +110,7 @@ export const Table = {
   keyboard: 19,
   checks: 20,
   nativeEvents: 21,
+  callbacks: 22,
 } as const;
 
 /** Arena region kinds, written in this order. */
@@ -156,7 +157,11 @@ export const ValueType = {
   animation: 9,
   animatedValue: 10,
   list: 11,
+  function: 12,
 } as const;
+
+/** A function slot, field or register that holds no function. */
+export const NO_FUNCTION = 0xffff;
 
 /** Slot flag bits. */
 export const SlotFlag = {
@@ -244,6 +249,7 @@ export const FunctionKind = {
   animationDone: 0x85,
   nativeEvent: 0x86,
   resize: 0x87,
+  callback: 0x88,
 } as const;
 
 /** Event data fields EVT reads. */
@@ -511,6 +517,8 @@ export const OPCODES: readonly OpcodeInfo[] = [
   ['FMTLOG', 'abc', 1],
   ['SCROLLAT', 'abc', 1],
   ['SCROLLE', 'abc', 1],
+  ['LOADFN', 'abx', 2],
+  ['CALLI', 'abc', 2],
 ];
 
 /*----------------------------------------------------------------------------------------------------------------------

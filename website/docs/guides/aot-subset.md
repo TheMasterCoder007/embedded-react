@@ -275,6 +275,63 @@ const counter = new Counter(2);
 Not supported: `new` in a handler, a loop or render; passing an instance to a function as an argument; `async`
 methods; and a class declared inside a function.
 
+### Callbacks stored in a field
+
+A field can keep functions to call later, which is what an event bus needs:
+
+```js
+class EventBus {
+  handlers = [];
+
+  subscribe(handler) {
+    this.handlers.push(handler);
+  }
+
+  unsubscribe(handler) {
+    const index = this.handlers.indexOf(handler);
+    if (index >= 0) {
+      this.handlers.splice(index, 1);
+    }
+  }
+
+  publish(value) {
+    for (const handler of this.handlers) {
+      handler(value);
+    }
+  }
+}
+
+const bus = new EventBus();
+
+// In a component:
+useEffect(() => {
+  const add = value => setTotal(previous => previous + value);
+  bus.subscribe(add);
+  return () => bus.unsubscribe(add);
+}, [step]);
+```
+
+- A field that starts as `[]` holds callbacks, up to `ER_AOT_LIST_CAP` of them. A full one drops the callback and
+  logs the limit to raise, as a full list does. It takes `push`, `indexOf`, `splice(n, 1)`, `filter`, `forEach`,
+  `for…of`, `.length`, and being set to `[]`, `[...handlers, handler]` or a filter of itself. Callbacks are
+  compared by reference: `each !== handler`.
+- A field that starts as `new Map()` holds an array of callbacks for each key. Every key is a constant where the
+  method is called, an enum member or a string, so the Map becomes one fixed array a key. It takes
+  `get(key) ?? []`, `set(key, handlers)`, `delete(key)` and `clear()`.
+- A field that starts as `null` and is called, `this.onChange?.(value)`, holds one callback or none.
+- A callback is written in a handler, an effect or a timer, as a `const` or in place, and passed to the method
+  that stores it. It can read and set its component's state, refs and props, and call methods. It can't read a
+  local of the function it is written in, the handler's event or a list row's item, since those are gone by the
+  time it is called; the compiler names what it captured. Keep that value in a state, or pass it in the call.
+- Every call through one field passes the same number of values: numbers, booleans or strings.
+- The compiler works out every callback each call can reach, so the worst case is known at build time. A callback
+  that could end up calling itself, by publishing to the bus it is subscribed to, is refused.
+- An effect with no dependencies never runs its cleanup, since the app is never unmounted, so its `unsubscribe`
+  is left out.
+
+Not supported: calling a stored callback in render; an `async` callback; and calling a function where it is
+written, `const add = …; add(1)`. Write those steps in place.
+
 ## Styles and colours
 
 - Colors are `#rgb`, `#rrggbb`, `#rrggbbaa` or a named color. `rgba()` and `hsl()` are not parsed.

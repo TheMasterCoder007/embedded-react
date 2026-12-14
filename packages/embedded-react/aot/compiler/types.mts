@@ -29,7 +29,7 @@ import type {IrExpr} from './ir/expressions.mts';
 import type {IrPanResponder} from './ir/pan-responder.mts';
 import type {IrStaticDecl} from './ir/functions.mts';
 import type {IrSlotStore, IrSource} from './ir/source.mts';
-import type {IrStmt} from './ir/statements.mts';
+import type {IrCallback, IrStmt} from './ir/statements.mts';
 import type {NativeModule} from './native-modules.mts';
 import type {ResolveInstances} from './classes.mts';
 import type {SlotWidths, WideSlot} from './ir/types.mts';
@@ -67,6 +67,8 @@ export interface ItemField {
   kind: 'string' | 'int' | 'float' | 'bool';
   /** Some item leaves it out, so its row holds a flag for whether it is there. */
   optional?: boolean;
+  /** It holds a stored callback: the callbacks it can name. Its kind is 'int'. */
+  callbacks?: CallbackSet;
 }
 
 /** The fields of each item in a list, the union of its initial items' fields. */
@@ -149,6 +151,8 @@ export interface ScalarState extends StateSlot {
   bootInitial?: IrBootSlot;
   /** A value a memo or a helper works out with a loop in render, which the update works out again. */
   worked?: WorkedValue;
+  /** A field that holds a stored callback, or none: the callbacks it can name. Its slot kind is 'int'. */
+  callbacks?: CallbackSet;
 }
 
 /** How the update works out a value a memo or a helper loops for in render. */
@@ -413,6 +417,65 @@ export interface ChildrenSlot {
   uses: SourcePosition[];
 }
 
+/** A function a handler, an effect or a timer declares or is passed, which it can store to be called later. */
+export interface FunctionValue {
+  /** What the app calls it, for errors. */
+  name: string;
+  node: FunctionNode;
+  /** Where it was written, which its body reads. */
+  environment: Env;
+  state: StateTable;
+}
+
+/** The callbacks a store's values can name: every one put where it is read. */
+export interface CallbackSet {
+  /** The set this one became part of, once a callback was put in both their stores. */
+  mergedInto?: CallbackSet;
+  callbacks: StoredCallback[];
+  /** What each call through it passes. */
+  calls: IrExpr[][];
+  /** The store, as the app writes it, for errors. */
+  what: string;
+}
+
+/** A callback stored to be called later, compiled as a function of its own. */
+export interface StoredCallback {
+  /** Its function's name. */
+  name: string;
+  /** What the app calls it. */
+  display: string;
+  set: CallbackSet;
+  /** The locals its body reads its parameters through, in order. */
+  values: string[];
+  /** The names the app gives its parameters. */
+  valueNames: string[];
+  /** Its body, once lowered. */
+  callback: IrCallback | null;
+}
+
+/** A class field that holds a Map of callback arrays: one list for each key the app uses. */
+export interface CallbackMap {
+  /** The field, as the app writes it. */
+  what: string;
+  /** The name its slots are kept under. */
+  key: string;
+  set: CallbackSet;
+  lists: Map<string | number | boolean, ListState>;
+  initialAt?: SourcePosition;
+}
+
+/** The app's stored callbacks, and where they are kept. */
+export interface StoredCallbacks {
+  /** Each callback, by its function, then the component instance it was written in. */
+  byFunction: Map<t.Node, Map<string, StoredCallback>>;
+  /** Every callback, in the order they were first stored. */
+  all: StoredCallback[];
+  /** The function each callback was written as. */
+  functions: Map<StoredCallback, FunctionValue>;
+  /** The Map fields, by the name each is read through. */
+  maps: Map<string, CallbackMap>;
+}
+
 /** A callback prop: the caller's function, compiled in the caller's env and state. */
 export interface FunctionProp {
   node: FunctionNode;
@@ -506,6 +569,10 @@ export interface Env {
   fields?: StateTable;
   /** Replaces a component's uses of the class instances its props and contexts hold. */
   resolveInstances?: ResolveInstances;
+  /** The functions a handler, an effect or a timer declares or is passed, by name. */
+  functions?: Map<string, FunctionValue>;
+  /** The app's stored callbacks. */
+  storedCallbacks?: StoredCallbacks;
 }
 
 /**

@@ -60,7 +60,7 @@ import {
   bindConst,
 } from './collect.mts';
 import {collectAnims, collectRefs} from './animations.mts';
-import {lowerEffect, lowerNativeEvent} from './handlers.mts';
+import {lowerBody, lowerEffect, lowerNativeEvent} from './handlers.mts';
 import {collectPanResponders} from './pan-responder.mts';
 import {emitNode} from './nodes.mts';
 import {fontUses, recordKeyboardFontUse} from './fonts.mts';
@@ -71,6 +71,12 @@ import {collectNativeModules, optionalModulesOf} from './native-modules.mts';
 import type {NativeModule} from './native-modules.mts';
 import {inlineCustomHooks} from './custom-hooks.mts';
 import {collectFields, lowerClasses} from './classes.mts';
+import {
+  bindCallbackFields,
+  lowerStoredCallbacks,
+  mapLists,
+  newStoredCallbacks,
+} from './stored-callbacks.mts';
 import {rewriteWindowDimensions} from './window-dimensions.mts';
 import {alertState, emitAlertDialogs, rewriteAlerts} from './alerts.mts';
 import {rewriteKeyboardDismiss} from './keyboard-dismiss.mts';
@@ -163,6 +169,9 @@ function settleFunctions(output: Out, hasUpdate: boolean): void {
   }
   for (const timer of output.timerFunctions) {
     settle(timer.callback);
+  }
+  for (const stored of output.storedCallbacks) {
+    settle(stored.callback);
   }
   for (const handler of output.nativeEventHandlers) {
     settle(handler.callback);
@@ -346,6 +355,8 @@ function lowerProgram(
     ...classes.instances,
   });
   const fields = collectFields(classes, scope, options.caps, ast.program);
+  const storedCallbacks = newStoredCallbacks();
+  bindCallbackFields(classes.stores, fields, options.caps, storedCallbacks);
   // Snapshot module bindings before App's consts fold in: child components close over these, not App's shadows.
   const moduleConstants: Scope = {...scope};
   const declared = findComponent(ast.program);
@@ -397,6 +408,7 @@ function lowerProgram(
     children: null,
     nativeModules,
     resolveInstances: classes.resolve,
+    storedCallbacks,
   };
   moduleEnvironment.contexts = {
     records: contextsOf(ast.program),
@@ -523,6 +535,7 @@ function lowerProgram(
     contexts: moduleEnvironment.contexts,
     nativeModules,
     resolveInstances: classes.resolve,
+    storedCallbacks,
   };
 
   // A value worked out at boot lowers its slot against the app's environment.
@@ -590,6 +603,10 @@ function lowerProgram(
     lowerNativeEvent(call, environment, state, output);
   }
 
+  // Each stored callback is a function of its own, lowered once every call through its store is known.
+  lowerStoredCallbacks(storedCallbacks, output, lowerBody);
+  output.storedCallbacks = storedCallbacks.all;
+
   // Every alert raised is known by now, so their dialogs go under the root, after everything else.
   emitAlertDialogs(root, output);
 
@@ -626,6 +643,7 @@ function lowerProgram(
     ...[...environment.splitLists!.values()].flatMap(lists => [
       ...lists.values(),
     ]),
+    ...mapLists(storedCallbacks),
   ];
   checkStateRecords(stateRecords);
 

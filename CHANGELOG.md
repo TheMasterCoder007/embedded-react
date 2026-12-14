@@ -15,6 +15,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B compiles classes whose instances are made at module level: fields, methods, getters, setters, statics
   and `extends`.
 - Flow B passes a class instance as a prop or through a context.
+- Flow B stores callbacks in a class field and calls them later: an array, a `Map` with constant keys, or a
+  single field. An event bus with subscribe, unsubscribe and publish compiles.
 
 ## [0.28.0] - 2026-12-13
 ### Added

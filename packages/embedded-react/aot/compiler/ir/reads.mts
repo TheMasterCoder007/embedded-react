@@ -250,6 +250,7 @@ function readExpr(expression: IrExpr, found: ReadsFound): void {
     case 'string':
     case 'boolean':
     case 'pi':
+    case 'callback':
       return;
     case 'state':
       readState(expression.state, found);

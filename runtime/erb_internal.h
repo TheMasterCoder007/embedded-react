@@ -124,6 +124,10 @@ typedef struct
     uint32_t enum_set_count;
     const uint8_t* enum_values;
     uint32_t enum_value_count;
+    const uint8_t* callback_sets;
+    uint32_t callback_set_count;
+    const uint8_t* callback_members;
+    uint32_t callback_member_count;
     const uint8_t* rows;
     uint32_t row_count;
     const uint8_t* fields;
@@ -289,6 +293,19 @@ static inline uint16_t erb_enum_string(const ErbProgram* program, uint32_t set, 
 static inline uint16_t erb_enum_count(const ErbProgram* program, uint32_t set)
 {
     return erb_u16(program->enum_sets + set * ERB_SET_SIZE + ERB_SET_COUNT_AT);
+}
+
+/** @brief How many callbacks callback set @p set lists. */
+static inline uint16_t erb_callback_count(const ErbProgram* program, uint32_t set)
+{
+    return erb_u16(program->callback_sets + set * ERB_SET_SIZE + ERB_SET_COUNT_AT);
+}
+
+/** @brief The function index of member @p member of callback set @p set. */
+static inline uint16_t erb_callback_function(const ErbProgram* program, uint32_t set, uint32_t member)
+{
+    const uint16_t first = erb_u16(program->callback_sets + set * ERB_SET_SIZE + ERB_SET_FIRST_AT);
+    return erb_u16(program->callback_members + (first + member) * sizeof(uint16_t));
 }
 
 /** @brief Bytes a slot takes in the arena. */

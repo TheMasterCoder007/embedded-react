@@ -310,6 +310,8 @@ export interface Program {
   slots: ProgramSlot[];
   /** Interned string sets: each one's values, as string indices. */
   enums: number[][];
+  /** Callback sets: the functions each one's references can name. */
+  callbacks: number[][];
   rows: ProgramRow[];
   propSets: ProgramPropEntry[][];
   templates: ProgramTemplate[];
@@ -616,6 +618,12 @@ function tablesOf(program: Program, bodies: Bodies): Map<number, Uint8Array> {
       writer.u16(value),
     );
     tables.set(Table.enums, padded(enums));
+  }
+  if (program.callbacks.length) {
+    const callbacks = headedTable(program.callbacks, (writer, value) =>
+      writer.u16(value),
+    );
+    tables.set(Table.callbacks, padded(callbacks));
   }
   if (program.rows.length) {
     table(Table.rows, writer => {

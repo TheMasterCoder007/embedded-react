@@ -254,6 +254,10 @@ typedef struct
     uint32_t enum_set_count;
     uint16_t enum_values[16];
     uint32_t enum_value_count;
+    TSet callback_sets[4];
+    uint32_t callback_set_count;
+    uint16_t callback_members[8];
+    uint32_t callback_member_count;
     TRow rows[4];
     uint32_t row_count;
     TField fields[8];
@@ -476,6 +480,19 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
             }
             for (uint32_t index = 0; index < package->enum_value_count; index++)
                 tb_u16(buffer, package->enum_values[index]);
+            tb_pad4(buffer);
+            break;
+        case ERB_TABLE_CALLBACKS:
+            if (!package->callback_set_count)
+                return false;
+            tb_u32(buffer, package->callback_set_count);
+            for (uint32_t index = 0; index < package->callback_set_count; index++)
+            {
+                tb_u16(buffer, package->callback_sets[index].first);
+                tb_u16(buffer, package->callback_sets[index].count);
+            }
+            for (uint32_t index = 0; index < package->callback_member_count; index++)
+                tb_u16(buffer, package->callback_members[index]);
             tb_pad4(buffer);
             break;
         case ERB_TABLE_ROWS:

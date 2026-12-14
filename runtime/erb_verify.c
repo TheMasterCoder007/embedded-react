@@ -999,6 +999,27 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
         }
     }
 
+    /* Callback sets: the functions each set's references can name, checked once the functions are. */
+    if (!split_table(program,
+                     ERB_TABLE_CALLBACKS,
+                     ERB_SET_SIZE,
+                     2u,
+                     &program->callback_sets,
+                     &program->callback_set_count,
+                     &program->callback_members,
+                     &program->callback_member_count))
+    {
+        return fail(error, ERB_ERROR_TABLE, "callbacks table malformed");
+    }
+    for (uint32_t set = 0; set < program->callback_set_count; set++)
+    {
+        const uint16_t first = erb_u16(program->callback_sets + set * ERB_SET_SIZE + ERB_SET_FIRST_AT);
+        if ((uint32_t)first + erb_callback_count(program, set) > program->callback_member_count)
+        {
+            return fail(error, ERB_ERROR_TABLE, "callback set out of range");
+        }
+    }
+
     /* Rows: list row layouts. */
     if (!split_table(program,
                      ERB_TABLE_ROWS,
@@ -1029,8 +1050,11 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
             const uint16_t capacity = erb_u16(field + ERB_FIELD_CAP_AT);
             const uint32_t offset = erb_u32(field + ERB_FIELD_OFFSET_AT);
             const bool known = type == ERB_TYPE_INT || type == ERB_TYPE_BOOL || type == ERB_TYPE_FLOAT
-                               || type == ERB_TYPE_INT64 || type == ERB_TYPE_DOUBLE || type == ERB_TYPE_STRING;
-            if (!known || (type == ERB_TYPE_STRING && capacity == 0u) || !erb_aligned4(offset) || offset < next
+                               || type == ERB_TYPE_INT64 || type == ERB_TYPE_DOUBLE || type == ERB_TYPE_STRING
+                               || type == ERB_TYPE_FUNCTION;
+            if (!known || (type == ERB_TYPE_STRING && capacity == 0u)
+                || (type == ERB_TYPE_FUNCTION && capacity >= program->callback_set_count) || !erb_aligned4(offset)
+                || offset < next
                 || !in_bounds(offset, erb_field_bytes(type, capacity), size))
             {
                 return fail(error, ERB_ERROR_STATE, "row field type, cap or offset");
@@ -1150,9 +1174,10 @@ static bool check_slots(ErbProgram* program, ErbError* error)
             return fail(error, ERB_ERROR_STATE, "dirty bit out of range");
         }
         if ((type == ERB_TYPE_ENUM && enum_or_row >= program->enum_set_count)
-            || (type == ERB_TYPE_LIST && enum_or_row >= program->row_count))
+            || (type == ERB_TYPE_LIST && enum_or_row >= program->row_count)
+            || (type == ERB_TYPE_FUNCTION && enum_or_row >= program->callback_set_count))
         {
-            return fail(error, ERB_ERROR_STATE, "enum set or row layout missing");
+            return fail(error, ERB_ERROR_STATE, "enum set, row layout or callback set missing");
         }
         const bool has_capacity = type == ERB_TYPE_STRING || type == ERB_TYPE_LIST || type == ERB_TYPE_NODE;
         if ((!has_capacity && capacity) || ((type == ERB_TYPE_STRING || type == ERB_TYPE_LIST) && capacity == 0u))
@@ -1184,6 +1209,9 @@ static bool check_slots(ErbProgram* program, ErbError* error)
                 break;
             case ERB_TYPE_ENUM:
                 init_ok = initial < erb_enum_count(program, enum_or_row);
+                break;
+            case ERB_TYPE_FUNCTION:
+                init_ok = initial == ERB_NO_FUNCTION;
                 break;
             case ERB_TYPE_NODE:
             case ERB_TYPE_ANIMATION:
@@ -1326,7 +1354,7 @@ static bool check_functions(ErbProgram* program, ErbError* error)
                 }
                 register_index++;
             }
-            else if (type[register_index] == ERB_TYPE_PAIR || type[register_index] >= ERB_TYPE_REGISTER_COUNT_)
+            else if (!ERB_TYPE_IS_REGISTER(type[register_index]))
             {
                 return fail(error, ERB_ERROR_FUNCTION, "register type");
             }
@@ -1336,9 +1364,13 @@ static bool check_functions(ErbProgram* program, ErbError* error)
         {
             return fail(error, ERB_ERROR_FUNCTION, "parameters or result");
         }
-        if (!is_entry_kind(kind) && kind != ERB_FUNCTION_KIND_HELPER)
+        if (!is_entry_kind(kind) && kind != ERB_FUNCTION_KIND_HELPER && kind != ERB_FUNCTION_KIND_CALLBACK)
         {
             return fail(error, ERB_ERROR_FUNCTION, "function kind");
+        }
+        if (kind == ERB_FUNCTION_KIND_CALLBACK && result != 0u)
+        {
+            return fail(error, ERB_ERROR_FUNCTION, "a callback returns a value");
         }
         if (kind == ERB_FUNCTION_KIND_RESIZE)
         {
@@ -1352,7 +1384,7 @@ static bool check_functions(ErbProgram* program, ErbError* error)
          * event's handler takes the event's arguments, checked against the event in check_native_events(). */
         const bool handler = kind < ER_EVENT_TYPE_COUNT_;
         const bool query = kind >= ERB_FUNCTION_KIND_QUERY && kind < ERB_FUNCTION_KIND_QUERY + ER_RESPONDER_QUERY_COUNT;
-        if (kind != ERB_FUNCTION_KIND_HELPER)
+        if (kind != ERB_FUNCTION_KIND_HELPER && kind != ERB_FUNCTION_KIND_CALLBACK)
         {
             const bool params_ok = kind == ERB_FUNCTION_KIND_NATIVE_EVENT || params == 0u
                                    || ((handler || query) && params == 1u && type[0] == ERB_TYPE_INT);
@@ -1371,6 +1403,36 @@ static bool check_functions(ErbProgram* program, ErbError* error)
                 || erb_function(program, program->update_function)[ERB_FUNCTION_KIND_AT] != ERB_FUNCTION_KIND_UPDATE)))
     {
         return fail(error, ERB_ERROR_FUNCTION, "panel boot or update function");
+    }
+
+    /* A set's callbacks all take the same parameters, so one CALLI can call any of them. */
+    for (uint32_t set = 0; set < program->callback_set_count; set++)
+    {
+        const uint8_t* first = NULL;
+        for (uint32_t member = 0; member < erb_callback_count(program, set); member++)
+        {
+            const uint16_t index = erb_callback_function(program, set, member);
+            if (index >= program->function_count
+                || erb_function(program, index)[ERB_FUNCTION_KIND_AT] != ERB_FUNCTION_KIND_CALLBACK)
+            {
+                return fail(error, ERB_ERROR_FUNCTION, "callback set lists a function that isn't a callback");
+            }
+            const uint8_t* function = erb_function(program, index);
+            if (!first)
+            {
+                first = function;
+                continue;
+            }
+            const uint8_t params = function[ERB_FUNCTION_PARAMS_AT];
+            if (params != first[ERB_FUNCTION_PARAMS_AT]
+                || memcmp(program->types + erb_u32(function + ERB_FUNCTION_TYPES_AT),
+                          program->types + erb_u32(first + ERB_FUNCTION_TYPES_AT),
+                          params)
+                       != 0)
+            {
+                return fail(error, ERB_ERROR_FUNCTION, "callback set's functions take different parameters");
+            }
+        }
     }
     return true;
 }
@@ -2471,7 +2533,7 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
             slot = operand_bx < program->slot_count ? erb_slot(program, operand_bx) : NULL;
             const uint8_t type = slot ? slot[ERB_SLOT_TYPE_AT] : 0u;
             const bool narrow = type == ERB_TYPE_INT || type == ERB_TYPE_BOOL || type == ERB_TYPE_FLOAT
-                                || type == ERB_TYPE_ENUM || type == ERB_TYPE_ANIMATION;
+                                || type == ERB_TYPE_ENUM || type == ERB_TYPE_ANIMATION || type == ERB_TYPE_FUNCTION;
             if (!narrow || context->types[operand_a] != type || (opcode == ERB_OP_SET32 && !writable(context, slot)))
                 BAD("32-bit slot type or write");
             break;
@@ -2564,7 +2626,7 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
         case ERB_OP_EQ:
             if (context->types[operand_b] != context->types[operand_c]
                 || !(context->types[operand_b] == ERB_TYPE_INT || context->types[operand_b] == ERB_TYPE_BOOL
-                     || context->types[operand_b] == ERB_TYPE_ENUM))
+                     || context->types[operand_b] == ERB_TYPE_ENUM || context->types[operand_b] == ERB_TYPE_FUNCTION))
                 BAD("EQ operand types");
             break;
         case ERB_OP_JDIRTY:
@@ -2592,6 +2654,34 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
             }
             if (callee[ERB_FUNCTION_RESULT_AT] && !reg_is(context, operand_a, callee[ERB_FUNCTION_RESULT_AT]))
                 BAD("CALL result register");
+            break;
+        }
+        case ERB_OP_LOADFN:
+            if (ERB_HIGH16(extension) || extension_index >= program->callback_set_count
+                || !reg_is(context, operand_a, ERB_TYPE_FUNCTION)
+                || (operand_bx != ERB_NO_FUNCTION && operand_bx >= erb_callback_count(program, extension_index)))
+                BAD("LOADFN set, member or register");
+            break;
+        case ERB_OP_CALLI:
+        {
+            if (ERB_HIGH16(extension) || extension_index >= program->callback_set_count
+                || !reg_is(context, operand_b, ERB_TYPE_FUNCTION) || operand_c != 0u)
+                BAD("CALLI set or function register");
+            /* Every callback of the set takes the same parameters, and each comes after the caller. */
+            for (uint32_t member = 0; member < erb_callback_count(program, extension_index); member++)
+            {
+                const uint16_t target = erb_callback_function(program, extension_index, member);
+                if (target <= context->index)
+                    return fail(error, ERB_ERROR_RECURSION, "CALLI to a callback that isn't after the caller");
+                const uint8_t* callee = erb_function(program, target);
+                const uint8_t* callee_types = program->types + erb_u32(callee + ERB_FUNCTION_TYPES_AT);
+                for (uint32_t param = 0; member == 0u && param < callee[ERB_FUNCTION_PARAMS_AT]; param++)
+                {
+                    if (operand_a + param >= context->registers
+                        || context->types[operand_a + param] != callee_types[param])
+                        BAD("CALLI arguments don't match the parameters");
+                }
+            }
             break;
         }
         case ERB_OP_CALLN:
@@ -2792,10 +2882,10 @@ static bool check_register_kinds(const FunctionContext* context, uint32_t word)
         {
             return false;
         }
-        /* RET, CALL, CALLN and APPEND check their own, since whether A is used depends on the callee or row. */
+        /* RET, CALL, CALLI, CALLN and APPEND check their own, since whether A is used depends on the callee or row. */
         const uint8_t opcode = ERB_OP(word);
-        const bool own =
-            opcode == ERB_OP_RET || opcode == ERB_OP_CALL || opcode == ERB_OP_CALLN || opcode == ERB_OP_APPEND;
+        const bool own = opcode == ERB_OP_RET || opcode == ERB_OP_CALL || opcode == ERB_OP_CALLI
+                         || opcode == ERB_OP_CALLN || opcode == ERB_OP_APPEND;
         if (kind == ERB_K_REG && !own && !reg_any(context, fields[index]))
         {
             return false;
@@ -2992,6 +3082,19 @@ static bool check_function(const ErbProgram* program, uint32_t index, ErbError* 
             {
                 depth = s_costs[ERB_BX(word)].depth;
             }
+        }
+        else if (opcode == ERB_OP_CALLI)
+        {
+            /* Whichever callback of the set costs the most, and the one that goes deepest. */
+            const uint32_t set = ERB_LOW16(context.code[program_counter + 1u]);
+            uint32_t worst = 0;
+            for (uint32_t member = 0; member < erb_callback_count(program, set); member++)
+            {
+                const FunctionCost* callee = &s_costs[erb_callback_function(program, set, member)];
+                worst = callee->worst > worst ? callee->worst : worst;
+                depth = callee->depth > depth ? callee->depth : depth;
+            }
+            step = sat_add(step, worst);
         }
         else if (opcode == ERB_OP_BUILD)
         {

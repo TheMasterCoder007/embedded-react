@@ -724,6 +724,37 @@ const SCENARIOS: Scenario[] = [
     taps: '84,20 84,48 84,48 84,76 32,104',
     flowA: true,
   },
+  // An event bus: publish and draw, then a provider's step, then tick, tock and a switch for them, then a watcher.
+  {
+    name: 'callbacks',
+    file: fixture('callbacks'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // Three publishes at step 1, then two at step 2: the step's effect unsubscribed the old callback, so the total is 7.
+  {
+    name: 'callbacks-publish',
+    file: fixture('callbacks'),
+    screen: PORTRAIT,
+    taps: '32,20 32,20 32,20 32,48 32,20 32,20 84,20',
+    flowA: true,
+  },
+  // tick and tock heard, both ignored while off, then tick heard again: tock also calls the tick callback.
+  {
+    name: 'callbacks-topics',
+    file: fixture('callbacks'),
+    screen: PORTRAIT,
+    taps: '32,76 84,76 136,76 32,76 84,76 136,76 32,76',
+    flowA: true,
+  },
+  // A publish nothing watches, two the watcher sees, and one after it is cleared: seen stays at 3 of 4 sent.
+  {
+    name: 'callbacks-watch',
+    file: fixture('callbacks'),
+    screen: PORTRAIT,
+    taps: '32,20 32,104 32,20 32,20 84,104 32,20 84,20',
+    flowA: true,
+  },
   {name: 'context', file: fixture('context'), screen: PORTRAIT},
   {
     name: 'context-dark',

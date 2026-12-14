@@ -145,7 +145,7 @@ function readsName(node: unknown, name: string): boolean {
  *
  * @returns The local.
  */
-const visitLocal = (): Local => ({
+export const visitLocal = (): Local => ({
   slotKind: 'int',
   name: `#visit${loopVisits++}`,
 });

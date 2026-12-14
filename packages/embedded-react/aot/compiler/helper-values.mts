@@ -23,12 +23,13 @@ import {methodOf} from './classes.mts';
 import {listValueOf, lowerLocal, lowerSource} from './expressions.mts';
 import {objectTreeOf} from './records.mts';
 import {evalStatic, foldScope} from './static-eval.mts';
+import {functionValueOf} from './stored-callbacks.mts';
 import {switchAsIf} from './switch-cases.mts';
 import {narrowOn, narrowed} from './tagged-records.mts';
 import {runsAsStatements, workedValueOf} from './worked-values.mts';
 import type * as t from '@babel/types';
 import type {IrSource} from './ir/source.mts';
-import type {Env, FunctionNode} from './types.mts';
+import type {Env, FunctionNode, StateTable} from './types.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
@@ -142,6 +143,7 @@ export function helperEnvironment(
   helper: FunctionNode,
   callArguments: t.CallExpression['arguments'],
   environment: Env,
+  componentState?: StateTable,
 ): Env {
   if (environment.inlining?.has(name)) {
     const method = methodOf(name);
@@ -162,6 +164,7 @@ export function helperEnvironment(
   const locals = new Map(environment.locals);
   const state = new Map(environment.state);
   const constants = {...environment.constants};
+  const functions = new Map(environment.functions);
   const scope = foldScope(environment, environment.constants ?? {});
   helper.params.forEach((parameter, index) => {
     if (parameter.type !== 'Identifier') {
@@ -183,7 +186,14 @@ export function helperEnvironment(
     // The parameter hides any name it shares with the caller's.
     locals.delete(parameter.name);
     state.delete(parameter.name);
+    functions.delete(parameter.name);
     delete constants[parameter.name];
+    // A function is passed on as itself, for the helper to store.
+    const given = functionValueOf(argument, environment, componentState);
+    if (given) {
+      functions.set(parameter.name, given);
+      return;
+    }
     let folded: unknown;
     try {
       folded = evalStatic(argument, scope, 'strict');
@@ -220,6 +230,7 @@ export function helperEnvironment(
     locals,
     state,
     constants,
+    functions,
     inlining: new Set([...(environment.inlining ?? []), name]),
   };
 }

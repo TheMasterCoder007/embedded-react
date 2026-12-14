@@ -28,10 +28,11 @@
 
 import {aotError, constantText} from '../diagnostics.mts';
 import {animationStatement} from './animations.mts';
-import {EventField, MathFn, ValueType} from './format.mts';
+import {EventField, MathFn, NO_FUNCTION, ValueType} from './format.mts';
 import {abiProp, constantNumber, floatBits} from './props.mts';
 import {updateVector} from './vectors.mts';
 import type {AnimationPlan} from './animations.mts';
+import type {CallbackPlan} from './callbacks.mts';
 import type {Arena, Slot} from './arena.mts';
 import type {
   FunctionBuilder,
@@ -54,14 +55,15 @@ import type {IrPropValue, IrShow} from '../ir/nodes.mts';
 import type {
   IrAppendItem,
   IrAssignLocal,
+  IrCallStored,
   IrFillOrder,
-  IrLoop,
-  IrSplitItems,
   IrFilterItems,
+  IrLoop,
   IrRemoveItem,
   IrScrollTo,
   IrSetRow,
   IrSortItems,
+  IrSplitItems,
   IrStartTimer,
   IrStmt,
   IrTimer,
@@ -71,12 +73,14 @@ import type {IrTextEdit, IrTextPart} from '../ir/text.mts';
 import {itemReadOf, rowEntries, rowIndexOf} from '../list-items.mts';
 import {BOOL} from '../ir/types.mts';
 import type {
+  CallbackSet,
   ItemField,
   ListState,
   Local,
   PropConstant,
   RefRecord,
   ScalarState,
+  StoredCallback,
 } from '../types.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -85,7 +89,14 @@ import type {
 
 /** The type a value is worked out in. A boolean is an int holding 0 or 1; an enum is an interned string. */
 export type ExprType =
-  'int' | 'bool' | 'float' | 'double' | 'int64' | 'string' | 'enum';
+  | 'int'
+  | 'bool'
+  | 'float'
+  | 'double'
+  | 'int64'
+  | 'string'
+  | 'enum'
+  | 'function';
 
 /** An interned string state's set: its index in the enums table, and its values. */
 export interface EnumSet {
@@ -128,6 +139,8 @@ export interface ProgramSlots {
   armed: Map<string, Slot>;
   /** Each timer callback's function, by its name. */
   timerFunctions: Map<string, number>;
+  /** The callback sets. */
+  callbacks: CallbackPlan;
   animations: AnimationPlan;
   /** Each PanResponder's gesture state, by its prefix. */
   gestures: Map<string, GestureSlots>;
@@ -372,7 +385,9 @@ export class Codegen {
       case 'native':
         return expression.call.import.result as ExprType;
       case 'itemField':
-        return expression.field.kind;
+        return fieldType(expression.field);
+      case 'callback':
+        return 'function';
       case 'itemPresent':
         return 'bool';
       case 'pi':
@@ -466,6 +481,8 @@ export class Codegen {
       }
       case 'itemField':
         return this.itemField(expression.item, expression.field, type);
+      case 'callback':
+        return this.callback(expression.callback, expression.store);
       case 'itemPresent':
         return this.itemPresent(expression);
       case 'gesture':
@@ -820,6 +837,17 @@ export class Codegen {
       return register;
     }
     const test = this.builder.register('bool');
+    if (register.type === 'function') {
+      // A function register holds a callback, or none.
+      this.builder.abc(
+        'EQ',
+        test.index,
+        register.index,
+        this.zero('function').index,
+      );
+      this.builder.abc('NOT', test.index, test.index);
+      return test;
+    }
     if (register.type === 'string') {
       this.builder.abc(
         'SEQ',
@@ -903,7 +931,9 @@ export class Codegen {
     const opcode =
       left.type === 'string'
         ? 'SEQ'
-        : left.type === 'bool' || left.type === 'enum'
+        : left.type === 'bool' ||
+            left.type === 'enum' ||
+            left.type === 'function'
           ? 'EQ'
           : COMPARE_OPCODES[left.type][0];
     this.builder.abc(opcode, register.index, left.index, right.index);
@@ -1183,8 +1213,67 @@ export class Codegen {
     return this.rowInRange(item, row);
   }
 
+  /**
+   * A stored callback named outright, or none, in a function register.
+   *
+   * @param callback  The callback, or null for none.
+   * @param store  The set it is one of.
+   *
+   * @returns The register.
+   */
+  private callback(
+    callback: StoredCallback | null,
+    store: CallbackSet,
+  ): Register {
+    const plan = this.program.callbacks;
+    const register = this.builder.register('function');
+    this.builder.abx(
+      'LOADFN',
+      register.index,
+      callback ? plan.member(callback) : NO_FUNCTION,
+      plan.set(callback?.set ?? store),
+    );
+    return register;
+  }
+
+  /**
+   * Calls whichever callback a value names, with the call's values in the registers its set's callbacks are
+   * entered with.
+   *
+   * @param statement  The call.
+   */
+  private callStored(statement: IrCallStored): void {
+    const {builder} = this;
+    const plan = this.program.callbacks;
+    const types = plan.parameters(statement.set);
+    const target = this.value(statement.target);
+    const passed = types.length ? builder.consecutive(types) : [];
+    statement.callArguments.forEach((argument, position) =>
+      this.scoped(() =>
+        builder.abc(
+          'MOVE',
+          passed[position].index,
+          this.valueAs(argument, types[position] as ExprType).index,
+        ),
+      ),
+    );
+    builder.abc(
+      'CALLI',
+      passed[0]?.index ?? 0,
+      target.index,
+      0,
+      plan.set(statement.set),
+    );
+  }
+
   /** Zero, or the empty string, in a register of a type. */
   private zero(type: ExprType): Register {
+    if (type === 'function') {
+      // No callback of any set.
+      const register = this.builder.register('function');
+      this.builder.abx('LOADFN', register.index, NO_FUNCTION, 0);
+      return register;
+    }
     if (type !== 'string') {
       return this.load(type, 0);
     }
@@ -1265,6 +1354,13 @@ export class Codegen {
   }
 
   private compare(operator: string, left: IrExpr, right: IrExpr): Register {
+    if (this.typeOf(left) === 'function') {
+      const register = this.same(this.value(left), this.value(right));
+      if (operator === '!=') {
+        this.builder.abc('NOT', register.index, register.index);
+      }
+      return register;
+    }
     const type = promoted(usual(this.typeOf(left), this.typeOf(right)));
     const leftRegister = this.valueAs(left, type);
     const rightRegister = this.valueAs(right, type);
@@ -1716,6 +1812,9 @@ export class Codegen {
           builder.abc('TCLEAR', this.valueAs(statement.id, 'int').index),
         );
         return;
+      case 'callStored':
+        this.scoped(() => this.callStored(statement));
+        return;
       case 'callNative': {
         if (!statement.results) {
           this.scoped(() => this.callNative(statement.call, false));
@@ -2051,7 +2150,7 @@ export class Codegen {
     const given = new Map(statement.values.map(value => [value.field, value]));
     const row = builder.consecutive(
       entries.map(({field, presence}) =>
-        presence ? 'bool' : field.kind === 'string' ? 'string' : field.kind,
+        presence ? 'bool' : fieldType(field),
       ),
     );
     entries.forEach(({field, presence}, index) =>
@@ -2064,7 +2163,7 @@ export class Codegen {
             row[index].index,
             presence
               ? this.load('bool', itemValue ? 1 : 0).index
-              : this.zero(field.kind).index,
+              : this.zero(fieldType(field)).index,
           );
         } else if ('text' in itemValue) {
           const buffer = required(
@@ -2078,7 +2177,7 @@ export class Codegen {
           builder.abc(
             'MOVE',
             row[index].index,
-            this.valueAs(itemValue.value, field.kind).index,
+            this.valueAs(itemValue.value, fieldType(field)).index,
           );
         }
       }),
@@ -2466,7 +2565,7 @@ export class Codegen {
           write(kept, second);
           return;
         }
-        const type = presence ? 'bool' : field.kind;
+        const type = presence ? 'bool' : fieldType(field);
         const firstValue = read(first, type);
         const secondValue = read(second, type);
         write(secondValue, first);
@@ -2500,7 +2599,7 @@ export class Codegen {
         value = builder.register('string');
         builder.abx('GETS', value.index, buffer.index);
       } else {
-        value = this.valueAs(itemValue.value, field.kind);
+        value = this.valueAs(itemValue.value, fieldType(field));
       }
       writes.push({index: rowIndexOf(struct, field), value});
       if (field.optional) {
@@ -2514,7 +2613,7 @@ export class Codegen {
     for (const field of statement.cleared) {
       writes.push({
         index: rowIndexOf(struct, field),
-        value: this.zero(field.kind),
+        value: this.zero(fieldType(field)),
       });
       writes.push({
         index: rowIndexOf(struct, field, true),
@@ -2969,6 +3068,7 @@ export function slotType(slot: Slot): ExprType {
       [ValueType.double]: 'double',
       [ValueType.string]: 'string',
       [ValueType.enum]: 'enum',
+      [ValueType.function]: 'function',
     } as Record<number, ExprType>
   )[slot.type];
 }
@@ -2996,6 +3096,16 @@ function usual(left: ExprType, right: ExprType): ExprType {
   }
   return 'int';
 }
+
+/**
+ * The type a list row's field is read and written in.
+ *
+ * @param field  The field.
+ *
+ * @returns Its type.
+ */
+export const fieldType = (field: ItemField): 'function' | ItemField['kind'] =>
+  field.callbacks ? 'function' : field.kind;
 
 /** A boolean worked on as a number is an int. */
 const promoted = (type: ExprType): ExprType => (type === 'bool' ? 'int' : type);

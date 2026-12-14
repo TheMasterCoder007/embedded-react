@@ -158,6 +158,16 @@ export interface LoweredClasses {
   instances: Scope;
   /** Replaces a component's uses of the instances its names hold (see ResolveInstances). */
   resolve: ResolveInstances;
+  /** The fields that hold callbacks: an array of them, a Map of arrays, or one that starts as null. */
+  stores: CallbackField[];
+}
+
+/** A field that holds callbacks stored to be called later. */
+export interface CallbackField {
+  /** The name the field is kept under. */
+  key: string;
+  kind: 'array' | 'map' | 'one';
+  node: t.Node;
 }
 
 /**
@@ -582,6 +592,72 @@ const arrayIsSet = (key: string, node: t.Node | undefined): AotError =>
   );
 
 /**
+ * What kind of callback store a field's starting value makes it, if any.
+ *
+ * @param initial  The starting value.
+ * @param isCalled  Something calls the field as a function.
+ *
+ * @returns The kind, or null for a field that holds a value.
+ */
+function callbackStoreOf(
+  initial: t.Expression,
+  isCalled: boolean,
+): CallbackField['kind'] | null {
+  const value = unwrapped(initial);
+  if (value.type === 'ArrayExpression' && !value.elements.length) {
+    return 'array';
+  }
+  if (
+    value.type === 'NewExpression' &&
+    value.callee.type === 'Identifier' &&
+    value.callee.name === 'Map' &&
+    !value.arguments.length
+  ) {
+    return 'map';
+  }
+  const isEmpty =
+    value.type === 'NullLiteral' ||
+    (value.type === 'Identifier' && value.name === 'undefined');
+  return isEmpty && isCalled ? 'one' : null;
+}
+
+/**
+ * The members called through `this`: `this.onChange(value)`, `this.onChange?.(value)`.
+ *
+ * @param node  The node to search.
+ * @param names  Takes the names.
+ *
+ * @returns The names.
+ */
+function namesCalledOnThis(node: unknown, names: Set<string>): Set<string> {
+  if (!node || typeof node !== 'object') return names;
+  if (Array.isArray(node)) {
+    node.forEach(each => namesCalledOnThis(each, names));
+    return names;
+  }
+  const astNode = node as t.Node;
+  if (typeof astNode.type !== 'string') return names;
+  if (
+    astNode.type === 'CallExpression' ||
+    astNode.type === 'OptionalCallExpression'
+  ) {
+    const callee = unwrapped(astNode.callee);
+    if (
+      (callee.type === 'MemberExpression' ||
+        callee.type === 'OptionalMemberExpression') &&
+      unwrapped(callee.object).type === 'ThisExpression'
+    ) {
+      const name = nameOfKey(callee.property, callee.computed);
+      if (name !== null) names.add(name);
+    }
+  }
+  for (const [key, child] of Object.entries(astNode)) {
+    if (key !== 'loc' && key !== 'extra') namesCalledOnThis(child, names);
+  }
+  return names;
+}
+
+/**
  * The refusal of a class used above its declaration.
  *
  * @param classRecord  The class.
@@ -612,6 +688,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     constants: [],
     instances: {},
     resolve: functionNode => functionNode,
+    stores: [],
   };
 
   const declarationOf = (statement: t.Statement): t.Node | null | undefined =>
@@ -755,6 +832,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     }
   };
   collectWrittenNames(program.body, null);
+  const calledNames = namesCalledOnThis(program.body, new Set());
 
   /**
    * Whether a field of an instance passed on may be set where this pass doesn't see.
@@ -2174,6 +2252,13 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       [...instance.fields].flatMap(([name, field]): t.Statement[] => {
         if (field.kind !== 'slot') return [];
         const key = fieldKey(instance, name);
+        // An empty array or Map, or a null that is called, holds callbacks.
+        const stores = callbackStoreOf(field.initial, calledNames.has(name));
+        if (stores) {
+          settled.add(key);
+          lowered.stores.push({key, kind: stores, node: field.node});
+          return [];
+        }
         if (writtenKeys.has(key) || mayBeSet(instance, name)) {
           settled.add(key);
           if (field.initial.type === 'ArrayExpression') {
