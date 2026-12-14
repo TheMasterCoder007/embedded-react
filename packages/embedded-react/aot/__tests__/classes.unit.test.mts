@@ -885,4 +885,19 @@ describe('a class instance passed on', () => {
       ),
     ).toContain('AOT: method "first.next" is passed without being called');
   });
+
+  it('is refused a default for a destructured field', () => {
+    expect(
+      failure(
+        passed(
+          'function Panel({service}: {service: Service}) {\n' +
+            '  const {count = 5} = service;\n' +
+            '  return <Text>{count}</Text>;\n}\n',
+          '<Panel service={first} />',
+        ),
+      ),
+    ).toContain(
+      'AOT: field "count" of instance "first" can\'t take a default when destructured',
+    );
+  });
 });

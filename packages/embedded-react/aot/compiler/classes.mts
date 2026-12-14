@@ -1933,12 +1933,15 @@ export function lowerClasses(ast: t.File): LoweredClasses {
                 property,
               );
             }
-            const bound =
-              property.value.type === 'AssignmentPattern'
-                ? property.value.left
-                : property.value;
+            if (property.value.type === 'AssignmentPattern') {
+              throw refusal(
+                `AOT: field "${name}" of instance "${target.instance.display}" can't take a default when destructured`,
+                `a field always has a value, so drop the default: const {${name}} = ….`,
+                property.value,
+              );
+            }
             return types.variableDeclarator(
-              bound as t.LVal,
+              property.value as t.LVal,
               {
                 type: 'MemberExpression',
                 object: types.cloneNode(init, true),
