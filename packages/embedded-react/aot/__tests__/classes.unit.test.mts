@@ -284,6 +284,44 @@ describe('a class instance made at module level', () => {
     expect(shape(handler.body)).toEqual(['set flag.on']);
   });
 
+  it('gives an assignment to a setter the value assigned, not what the getter reads', () => {
+    const [handler] = handlersOf(
+      appOf(
+        'class Gain {\n  kept = 0;\n  get level() { return this.kept; }\n' +
+          '  set level(to: number) { this.kept = to * 2; }\n' +
+          '  put(to: number) { return (this.level = to); }\n}\nconst gain = new Gain();\n',
+        ['setShown(gain.put(3));'],
+      ),
+    );
+    expect(shape(handler.body)).toEqual([
+      'declareLocal',
+      'declareLocal',
+      {block: ['set gain.kept']},
+      'assignLocal',
+      'set shown',
+    ]);
+    // The value handed to the setter is kept and returned.
+    expect(handler.body[1]).toMatchObject({
+      kind: 'declareLocal',
+      initializer: {kind: 'number', value: 3},
+    });
+    expect(handler.body[3]).toMatchObject({
+      kind: 'assignLocal',
+      value: {kind: 'local', local: {source: {kind: 'number', value: 3}}},
+    });
+  });
+
+  it('calls a `function` kept in a field with the instance as its `this`', () => {
+    const [handler] = handlersOf(
+      appOf(
+        'class Flag { on = false; flip = function (this: Flag) { this.on = !this.on; }; }\n' +
+          'const flag = new Flag();\n',
+        ['flag.flip();'],
+      ),
+    );
+    expect(shape(handler.body)).toEqual(['set flag.on']);
+  });
+
   it('uses an instance from a component, an effect and a timer', () => {
     const source = appOf(
       `${COUNTER}function Row() {\n` +
@@ -403,6 +441,51 @@ describe('a refused class form names its rule', () => {
         ),
       ),
     ).toContain('AOT: method "counter.next" is passed without being called');
+  });
+
+  it('a constructor that calls super(…) twice or not at all', () => {
+    const base =
+      'class Shape { sides = 0; constructor(sides: number) { this.sides = sides; } }\n';
+    expect(
+      failure(
+        appOf(
+          `${base}class Square extends Shape { constructor() { super(4); super(5); } }\n` +
+            'const square = new Square();\n',
+          ['setShown(square.sides);'],
+        ),
+      ),
+    ).toContain('AOT: the constructor of Square calls super(…) twice');
+    expect(
+      failure(
+        appOf(
+          `${base}class Square extends Shape { constructor() {} }\nconst square = new Square();\n`,
+          [],
+        ),
+      ),
+    ).toContain('AOT: the constructor of Square never calls super(…)');
+  });
+
+  it('an inherited static set through the subclass', () => {
+    const classes =
+      'class Shape { static made = 0; }\nclass Square extends Shape {}\n';
+    expect(
+      failure(appOf(classes, ['Square.made++; setShown(Shape.made);'])),
+    ).toContain('AOT: static field "Shape.made" is set through Square');
+    expect(() =>
+      lower(appOf(classes, ['Shape.made++; setShown(Square.made);'])),
+    ).not.toThrow();
+  });
+
+  it('a `function` field that reads `this`, passed without being called', () => {
+    const source = (body: string) =>
+      `${HEAD}class Flag {\n  on = false;\n  flip = function (this: Flag) { ${body} };\n}\n` +
+      'const flag = new Flag();\n' +
+      'export function App() {\n' +
+      "  return <Pressable onPress={flag.flip}><Text>{flag.on ? 'on' : 'off'}</Text></Pressable>;\n}\n";
+    expect(failure(source('this.on = !this.on;'))).toContain(
+      'AOT: function "flag.flip" is passed without being called',
+    );
+    expect(() => lower(source('console.log(1);'))).not.toThrow();
   });
 
   it('a constructor that does more than set fields', () => {

@@ -253,7 +253,10 @@ const counter = new Counter(2);
 - A method compiles as a helper does (see Handlers), once for each instance that calls it, so it can't call itself.
   Getters and setters, `#private` fields, `private`, `readonly`, `static`, `extends` and `super.method()` work. A
   function kept in a field, `flip = () => { … }`, can be passed as a handler: `onPress={toggle.flip}`. A method
-  can't, since it would lose its `this`; pass `() => counter.next()`.
+  can't, since it would lose its `this`; pass `() => counter.next()`. The same goes for a field written as
+  `function () { … }` that reads `this`.
+- A static field a subclass inherits is set through the class that declares it: `Shape.made++`, not
+  `Square.made++`.
 - Call a method from a handler, an effect, a timer or a helper, in any component or file. Render can read a field,
   a getter, or a method that only works out a value. A method that sets a field can't be called in render.
 - Setting a field doesn't render again, as in React. The screen shows the new value when a state changes.

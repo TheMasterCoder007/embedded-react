@@ -174,6 +174,44 @@ function refusal(
 }
 
 /**
+ * Whether a parameter is TypeScript's `this` annotation, which takes no argument.
+ *
+ * @param parameter  The parameter.
+ *
+ * @returns True when it is.
+ */
+const isThisParameter = (parameter: t.Node): boolean =>
+  parameter.type === 'Identifier' && parameter.name === 'this';
+
+/**
+ * Whether a function's body reads its own `this`.
+ *
+ * @param node  The body, or a node in it.
+ *
+ * @returns True when it does.
+ */
+function readsThis(node: t.Node): boolean {
+  if (node.type === 'ThisExpression') return true;
+  // A nested function or class has a `this` of its own; an arrow shares this one.
+  if (
+    node.type === 'FunctionExpression' ||
+    node.type === 'FunctionDeclaration' ||
+    node.type === 'ObjectMethod' ||
+    types.isClass(node)
+  ) {
+    return false;
+  }
+  return (types.VISITOR_KEYS[node.type] ?? []).some(key => {
+    const child = (node as unknown as Record<string, unknown>)[key];
+    const children = Array.isArray(child) ? child : [child];
+    return children.some(
+      each =>
+        each !== null && typeof each === 'object' && readsThis(each as t.Node),
+    );
+  });
+}
+
+/**
  * The name a field of an instance is kept under.
  *
  * @param holder  The instance.
@@ -941,6 +979,13 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         expression.type === 'CallExpression' &&
         expression.callee.type === 'Super'
       ) {
+        if (isInitialized || !classRecord.parent) {
+          throw refusal(
+            `AOT: the constructor of ${classRecord.name} calls super(…) ${classRecord.parent ? 'twice' : 'with no class to extend'}`,
+            'a constructor calls super(…) once, and only in a class that extends another.',
+            statement,
+          );
+        }
         construct(
           instance,
           classRecord.parent!,
@@ -998,6 +1043,13 @@ export function lowerClasses(ast: t.File): LoweredClasses {
           display,
         ),
         statement,
+      );
+    }
+    if (!isInitialized) {
+      throw refusal(
+        `AOT: the constructor of ${classRecord.name} never calls super(…)`,
+        `${classRecord.name} extends ${classRecord.parent!.name}, so its constructor must call super(…) before it sets a field.`,
+        constructorNode,
       );
     }
   };
@@ -1107,6 +1159,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       );
     }
     const copy = types.cloneNode(functionNode, true);
+    copy.params = copy.params.filter(parameter => !isThisParameter(parameter));
     const helperFunction: FunctionNode =
       copy.type === 'ClassMethod' || copy.type === 'ClassPrivateMethod'
         ? ({
@@ -1218,16 +1271,18 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     /** Replaces an assignment or update, which must be a statement of its own or a `return`'s value. */
     const replaceWrite = (
       path: NodePath<t.AssignmentExpression | t.UpdateExpression>,
-      write: t.CallExpression,
+      writeOf: (value: t.Expression) => t.CallExpression,
+      value: t.Expression,
       readOf: () => t.Expression,
       what: string,
+      isAccessor: boolean,
     ): void => {
       const {node, parentPath} = path;
       if (
         parentPath.isExpressionStatement() ||
         (parentPath.isArrowFunctionExpression() && path.key === 'body')
       ) {
-        path.replaceWith(write);
+        path.replaceWith(writeOf(value));
         return;
       }
       if (!parentPath.isReturnStatement()) {
@@ -1239,40 +1294,41 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       }
       // `return this.id++` gives the value from before it, and `return ++this.id` the one after.
       const isPostfix = node.type === 'UpdateExpression' && !node.prefix;
-      const before = identifier(`${what}@before#${temporaries++}`, node);
-      const statements: t.Statement[] = isPostfix
-        ? [
-            {
-              type: 'VariableDeclaration',
-              kind: 'const',
-              declarations: [
-                {type: 'VariableDeclarator', id: before, init: readOf()},
-              ],
-              loc: node.loc,
-            } as t.VariableDeclaration,
-            {
-              type: 'ExpressionStatement',
-              expression: write,
-              loc: node.loc,
-            } as t.ExpressionStatement,
-            {
-              type: 'ReturnStatement',
-              argument: before,
-              loc: parentPath.node.loc,
-            } as t.ReturnStatement,
-          ]
-        : [
-            {
-              type: 'ExpressionStatement',
-              expression: write,
-              loc: node.loc,
-            } as t.ExpressionStatement,
-            {
-              type: 'ReturnStatement',
-              argument: readOf(),
-              loc: parentPath.node.loc,
-            } as t.ReturnStatement,
-          ];
+      const kept = identifier(`${what}@before#${temporaries++}`, node);
+      const keep = (init: t.Expression): t.VariableDeclaration =>
+        ({
+          type: 'VariableDeclaration',
+          kind: 'const',
+          declarations: [{type: 'VariableDeclarator', id: kept, init}],
+          loc: node.loc,
+        }) as t.VariableDeclaration;
+      const run = (write: t.CallExpression): t.ExpressionStatement =>
+        ({
+          type: 'ExpressionStatement',
+          expression: write,
+          loc: node.loc,
+        }) as t.ExpressionStatement;
+      const give = (argument: t.Expression): t.ReturnStatement =>
+        ({
+          type: 'ReturnStatement',
+          argument,
+          loc: parentPath.node.loc,
+        }) as t.ReturnStatement;
+      let statements: t.Statement[];
+      if (isPostfix) {
+        statements = [keep(readOf()), run(writeOf(value)), give(kept)];
+      } else if (isAccessor) {
+        // A setter may keep another value, and the assignment still gives the one it was handed.
+        statements = [
+          keep(value),
+          run(writeOf(types.cloneNode(kept))),
+          give(types.cloneNode(kept)),
+        ];
+      } else {
+        statements = [run(writeOf(value)), give(readOf())];
+      }
+      // The assignment's own parts are not visited again.
+      path.skip();
       if (parentPath.listKey) {
         parentPath.replaceWithMultiple(statements);
       } else {
@@ -1319,6 +1375,23 @@ export function lowerClasses(ast: t.File): LoweredClasses {
 
       const field = target;
       const what = `${field.holder.display}.${field.name}`;
+      // Setting an inherited static through a subclass would give the subclass a field of its own.
+      const through =
+        reached.type === 'MemberExpression' && reached.object.type !== 'Super'
+          ? targetOf(reached.object, path.scope)
+          : null;
+      if (
+        field.kind === 'slot' &&
+        through?.kind === 'instance' &&
+        through.instance.isStatic &&
+        through.instance !== field.holder
+      ) {
+        throw refusal(
+          `AOT: static field "${what}" is set through ${through.instance.display}`,
+          `${through.instance.display} inherits the field, and setting it there would make a second one. Set ${what}.`,
+          node,
+        );
+      }
       // What the field holds now, down the path.
       const readOf = (): t.Expression => {
         const root: t.Expression =
@@ -1366,9 +1439,13 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       // A write into an object field sets the object, with the rest of it kept.
       const rootRead = (): t.Expression =>
         identifier(fieldKey(field.holder, field.name), reached);
-      const setAt = (object: t.Expression, names: string[]): t.Expression =>
+      const setAt = (
+        object: t.Expression,
+        names: string[],
+        given: t.Expression,
+      ): t.Expression =>
         names.length === 0
-          ? value
+          ? given
           : ({
               type: 'ObjectExpression',
               properties: [
@@ -1386,6 +1463,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
                       computed: false,
                     } as t.MemberExpression,
                     names.slice(1),
+                    given,
                   ),
                 },
               ],
@@ -1407,11 +1485,14 @@ export function lowerClasses(ast: t.File): LoweredClasses {
             node,
           );
         }
+        const setterName = helperFor(field, 'set', field.setter);
         replaceWrite(
           path,
-          helperCall(helperFor(field, 'set', field.setter), [value], node),
+          given => helperCall(setterName, [given], node),
+          value,
           readOf,
           what,
+          true,
         );
         return;
       }
@@ -1420,15 +1501,18 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       writtenKeys.add(key);
       replaceWrite(
         path,
-        {
-          type: 'CallExpression',
-          callee: identifier(`${key}=`, node),
-          arguments: [setAt(rootRead(), objectPath)],
-          loc: node.loc,
-          extra: {fieldWrite: true},
-        } as t.CallExpression,
+        given =>
+          ({
+            type: 'CallExpression',
+            callee: identifier(`${key}=`, node),
+            arguments: [setAt(rootRead(), objectPath, given)],
+            loc: node.loc,
+            extra: {fieldWrite: true},
+          }) as t.CallExpression,
+        value,
         readOf,
         what,
+        false,
       );
     };
 
@@ -1461,6 +1545,17 @@ export function lowerClasses(ast: t.File): LoweredClasses {
               node,
             );
           }
+          if (
+            !isCalled &&
+            target.functionNode.type === 'FunctionExpression' &&
+            readsThis(target.functionNode.body)
+          ) {
+            throw refusal(
+              `AOT: function "${display}" is passed without being called`,
+              `a function read on its own loses its \`this\`. Write the field as an arrow: ${target.name} = () => { … }.`,
+              node,
+            );
+          }
           const helperName = helperFor(target, 'method', target.functionNode);
           if (isCalled) {
             path.replaceWith(identifier(helperName, node));
@@ -1471,9 +1566,9 @@ export function lowerClasses(ast: t.File): LoweredClasses {
             return;
           }
           // Read as a value, it is a function that calls it.
-          const parameters = target.functionNode.params.map((_, index) =>
-            identifier(`argument${index + 1}`, node),
-          );
+          const parameters = target.functionNode.params
+            .filter(parameter => !isThisParameter(parameter))
+            .map((_, index) => identifier(`argument${index + 1}`, node));
           path.replaceWith({
             type: 'ArrowFunctionExpression',
             params: parameters,
