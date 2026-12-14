@@ -121,6 +121,8 @@ function statesReadAfterSet(body: IrStmt[]): ScalarState[] {
     if ('slotName' in node) return;
     if (node.kind === 'state' && 'type' in node) {
       const state = node.state as ScalarState;
+      // A field reads what it holds now.
+      if (state.field) return;
       if (written.has(state) && !node.latest && !latest?.has(state)) {
         found.add(state);
       }
@@ -131,7 +133,9 @@ function statesReadAfterSet(body: IrStmt[]): ScalarState[] {
       const state = node.state as ScalarState;
       const live =
         (node.readsLatest as ReadonlySet<ScalarState> | undefined) ?? latest;
-      if (written.has(state) && !live?.has(state)) found.add(state);
+      if (written.has(state) && !live?.has(state) && !state.field) {
+        found.add(state);
+      }
       return;
     }
     const reads =

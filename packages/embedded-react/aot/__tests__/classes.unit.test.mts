@@ -1,0 +1,486 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {describe, it, expect} from 'vitest';
+import {compilePackage} from '../compile.mts';
+import {lowerApp} from '../compiler/lower.mts';
+import {resolveOptions} from '../compiler/options.mts';
+import type {IrStmt} from '../compiler/ir/statements.mts';
+import type {ScalarState} from '../compiler/types.mts';
+
+// Class instances made at module level.
+
+const OPTIONS = {filename: 'App.tsx', screen: {width: 240, height: 320}};
+
+const HEAD =
+  "import {useEffect, useState} from 'react';\n" +
+  "import {Pressable, StyleSheet, Text, View} from 'embedded-react';\n";
+
+const COUNTER =
+  'class Counter {\n' +
+  '  count = 0;\n' +
+  '  next() {\n' +
+  '    this.count += 1;\n' +
+  '    return this.count;\n' +
+  '  }\n' +
+  '}\n' +
+  'const counter = new Counter();\n';
+
+/** An app with a `shown` state, a button for each handler, and more JSX after them. */
+const appOf = (before: string, handlers: string[], jsx = '', hooks = '') =>
+  `${HEAD}${before}export function App() {\n` +
+  `  const [shown, setShown] = useState(0);\n${hooks}\n  return <View>` +
+  handlers
+    .map(
+      handler =>
+        `<Pressable onPress={() => {${handler}}}><Text>x</Text></Pressable>`,
+    )
+    .join('') +
+  `${jsx}<Text>{shown}</Text></View>;\n}\n`;
+
+const lower = (source: string, sourceFiles: Record<string, string> = {}) =>
+  lowerApp(source, resolveOptions({...OPTIONS, sourceFiles}));
+
+const handlersOf = (source: string) =>
+  lower(source).output.handlers.flatMap(handler =>
+    handler.kind === 'callback' ? [handler.callback] : [],
+  );
+
+const shape = (statements: IrStmt[]): unknown[] =>
+  statements.flatMap((statement): unknown[] => {
+    switch (statement.kind) {
+      case 'if':
+        return [
+          {
+            if: shape(statement.consequent),
+            ...(statement.alternate ? {else: shape(statement.alternate)} : {}),
+          },
+        ];
+      case 'block':
+        return [{block: shape(statement.body)}];
+      case 'loop':
+        return [{loop: shape(statement.body)}];
+      case 'setState':
+      case 'setStateText':
+        return [`set ${statement.state.name}`];
+      case 'keepField':
+        return [`keep ${statement.state.name}`];
+      case 'debugName':
+        return [];
+      default:
+        return [statement.kind];
+    }
+  });
+
+/** The app's scalar slots, by name. */
+const slotsOf = (source: string, sourceFiles?: Record<string, string>) =>
+  new Map(
+    lower(source, sourceFiles)
+      .state.filter((state): state is ScalarState => state.kind === 'scalar')
+      .map(state => [state.name, state]),
+  );
+
+/** The message and hint a compile fails with. */
+const failure = (source: string): string => {
+  try {
+    compilePackage(source, 'app', OPTIONS);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error('the compile passed');
+};
+
+describe('a class instance made at module level', () => {
+  it('compiles the counter: the method runs before the statement that reads it', () => {
+    const source = appOf(COUNTER, ['setShown(counter.next());']);
+    const [handler] = handlersOf(source);
+    expect(shape(handler.body)).toEqual([
+      'declareLocal',
+      'set counter.count',
+      'assignLocal',
+      'set shown',
+    ]);
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+  });
+
+  it('keeps a field in a slot typed from its starting value', () => {
+    const slots = slotsOf(
+      appOf(
+        'class Box {\n' +
+          "  count = 0; ratio = 0.5; on = false; name = 'idle'; at = {x: 0, y: 1.5};\n" +
+          '  change() {\n' +
+          "    this.count++; this.ratio *= 2; this.on = !this.on; this.name = 'busy';\n" +
+          '    this.at.x += 1; this.at = {x: 2, y: 2.5};\n' +
+          '  }\n}\nconst box = new Box();\n',
+        ['box.change();'],
+      ),
+    );
+    const kinds = [...slots].flatMap(([name, slot]) =>
+      slot.field ? [`${name}: ${slot.isBoolean ? 'bool' : slot.slotKind}`] : [],
+    );
+    expect(kinds).toEqual([
+      'box.count: int',
+      'box.ratio: float',
+      'box.on: bool',
+      'box.name: string',
+      'box.at.x: int',
+      'box.at.y: float',
+    ]);
+  });
+
+  it("doesn't render again when a field is set", () => {
+    const source = appOf(
+      COUNTER,
+      ['counter.next();', 'setShown(counter.next());'],
+      '<Text>{counter.count}</Text>',
+    );
+    const [quiet, loud] = handlersOf(source);
+    expect(quiet.updatesState).toBe(false);
+    expect(loud.updatesState).toBe(true);
+    const slots = slotsOf(source);
+    expect(slots.get('counter.count')!.isWatched).toBeFalsy();
+    expect(slots.get('shown')!.isWatched).toBe(true);
+  });
+
+  it('reads what a field holds now, with no copy kept', () => {
+    const [handler] = handlersOf(
+      appOf(COUNTER, [
+        'counter.count = 5; counter.count += 2; setShown(counter.count);',
+      ]),
+    );
+    expect(shape(handler.body)).toEqual([
+      'set counter.count',
+      'set counter.count',
+      'set shown',
+    ]);
+  });
+
+  it('folds a field nothing sets to a constant', () => {
+    const source = appOf(
+      'class Theme {\n' +
+        "  accent = '#3060c0';\n" +
+        '  gap: number;\n' +
+        '  constructor(gap: number, scale = 2) { this.gap = gap * scale; }\n' +
+        '}\n' +
+        'const GAP = 4;\n' +
+        'const theme = new Theme(GAP);\n' +
+        'const styles = StyleSheet.create({root: {padding: theme.gap, borderColor: theme.accent}});\n',
+      [],
+      '<View style={styles.root} />',
+    );
+    expect([...slotsOf(source).keys()]).toEqual(['shown']);
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+  });
+
+  it('sets a field inside a loop without an updater', () => {
+    const [handler] = handlersOf(
+      appOf(
+        'class Sum {\n' +
+          '  total = 0;\n' +
+          '  upTo(count: number) {\n' +
+          '    this.total = 0;\n' +
+          '    for (let step = 1; step <= 3; step++) { this.total += step * count; }\n' +
+          '    return this.total;\n' +
+          '  }\n}\nconst sum = new Sum();\n',
+        ['setShown(sum.upTo(2));'],
+      ),
+    );
+    expect(shape(handler.body)).toEqual([
+      'declareLocal',
+      'set sum.total',
+      'declareLocal',
+      {loop: ['set sum.total']},
+      'assignLocal',
+      'set shown',
+    ]);
+  });
+
+  it('gives `return this.id++` the value from before it', () => {
+    const [handler] = handlersOf(
+      appOf(
+        'class Ids { last = 0; take() { return this.last++; } }\nconst ids = new Ids();\n',
+        ['setShown(ids.take());'],
+      ),
+    );
+    expect(shape(handler.body)).toEqual([
+      'declareLocal',
+      'declareLocal',
+      'set ids.last',
+      'assignLocal',
+      'set shown',
+    ]);
+  });
+
+  it('compiles getters, setters, private fields, statics and a class that extends another', () => {
+    const source = appOf(
+      'class Shape {\n' +
+        '  static moved = 0;\n' +
+        '  #sides: number;\n' +
+        '  constructor(sides: number) { this.#sides = sides; }\n' +
+        "  describe() { return 'sides ' + this.#sides; }\n" +
+        '  static count() { return Shape.moved; }\n' +
+        '}\n' +
+        'class Square extends Shape {\n' +
+        '  private size = 1;\n' +
+        '  constructor() { super(4); }\n' +
+        "  describe() { return 'square, ' + super.describe(); }\n" +
+        '  get area() { return this.size * this.size; }\n' +
+        '  set side(value: number) { this.size = value; Shape.moved++; }\n' +
+        '}\n' +
+        'const square = new Square();\n',
+      ['square.side = 3; setShown(square.area + Shape.count());'],
+      '<Text>{square.describe()}</Text>',
+    );
+    const [handler] = handlersOf(source);
+    expect(shape(handler.body)).toEqual([
+      {block: ['set square.size', 'set Shape.moved']},
+      'set shown',
+    ]);
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+  });
+
+  it('reaches an instance kept in a field, passed in or made there', () => {
+    const [handler] = handlersOf(
+      appOf(
+        'class Bus { sent = 0; publish(count: number) { this.sent += count; } }\n' +
+          'class Log { lines = 0; add() { this.lines++; } }\n' +
+          'class Service {\n' +
+          '  log = new Log();\n' +
+          '  constructor(private bus: Bus, private step: number) {}\n' +
+          '  go() { this.bus.publish(this.step); this.log.add(); }\n' +
+          '}\n' +
+          'const bus = new Bus();\n' +
+          'const service = new Service(bus, 3);\n',
+        ['service.go(); setShown(bus.sent + service.log.lines);'],
+      ),
+    );
+    expect(shape(handler.body)).toEqual([
+      {block: ['set bus.sent']},
+      'set service.log.lines',
+      'set shown',
+    ]);
+  });
+
+  it('calls a function kept in a field, and passes it as a handler', () => {
+    const source =
+      `${HEAD}class Flag {\n  on = false;\n  flip = () => { this.on = !this.on; };\n}\n` +
+      'const flag = new Flag();\n' +
+      'export function App() {\n' +
+      "  return <Pressable onPress={flag.flip}><Text>{flag.on ? 'on' : 'off'}</Text></Pressable>;\n}\n";
+    const [handler] = handlersOf(source);
+    expect(shape(handler.body)).toEqual(['set flag.on']);
+  });
+
+  it('uses an instance from a component, an effect and a timer', () => {
+    const source = appOf(
+      `${COUNTER}function Row() {\n` +
+        '  const [taps, setTaps] = useState(0);\n' +
+        '  return <Pressable onPress={() => setTaps(counter.next())}><Text>{taps} {counter.count}</Text></Pressable>;\n' +
+        '}\n',
+      [],
+      '<Row /><Row />',
+      '  useEffect(() => {\n' +
+        '    const id = setInterval(() => { setShown(counter.next()); }, 100);\n' +
+        '    return () => clearInterval(id);\n' +
+        '  }, []);',
+    );
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+    expect([...slotsOf(source).keys()]).toContain('counter.count');
+  });
+
+  it('takes a class and its instance from another file', () => {
+    const slots = slotsOf(
+      appOf("import {meter} from './Meter';\n", ['meter.add(5);']),
+      {
+        'Meter.ts':
+          'export class Meter {\n  level = 10;\n  add(by: number) { this.level += by; }\n}\n' +
+          'export const meter = new Meter();\n',
+      },
+    );
+    expect(slots.get('meter.level')!.initial).toBe(10);
+  });
+
+  it('leaves a name that hides an instance alone', () => {
+    const [handler] = handlersOf(
+      appOf(
+        `${COUNTER}function twice(counter: number) { return counter * 2; }\n`,
+        ['setShown(twice(counter.next()));'],
+      ),
+    );
+    expect(shape(handler.body).at(-1)).toBe('set shown');
+  });
+});
+
+describe('a refused class form names its rule', () => {
+  it('`new` outside module level', () => {
+    for (const handler of [
+      'const made = new Counter(); setShown(made.next());',
+      'for (let i = 0; i < 2; i++) { const made = new Counter(); }',
+    ]) {
+      expect(failure(appOf(COUNTER, [handler]))).toContain(
+        'AOT: new Counter(…) must be at module level',
+      );
+    }
+    expect(
+      failure(appOf(COUNTER, [], '', '  const made = new Counter();')),
+    ).toContain('AOT: new Counter(…) must be at module level');
+  });
+
+  it('a field whose type changes', () => {
+    const box = (field: string, write: string) =>
+      appOf(
+        `class Box { ${field}; fill() { ${write}; } }\nconst box = new Box();\n`,
+        ['box.fill();'],
+      );
+    expect(failure(box('value = 0', "this.value = 'full'"))).toContain(
+      'AOT: field "box.value" holds a number, so it can only be set to numbers',
+    );
+    expect(failure(box('on = false', 'this.on = 3'))).toContain(
+      'AOT: field "box.on" holds a boolean, so it can only be set to booleans',
+    );
+    expect(failure(box("name = ''", 'this.name = 3'))).toContain(
+      'AOT: field "box.name" holds a string, so it can only be set to strings',
+    );
+  });
+
+  it('a method that calls itself', () => {
+    expect(
+      failure(
+        appOf(
+          'class Fact { of(n: number) { if (n <= 1) return 1; return n * this.of(n - 1); } }\n' +
+            'const fact = new Fact();\n',
+          ['setShown(fact.of(4));'],
+        ),
+      ),
+    ).toContain('AOT: method "fact.of" calls itself');
+    expect(
+      failure(
+        appOf(
+          'class Ping { a() { this.b(); } b() { this.a(); } }\nconst ping = new Ping();\n',
+          ['ping.a();'],
+        ),
+      ),
+    ).toContain('AOT: method "ping.a" calls itself');
+  });
+
+  it('a field set in render', () => {
+    expect(
+      failure(appOf(COUNTER, [], '<Text>{counter.next()}</Text>')),
+    ).toContain('AOT: field "counter.count" can\'t be set in render');
+  });
+
+  it('an instance passed on, and a method read without a call', () => {
+    expect(
+      failure(
+        appOf(
+          `${COUNTER}function Show({from}: {from: Counter}) { return <Text>{from.count}</Text>; }\n`,
+          [],
+          '<Show from={counter} />',
+        ),
+      ),
+    ).toContain(
+      'AOT: instance "counter" can only be used through its fields and methods',
+    );
+    expect(
+      failure(
+        appOf(
+          COUNTER,
+          [],
+          '<Pressable onPress={counter.next}><Text>x</Text></Pressable>',
+        ),
+      ),
+    ).toContain('AOT: method "counter.next" is passed without being called');
+  });
+
+  it('a constructor that does more than set fields', () => {
+    expect(
+      failure(
+        appOf(
+          'class Box {\n  value = 0;\n' +
+            '  constructor() { for (let i = 0; i < 3; i++) { this.value += i; } }\n}\n' +
+            'const box = new Box();\n',
+          [],
+          '<Text>{box.value}</Text>',
+        ),
+      ),
+    ).toContain('AOT: the constructor of Box can only set fields');
+  });
+
+  it('a field with no starting value, or one that is not a constant', () => {
+    expect(
+      failure(
+        appOf(
+          'class Box { value: number; }\nconst box = new Box();\n',
+          [],
+          '<Text>{box.value}</Text>',
+        ),
+      ),
+    ).toContain('AOT: field "value" of Box has no starting value');
+    expect(
+      failure(
+        appOf(
+          'class Box { value = Date.now(); bump() { this.value += 1; } }\nconst box = new Box();\n',
+          ['box.bump();'],
+        ),
+      ),
+    ).toContain(
+      'AOT: the starting value of field "box.value" must be a compile-time constant',
+    );
+  });
+
+  it('an array that is set, an async method and a field set inside an expression', () => {
+    expect(
+      failure(
+        appOf(
+          'class Box { items = [1, 2]; add() { this.items = [...this.items, 3]; } }\n' +
+            'const box = new Box();\n',
+          ['box.add();'],
+        ),
+      ),
+    ).toContain('AOT: field "box.items" holds an array and is set');
+    expect(
+      failure(
+        appOf(
+          'class Box { value = 0; async load() { this.value = 1; } }\nconst box = new Box();\n',
+          ['box.load();'],
+        ),
+      ),
+    ).toContain('AOT: method "box.load" is async');
+    expect(
+      failure(
+        appOf(COUNTER, ['const now = (counter.count = 4); setShown(now);']),
+      ),
+    ).toContain('AOT: "counter.count" must be set in a statement of its own');
+  });
+
+  it('a class or an instance that is not a module-level declaration', () => {
+    expect(
+      failure(appOf('', [], '', '  class Local { value = 0; }')),
+    ).toContain('AOT: a class must be declared at module level');
+    expect(
+      failure(
+        appOf(
+          'class Box { value = 0; }\nlet box = new Box();\n',
+          [],
+          '<Text>{box.value}</Text>',
+        ),
+      ),
+    ).toContain('AOT: an instance of Box must be a const of its own');
+    expect(failure(appOf(COUNTER, ['counter.reset();']))).toContain(
+      'AOT: "counter.reset" is not a field or a method of Counter',
+    );
+  });
+});

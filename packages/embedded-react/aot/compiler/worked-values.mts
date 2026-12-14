@@ -34,6 +34,7 @@ import {
 } from './typing.mts';
 import type {Shape} from './typing.mts';
 import {aotError} from './diagnostics.mts';
+import {changesFields} from './classes.mts';
 import {
   assumeType,
   assumedTypeOf,
@@ -138,7 +139,8 @@ function loopsIn(statements: (t.Statement | null | undefined)[]): boolean {
  * @returns Whether it does.
  */
 export const runsAsStatements = (helper: FunctionNode): boolean =>
-  helper.body.type === 'BlockStatement' && loopsIn(helper.body.body);
+  helper.body.type === 'BlockStatement' &&
+  (loopsIn(helper.body.body) || changesFields(helper.body.body));
 
 /**
  * What a value-giving body is, for errors: `the useMemo for "total"` or `helper "sum"`.

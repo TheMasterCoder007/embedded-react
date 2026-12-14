@@ -1,0 +1,1696 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+ * Classes: a `class` declared at module level, and each instance made there with `new`. Every instance's class is
+ * known, so the classes are compiled away before anything is lowered. A constructor is worked out here, which
+ * leaves each field with a starting value. A field nothing sets becomes a module const; one that is set becomes a
+ * slot, kept like a state's but never re-rendering. Each method an instance is asked for becomes a helper of its
+ * own, with `this` replaced by that instance's fields.
+ */
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Imports
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+import {traverse, types} from '@babel/core';
+import {aotError, locateError} from './diagnostics.mts';
+import {collectState, isFn} from './collect.mts';
+import {hasBinding} from './static-eval.mts';
+import type {NodePath} from '@babel/core';
+import type * as t from '@babel/types';
+import type {AotError} from './diagnostics.mts';
+import type {Caps, FunctionNode, Scope, StateTable} from './types.mts';
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Constants
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** Joins an instance and a field in the field's name, which no JS name or object path can be. */
+const FIELD_SEPARATOR = '::';
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Interfaces
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** A method, getter or setter as the class declares it. */
+type MethodNode = t.ClassMethod | t.ClassPrivateMethod;
+
+/** A field as the class declares it. */
+interface FieldDeclaration {
+  name: string;
+  value: t.Expression | null;
+  node: t.Node;
+}
+
+/** The members of a class's instances, or of the class itself (its statics). */
+interface Members {
+  fields: FieldDeclaration[];
+  methods: Map<string, MethodNode>;
+  getters: Map<string, MethodNode>;
+  setters: Map<string, MethodNode>;
+}
+
+/** A class declared at module level. */
+interface ClassRecord {
+  name: string;
+  node: t.ClassDeclaration;
+  parent: ClassRecord | null;
+  own: Members;
+  statics: Members;
+  constructorNode: t.ClassMethod | null;
+  /** The class itself, which holds its static fields. */
+  staticInstance: Instance;
+}
+
+/** What a field holds once its instance is constructed. */
+type FieldValue =
+  | {kind: 'slot'; initial: t.Expression; node: t.Node}
+  | {kind: 'instance'; instance: Instance}
+  | {kind: 'function'; functionNode: FunctionNode}
+  | {kind: 'unset'; node: t.Node};
+
+/** An instance made at module level, or a class's statics. */
+interface Instance {
+  /** How the app reaches it: `counter`, `service.bus`, or the class's name for its statics. */
+  display: string;
+  classRecord: ClassRecord;
+  isStatic: boolean;
+  fields: Map<string, FieldValue>;
+}
+
+/** A value a constructor works with. */
+type Value =
+  | {kind: 'instance'; instance: Instance}
+  | {kind: 'function'; functionNode: FunctionNode}
+  | {kind: 'expression'; node: t.Expression};
+
+/** The names a constructor's statements read. */
+interface ConstructorScope {
+  self: Instance;
+  names: Map<string, Value>;
+}
+
+/** What a member of an instance is. */
+type Target =
+  | {kind: 'instance'; instance: Instance}
+  | {kind: 'slot'; holder: Instance; name: string}
+  | {
+      kind: 'method';
+      holder: Instance;
+      name: string;
+      owner: ClassRecord | null;
+      functionNode: MethodNode | FunctionNode;
+    }
+  | {
+      kind: 'accessor';
+      holder: Instance;
+      name: string;
+      owner: ClassRecord;
+      getter: MethodNode | undefined;
+      setter: MethodNode | undefined;
+    };
+
+/** Finds the instance an expression names outright: a module const, a class, or `this`. */
+type BaseOf = (node: t.Node, scope: NodePath['scope']) => Instance | null;
+
+/** A helper waiting to have its `this` replaced. */
+interface PendingHelper {
+  declaration: t.VariableDeclaration;
+  functionNode: FunctionNode;
+  holder: Instance;
+  owner: ClassRecord | null;
+}
+
+/** What is left of an app's classes for the compile to bind. */
+export interface LoweredClasses {
+  /** A `const [field, setter] = useState(initial)` for each field that is set. */
+  states: t.BlockStatement;
+  /** The fields nothing sets, each now a module const. */
+  constants: {key: string; node: t.Node}[];
+}
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Variables
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** The helpers made from methods, each with the method's name as the app writes it. */
+let methodNames = new Map<string, string>();
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Implementation
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/**
+ * An error pinned to a node.
+ *
+ * @param message  What is refused.
+ * @param hint  How to write it instead.
+ * @param node  The node.
+ *
+ * @returns The error.
+ */
+function refusal(
+  message: string,
+  hint: string,
+  node: t.Node | null | undefined,
+): AotError {
+  const error = aotError(message, hint);
+  locateError(error, node?.loc?.start);
+  return error;
+}
+
+/**
+ * The name a field of an instance is kept under.
+ *
+ * @param holder  The instance.
+ * @param name  The field.
+ *
+ * @returns The name.
+ */
+const fieldKey = (holder: Instance, name: string): string =>
+  `${holder.display}${FIELD_SEPARATOR}${name}`;
+
+/**
+ * A field's name as the app writes it.
+ *
+ * @param key  The name it is kept under.
+ *
+ * @returns `counter.count`.
+ */
+const displayOf = (key: string): string => key.replaceAll(FIELD_SEPARATOR, '.');
+
+/**
+ * The method a helper was made from, as the app writes it.
+ *
+ * @param helperName  The helper's name.
+ *
+ * @returns `counter.next`, or undefined for a plain helper.
+ */
+export const methodOf = (helperName: string): string | undefined =>
+  methodNames.get(helperName);
+
+/**
+ * Whether a statement's expression sets a field or calls a method, which a body working out a value may do.
+ *
+ * @param expression  The expression.
+ *
+ * @returns Whether it does.
+ */
+export const isFieldEffect = (expression: t.Node): boolean =>
+  Boolean(expression.extra?.fieldWrite || expression.extra?.methodCall);
+
+/**
+ * Whether an expression sets a field.
+ *
+ * @param expression  The expression.
+ *
+ * @returns Whether it does.
+ */
+export const isFieldWrite = (expression: t.Node): boolean =>
+  Boolean(expression.extra?.fieldWrite);
+
+/**
+ * Whether statements set a field or call a method as a statement, not counting a function inside them.
+ *
+ * @param statements  The statements.
+ *
+ * @returns Whether they do.
+ */
+export function changesFields(
+  statements: (t.Statement | null | undefined)[],
+): boolean {
+  return statements.some(statement => {
+    switch (statement?.type) {
+      case 'ExpressionStatement':
+        return isFieldEffect(statement.expression);
+      case 'BlockStatement':
+        return changesFields(statement.body);
+      case 'IfStatement':
+        return changesFields([statement.consequent, statement.alternate]);
+      case 'SwitchStatement':
+        return statement.cases.some(({consequent}) =>
+          changesFields(consequent),
+        );
+      case 'ForStatement':
+      case 'ForOfStatement':
+        return changesFields([statement.body]);
+      default:
+        return false;
+    }
+  });
+}
+
+/**
+ * An identifier, which may hold a name JS could not.
+ *
+ * @param name  The name.
+ * @param from  The node it stands for, whose place it takes in errors.
+ *
+ * @returns The identifier.
+ */
+const identifier = (name: string, from?: t.Node): t.Identifier =>
+  ({type: 'Identifier', name, loc: from?.loc}) as t.Identifier;
+
+/**
+ * The name a member is declared or read by: a private one keeps its `#`.
+ *
+ * @param key  The key.
+ * @param computed  Whether it is written in brackets.
+ *
+ * @returns The name, or null for one worked out at run time.
+ */
+function nameOfKey(key: t.Node, computed: boolean): string | null {
+  if (key.type === 'PrivateName') return `#${key.id.name}`;
+  if (!computed && key.type === 'Identifier') return key.name;
+  if (key.type === 'StringLiteral') return key.value;
+  return null;
+}
+
+/**
+ * Reads a class's members.
+ *
+ * @param node  The class.
+ *
+ * @returns The class, its parent not yet found.
+ */
+function classRecordOf(node: t.ClassDeclaration): ClassRecord {
+  const name = node.id!.name;
+  const membersOf = (): Members => ({
+    fields: [],
+    methods: new Map(),
+    getters: new Map(),
+    setters: new Map(),
+  });
+  const record: ClassRecord = {
+    name,
+    node,
+    parent: null,
+    own: membersOf(),
+    statics: membersOf(),
+    constructorNode: null,
+    staticInstance: null as unknown as Instance,
+  };
+  record.staticInstance = {
+    display: name,
+    classRecord: record,
+    isStatic: true,
+    fields: new Map(),
+  };
+
+  for (const member of node.body.body) {
+    if (
+      member.type === 'TSDeclareMethod' ||
+      member.type === 'TSIndexSignature'
+    ) {
+      continue;
+    }
+    if (
+      member.type !== 'ClassProperty' &&
+      member.type !== 'ClassPrivateProperty' &&
+      member.type !== 'ClassMethod' &&
+      member.type !== 'ClassPrivateMethod'
+    ) {
+      throw refusal(
+        `AOT: class ${name} holds something other than a field or a method`,
+        'a class takes fields, methods, getters, setters and a constructor. Static blocks and accessors ' +
+          'declared with `accessor` are not lowered.',
+        member,
+      );
+    }
+    const memberName = nameOfKey(
+      member.key,
+      'computed' in member && Boolean(member.computed),
+    );
+    if (memberName === null) {
+      throw refusal(
+        `AOT: class ${name} has a member with a computed name`,
+        'name each field and method outright, so the compiler knows the class has it.',
+        member,
+      );
+    }
+    const members = member.static ? record.statics : record.own;
+    if (
+      member.type === 'ClassProperty' ||
+      member.type === 'ClassPrivateProperty'
+    ) {
+      // A TypeScript `declare` field makes none.
+      if ('declare' in member && member.declare) continue;
+      members.fields.push({
+        name: memberName,
+        value: member.value ?? null,
+        node: member,
+      });
+      continue;
+    }
+    if (member.kind === 'constructor') {
+      record.constructorNode = member as t.ClassMethod;
+    } else if (member.kind === 'get') {
+      members.getters.set(memberName, member);
+    } else if (member.kind === 'set') {
+      members.setters.set(memberName, member);
+    } else {
+      members.methods.set(memberName, member);
+    }
+  }
+  return record;
+}
+
+/**
+ * Refuses a class anywhere in a module that declares none at its top level.
+ *
+ * @param node  The module, or a node in it.
+ */
+function refuseNestedClasses(node: unknown): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    node.forEach(refuseNestedClasses);
+    return;
+  }
+  const {type} = node as {type?: unknown};
+  if (type === 'ClassDeclaration' || type === 'ClassExpression') {
+    throw nestedClass(node as t.Node);
+  }
+  for (const [key, child] of Object.entries(node)) {
+    if (key !== 'loc' && key !== 'extra') refuseNestedClasses(child);
+  }
+}
+
+/**
+ * The refusal of a class that isn't declared at module level.
+ *
+ * @param node  The class.
+ *
+ * @returns The error.
+ */
+const nestedClass = (node: t.Node): AotError =>
+  refusal(
+    'AOT: a class must be declared at module level',
+    'move the class to the top of a file. A class made inside a function or as a value is not lowered.',
+    node,
+  );
+
+/**
+ * Compiles an app's classes away. Each instance made at module level leaves its fields: consts where nothing sets
+ * them, and slots for the compile to collect where something does. Each method called becomes a helper.
+ *
+ * @param ast  The parsed module, rewritten in place.
+ *
+ * @returns The fields left to bind.
+ */
+export function lowerClasses(ast: t.File): LoweredClasses {
+  methodNames = new Map();
+  const program = ast.program;
+  const lowered: LoweredClasses = {
+    states: {type: 'BlockStatement', body: [], directives: []},
+    constants: [],
+  };
+
+  const declarationOf = (statement: t.Statement): t.Node | null | undefined =>
+    statement.type === 'ExportNamedDeclaration' ||
+    statement.type === 'ExportDefaultDeclaration'
+      ? statement.declaration
+      : statement;
+
+  // The classes, by name and by declaration.
+  const classesByName = new Map<string, ClassRecord>();
+  const classesByNode = new Map<t.Node, ClassRecord>();
+  for (const statement of program.body) {
+    const declaration = declarationOf(statement);
+    if (declaration?.type !== 'ClassDeclaration' || !declaration.id) continue;
+    const record = classRecordOf(declaration);
+    classesByName.set(record.name, record);
+    classesByNode.set(declaration, record);
+  }
+  if (!classesByName.size) {
+    refuseNestedClasses(program);
+    return lowered;
+  }
+
+  for (const record of classesByName.values()) {
+    const {superClass} = record.node;
+    if (!superClass) continue;
+    const parent =
+      superClass.type === 'Identifier'
+        ? classesByName.get(superClass.name)
+        : undefined;
+    if (!parent) {
+      throw refusal(
+        `AOT: class ${record.name} extends a class the app doesn't declare`,
+        'a class can only extend another class declared at module level in the app.',
+        superClass,
+      );
+    }
+    record.parent = parent;
+  }
+
+  const instances: Instance[] = [];
+  const instancesByName = new Map<string, Instance>();
+  const instancesByNode = new Map<t.Node, Instance>();
+  const displays = new Set<string>(classesByName.keys());
+
+  /**
+   * The member of an instance a name reaches, from a class of its chain up.
+   *
+   * @param holder  The instance.
+   * @param name  The member's name.
+   * @param from  The class to start at.
+   * @param at  Where it is read, for errors.
+   *
+   * @returns The member.
+   */
+  const memberFrom = (
+    holder: Instance,
+    name: string,
+    from: ClassRecord | null,
+    at: t.Node,
+  ): Target => {
+    for (let record = from; record; record = record.parent) {
+      if (holder.isStatic) {
+        const inherited = record.staticInstance.fields.get(name);
+        if (inherited) return fieldTarget(record.staticInstance, name, at);
+      }
+      const members = holder.isStatic ? record.statics : record.own;
+      const method = members.methods.get(name);
+      if (method) {
+        return {
+          kind: 'method',
+          holder,
+          name,
+          owner: record,
+          functionNode: method,
+        };
+      }
+      const getter = members.getters.get(name);
+      const setter = members.setters.get(name);
+      if (getter || setter) {
+        return {kind: 'accessor', holder, name, owner: record, getter, setter};
+      }
+    }
+    throw refusal(
+      `AOT: "${holder.display}.${name}" is not a field or a method of ${holder.classRecord.name}`,
+      'a class has only the fields and methods it declares or sets in its constructor.',
+      at,
+    );
+  };
+
+  /**
+   * What a field an instance holds is.
+   *
+   * @param holder  The instance.
+   * @param name  The field's name.
+   * @param at  Where it is read, for errors.
+   *
+   * @returns The field.
+   */
+  const fieldTarget = (holder: Instance, name: string, at: t.Node): Target => {
+    const field = holder.fields.get(name)!;
+    if (field.kind === 'instance') {
+      return {kind: 'instance', instance: field.instance};
+    }
+    if (field.kind === 'function') {
+      return {
+        kind: 'method',
+        holder,
+        name,
+        owner: null,
+        functionNode: field.functionNode,
+      };
+    }
+    if (field.kind === 'unset') {
+      throw refusal(
+        `AOT: "${holder.display}.${name}" is read before it has a value`,
+        'give the field a starting value where it is declared.',
+        at,
+      );
+    }
+    return {kind: 'slot', holder, name};
+  };
+
+  /**
+   * The member of an instance a name reaches.
+   *
+   * @param holder  The instance.
+   * @param name  The member's name.
+   * @param at  Where it is read, for errors.
+   *
+   * @returns The member.
+   */
+  const memberOf = (holder: Instance, name: string, at: t.Node): Target =>
+    holder.fields.has(name)
+      ? fieldTarget(holder, name, at)
+      : memberFrom(holder, name, holder.classRecord, at);
+
+  /**
+   * The instance an expression in a constructor names, if it names one.
+   *
+   * @param node  The expression.
+   * @param scope  The constructor's names.
+   *
+   * @returns The instance, or null.
+   */
+  const constructedBase = (
+    node: t.Node,
+    scope: ConstructorScope,
+  ): Instance | null => {
+    if (node.type === 'ThisExpression') return scope.self;
+    if (node.type === 'Identifier') {
+      const bound = scope.names.get(node.name);
+      if (bound) return bound.kind === 'instance' ? bound.instance : null;
+      return (
+        instancesByName.get(node.name) ??
+        classesByName.get(node.name)?.staticInstance ??
+        null
+      );
+    }
+    if (node.type !== 'MemberExpression') return null;
+    const holder = constructedBase(node.object, scope);
+    const name = nameOfKey(node.property, node.computed);
+    if (!holder || name === null) return null;
+    const field = holder.fields.get(name);
+    return field?.kind === 'instance' ? field.instance : null;
+  };
+
+  /**
+   * What reading a member of an instance gives while a constructor runs: the field's value so far.
+   *
+   * @param node  The member expression.
+   * @param scope  The constructor's names.
+   *
+   * @returns The value, or null when the expression reads no instance.
+   */
+  const constructedMember = (
+    node: t.MemberExpression,
+    scope: ConstructorScope,
+  ): Value | null => {
+    const holder = constructedBase(node.object, scope);
+    const name = nameOfKey(node.property, node.computed);
+    if (!holder || name === null) return null;
+    const field = holder.fields.get(name);
+    if (!field) {
+      throw refusal(
+        `AOT: a constructor can only read fields, and "${holder.display}.${name}" isn't one yet`,
+        'a constructor is worked out at build time: read a field set before this line, a parameter or a ' +
+          'constant. Call methods and getters from a method.',
+        node,
+      );
+    }
+    if (field.kind === 'unset') {
+      throw refusal(
+        `AOT: "${holder.display}.${name}" is read before it has a value`,
+        'give the field a starting value where it is declared.',
+        node,
+      );
+    }
+    if (field.kind === 'slot') {
+      return {kind: 'expression', node: types.cloneNode(field.initial, true)};
+    }
+    return field;
+  };
+
+  /**
+   * An expression in a constructor with each parameter, local and field it reads replaced by that one's value.
+   *
+   * @param node  The expression.
+   * @param scope  The constructor's names.
+   *
+   * @returns The expression, which reads module names only.
+   */
+  const substituted = (node: t.Node, scope: ConstructorScope): t.Node => {
+    const asExpression = (value: Value, at: t.Node): t.Expression => {
+      if (value.kind !== 'expression') {
+        throw refusal(
+          'AOT: a constructor can only store an instance or a function in a field of its own',
+          'write it straight into a field: this.bus = bus.',
+          at,
+        );
+      }
+      return types.cloneNode(value.node, true);
+    };
+    if (node.type === 'Identifier') {
+      const bound = scope.names.get(node.name);
+      return bound ? asExpression(bound, node) : node;
+    }
+    if (node.type === 'ThisExpression') {
+      throw refusal(
+        'AOT: a constructor can only use `this` to reach a field',
+        'write this.field. A constructor is worked out at build time, so it can only set fields.',
+        node,
+      );
+    }
+    if (node.type === 'NewExpression' && newClassOf(node)) {
+      throw refusal(
+        'AOT: an instance made in a constructor must go straight into a field',
+        'write this.bus = new Bus(), or pass the instance in.',
+        node,
+      );
+    }
+    if (node.type === 'MemberExpression') {
+      const member = constructedMember(node, scope);
+      if (member) return asExpression(member, node);
+      return {
+        ...node,
+        object: substituted(node.object, scope),
+        property: node.computed
+          ? substituted(node.property, scope)
+          : node.property,
+      } as t.MemberExpression;
+    }
+    if (node.type === 'ObjectProperty') {
+      return {
+        ...node,
+        shorthand: false,
+        key: node.computed ? substituted(node.key, scope) : node.key,
+        value: substituted(node.value, scope),
+      } as t.ObjectProperty;
+    }
+    if (isFn(node)) return node;
+    const copy = {...node} as unknown as Record<string, unknown>;
+    for (const [key, child] of Object.entries(copy)) {
+      if (key === 'loc' || key === 'extra') continue;
+      if (Array.isArray(child)) {
+        copy[key] = child.map(element =>
+          element && typeof element.type === 'string'
+            ? substituted(element, scope)
+            : element,
+        );
+      } else if (
+        child &&
+        typeof (child as {type?: unknown}).type === 'string'
+      ) {
+        copy[key] = substituted(child as t.Node, scope);
+      }
+    }
+    return copy as unknown as t.Node;
+  };
+
+  /**
+   * The class a `new` makes an instance of, when the app declares it.
+   *
+   * @param node  The `new`.
+   *
+   * @returns The class, or undefined.
+   */
+  const newClassOf = (node: t.NewExpression): ClassRecord | undefined =>
+    node.callee.type === 'Identifier'
+      ? classesByName.get(node.callee.name)
+      : undefined;
+
+  /**
+   * Works out an expression a constructor stores or passes on.
+   *
+   * @param node  The expression.
+   * @param scope  The constructor's names.
+   * @param display  What an instance it makes is reached by.
+   *
+   * @returns Its value.
+   */
+  const evaluated = (
+    node: t.Expression,
+    scope: ConstructorScope,
+    display: string,
+  ): Value => {
+    if (node.type === 'ParenthesizedExpression') {
+      return evaluated(node.expression, scope, display);
+    }
+    if (isFn(node)) return {kind: 'function', functionNode: node};
+    if (node.type === 'NewExpression') {
+      const classRecord = newClassOf(node);
+      if (classRecord) {
+        return {
+          kind: 'instance',
+          instance: instantiate(classRecord, node, scope, display),
+        };
+      }
+    }
+    if (node.type === 'Identifier' && scope.names.has(node.name)) {
+      return scope.names.get(node.name)!;
+    }
+    const instance = constructedBase(node, scope);
+    if (instance) return {kind: 'instance', instance};
+    return {kind: 'expression', node: substituted(node, scope) as t.Expression};
+  };
+
+  /**
+   * Stores a value in a field of the instance being constructed.
+   *
+   * @param holder  The instance.
+   * @param name  The field.
+   * @param value  The value.
+   * @param node  Where it is set.
+   */
+  const setField = (
+    holder: Instance,
+    name: string,
+    value: Value,
+    node: t.Node,
+  ): void => {
+    holder.fields.set(
+      name,
+      value.kind === 'expression'
+        ? {kind: 'slot', initial: value.node, node}
+        : value,
+    );
+  };
+
+  /**
+   * Makes an instance, running its class's field initializers and constructor.
+   *
+   * @param classRecord  The class.
+   * @param node  The `new`.
+   * @param scope  The names its arguments read.
+   * @param wanted  What it is reached by.
+   *
+   * @returns The instance.
+   */
+  const instantiate = (
+    classRecord: ClassRecord,
+    node: t.NewExpression,
+    scope: ConstructorScope | null,
+    wanted: string,
+  ): Instance => {
+    let display = wanted;
+    for (let count = 2; displays.has(display); count++) {
+      display = `${wanted}#${count}`;
+    }
+    displays.add(display);
+    const instance: Instance = {
+      display,
+      classRecord,
+      isStatic: false,
+      fields: new Map(),
+    };
+    instances.push(instance);
+    const outer = scope ?? {self: instance, names: new Map()};
+    const constructorArguments = node.arguments.map((argument, index) => {
+      if (argument.type === 'SpreadElement') {
+        throw refusal(
+          `AOT: new ${classRecord.name}(…) can't take a spread`,
+          'pass each argument on its own.',
+          argument,
+        );
+      }
+      return evaluated(
+        argument as t.Expression,
+        outer,
+        `${display}.argument${index + 1}`,
+      );
+    });
+    construct(instance, classRecord, constructorArguments, node);
+    for (const [name, field] of instance.fields) {
+      if (field.kind === 'unset') {
+        throw refusal(
+          `AOT: field "${name}" of ${classRecord.name} has no starting value`,
+          `a field's slot is typed from what it starts as. Give it a value where it is declared, ${name} = 0, ` +
+            'or in the constructor.',
+          field.node,
+        );
+      }
+    }
+    return instance;
+  };
+
+  /**
+   * Runs one class's part of a construction: its parent's first, then its own field initializers and constructor.
+   *
+   * @param instance  The instance being constructed.
+   * @param classRecord  The class.
+   * @param constructorArguments  What its constructor is given.
+   * @param at  The `new`, for errors.
+   */
+  const construct = (
+    instance: Instance,
+    classRecord: ClassRecord,
+    constructorArguments: Value[],
+    at: t.Node,
+  ): void => {
+    const names = new Map<string, Value>();
+    const scope: ConstructorScope = {self: instance, names};
+    const initializeFields = (): void => {
+      for (const field of classRecord.own.fields) {
+        if (field.value) {
+          setField(
+            instance,
+            field.name,
+            evaluated(
+              field.value,
+              {self: instance, names: new Map()},
+              `${instance.display}.${field.name}`,
+            ),
+            field.node,
+          );
+        } else if (!instance.fields.has(field.name)) {
+          instance.fields.set(field.name, {kind: 'unset', node: field.node});
+        }
+      }
+    };
+
+    const constructorNode = classRecord.constructorNode;
+    if (!constructorNode) {
+      if (classRecord.parent) {
+        construct(instance, classRecord.parent, constructorArguments, at);
+      }
+      initializeFields();
+      return;
+    }
+
+    // TypeScript's `constructor(private bus: Bus)` sets a field of the parameter's name.
+    const parameterFields: {name: string; node: t.Node}[] = [];
+    constructorNode.params.forEach((parameter, index) => {
+      let pattern: t.Node = parameter;
+      const isField = pattern.type === 'TSParameterProperty';
+      if (pattern.type === 'TSParameterProperty') pattern = pattern.parameter;
+      const fallback =
+        pattern.type === 'AssignmentPattern' ? pattern.right : null;
+      if (pattern.type === 'AssignmentPattern') pattern = pattern.left;
+      if (pattern.type !== 'Identifier') {
+        throw refusal(
+          `AOT: the constructor of ${classRecord.name} must take plain parameters`,
+          'name each parameter: constructor(start, step) { … }.',
+          parameter,
+        );
+      }
+      const given = constructorArguments[index];
+      if (!given && !fallback) {
+        throw refusal(
+          `AOT: new ${classRecord.name}(…) must be passed "${pattern.name}"`,
+          'pass a value for each parameter that has no default.',
+          at,
+        );
+      }
+      names.set(
+        pattern.name,
+        given ??
+          evaluated(fallback!, scope, `${instance.display}.${pattern.name}`),
+      );
+      if (isField) parameterFields.push({name: pattern.name, node: parameter});
+    });
+
+    let isInitialized = false;
+    const initialize = (): void => {
+      isInitialized = true;
+      initializeFields();
+      for (const {name, node} of parameterFields) {
+        setField(instance, name, names.get(name)!, node);
+      }
+    };
+    if (!classRecord.parent) initialize();
+
+    for (const statement of constructorNode.body.body) {
+      const fail = (): AotError =>
+        refusal(
+          `AOT: the constructor of ${classRecord.name} can only set fields`,
+          'a constructor is worked out at build time: write this.field = value from constants, its ' +
+            'parameters and other instances. Do anything else in a method, called from an effect.',
+          statement,
+        );
+
+      if (statement.type === 'VariableDeclaration') {
+        for (const declarator of statement.declarations) {
+          if (declarator.id.type !== 'Identifier' || !declarator.init) {
+            throw fail();
+          }
+          names.set(
+            declarator.id.name,
+            evaluated(
+              declarator.init,
+              scope,
+              `${instance.display}.${declarator.id.name}`,
+            ),
+          );
+        }
+        continue;
+      }
+      if (statement.type !== 'ExpressionStatement') throw fail();
+      const {expression} = statement;
+
+      if (
+        expression.type === 'CallExpression' &&
+        expression.callee.type === 'Super'
+      ) {
+        construct(
+          instance,
+          classRecord.parent!,
+          expression.arguments.map((argument, index) =>
+            evaluated(
+              argument as t.Expression,
+              scope,
+              `${instance.display}.argument${index + 1}`,
+            ),
+          ),
+          at,
+        );
+        initialize();
+        continue;
+      }
+
+      if (
+        expression.type !== 'AssignmentExpression' ||
+        expression.left.type !== 'MemberExpression' ||
+        expression.left.object.type !== 'ThisExpression' ||
+        !isInitialized
+      ) {
+        throw fail();
+      }
+      const name = nameOfKey(
+        expression.left.property,
+        expression.left.computed,
+      );
+      if (name === null) throw fail();
+      const display = `${instance.display}.${name}`;
+      if (expression.operator === '=') {
+        setField(
+          instance,
+          name,
+          evaluated(expression.right, scope, display),
+          statement,
+        );
+        continue;
+      }
+      const operator = expression.operator.slice(0, -1);
+      const isLogical =
+        operator === '&&' || operator === '||' || operator === '??';
+      setField(
+        instance,
+        name,
+        evaluated(
+          {
+            type: isLogical ? 'LogicalExpression' : 'BinaryExpression',
+            operator,
+            left: expression.left,
+            right: expression.right,
+            loc: expression.loc,
+          } as t.Expression,
+          scope,
+          display,
+        ),
+        statement,
+      );
+    }
+  };
+
+  // Each class's statics, then each instance, in the order the module makes them.
+  for (const record of classesByName.values()) {
+    const self = record.staticInstance;
+    instances.push(self);
+    for (const field of record.statics.fields) {
+      if (!field.value) {
+        throw refusal(
+          `AOT: static field "${field.name}" of ${record.name} has no starting value`,
+          `a field's slot is typed from what it starts as: static ${field.name} = 0.`,
+          field.node,
+        );
+      }
+      setField(
+        self,
+        field.name,
+        evaluated(
+          field.value,
+          {self, names: new Map()},
+          `${record.name}.${field.name}`,
+        ),
+        field.node,
+      );
+    }
+  }
+
+  const instanceStatements = new Map<t.Statement, Instance[]>();
+  for (const statement of program.body) {
+    const declaration = declarationOf(statement);
+    if (declaration?.type !== 'VariableDeclaration') continue;
+    for (const declarator of declaration.declarations) {
+      const classRecord =
+        declarator.init?.type === 'NewExpression'
+          ? newClassOf(declarator.init)
+          : undefined;
+      if (!classRecord) continue;
+      if (
+        declaration.kind !== 'const' ||
+        declarator.id.type !== 'Identifier' ||
+        declaration.declarations.length !== 1
+      ) {
+        throw refusal(
+          `AOT: an instance of ${classRecord.name} must be a const of its own`,
+          `write const name = new ${classRecord.name}(…); at module level.`,
+          declarator,
+        );
+      }
+      const from = instances.length;
+      const instance = instantiate(
+        classRecord,
+        declarator.init as t.NewExpression,
+        null,
+        declarator.id.name,
+      );
+      instancesByName.set(declarator.id.name, instance);
+      instancesByNode.set(declarator, instance);
+      instanceStatements.set(statement, instances.slice(from));
+    }
+  }
+
+  const writtenKeys = new Set<string>();
+  const helpers = new Map<string, PendingHelper>();
+  const pending: PendingHelper[] = [];
+  let temporaries = 0;
+
+  /**
+   * The helper a method of an instance is compiled as, made the first time it is asked for.
+   *
+   * @param target  The method.
+   * @param role  Whether it is called, read as a getter or set as a setter.
+   * @param functionNode  The method.
+   *
+   * @returns The helper's name.
+   */
+  const helperFor = (
+    target: {holder: Instance; name: string; owner: ClassRecord | null},
+    role: 'method' | 'get' | 'set',
+    functionNode: MethodNode | FunctionNode,
+  ): string => {
+    const {holder, name, owner} = target;
+    // An overridden method reached through `super` is a helper of its own.
+    const resolved = holder.fields.has(name)
+      ? null
+      : memberFrom(holder, name, holder.classRecord, functionNode);
+    const isOverridden =
+      owner !== null &&
+      resolved !== null &&
+      'owner' in resolved &&
+      resolved.owner !== owner;
+    const display = `${holder.display}.${name}`;
+    const helperName =
+      display +
+      (isOverridden ? `@${owner.name}` : '') +
+      (role === 'set' ? '=' : '');
+    if (helpers.has(helperName)) return helperName;
+
+    const what =
+      role === 'get' ? 'getter' : role === 'set' ? 'setter' : 'method';
+    if (functionNode.async || functionNode.generator) {
+      throw refusal(
+        `AOT: ${what} "${display}" is ${functionNode.async ? 'async' : 'a generator'}`,
+        'a method must run to its end without waiting.',
+        functionNode,
+      );
+    }
+    const copy = types.cloneNode(functionNode, true);
+    const helperFunction: FunctionNode =
+      copy.type === 'ClassMethod' || copy.type === 'ClassPrivateMethod'
+        ? ({
+            type: 'FunctionExpression',
+            id: null,
+            params: copy.params,
+            body: copy.body,
+            async: false,
+            generator: false,
+            loc: copy.loc,
+          } as t.FunctionExpression)
+        : copy;
+    const helper: PendingHelper = {
+      declaration: {
+        type: 'VariableDeclaration',
+        kind: 'const',
+        declarations: [
+          {
+            type: 'VariableDeclarator',
+            id: identifier(helperName),
+            init: helperFunction,
+          } as t.VariableDeclarator,
+        ],
+        loc: functionNode.loc,
+      } as t.VariableDeclaration,
+      functionNode: helperFunction,
+      holder,
+      owner,
+    };
+    helpers.set(helperName, helper);
+    methodNames.set(helperName, display);
+    pending.push(helper);
+    return helperName;
+  };
+
+  /**
+   * A call to a helper made from a method.
+   *
+   * @param helperName  The helper.
+   * @param callArguments  Its arguments.
+   * @param from  The node it stands for.
+   *
+   * @returns The call.
+   */
+  const helperCall = (
+    helperName: string,
+    callArguments: t.Expression[],
+    from: t.Node,
+  ): t.CallExpression =>
+    ({
+      type: 'CallExpression',
+      callee: identifier(helperName, from),
+      arguments: callArguments,
+      loc: from.loc,
+      extra: {methodCall: true},
+    }) as t.CallExpression;
+
+  /**
+   * The visitors that replace each read, write and call of an instance's members.
+   *
+   * @param baseOf  Finds the instance an expression names outright.
+   * @param superOf  The instance and class `super` is read in, in a method.
+   *
+   * @returns The visitors.
+   */
+  const memberVisitors = (
+    baseOf: BaseOf,
+    superOf: {holder: Instance; owner: ClassRecord | null} | null,
+  ) => {
+    const targetOf = (
+      node: t.Node,
+      scope: NodePath['scope'],
+    ): Target | null => {
+      const base = baseOf(node, scope);
+      if (base) return {kind: 'instance', instance: base};
+      if (node.type !== 'MemberExpression') return null;
+      const name = nameOfKey(node.property, node.computed);
+      if (node.object.type === 'Super') {
+        if (!superOf?.owner?.parent || name === null) return null;
+        return memberFrom(superOf.holder, name, superOf.owner.parent, node);
+      }
+      const holder = targetOf(node.object, scope);
+      if (holder?.kind !== 'instance') return null;
+      if (name === null) {
+        throw refusal(
+          `AOT: a member of "${holder.instance.display}" is read by a computed name`,
+          'name the field or method outright.',
+          node,
+        );
+      }
+      return memberOf(holder.instance, name, node);
+    };
+
+    /** The value a getter gives, or a refusal where the member has none. */
+    const getterCall = (
+      target: Target & {kind: 'accessor'},
+      node: t.Node,
+    ): t.CallExpression => {
+      if (!target.getter) {
+        throw refusal(
+          `AOT: "${target.holder.display}.${target.name}" has a setter but no getter`,
+          'add a getter to read it.',
+          node,
+        );
+      }
+      return helperCall(helperFor(target, 'get', target.getter), [], node);
+    };
+
+    /** Replaces an assignment or update, which must be a statement of its own or a `return`'s value. */
+    const replaceWrite = (
+      path: NodePath<t.AssignmentExpression | t.UpdateExpression>,
+      write: t.CallExpression,
+      readOf: () => t.Expression,
+      what: string,
+    ): void => {
+      const {node, parentPath} = path;
+      if (
+        parentPath.isExpressionStatement() ||
+        (parentPath.isArrowFunctionExpression() && path.key === 'body')
+      ) {
+        path.replaceWith(write);
+        return;
+      }
+      if (!parentPath.isReturnStatement()) {
+        throw refusal(
+          `AOT: "${what}" must be set in a statement of its own`,
+          'set the field on one line and read it on the next.',
+          node,
+        );
+      }
+      // `return this.id++` gives the value from before it, and `return ++this.id` the one after.
+      const isPostfix = node.type === 'UpdateExpression' && !node.prefix;
+      const before = identifier(`${what}@before#${temporaries++}`, node);
+      const statements: t.Statement[] = isPostfix
+        ? [
+            {
+              type: 'VariableDeclaration',
+              kind: 'const',
+              declarations: [
+                {type: 'VariableDeclarator', id: before, init: readOf()},
+              ],
+              loc: node.loc,
+            } as t.VariableDeclaration,
+            {
+              type: 'ExpressionStatement',
+              expression: write,
+              loc: node.loc,
+            } as t.ExpressionStatement,
+            {
+              type: 'ReturnStatement',
+              argument: before,
+              loc: parentPath.node.loc,
+            } as t.ReturnStatement,
+          ]
+        : [
+            {
+              type: 'ExpressionStatement',
+              expression: write,
+              loc: node.loc,
+            } as t.ExpressionStatement,
+            {
+              type: 'ReturnStatement',
+              argument: readOf(),
+              loc: parentPath.node.loc,
+            } as t.ReturnStatement,
+          ];
+      if (parentPath.listKey) {
+        parentPath.replaceWithMultiple(statements);
+      } else {
+        parentPath.replaceWith({
+          type: 'BlockStatement',
+          body: statements,
+          directives: [],
+        } as t.BlockStatement);
+      }
+    };
+
+    const visitWrite = (
+      path: NodePath<t.AssignmentExpression | t.UpdateExpression>,
+    ): void => {
+      const {node} = path;
+      const written =
+        node.type === 'AssignmentExpression' ? node.left : node.argument;
+
+      // The field written, and the path into it when it holds an object.
+      let reached: t.Node = written;
+      const objectPath: string[] = [];
+      let target = targetOf(reached, path.scope);
+      while (!target && reached.type === 'MemberExpression') {
+        const name = nameOfKey(reached.property, reached.computed);
+        if (name === null) return;
+        objectPath.unshift(name);
+        reached = reached.object;
+        target = targetOf(reached, path.scope);
+      }
+      if (!target || baseOf(reached, path.scope)) return;
+      if (target.kind === 'instance' || target.kind === 'method') {
+        const replaced =
+          target.kind === 'instance'
+            ? target.instance.display
+            : `${target.holder.display}.${target.name}`;
+        throw refusal(
+          `AOT: "${replaced}" can't be replaced`,
+          target.kind === 'instance'
+            ? 'a field that holds an instance keeps the one it is constructed with.'
+            : 'a method is fixed when the class is compiled.',
+          node,
+        );
+      }
+
+      const field = target;
+      const what = `${field.holder.display}.${field.name}`;
+      // What the field holds now, down the path.
+      const readOf = (): t.Expression => {
+        const root: t.Expression =
+          field.kind === 'slot'
+            ? identifier(fieldKey(field.holder, field.name), reached)
+            : getterCall(field, reached);
+        return objectPath.reduce<t.Expression>(
+          (object, name) =>
+            ({
+              type: 'MemberExpression',
+              object,
+              property: identifier(name),
+              computed: false,
+              loc: written.loc,
+            }) as t.MemberExpression,
+          root,
+        );
+      };
+
+      // The value written: `x += e` is `x + e`, and `x++` is `x + 1`.
+      let value: t.Expression;
+      if (node.type === 'UpdateExpression') {
+        value = {
+          type: 'BinaryExpression',
+          operator: node.operator === '++' ? '+' : '-',
+          left: readOf(),
+          right: {type: 'NumericLiteral', value: 1},
+          loc: node.loc,
+        } as t.BinaryExpression;
+      } else if (node.operator === '=') {
+        value = node.right;
+      } else {
+        const operator = node.operator.slice(0, -1);
+        const isLogical =
+          operator === '&&' || operator === '||' || operator === '??';
+        value = {
+          type: isLogical ? 'LogicalExpression' : 'BinaryExpression',
+          operator,
+          left: readOf(),
+          right: node.right,
+          loc: node.loc,
+        } as t.Expression;
+      }
+
+      // A write into an object field sets the object, with the rest of it kept.
+      const rootRead = (): t.Expression =>
+        identifier(fieldKey(field.holder, field.name), reached);
+      const setAt = (object: t.Expression, names: string[]): t.Expression =>
+        names.length === 0
+          ? value
+          : ({
+              type: 'ObjectExpression',
+              properties: [
+                {type: 'SpreadElement', argument: object},
+                {
+                  type: 'ObjectProperty',
+                  key: identifier(names[0]),
+                  computed: false,
+                  shorthand: false,
+                  value: setAt(
+                    {
+                      type: 'MemberExpression',
+                      object: types.cloneNode(object, true),
+                      property: identifier(names[0]),
+                      computed: false,
+                    } as t.MemberExpression,
+                    names.slice(1),
+                  ),
+                },
+              ],
+              loc: node.loc,
+            } as t.ObjectExpression);
+
+      if (field.kind === 'accessor') {
+        if (!field.setter) {
+          throw refusal(
+            `AOT: "${what}" has a getter but no setter`,
+            'add a setter, or set the field the getter reads.',
+            node,
+          );
+        }
+        if (objectPath.length) {
+          throw refusal(
+            `AOT: "${what}" is a getter, so a field of what it gives can't be set`,
+            'set the field the getter reads.',
+            node,
+          );
+        }
+        replaceWrite(
+          path,
+          helperCall(helperFor(field, 'set', field.setter), [value], node),
+          readOf,
+          what,
+        );
+        return;
+      }
+
+      const key = fieldKey(field.holder, field.name);
+      writtenKeys.add(key);
+      replaceWrite(
+        path,
+        {
+          type: 'CallExpression',
+          callee: identifier(`${key}=`, node),
+          arguments: [setAt(rootRead(), objectPath)],
+          loc: node.loc,
+          extra: {fieldWrite: true},
+        } as t.CallExpression,
+        readOf,
+        what,
+      );
+    };
+
+    return {
+      AssignmentExpression: visitWrite,
+      UpdateExpression: visitWrite,
+      MemberExpression(path: NodePath<t.MemberExpression>): void {
+        const {node, parentPath} = path;
+        const target = targetOf(node, path.scope);
+        if (!target) return;
+        if (target.kind === 'slot') {
+          path.replaceWith(
+            identifier(fieldKey(target.holder, target.name), node),
+          );
+          return;
+        }
+        if (target.kind === 'accessor') {
+          path.replaceWith(getterCall(target, node));
+          return;
+        }
+        if (target.kind === 'method') {
+          const isCalled =
+            parentPath.isCallExpression() && parentPath.node.callee === node;
+          const display = `${target.holder.display}.${target.name}`;
+          // A function kept in a field has its `this` already; a method read as a value would lose it.
+          if (!isCalled && target.owner) {
+            throw refusal(
+              `AOT: method "${display}" is passed without being called`,
+              `a method read on its own loses its \`this\`. Pass a function that calls it: () => ${display}().`,
+              node,
+            );
+          }
+          const helperName = helperFor(target, 'method', target.functionNode);
+          if (isCalled) {
+            path.replaceWith(identifier(helperName, node));
+            parentPath.node.extra = {
+              ...parentPath.node.extra,
+              methodCall: true,
+            };
+            return;
+          }
+          // Read as a value, it is a function that calls it.
+          const parameters = target.functionNode.params.map((_, index) =>
+            identifier(`argument${index + 1}`, node),
+          );
+          path.replaceWith({
+            type: 'ArrowFunctionExpression',
+            params: parameters,
+            body: helperCall(
+              helperName,
+              parameters.map(parameter => identifier(parameter.name, node)),
+              node,
+            ),
+            async: false,
+            expression: true,
+            loc: node.loc,
+          } as t.ArrowFunctionExpression);
+          return;
+        }
+        throw refusal(
+          `AOT: instance "${target.instance.display}" can only be used through its fields and methods`,
+          'read a field or call a method on it. Passing an instance on is not supported yet.',
+          node,
+        );
+      },
+    };
+  };
+
+  // Every use of an instance by its name, in the app and in the classes' own methods.
+  traverse.cache.clear();
+  traverse(ast, {
+    Class(path) {
+      if (classesByNode.has(path.node)) return;
+      throw nestedClass(path.node);
+    },
+    // A constructor and the fields' starting values are worked out above.
+    ClassProperty(path) {
+      if (!isFn(path.node.value)) path.skip();
+    },
+    ClassPrivateProperty(path) {
+      if (!isFn(path.node.value)) path.skip();
+    },
+    ClassMethod(path) {
+      if (path.node.kind === 'constructor') path.skip();
+    },
+    VariableDeclarator(path) {
+      if (instancesByNode.has(path.node)) path.skip();
+    },
+    NewExpression(path) {
+      const {callee} = path.node;
+      if (callee.type !== 'Identifier') return;
+      const bound = path.scope.getBinding(callee.name)?.path.node;
+      const classRecord = bound && classesByNode.get(bound);
+      if (!classRecord) return;
+      throw refusal(
+        `AOT: new ${classRecord.name}(…) must be at module level`,
+        `an instance made while the app runs would need a heap. Make it once, const name = new ` +
+          `${classRecord.name}(…); at the top of a file, and use it from there.`,
+        path.node,
+      );
+    },
+    Identifier(path) {
+      if (!path.isReferencedIdentifier()) return;
+      const bound = path.scope.getBinding(path.node.name)?.path.node;
+      const instance = bound && instancesByNode.get(bound);
+      if (!instance || path.parentPath.isExportSpecifier()) return;
+      throw refusal(
+        `AOT: instance "${instance.display}" can only be used through its fields and methods`,
+        'read a field or call a method on it. Passing an instance on is not supported yet.',
+        path.node,
+      );
+    },
+    ...memberVisitors((node, scope) => {
+      if (node.type !== 'Identifier') return null;
+      const bound = scope.getBinding(node.name)?.path.node;
+      if (!bound) return null;
+      return (
+        instancesByNode.get(bound) ??
+        classesByNode.get(bound)?.staticInstance ??
+        null
+      );
+    }, null),
+  });
+
+  // Each helper asked for has its `this` replaced, which may ask for more.
+  const made: t.Statement[] = [];
+  for (let next = pending.shift(); next; next = pending.shift()) {
+    const {declaration, functionNode, holder, owner} = next;
+    made.push(declaration);
+    traverse.cache.clear();
+    traverse(types.file(types.program([declaration])), {
+      Function(path) {
+        if (path.node !== functionNode && !path.isArrowFunctionExpression()) {
+          path.skip();
+        }
+      },
+      ThisExpression(path) {
+        throw refusal(
+          'AOT: `this` can only be used to reach a field or a method',
+          'write this.field or this.method(). Passing the instance on is not supported yet.',
+          path.node,
+        );
+      },
+      ...memberVisitors(
+        node => (node.type === 'ThisExpression' ? holder : null),
+        {holder, owner},
+      ),
+    });
+  }
+
+  // The classes and the instances are gone. A field nothing sets is a const where its instance was made.
+  const constantsOf = (made: Instance[]): t.Statement[] =>
+    made.flatMap(instance =>
+      [...instance.fields].flatMap(([name, field]): t.Statement[] => {
+        if (field.kind !== 'slot') return [];
+        const key = fieldKey(instance, name);
+        if (writtenKeys.has(key)) {
+          if (field.initial.type === 'ArrayExpression') {
+            throw refusal(
+              `AOT: field "${displayOf(key)}" holds an array and is set`,
+              'a field that changes holds a number, a boolean, a string or an object of those. Keep a list in a ' +
+                'useState.',
+              field.node,
+            );
+          }
+          lowered.states.body.push({
+            type: 'VariableDeclaration',
+            kind: 'const',
+            declarations: [
+              {
+                type: 'VariableDeclarator',
+                id: {
+                  type: 'ArrayPattern',
+                  elements: [identifier(key), identifier(`${key}=`)],
+                },
+                init: {
+                  type: 'CallExpression',
+                  callee: identifier('useState'),
+                  arguments: [field.initial],
+                  loc: field.node.loc,
+                },
+              },
+            ],
+            loc: field.node.loc,
+          } as t.VariableDeclaration);
+          return [];
+        }
+        lowered.constants.push({key, node: field.node});
+        return [
+          {
+            type: 'VariableDeclaration',
+            kind: 'const',
+            declarations: [
+              {
+                type: 'VariableDeclarator',
+                id: identifier(key),
+                init: field.initial,
+              },
+            ],
+            loc: field.node.loc,
+          } as t.VariableDeclaration,
+        ];
+      }),
+    );
+
+  program.body = program.body.flatMap(statement => {
+    const declaration = declarationOf(statement);
+    const classRecord = declaration && classesByNode.get(declaration);
+    if (classRecord) return constantsOf([classRecord.staticInstance]);
+    const madeHere = instanceStatements.get(statement);
+    return madeHere ? constantsOf(madeHere) : [statement];
+  });
+  program.body.push(...made);
+
+  return lowered;
+}
+
+/**
+ * Collects the slots of the fields an app sets, and checks each field nothing sets folded to a constant. A slot is
+ * a state's in all but one way: setting it doesn't render again.
+ *
+ * @param lowered  What lowerClasses left.
+ * @param scope  The module's compile-time scope, which takes each object field's reads.
+ * @param caps  The compile's caps.
+ * @param program  The module.
+ *
+ * @returns The fields' slots, by name and by setter.
+ */
+export function collectFields(
+  lowered: LoweredClasses,
+  scope: Scope,
+  caps: Caps,
+  program: t.Program,
+): StateTable {
+  for (const {key, node} of lowered.constants) {
+    if (hasBinding(scope, key)) continue;
+    throw refusal(
+      `AOT: the starting value of field "${displayOf(key)}" must be a compile-time constant`,
+      'start a field from a literal, a constant or a constructor argument that is one.',
+      node,
+    );
+  }
+
+  let table: StateTable;
+  try {
+    table = collectState(lowered.states, scope, caps, '', program);
+  } catch (error) {
+    // collectState words its errors for a useState.
+    const aot = error as AotError;
+    if (typeof aot.message === 'string' && aot.message.startsWith('AOT:')) {
+      aot.message = displayOf(aot.message)
+        .replace('the initial value of state', 'the starting value of field')
+        .replace(/\bstate "/, 'field "');
+      aot.aotHint =
+        'start a field from a number, a string, a boolean or an object of those, worked out from constants.';
+    }
+    throw error;
+  }
+
+  for (const record of [...table.byName.values(), ...table.bySetter.values()]) {
+    record.field = true;
+    record.name = displayOf(record.name);
+  }
+  return table;
+}

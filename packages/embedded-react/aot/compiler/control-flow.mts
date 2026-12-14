@@ -632,6 +632,7 @@ function expandComponent(
     functionProps,
     // A child without state of its own reads none of its caller's by name.
     state: new Map([
+      ...(environment.fields?.byName ?? []),
       ...(childState === state ? [] : childState.byName),
       ...listProps,
     ]),

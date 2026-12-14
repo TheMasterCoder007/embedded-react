@@ -24,6 +24,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 import {aotError} from './diagnostics.mts';
+import {isFieldEffect} from './classes.mts';
 import {exits} from './helper-values.mts';
 import {switchAsIf} from './switch-cases.mts';
 import type * as t from '@babel/types';
@@ -249,6 +250,8 @@ function checkPureBody(
 
     if (statement.type !== 'ExpressionStatement') return;
     const {expression} = statement;
+    // A method may set its instance's fields on the way to its value.
+    if (isFieldEffect(expression)) return;
     const written =
       expression.type === 'AssignmentExpression'
         ? expression.left

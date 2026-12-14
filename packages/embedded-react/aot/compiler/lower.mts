@@ -70,6 +70,7 @@ import {normalizeUndefined, parseApp} from './parse.mts';
 import {collectNativeModules, optionalModulesOf} from './native-modules.mts';
 import type {NativeModule} from './native-modules.mts';
 import {inlineCustomHooks} from './custom-hooks.mts';
+import {collectFields, lowerClasses} from './classes.mts';
 import {rewriteWindowDimensions} from './window-dimensions.mts';
 import {alertState, emitAlertDialogs, rewriteAlerts} from './alerts.mts';
 import {rewriteKeyboardDismiss} from './keyboard-dismiss.mts';
@@ -319,6 +320,7 @@ function lowerProgram(
   // A node's offsets count through every file, the entry first.
   setBootSource(layout.files.map(file => file.source).join(''));
   normalizeUndefined(ast);
+  const classes = lowerClasses(ast);
   rewriteWindowDimensions(ast);
   const raisesAlerts = rewriteAlerts(ast);
   rewriteKeyboardDismiss(ast);
@@ -339,6 +341,7 @@ function lowerProgram(
     ]),
   );
   const scope: Scope = moduleScope(ast.program, screen, assetSeed);
+  const fields = collectFields(classes, scope, options.caps, ast.program);
   // Snapshot module bindings before App's consts fold in: child components close over these, not App's shadows.
   const moduleConstants: Scope = {...scope};
   const component = findComponent(ast.program);
@@ -361,7 +364,8 @@ function lowerProgram(
     ]),
   );
   const moduleEnvironment: Env = {
-    state: new Map(),
+    state: new Map(fields.byName),
+    fields,
     locals: new Map(),
     constants: moduleConstants,
     moduleConstants,
@@ -455,6 +459,10 @@ function lowerProgram(
   for (const name of state.byName.keys()) {
     delete scope[name];
   }
+  // The fields' slots are kept with the App's state.
+  for (const [name, field] of fields.byName) {
+    state.byName.set(name, field);
+  }
   const activeAlert = raisesAlerts ? alertState() : null;
   if (activeAlert) {
     state.byName.set(activeAlert.name, activeAlert);
@@ -481,6 +489,7 @@ function lowerProgram(
     locals: appLocals,
     constants: scope,
     moduleConstants, // what an inlined child component sees (see emitComponent)
+    fields,
     animations: animations,
     refs,
     pans,
