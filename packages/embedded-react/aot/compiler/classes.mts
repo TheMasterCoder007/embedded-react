@@ -442,6 +442,21 @@ const nestedClass = (node: t.Node): AotError =>
   );
 
 /**
+ * The refusal of a class used above its declaration.
+ *
+ * @param classRecord  The class.
+ * @param node  Where it is used.
+ *
+ * @returns The error.
+ */
+const usedEarly = (classRecord: ClassRecord, node: t.Node): AotError =>
+  refusal(
+    `AOT: class ${classRecord.name} is used before it is declared`,
+    `a class has no value until its declaration runs. Move class ${classRecord.name} above this line.`,
+    node,
+  );
+
+/**
  * Compiles an app's classes away. Each instance made at module level leaves its fields: consts where nothing sets
  * them, and slots for the compile to collect where something does. Each method called becomes a helper.
  *
@@ -466,13 +481,16 @@ export function lowerClasses(ast: t.File): LoweredClasses {
   // The classes, by name and by declaration.
   const classesByName = new Map<string, ClassRecord>();
   const classesByNode = new Map<t.Node, ClassRecord>();
-  for (const statement of program.body) {
+  // Where each class is declared, by its statement's place in the module.
+  const declaredAt = new Map<ClassRecord, number>();
+  program.body.forEach((statement, place) => {
     const declaration = declarationOf(statement);
-    if (declaration?.type !== 'ClassDeclaration' || !declaration.id) continue;
+    if (declaration?.type !== 'ClassDeclaration' || !declaration.id) return;
     const record = classRecordOf(declaration);
     classesByName.set(record.name, record);
     classesByNode.set(declaration, record);
-  }
+    declaredAt.set(record, place);
+  });
   if (!classesByName.size) {
     refuseNestedClasses(program);
     return lowered;
@@ -492,9 +510,37 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         superClass,
       );
     }
+    if (declaredAt.get(parent)! > declaredAt.get(record)!) {
+      throw usedEarly(parent, superClass);
+    }
     record.parent = parent;
   }
 
+  // A `#name` belongs to the class that declares it, and a field is kept by its name alone.
+  for (const record of classesByName.values()) {
+    const privateNames = (each: ClassRecord): string[] =>
+      [each.own, each.statics]
+        .flatMap(members => [
+          ...members.fields.map(field => field.name),
+          ...members.methods.keys(),
+          ...members.getters.keys(),
+          ...members.setters.keys(),
+        ])
+        .filter(name => name.startsWith('#'));
+    const own = privateNames(record);
+    for (let parent = record.parent; parent; parent = parent.parent) {
+      const shared = privateNames(parent).find(name => own.includes(name));
+      if (!shared) continue;
+      throw refusal(
+        `AOT: ${record.name} and ${parent.name} both declare "${shared}"`,
+        `a private name is kept once for an instance. Rename it in ${record.name} or in ${parent.name}.`,
+        record.node,
+      );
+    }
+  }
+
+  // The statement being worked out, by its place in the module.
+  let place = 0;
   const instances: Instance[] = [];
   const instancesByName = new Map<string, Instance>();
   const instancesByNode = new Map<t.Node, Instance>();
@@ -820,6 +866,9 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     scope: ConstructorScope | null,
     wanted: string,
   ): Instance => {
+    if (declaredAt.get(classRecord)! > place) {
+      throw usedEarly(classRecord, node);
+    }
     let display = wanted;
     for (let count = 2; displays.has(display); count++) {
       display = `${wanted}#${count}`;
@@ -989,13 +1038,20 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         construct(
           instance,
           classRecord.parent!,
-          expression.arguments.map((argument, index) =>
-            evaluated(
+          expression.arguments.map((argument, index) => {
+            if (argument.type === 'SpreadElement') {
+              throw refusal(
+                `AOT: super(…) in ${classRecord.name} can't take a spread`,
+                'pass each argument on its own.',
+                argument,
+              );
+            }
+            return evaluated(
               argument as t.Expression,
               scope,
               `${instance.display}.argument${index + 1}`,
-            ),
-          ),
+            );
+          }),
           at,
         );
         initialize();
@@ -1055,8 +1111,11 @@ export function lowerClasses(ast: t.File): LoweredClasses {
   };
 
   // Each class's statics, then each instance, in the order the module makes them.
+  const staticsMade = new Map<ClassRecord, Instance[]>();
   for (const record of classesByName.values()) {
     const self = record.staticInstance;
+    const from = instances.length;
+    place = declaredAt.get(record)!;
     instances.push(self);
     for (const field of record.statics.fields) {
       if (!field.value) {
@@ -1077,10 +1136,13 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         field.node,
       );
     }
+    // With the instances its static fields make.
+    staticsMade.set(record, instances.slice(from));
   }
 
   const instanceStatements = new Map<t.Statement, Instance[]>();
-  for (const statement of program.body) {
+  for (const [statementPlace, statement] of program.body.entries()) {
+    place = statementPlace;
     const declaration = declarationOf(statement);
     if (declaration?.type !== 'VariableDeclaration') continue;
     for (const declarator of declaration.declarations) {
@@ -1732,7 +1794,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
   program.body = program.body.flatMap(statement => {
     const declaration = declarationOf(statement);
     const classRecord = declaration && classesByNode.get(declaration);
-    if (classRecord) return constantsOf([classRecord.staticInstance]);
+    if (classRecord) return constantsOf(staticsMade.get(classRecord)!);
     const madeHere = instanceStatements.get(statement);
     return madeHere ? constantsOf(madeHere) : [statement];
   });

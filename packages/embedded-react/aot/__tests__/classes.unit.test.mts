@@ -322,6 +322,19 @@ describe('a class instance made at module level', () => {
     expect(shape(handler.body)).toEqual(['set flag.on']);
   });
 
+  it('reaches an instance a static field makes', () => {
+    const source = appOf(
+      'class Bus { sent = 0; send() { this.sent++; return this.sent; } }\n' +
+        'class Hub { static bus = new Bus(); }\n',
+      ['setShown(Hub.bus.send());'],
+    );
+    expect(slotsOf(source).get('Hub.bus.sent')).toMatchObject({
+      slotKind: 'int',
+      initial: 0,
+    });
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+  });
+
   it('uses an instance from a component, an effect and a timer', () => {
     const source = appOf(
       `${COUNTER}function Row() {\n` +
@@ -486,6 +499,51 @@ describe('a refused class form names its rule', () => {
       'AOT: function "flag.flip" is passed without being called',
     );
     expect(() => lower(source('console.log(1);'))).not.toThrow();
+  });
+
+  it('a class used above its declaration', () => {
+    expect(
+      failure(
+        appOf('const made = new Later();\nclass Later { value = 1; }\n', [
+          'setShown(made.value);',
+        ]),
+      ),
+    ).toContain('AOT: class Later is used before it is declared');
+    expect(
+      failure(
+        appOf(
+          'class Square extends Shape {}\nclass Shape { sides = 4; }\nconst square = new Square();\n',
+          ['setShown(square.sides);'],
+        ),
+      ),
+    ).toContain('AOT: class Shape is used before it is declared');
+  });
+
+  it('a private name a class and the one it extends both declare', () => {
+    expect(
+      failure(
+        appOf(
+          'class Shape { #size = 1; base() { return this.#size; } }\n' +
+            'class Square extends Shape { #size = 10; own() { return this.#size; } }\n' +
+            'const square = new Square();\n',
+          ['setShown(square.base() + square.own());'],
+        ),
+      ),
+    ).toContain('AOT: Square and Shape both declare "#size"');
+  });
+
+  it('a spread passed to super(…)', () => {
+    expect(
+      failure(
+        appOf(
+          'const sides = [4];\n' +
+            'class Shape { sides = 0; constructor(sides: number) { this.sides = sides; } }\n' +
+            'class Square extends Shape { constructor() { super(...sides); } }\n' +
+            'const square = new Square();\n',
+          ['setShown(square.sides);'],
+        ),
+      ),
+    ).toContain("AOT: super(…) in Square can't take a spread");
   });
 
   it('a constructor that does more than set fields', () => {

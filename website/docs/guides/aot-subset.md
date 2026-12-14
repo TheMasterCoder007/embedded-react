@@ -257,6 +257,8 @@ const counter = new Counter(2);
   `function () { … }` that reads `this`.
 - A static field a subclass inherits is set through the class that declares it: `Shape.made++`, not
   `Square.made++`.
+- A class is declared above the first `new` or `extends` that names it. A class and one it extends can't both
+  declare the same `#private` name.
 - Call a method from a handler, an effect, a timer or a helper, in any component or file. Render can read a field,
   a getter, or a method that only works out a value. A method that sets a field can't be called in render.
 - Setting a field doesn't render again, as in React. The screen shows the new value when a state changes.
