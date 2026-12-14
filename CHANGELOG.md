@@ -10,6 +10,10 @@ ESP-IDF Component Registry, PlatformIO) — a single version drives every artifa
 See [Releasing](https://embedded-react.dev/internals/releasing) for the release process.
 
 ## [Unreleased]
+### Added
+
+- Flow B compiles classes whose instances are made at module level: fields, methods, getters, setters, statics
+  and `extends`.
 
 ## [0.28.0] - 2026-12-13
 ### Added

@@ -657,6 +657,49 @@ const SCENARIOS: Scenario[] = [
     taps: '32,48 84,48 84,48 136,48 188,48 188,48',
   },
   // Buttons: dark, two bumps under a counter provider, and one with none, which reads the default.
+  // Buttons: row 1 next, quiet, move, home; row 2 start, and a component that reads a getter.
+  {name: 'classes', file: fixture('classes'), screen: PORTRAIT, flowA: true},
+  // next twice: the count goes up by the constructor's step, to 4, and the mount effect's publish shows.
+  {
+    name: 'classes-next',
+    file: fixture('classes'),
+    screen: PORTRAIT,
+    taps: '32,20 32,20',
+    flowA: true,
+  },
+  // quiet twice sets the field and renders nothing, so the screen is as it started.
+  {
+    name: 'classes-quiet',
+    file: fixture('classes'),
+    screen: PORTRAIT,
+    taps: '84,20 84,20',
+    sameAs: 'classes',
+    flowA: true,
+  },
+  // Then the component's button: the count is 6, three calls in.
+  {
+    name: 'classes-quiet-read',
+    file: fixture('classes'),
+    screen: PORTRAIT,
+    taps: '84,20 84,20 84,48',
+    flowA: true,
+  },
+  // move three times: x by 6 each, y down 1 each, on, three publishes after the mount's, and the meter at 25.
+  {
+    name: 'classes-move',
+    file: fixture('classes'),
+    screen: PORTRAIT,
+    taps: '136,20 136,20 136,20',
+    flowA: true,
+  },
+  // home renders nothing; start sets the count through the setter and shows 50 more than the calls before its own.
+  {
+    name: 'classes-home',
+    file: fixture('classes'),
+    screen: PORTRAIT,
+    taps: '136,20 188,20 32,48',
+    flowA: true,
+  },
   {name: 'context', file: fixture('context'), screen: PORTRAIT},
   {
     name: 'context-dark',

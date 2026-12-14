@@ -218,6 +218,55 @@ that reads it, when what its loop reads changes. Each component instance has its
 list row; work it out for the whole list in a `useMemo` instead.
 `setInterval`/`setTimeout` callbacks must be inline functions. `updateText` is Flow A only.
 
+## Classes
+
+A class declared at module level compiles when its instances are made there too, each a `const` of its own. The
+compiler then knows every instance, its class and its fields, so it needs no heap:
+
+```js
+class Counter {
+  count = 0;
+
+  constructor(step) {
+    this.step = step;
+  }
+
+  next() {
+    this.count += this.step;
+    return this.count;
+  }
+}
+
+const counter = new Counter(2);
+
+// onPress={() => setShown(counter.next())}
+```
+
+- `new` takes constants and other instances, and its constructor is worked out at build time. A constructor sets
+  fields, `this.total = start`, from constants, its parameters and other instances; it can declare a `const` and
+  call `super(…)`, and nothing else. A field can hold an instance, passed in or made in place:
+  `bus = new Bus()`.
+- Each field that is set gets a slot, typed from its starting value as a state is: a number, a boolean, a string,
+  or an object of those. It keeps that kind, and needs a starting value where it is declared or in the
+  constructor. A field nothing sets is a constant, which folds wherever a constant can go, a `StyleSheet`
+  included, and can hold an array.
+- A method compiles as a helper does (see Handlers), once for each instance that calls it, so it can't call itself.
+  Getters and setters, `#private` fields, `private`, `readonly`, `static`, `extends` and `super.method()` work. A
+  function kept in a field, `flip = () => { … }`, can be passed as a handler: `onPress={toggle.flip}`. A method
+  can't, since it would lose its `this`; pass `() => counter.next()`. The same goes for a field written as
+  `function () { … }` that reads `this`.
+- A static field a subclass inherits is set through the class that declares it: `Shape.made++`, not
+  `Square.made++`.
+- A class is declared above the first `new` or `extends` that names it. A class and one it extends can't both
+  declare the same `#private` name.
+- Call a method from a handler, an effect, a timer or a helper, in any component or file. Render can read a field,
+  a getter, or a method that only works out a value. A method that sets a field can't be called in render.
+- Setting a field doesn't render again, as in React. The screen shows the new value when a state changes.
+- A field is set in a statement of its own, `this.count += 1;`, or as what a method returns: `return this.id++;`.
+
+Not supported: `new` in a handler, a loop or render; passing an instance to a component or a function; `async`
+methods; and a class declared inside a function.
+
 ## Styles and colours
 
 - Colors are `#rgb`, `#rrggbb`, `#rrggbbaa` or a named color. `rgba()` and `hsl()` are not parsed.

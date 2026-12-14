@@ -1310,12 +1310,24 @@ function lowerScalarSet(
   valueNode: t.Node,
   environment: Env,
 ): IrStmt {
+  // A field keeps the kind of value it starts with, as a `let` does.
+  const holds = (kind: string): Error =>
+    aotError(
+      `AOT: field "${scalarState.name}" holds ${kind}, so it can only be set to ${kind === 'a string' ? 'strings' : kind === 'a boolean' ? 'booleans' : 'numbers'}`,
+      "a field's slot is typed from what it starts as. Keep a value of another kind in a field of its own.",
+    );
   if (scalarState.slotKind !== 'string') {
     const lowered = lowerSource(
       valueNode,
       storeEnvironment(environment, () => is64BitSlot(scalarState)),
     );
     const value = lowered.expression;
+    if (scalarState.field) {
+      const shape = shapeOf(value);
+      if (scalarState.isBoolean ? shape !== 'bool' : shape !== 'number') {
+        throw holds(scalarState.isBoolean ? 'a boolean' : 'a number');
+      }
+    }
     if (
       (scalarState.slotKind === 'int' && !scalarState.isBoolean) ||
       scalarState.widened === 'number'
@@ -1331,7 +1343,7 @@ function lowerScalarSet(
       checkStored(
         value,
         {slotType: scalarState.slotKind, isBoolean: scalarState.isBoolean},
-        `state "${scalarState.name}"`,
+        `${scalarState.field ? 'field' : 'state'} "${scalarState.name}"`,
       ),
     );
 
@@ -1342,8 +1354,18 @@ function lowerScalarSet(
     };
   }
 
+  if (
+    scalarState.field &&
+    !buildsText(valueNode, environment) &&
+    shapeOf(lowerExpr(valueNode, environment)) !== 'string'
+  ) {
+    throw holds('a string');
+  }
   const text = lowerText(valueNode, environment);
-  checkConstantFits(text, `state "${scalarState.name}"`);
+  checkConstantFits(
+    text,
+    `${scalarState.field ? 'field' : 'state'} "${scalarState.name}"`,
+  );
   return {
     kind: 'setStateText',
     state: scalarState,
@@ -2494,7 +2516,9 @@ function lowerHandlerExprImpl(
   }
 
   // A state setter. Flag the state change, which tells the caller to re-apply state once the body is done.
-  const targetState = state.bySetter.get(expression.callee.name);
+  const targetState =
+    state.bySetter.get(expression.callee.name) ??
+    environment.fields?.bySetter.get(expression.callee.name);
   if (!targetState) {
     throw aotError(
       `AOT: "${expression.callee.name}" is not a known state setter`,
@@ -2504,7 +2528,18 @@ function lowerHandlerExprImpl(
     );
   }
 
-  context.stateChanged = true;
+  if (targetState.field) {
+    if (environment.workedInRender) {
+      throw aotError(
+        `AOT: field "${targetState.name}" can't be set in render`,
+        'a method that sets a field is called from a handler, an effect or a timer. In render, read the field ' +
+          'or call a method that only works out a value.',
+      );
+    }
+  } else {
+    // Setting a field renders nothing again.
+    context.stateChanged = true;
+  }
   const setterArgument = expression.arguments[0];
 
   const setterCall = expression as t.CallExpression & {callee: t.Identifier};
@@ -2565,7 +2600,8 @@ function lowerSetter(
     );
   }
 
-  if (context.loops?.length && !isReturnSet(expression)) {
+  // A field is set at once, so a loop reads what its last visit left.
+  if (context.loops?.length && !isReturnSet(expression) && !targetState.field) {
     checkLoopSetter(
       expression.callee.name,
       targetState,
@@ -3516,7 +3552,10 @@ function takesRecord(
 ): boolean {
   if (
     call.callee.type === 'Identifier' &&
-    state.bySetter.get(call.callee.name)?.kind === 'record'
+    (
+      state.bySetter.get(call.callee.name) ??
+      environment.fields?.bySetter.get(call.callee.name)
+    )?.kind === 'record'
   ) {
     return true;
   }

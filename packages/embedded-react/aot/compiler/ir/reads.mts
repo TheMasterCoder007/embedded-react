@@ -113,6 +113,11 @@ function readList(list: ListState, found: ReadsFound): void {
  * @param found  What the walk has found.
  */
 function readState(state: StateRecord, found: ReadsFound): void {
+  // Setting a field flags nothing, so what reads one is set again on every update.
+  if (state.field) {
+    found.untracked = true;
+    return;
+  }
   if (state.kind === 'list' || !state.worked) {
     found.states.add(state);
     return;

@@ -120,6 +120,8 @@ interface StateSlot {
   initialAt?: SourcePosition;
   /** A useReducer's reducer, which each dispatch (its setter) runs. */
   reducer?: Reducer;
+  /** A field of a class instance: setting it doesn't render again, and a read gives what it holds now. */
+  field?: boolean;
 }
 
 /** A useReducer's reducer: `(state, action) => next`, inlined at each dispatch. */
@@ -220,6 +222,8 @@ export interface RecordState {
   tag?: RecordTag;
   /** A useReducer's reducer, which each dispatch (its setter) runs. */
   reducer?: Reducer;
+  /** A field of a class instance (see StateSlot). */
+  field?: boolean;
 }
 
 /** A tagged record's shapes, told apart by a hidden slot holding the shape's index. */
@@ -497,6 +501,8 @@ export interface Env {
   nativeModules?: Map<string, NativeModule>;
   /** In a handler, effect or timer: the environment it was lowered from, which an alert's dialog is built in. */
   alertBase?: Env;
+  /** The slots of the class instances' fields, which every component reaches. */
+  fields?: StateTable;
 }
 
 /**

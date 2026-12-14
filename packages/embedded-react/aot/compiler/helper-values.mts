@@ -19,6 +19,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 import {aotError} from './diagnostics.mts';
+import {methodOf} from './classes.mts';
 import {listValueOf, lowerLocal, lowerSource} from './expressions.mts';
 import {objectTreeOf} from './records.mts';
 import {evalStatic, foldScope} from './static-eval.mts';
@@ -143,6 +144,14 @@ export function helperEnvironment(
   environment: Env,
 ): Env {
   if (environment.inlining?.has(name)) {
+    const method = methodOf(name);
+    if (method) {
+      throw aotError(
+        `AOT: method "${method}" calls itself`,
+        'each call to a method is compiled in place, so one that calls itself (directly or through another ' +
+          'method) never ends. Write the steps out as a loop.',
+      );
+    }
     throw aotError(
       `AOT: helper "${name}" is recursive — can't be inlined`,
       'each call to a helper is compiled in place, so a helper that calls itself (directly ' +
