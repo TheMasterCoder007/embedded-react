@@ -391,6 +391,27 @@ describe('a stored callback is refused', () => {
     );
   });
 
+  it('when an array is searched inside an expression', () => {
+    expect(
+      failure(
+        appOf([
+          `${SHOW} if (bus.handlers.indexOf(show) < 0) { bus.subscribe(show); }`,
+        ]),
+      ),
+    ).toContain(
+      'AOT: indexOf on a callback array is used inside an expression',
+    );
+    expect(
+      failure(
+        appOf([
+          `${SHOW} if (!bus.handlers.includes(show)) { bus.subscribe(show); }`,
+        ]),
+      ),
+    ).toContain(
+      'AOT: includes on a callback array is used inside an expression',
+    );
+  });
+
   it('when it is async', () => {
     expect(
       failure(

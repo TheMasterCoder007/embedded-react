@@ -314,7 +314,8 @@ useEffect(() => {
 - A field that starts as `[]` holds callbacks, up to `ER_AOT_LIST_CAP` of them. A full one drops the callback and
   logs the limit to raise, as a full list does. It takes `push`, `indexOf`, `splice(n, 1)`, `filter`, `forEach`,
   `for…of`, `.length`, and being set to `[]`, `[...handlers, handler]` or a filter of itself. Callbacks are
-  compared by reference: `each !== handler`.
+  compared by reference: `each !== handler`. Keep an `indexOf` in a `const` of its own, then test it:
+  `const index = this.handlers.indexOf(handler);`.
 - A field that starts as `new Map()` holds an array of callbacks for each key. Every key is a constant where the
   method is called, an enum member or a string, so the Map becomes one fixed array a key. It takes
   `get(key) ?? []`, `set(key, handlers)`, `delete(key)` and `clear()`.

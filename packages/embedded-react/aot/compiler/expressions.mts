@@ -63,6 +63,7 @@ import {lowerGestureField} from './pan-responder.mts';
 import {derivedListOf, rowItemOf} from './list-order.mts';
 import {
   callbackComparison,
+  callbackListOf,
   functionAsValue,
   mapReadOf,
 } from './stored-callbacks.mts';
@@ -2765,6 +2766,21 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       );
     }
     case 'CallExpression': {
+      // A search of a callback array is a statement of its own, since it is a loop.
+      if (
+        node.callee.type === 'MemberExpression' &&
+        !node.callee.computed &&
+        node.callee.property.type === 'Identifier' &&
+        (node.callee.property.name === 'indexOf' ||
+          node.callee.property.name === 'includes') &&
+        callbackListOf(node.callee.object, environment)
+      ) {
+        throw aotError(
+          `AOT: ${node.callee.property.name} on a callback array is used inside an expression`,
+          'keep where the callback is in a const first, then test it: ' +
+            'const index = handlers.indexOf(handler); if (index < 0) { … }.',
+        );
+      }
       const callee = node.callee;
       const unfollowedCall = unfollowedInstance(callee, environment);
       if (unfollowedCall) throw unfollowedCall;
