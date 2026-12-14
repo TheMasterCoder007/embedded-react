@@ -29,7 +29,7 @@
 import {traverse, types} from '@babel/core';
 import {aotError, locateError} from './diagnostics.mts';
 import {collectState, isFn} from './collect.mts';
-import {hasBinding} from './static-eval.mts';
+import {evalStatic, hasBinding} from './static-eval.mts';
 import type {NodePath} from '@babel/core';
 import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
@@ -442,6 +442,21 @@ const nestedClass = (node: t.Node): AotError =>
   );
 
 /**
+ * The refusal of a field that holds an array and is set.
+ *
+ * @param key  The name the field is kept under.
+ * @param node  Where the field is declared.
+ *
+ * @returns The error.
+ */
+const arrayIsSet = (key: string, node: t.Node | undefined): AotError =>
+  refusal(
+    `AOT: field "${displayOf(key)}" holds an array and is set`,
+    'a field that changes holds a number, a boolean, a string or an object of those. Keep a list in a useState.',
+    node,
+  );
+
+/**
  * The refusal of a class used above its declaration.
  *
  * @param classRecord  The class.
@@ -841,6 +856,13 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     if (isFn(node)) return {kind: 'function', functionNode: node};
     if (node.type === 'NewExpression') {
       const classRecord = newClassOf(node);
+      if (classRecord && scope.names.has(classRecord.name)) {
+        throw refusal(
+          `AOT: new ${classRecord.name}(…) in a constructor names a parameter or a const, not the class`,
+          `the constructor has a "${classRecord.name}" of its own, which hides the class. Rename it.`,
+          node,
+        );
+      }
       if (classRecord) {
         return {
           kind: 'instance',
@@ -1745,7 +1767,21 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       if (!path.isReferencedIdentifier()) return;
       const bound = path.scope.getBinding(path.node.name)?.path.node;
       const instance = bound && instancesByNode.get(bound);
-      if (!instance || path.parentPath.isExportSpecifier()) return;
+      if (path.parentPath.isExportSpecifier()) return;
+      const classRecord = bound && classesByNode.get(bound);
+      if (
+        classRecord &&
+        path.key !== 'superClass' &&
+        !path.findParent(parent => parent.isTypeScript())
+      ) {
+        throw refusal(
+          `AOT: class ${classRecord.name} is used as a value`,
+          `a class is compiled away. Make an instance at module level, new ${classRecord.name}(…), extend it, ` +
+            'or read one of its static fields.',
+          path.node,
+        );
+      }
+      if (!instance) return;
       throw refusal(
         `AOT: instance "${instance.display}" can only be used through its fields and methods`,
         'read a field or call a method on it. Passing an instance on is not supported yet.',
@@ -1798,12 +1834,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         const key = fieldKey(instance, name);
         if (writtenKeys.has(key)) {
           if (field.initial.type === 'ArrayExpression') {
-            throw refusal(
-              `AOT: field "${displayOf(key)}" holds an array and is set`,
-              'a field that changes holds a number, a boolean, a string or an object of those. Keep a list in a ' +
-                'useState.',
-              field.node,
-            );
+            throw arrayIsSet(key, field.node);
           }
           lowered.states.body.push({
             type: 'VariableDeclaration',
@@ -1881,6 +1912,25 @@ export function collectFields(
       'start a field from a literal, a constant or a constructor argument that is one.',
       node,
     );
+  }
+
+  // An array that came through a constant is only seen once it folds.
+  for (const statement of lowered.states.body) {
+    if (statement.type !== 'VariableDeclaration') continue;
+    const {id, init} = statement.declarations[0];
+    if (id.type !== 'ArrayPattern' || id.elements[0]?.type !== 'Identifier') {
+      continue;
+    }
+    if (init?.type !== 'CallExpression') continue;
+    let starting: unknown;
+    try {
+      starting = evalStatic(init.arguments[0], scope);
+    } catch {
+      continue;
+    }
+    if (Array.isArray(starting)) {
+      throw arrayIsSet(id.elements[0].name, statement);
+    }
   }
 
   let table: StateTable;

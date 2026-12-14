@@ -605,6 +605,47 @@ describe('a refused class form names its rule', () => {
     );
   });
 
+  it('a class used as a value, or hidden by a name in a constructor', () => {
+    const shape = 'class Shape { static made = 3; }\n';
+    expect(
+      failure(
+        appOf(`${shape}const Alias = Shape;\n`, ['setShown(Alias.made);']),
+      ),
+    ).toContain('AOT: class Shape is used as a value');
+    expect(
+      failure(
+        appOf(`${shape}const pick = (from: unknown) => 1;\n`, [
+          'setShown(pick(Shape));',
+        ]),
+      ),
+    ).toContain('AOT: class Shape is used as a value');
+    expect(
+      failure(
+        appOf(
+          'class Bus { sent = 0; }\n' +
+            'class Hub { bus: Bus; constructor(Bus: number) { this.bus = new Bus(); } }\n' +
+            'const hub = new Hub(1);\n',
+          ['setShown(hub.bus.sent);'],
+        ),
+      ),
+    ).toContain(
+      'AOT: new Bus(…) in a constructor names a parameter or a const, not the class',
+    );
+  });
+
+  it('an array from a constant that is set', () => {
+    expect(
+      failure(
+        appOf(
+          'const initial = [1, 2];\n' +
+            'class Log { items = initial; add() { this.items = [...this.items, 3]; } }\n' +
+            'const log = new Log();\n',
+          ['log.add();'],
+        ),
+      ),
+    ).toContain('AOT: field "log.items" holds an array and is set');
+  });
+
   it('a constructor that does more than set fields', () => {
     expect(
       failure(
