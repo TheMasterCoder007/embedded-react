@@ -39,7 +39,7 @@ import {
 } from './expressions.mts';
 import {BOOL, FLOAT, FUNCTION, INT, STRING} from './ir/types.mts';
 import {evalStatic, foldScope} from './static-eval.mts';
-import {holdLater, shapeOf, walkedKind} from './typing.mts';
+import {holdLater, shapeOf, walkedEntries, walkedKind} from './typing.mts';
 import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
 import type {CallbackField} from './classes.mts';
@@ -446,7 +446,44 @@ export function functionValueOf(
 }
 
 /**
- * Every name a function declares: its parameters, its locals, and those of the functions inside it.
+ * Adds the names a pattern binds.
+ *
+ * @param pattern  The pattern.
+ * @param names  Takes the names.
+ */
+function bindPattern(
+  pattern: t.Node | null | undefined,
+  names: Set<string>,
+): void {
+  if (!pattern) return;
+  switch (pattern.type) {
+    case 'Identifier':
+      names.add(pattern.name);
+      break;
+    case 'ObjectPattern':
+      pattern.properties.forEach(property =>
+        bindPattern(
+          property.type === 'RestElement' ? property.argument : property.value,
+          names,
+        ),
+      );
+      break;
+    case 'ArrayPattern':
+      pattern.elements.forEach(element => bindPattern(element, names));
+      break;
+    case 'AssignmentPattern':
+      bindPattern(pattern.left, names);
+      break;
+    case 'RestElement':
+      bindPattern(pattern.argument, names);
+      break;
+    default:
+      break;
+  }
+}
+
+/**
+ * Every name one function's body declares for itself. The functions inside it keep their own.
  *
  * @param node  The node to search.
  * @param names  Takes the names.
@@ -459,57 +496,51 @@ function declaredIn(node: unknown, names: Set<string>): void {
   }
   const astNode = node as t.Node;
   if (typeof astNode.type !== 'string') return;
-  const bind = (pattern: t.Node | null | undefined): void => {
-    if (!pattern) return;
-    switch (pattern.type) {
-      case 'Identifier':
-        names.add(pattern.name);
-        break;
-      case 'ObjectPattern':
-        pattern.properties.forEach(property =>
-          bind(
-            property.type === 'RestElement'
-              ? property.argument
-              : property.value,
-          ),
-        );
-        break;
-      case 'ArrayPattern':
-        pattern.elements.forEach(bind);
-        break;
-      case 'AssignmentPattern':
-        bind(pattern.left);
-        break;
-      case 'RestElement':
-        bind(pattern.argument);
-        break;
-      default:
-        break;
-    }
-  };
-  if (astNode.type === 'VariableDeclarator') bind(astNode.id);
-  if (isFn(astNode)) astNode.params.forEach(bind);
+  if (astNode.type === 'FunctionDeclaration') {
+    bindPattern(astNode.id, names);
+    return;
+  }
+  if (isFn(astNode)) return;
+  if (astNode.type === 'VariableDeclarator') bindPattern(astNode.id, names);
+  if (astNode.type === 'CatchClause') bindPattern(astNode.param, names);
   for (const [key, child] of Object.entries(astNode)) {
     if (key !== 'loc' && key !== 'extra') declaredIn(child, names);
   }
 }
 
 /**
- * Every name a function reads: identifiers that are values, not keys or member names.
+ * Every name a function reads from outside itself: identifiers that are values, not keys or member names, and
+ * that neither it nor a function around the read declares.
  *
  * @param node  The node to search.
+ * @param bound  The names declared around it.
  * @param found  Takes each name with where it is first read.
  */
-function readsIn(node: unknown, found: Map<string, t.Node>): void {
+function readsIn(
+  node: unknown,
+  bound: ReadonlySet<string>,
+  found: Map<string, t.Node>,
+): void {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) {
-    node.forEach(each => readsIn(each, found));
+    node.forEach(each => readsIn(each, bound, found));
     return;
   }
   const astNode = node as t.Node;
   if (typeof astNode.type !== 'string') return;
   if (astNode.type === 'Identifier') {
-    if (!found.has(astNode.name)) found.set(astNode.name, astNode);
+    if (!bound.has(astNode.name) && !found.has(astNode.name)) {
+      found.set(astNode.name, astNode);
+    }
+    return;
+  }
+  if (isFn(astNode)) {
+    // A function's parameters and locals hide the names around it, inside it only.
+    const inside = new Set(bound);
+    astNode.params.forEach(parameter => bindPattern(parameter, inside));
+    declaredIn(astNode.body, inside);
+    readsIn(astNode.params, inside, found);
+    readsIn(astNode.body, inside, found);
     return;
   }
   for (const [key, child] of Object.entries(astNode)) {
@@ -521,8 +552,57 @@ function readsIn(node: unknown, found: Map<string, t.Node>): void {
       !astNode.computed;
     const isKey =
       key === 'key' && astNode.type === 'ObjectProperty' && !astNode.computed;
-    if (!isMemberName && !isKey) readsIn(child, found);
+    if (!isMemberName && !isKey) readsIn(child, bound, found);
   }
+}
+
+/**
+ * What a local holds that is gone once the function it was written in ends, if anything.
+ *
+ * @param local  The local.
+ *
+ * @returns What it is, for the refusal, or null for one a callback can read later.
+ */
+function goneWith(local: Local): string | null {
+  if (local.list) return "a list row's item";
+  if (!local.expression) return 'a local of the function it is written in';
+  // A prop, a memo or a helper's argument stands for an expression, which is read where the callback runs.
+  const seen = new Set<object>();
+  const walk = (value: unknown): string | null => {
+    if (!value || typeof value !== 'object' || seen.has(value)) return null;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const each of value) {
+        const found = walk(each);
+        if (found) return found;
+      }
+      return null;
+    }
+    // A state or a list is read as it is when the callback runs.
+    if ('slotName' in value) return null;
+    switch (walkedKind(value)) {
+      case 'event':
+      case 'gesture':
+      case 'layout':
+        return "the handler's event";
+      case 'itemField':
+      case 'itemPresent':
+        return "a list row's item";
+      case 'local': {
+        const read = (value as {local: Local}).local;
+        return read.expression ? walk(read.expression) : goneWith(read);
+      }
+      default:
+        break;
+    }
+    for (const [, child] of walkedEntries(value)) {
+      const found = walk(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  const held = walk(local.expression);
+  return held && `a value worked out from ${held}`;
 }
 
 /**
@@ -532,22 +612,17 @@ function readsIn(node: unknown, found: Map<string, t.Node>): void {
  * @param value  The function.
  */
 function checkCaptures({name, node, environment}: FunctionValue): void {
-  const declared = new Set<string>();
-  declaredIn(node, declared);
   const reads = new Map<string, t.Node>();
-  readsIn(node.body, reads);
+  readsIn(node, new Set(), reads);
   for (const [read, at] of reads) {
-    if (declared.has(read)) continue;
     const local = environment.locals.get(read);
-    const what = local?.list
-      ? "a list row's item"
-      : local && !local.expression
-        ? 'a local of the function it is written in'
-        : read === environment.event || read === environment.gesture
-          ? "the handler's event"
-          : environment.functions?.has(read)
-            ? 'another function written beside it'
-            : null;
+    const what = local
+      ? goneWith(local)
+      : read === environment.event || read === environment.gesture
+        ? "the handler's event"
+        : environment.functions?.has(read)
+          ? 'another function written beside it'
+          : null;
     if (!what) continue;
     const error = aotError(
       `AOT: callback "${name}" captures "${read}", ${what}`,

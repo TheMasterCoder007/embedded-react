@@ -323,6 +323,9 @@ useEffect(() => {
   that stores it. It can read and set its component's state, refs and props, and call methods. It can't read a
   local of the function it is written in, the handler's event or a list row's item, since those are gone by the
   time it is called; the compiler names what it captured. Keep that value in a state, or pass it in the call.
+- A function written in one place is one callback, however many times that code runs. Two runs of an effect
+  store the same callback, where JavaScript makes a new function each time, so subscribe once and unsubscribe in
+  the cleanup.
 - Every call through one field passes the same number of values: numbers, booleans or strings.
 - The compiler works out every callback each call can reach, so the worst case is known at build time. A callback
   that could end up calling itself, by publishing to the bus it is subscribed to, is refused.

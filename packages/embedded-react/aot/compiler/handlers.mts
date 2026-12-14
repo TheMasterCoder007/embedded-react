@@ -3009,11 +3009,13 @@ function lowerStoreMethod(
           right: expression.callee.object,
           body,
           loc: expression.loc,
+          start: expression.start,
         } as t.ForOfStatement,
         environment,
         state,
         context,
         lowerStmts,
+        true,
       );
     }
     default:

@@ -202,6 +202,29 @@ describe('a callback stored in a class field', () => {
     ).not.toThrow();
   });
 
+  it('stops a forEach at the count it started with', () => {
+    const [handler] = handlersOf(
+      appOf(['bus.handlers.forEach(each => each(2));']),
+    );
+    expect(shape(handler.body)).toEqual([
+      'declareLocal',
+      {loop: ['callStored']},
+    ]);
+  });
+
+  it("leaves another class's field of the same name as a value", () => {
+    const other =
+      'class Other {\n' +
+      '  watcher: number | null = null;\n' +
+      '  set(value: number) { this.watcher = value; }\n' +
+      '}\n' +
+      'const other = new Other();\n';
+    // Bus calls its own `watcher`; Other's is a plain field, refused for its null as any is.
+    expect(
+      failure(appOf(['other.set(3); bus.publish(1);'], '', '', other)),
+    ).toContain('AOT: the starting value of field "other.watcher" is null');
+  });
+
   it('types what the calls pass: a string, a boolean and a number', () => {
     const before =
       'type Sink = (line: string, on: boolean) => void;\n' +
@@ -283,6 +306,51 @@ describe('a stored callback is refused', () => {
     ).toContain(
       'AOT: callback "more" captures "show", another function written beside it',
     );
+  });
+
+  it('when a function inside it declares the name it captures', () => {
+    expect(
+      failure(
+        appOf([
+          'const twice = shown * 2; const show = (value: number) => { const inner = (twice: number) => twice; setShown(value + twice); }; bus.subscribe(show);',
+        ]),
+      ),
+    ).toContain(
+      'AOT: callback "show" captures "twice", a local of the function it is written in',
+    );
+  });
+
+  it("when it captures a helper's argument worked out from an event or a row", () => {
+    const helper =
+      'const addScaled = (scale: number) => { bus.subscribe(value => setShown(value * scale)); };';
+    expect(
+      failure(
+        appOf(
+          [],
+          helper,
+          '<View onLayout={event => addScaled(event.nativeEvent.layout.width)} />',
+        ),
+      ),
+    ).toContain(
+      'captures "scale", a value worked out from the handler\'s event',
+    );
+    expect(
+      failure(
+        appOf(
+          [],
+          helper,
+          '{rows.map(row => <Pressable key={row.id} onPress={() => addScaled(row.id)}><Text>r</Text></Pressable>)}',
+        ),
+      ),
+    ).toContain('captures "scale", a value worked out from a list row\'s item');
+    // A constant or a state is still there when the callback runs.
+    expect(() =>
+      compilePackage(
+        appOf(['addScaled(2); addScaled(shown); bus.publish(1);'], helper),
+        'app',
+        OPTIONS,
+      ),
+    ).not.toThrow();
   });
 
   it('when it is async', () => {

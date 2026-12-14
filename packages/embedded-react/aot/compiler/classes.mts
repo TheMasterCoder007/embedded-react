@@ -832,7 +832,23 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     }
   };
   collectWrittenNames(program.body, null);
-  const calledNames = namesCalledOnThis(program.body, new Set());
+  // A field is called as a function when its own class, or one above or below it, calls it through `this`.
+  const calledIn = new Map<ClassRecord, Set<string>>();
+  for (const classRecord of classesByName.values()) {
+    calledIn.set(classRecord, namesCalledOnThis(classRecord.node, new Set()));
+  }
+  const extendsClass = (from: ClassRecord, target: ClassRecord): boolean => {
+    for (let each: ClassRecord | null = from; each; each = each.parent) {
+      if (each === target) return true;
+    }
+    return false;
+  };
+  const isCalledField = (owner: ClassRecord, name: string): boolean =>
+    [...calledIn].some(
+      ([classRecord, names]) =>
+        names.has(name) &&
+        (extendsClass(classRecord, owner) || extendsClass(owner, classRecord)),
+    );
 
   /**
    * Whether a field of an instance passed on may be set where this pass doesn't see.
@@ -2253,7 +2269,10 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         if (field.kind !== 'slot') return [];
         const key = fieldKey(instance, name);
         // An empty array or Map, or a null that is called, holds callbacks.
-        const stores = callbackStoreOf(field.initial, calledNames.has(name));
+        const stores = callbackStoreOf(
+          field.initial,
+          isCalledField(instance.classRecord, name),
+        );
         if (stores) {
           settled.add(key);
           lowered.stores.push({key, kind: stores, node: field.node});
