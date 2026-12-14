@@ -335,6 +335,18 @@ describe('a class instance made at module level', () => {
     expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
   });
 
+  it('works out statics and instances in the order the module makes them', () => {
+    const source = appOf(
+      'class Bus { sent = 0; send() { this.sent++; return this.sent; } }\n' +
+        'const bus = new Bus();\n' +
+        'class Base { static step = 2; }\n' +
+        'class Hub extends Base { static service = bus; static twice = Hub.step * 2; }\n',
+      ['setShown(Hub.service.send() + Hub.twice);'],
+    );
+    expect([...slotsOf(source).keys()]).toEqual(['shown', 'bus.sent']);
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+  });
+
   it('uses an instance from a component, an effect and a timer', () => {
     const source = appOf(
       `${COUNTER}function Row() {\n` +
@@ -567,6 +579,29 @@ describe('a refused class form names its rule', () => {
       ),
     ).toContain(
       'AOT: class Ping makes an instance of itself while it is constructed',
+    );
+  });
+
+  it('a class that extends itself', () => {
+    expect(
+      failure(
+        appOf('class Loop extends Loop {}\nconst loop = new Loop();\n', []),
+      ),
+    ).toContain('AOT: class Loop is used before it is declared');
+  });
+
+  it('a constructor that sets a name the class has a setter for', () => {
+    expect(
+      failure(
+        appOf(
+          'class Gain {\n  kept = 0;\n  get level() { return this.kept + 100; }\n' +
+            '  set level(to: number) { this.kept = to; }\n' +
+            '  constructor() { this.level = 1; }\n}\nconst gain = new Gain();\n',
+          ['setShown(gain.level);'],
+        ),
+      ),
+    ).toContain(
+      'AOT: the constructor of Gain sets "level", which is a getter or a setter',
     );
   });
 

@@ -510,7 +510,8 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         superClass,
       );
     }
-    if (declaredAt.get(parent)! > declaredAt.get(record)!) {
+    // A class that extends itself reads its own name before it has a value.
+    if (declaredAt.get(parent)! >= declaredAt.get(record)!) {
       throw usedEarly(parent, superClass);
     }
     record.parent = parent;
@@ -641,6 +642,31 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       : memberFrom(holder, name, holder.classRecord, at);
 
   /**
+   * What a field holds so far, while constructors run. A class's statics include the ones it inherits.
+   *
+   * @param holder  The instance, or a class's statics.
+   * @param name  The field's name.
+   *
+   * @returns The field, or undefined.
+   */
+  const constructedField = (
+    holder: Instance,
+    name: string,
+  ): FieldValue | undefined => {
+    const own = holder.fields.get(name);
+    if (own || !holder.isStatic) return own;
+    for (
+      let parent = holder.classRecord.parent;
+      parent;
+      parent = parent.parent
+    ) {
+      const inherited = parent.staticInstance.fields.get(name);
+      if (inherited) return inherited;
+    }
+    return undefined;
+  };
+
+  /**
    * The instance an expression in a constructor names, if it names one.
    *
    * @param node  The expression.
@@ -666,7 +692,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     const holder = constructedBase(node.object, scope);
     const name = nameOfKey(node.property, node.computed);
     if (!holder || name === null) return null;
-    const field = holder.fields.get(name);
+    const field = constructedField(holder, name);
     return field?.kind === 'instance' ? field.instance : null;
   };
 
@@ -685,7 +711,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     const holder = constructedBase(node.object, scope);
     const name = nameOfKey(node.property, node.computed);
     if (!holder || name === null) return null;
-    const field = holder.fields.get(name);
+    const field = constructedField(holder, name);
     if (!field) {
       throw refusal(
         `AOT: a constructor can only read fields, and "${holder.display}.${name}" isn't one yet`,
@@ -1084,6 +1110,20 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       );
       if (name === null) throw fail();
       const display = `${instance.display}.${name}`;
+      for (
+        let owner: ClassRecord | null = instance.classRecord;
+        owner;
+        owner = owner.parent
+      ) {
+        if (!owner.own.setters.has(name) && !owner.own.getters.has(name)) {
+          continue;
+        }
+        throw refusal(
+          `AOT: the constructor of ${classRecord.name} sets "${name}", which is a getter or a setter`,
+          'a constructor is worked out at build time, so it runs no setter. Set the field the setter keeps.',
+          statement,
+        );
+      }
       if (expression.operator === '=') {
         setField(
           instance,
@@ -1122,40 +1162,42 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     }
   };
 
-  // Each class's statics, then each instance, in the order the module makes them.
+  // Each class's statics and each instance, in the order the module makes them.
   const staticsMade = new Map<ClassRecord, Instance[]>();
-  for (const record of classesByName.values()) {
-    const self = record.staticInstance;
-    const from = instances.length;
-    place = declaredAt.get(record)!;
-    instances.push(self);
-    for (const field of record.statics.fields) {
-      if (!field.value) {
-        throw refusal(
-          `AOT: static field "${field.name}" of ${record.name} has no starting value`,
-          `a field's slot is typed from what it starts as: static ${field.name} = 0.`,
-          field.node,
-        );
-      }
-      setField(
-        self,
-        field.name,
-        evaluated(
-          field.value,
-          {self, names: new Map()},
-          `${record.name}.${field.name}`,
-        ),
-        field.node,
-      );
-    }
-    // With the instances its static fields make.
-    staticsMade.set(record, instances.slice(from));
-  }
-
   const instanceStatements = new Map<t.Statement, Instance[]>();
   for (const [statementPlace, statement] of program.body.entries()) {
     place = statementPlace;
     const declaration = declarationOf(statement);
+
+    const record = declaration && classesByNode.get(declaration);
+    if (record) {
+      const self = record.staticInstance;
+      const from = instances.length;
+      instances.push(self);
+      for (const field of record.statics.fields) {
+        if (!field.value) {
+          throw refusal(
+            `AOT: static field "${field.name}" of ${record.name} has no starting value`,
+            `a field's slot is typed from what it starts as: static ${field.name} = 0.`,
+            field.node,
+          );
+        }
+        setField(
+          self,
+          field.name,
+          evaluated(
+            field.value,
+            {self, names: new Map()},
+            `${record.name}.${field.name}`,
+          ),
+          field.node,
+        );
+      }
+      // With the instances its static fields make.
+      staticsMade.set(record, instances.slice(from));
+      continue;
+    }
+
     if (declaration?.type !== 'VariableDeclaration') continue;
     for (const declarator of declaration.declarations) {
       const classRecord =
