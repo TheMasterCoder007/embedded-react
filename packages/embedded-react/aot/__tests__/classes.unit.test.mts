@@ -458,18 +458,7 @@ describe('a refused class form names its rule', () => {
     ).toContain('AOT: field "counter.count" can\'t be set in render');
   });
 
-  it('an instance passed on, and a method read without a call', () => {
-    expect(
-      failure(
-        appOf(
-          `${COUNTER}function Show({from}: {from: Counter}) { return <Text>{from.count}</Text>; }\n`,
-          [],
-          '<Show from={counter} />',
-        ),
-      ),
-    ).toContain(
-      'AOT: instance "counter" can only be used through its fields and methods',
-    );
+  it('a method read without a call', () => {
     expect(
       failure(
         appOf(
@@ -735,6 +724,180 @@ describe('a refused class form names its rule', () => {
     ).toContain('AOT: an instance of Box must be a const of its own');
     expect(failure(appOf(COUNTER, ['counter.reset();']))).toContain(
       'AOT: "counter.reset" is not a field or a method of Counter',
+    );
+  });
+});
+
+// An instance passed as a prop or through a context.
+
+const PASS_HEAD =
+  "import {createContext, useContext, useEffect, useState} from 'react';\n" +
+  "import {Pressable, Text, View} from 'embedded-react';\n" +
+  'class Bus { sent = 0; publish() { this.sent += 1; } }\n' +
+  'class Service {\n' +
+  "  count = 0; label = 'idle'; sizes = [1, 2, 3];\n" +
+  '  constructor(readonly bus: Bus) {}\n' +
+  '  next() { this.count += 1; this.bus.publish(); return this.count; }\n' +
+  '}\n' +
+  'const bus = new Bus();\n' +
+  'const first = new Service(bus);\n' +
+  'const second = new Service(bus);\n' +
+  'const Shared = createContext<Service | null>(null);\n';
+
+/** A button that calls next() on the service a component is given as `service`. */
+const NEXT =
+  '<Pressable onPress={() => service.next()}><Text>{service.count}</Text></Pressable>';
+
+const passed = (components: string, jsx: string) =>
+  `${PASS_HEAD}${components}export function App() {\n  return <View>${jsx}</View>;\n}\n`;
+
+describe('a class instance passed on', () => {
+  it('reaches a component as a prop, each place it is rendered with its own', () => {
+    const source = passed(
+      `function Panel({service}: {service: Service}) { return ${NEXT}; }\n`,
+      '<Panel service={first} /><Panel service={second} />',
+    );
+    expect(handlersOf(source).map(handler => shape(handler.body))).toEqual([
+      ['set first.count', 'set bus.sent'],
+      ['set second.count', 'set bus.sent'],
+    ]);
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+  });
+
+  it('is shared through a context by a provider that takes it as a prop', () => {
+    const source = passed(
+      'function Provide({service, children}: {service: Service; children: any}) {\n' +
+        '  return <Shared.Provider value={service}><View>{children}</View></Shared.Provider>;\n}\n' +
+        `function Panel() { const service = useContext(Shared)!; return ${NEXT}; }\n`,
+      '<Provide service={first}><Panel /></Provide><Provide service={second}><Panel /></Provide>',
+    );
+    expect(handlersOf(source).map(handler => shape(handler.body))).toEqual([
+      ['set first.count', 'set bus.sent'],
+      ['set second.count', 'set bus.sent'],
+    ]);
+  });
+
+  it('is reached as a field of an object, of the props and of another instance', () => {
+    const source = passed(
+      'const services = {main: second};\n' +
+        'const Both = createContext({service: first, tint: 1});\n' +
+        `function Panel() { const {service} = useContext(Both); return ${NEXT}; }\n` +
+        'function Whole(props: {held: {main: Service}}) {\n' +
+        '  return <Pressable onPress={() => props.held.main.next()}><Text>{props.held.main.bus.sent}</Text></Pressable>;\n}\n' +
+        'function Sent({from}: {from: Bus}) { return <Text>{from.sent}</Text>; }\n',
+      '<Panel /><Both.Provider value={{service: services.main, tint: 2}}><Panel /></Both.Provider>' +
+        '<Whole held={services} /><Sent from={first.bus} />',
+    );
+    expect(handlersOf(source).map(handler => shape(handler.body))).toEqual([
+      ['set first.count', 'set bus.sent'],
+      ['set second.count', 'set bus.sent'],
+      ['set second.count', 'set bus.sent'],
+    ]);
+  });
+
+  it('keeps a field in a slot only when something may set it', () => {
+    const slots = slotsOf(
+      passed(
+        'class Other { sizes = 0; grow() { this.sizes += 1; } }\nconst other = new Other();\n' +
+          'function Panel({service}: {service: Service}) {\n' +
+          "  return <Pressable onPress={() => { service.label = 'busy'; other.grow(); }}>" +
+          '<Text>{service.label} {service.sizes.length}</Text></Pressable>;\n}\n',
+        '<Panel service={first} />',
+      ),
+    );
+    expect([...slots.keys()].sort()).toEqual([
+      'bus.sent',
+      'first.count',
+      'first.label',
+      'other.sizes',
+    ]);
+  });
+
+  it('is followed through a const, a destructure, `?.`, an effect and its dependencies', () => {
+    const source = passed(
+      'function Panel({service}: {service: Service}) {\n' +
+        '  const [shown, setShown] = useState(0);\n' +
+        '  const held = service;\n' +
+        '  const {label, bus: itsBus} = service;\n' +
+        '  useEffect(() => { service.next(); }, [service]);\n' +
+        '  return <Pressable onPress={() => { const local = held; setShown(local?.next() + itsBus.sent); }}>' +
+        '<Text>{label} {shown}</Text></Pressable>;\n}\n',
+      '<Panel service={second} />',
+    );
+    const [handler] = handlersOf(source);
+    expect(shape(handler.body)).toEqual([
+      'declareLocal',
+      'set second.count',
+      'set bus.sent',
+      'assignLocal',
+      'set shown',
+    ]);
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+  });
+
+  it('is refused where a test the app works out would pick it', () => {
+    const panel =
+      'function Panel({service}: {service: Service | false}) { return <Text>x</Text>; }\n' +
+      'function Reader() { const service = useContext(Shared)!; return <Text>{service.count}</Text>; }\n';
+    const picked = (jsx: string) =>
+      failure(
+        `${PASS_HEAD}${panel}export function App() {\n  const [on, setOn] = useState(false);\n` +
+          `  return <View>${jsx}<Pressable onPress={() => setOn(!on)}><Text>x</Text></Pressable></View>;\n}\n`,
+      );
+    expect(picked('<Panel service={on ? first : second} />')).toContain(
+      'AOT: instance "first" is picked by a test worked out while the app runs',
+    );
+    expect(picked('<Panel service={on && second} />')).toContain(
+      'AOT: instance "second" is picked by a test worked out while the app runs',
+    );
+    expect(
+      picked(
+        '<Shared.Provider value={on ? first : second}><Reader /></Shared.Provider>',
+      ),
+    ).toContain("it can't follow a state");
+  });
+
+  it('is refused as a value, and through a name that is not followed', () => {
+    expect(
+      failure(
+        passed(
+          'function Panel({service}: {service: Service}) { return <Text>{service}</Text>; }\n',
+          '<Panel service={first} />',
+        ),
+      ),
+    ).toContain('AOT: instance "first" can\'t be used as a value here');
+    expect(
+      failure(
+        passed(
+          'function read(service: Service) { return service.count; }\n' +
+            'function Panel({service}: {service: Service}) { return <Text>{read(service)}</Text>; }\n',
+          '<Panel service={first} />',
+        ),
+      ),
+    ).toContain('AOT: instance "first"');
+    expect(
+      failure(
+        passed(
+          'function Panel({service}: {service: Service}) {\n' +
+            '  return <Pressable onPress={service.next}><Text>x</Text></Pressable>;\n}\n',
+          '<Panel service={first} />',
+        ),
+      ),
+    ).toContain('AOT: method "first.next" is passed without being called');
+  });
+
+  it('is refused a default for a destructured field', () => {
+    expect(
+      failure(
+        passed(
+          'function Panel({service}: {service: Service}) {\n' +
+            '  const {count = 5} = service;\n' +
+            '  return <Text>{count}</Text>;\n}\n',
+          '<Panel service={first} />',
+        ),
+      ),
+    ).toContain(
+      'AOT: field "count" of instance "first" can\'t take a default when destructured',
     );
   });
 });

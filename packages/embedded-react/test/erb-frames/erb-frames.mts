@@ -700,6 +700,30 @@ const SCENARIOS: Scenario[] = [
     taps: '136,20 188,20 32,48',
     flowA: true,
   },
+  // Rows: a panel under a provider given `main`, one under a provider given `side`, one under none (the default,
+  // `main`), then draw. Each panel has its service's toggle and a button that raises its level.
+  {
+    name: 'class-props',
+    file: fixture('class-props'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // main toggled three times and side once, through the bus they share; draw shows it in every row.
+  {
+    name: 'class-props-toggle',
+    file: fixture('class-props'),
+    screen: PORTRAIT,
+    taps: '32,20 32,20 32,20 32,48 32,104',
+    flowA: true,
+  },
+  // The first and third rows raise main's level through its setter, to 5; the second raises side's twice.
+  {
+    name: 'class-props-level',
+    file: fixture('class-props'),
+    screen: PORTRAIT,
+    taps: '84,20 84,48 84,48 84,76 32,104',
+    flowA: true,
+  },
   {name: 'context', file: fixture('context'), screen: PORTRAIT},
   {
     name: 'context-dark',

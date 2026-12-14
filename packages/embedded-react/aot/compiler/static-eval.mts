@@ -119,6 +119,24 @@ export class HiddenField {
   }
 }
 
+/**
+ * A class instance as a value. Which instance it is folds, so it passes through props and contexts as a constant
+ * does; its fields and methods are resolved where it arrives (see classes.mts).
+ *
+ * @class InstanceValue
+ */
+export class InstanceValue {
+  /** How the app reaches the instance: `counter`, or `service.bus`. */
+  readonly display: string;
+
+  /**
+   * @param display  How the app reaches the instance.
+   */
+  constructor(display: string) {
+    this.display = display;
+  }
+}
+
 /** Globals a fold calls as JS does, unless the code shadows them. */
 const FOLDED_GLOBALS = ['String'];
 
@@ -689,6 +707,9 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
 
       if (object == null) {
         throw new Error(`AOT: member access on null/undefined ("${key}")`);
+      }
+      if (object instanceof InstanceValue) {
+        throw new Error(`AOT: "${key}" of an instance is not a constant`);
       }
       if (
         object[key] instanceof RuntimeLeaf ||

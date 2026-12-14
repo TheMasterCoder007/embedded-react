@@ -340,13 +340,17 @@ function lowerProgram(
       assetImport.name,
     ]),
   );
-  const scope: Scope = moduleScope(ast.program, screen, assetSeed);
+  // An instance named on its own is a constant too.
+  const scope: Scope = moduleScope(ast.program, screen, {
+    ...assetSeed,
+    ...classes.instances,
+  });
   const fields = collectFields(classes, scope, options.caps, ast.program);
   // Snapshot module bindings before App's consts fold in: child components close over these, not App's shadows.
   const moduleConstants: Scope = {...scope};
-  const component = findComponent(ast.program);
+  const declared = findComponent(ast.program);
   // Hide redeclared module names, then fold the body's static consts so responsive `if`s resolve at compile time.
-  for (const name of declaredNames((component.body as BlockStatement).body)) {
+  for (const name of declaredNames((declared.body as BlockStatement).body)) {
     delete scope[name];
   }
 
@@ -392,6 +396,7 @@ function lowerProgram(
     functionProps: new Map(),
     children: null,
     nativeModules,
+    resolveInstances: classes.resolve,
   };
   moduleEnvironment.contexts = {
     records: contextsOf(ast.program),
@@ -402,7 +407,7 @@ function lowerProgram(
   const appLocals = new Map<string, Local>();
   const appFunctionProps = new Map<string, FunctionProp>();
   const contextNames = bindContextUses(
-    component.body as BlockStatement,
+    declared.body as BlockStatement,
     moduleEnvironment,
     {
       scope,
@@ -410,6 +415,13 @@ function lowerProgram(
       functionProps: appFunctionProps,
       lists: new Map(),
     },
+  );
+  // An instance a context gives is used through the name bound to it.
+  const component = classes.resolve(
+    declared,
+    contextNames,
+    scope,
+    shadowedClock,
   );
 
   for (const statement of (component.body as BlockStatement).body) {
@@ -510,6 +522,7 @@ function lowerProgram(
     functionProps: appFunctionProps,
     contexts: moduleEnvironment.contexts,
     nativeModules,
+    resolveInstances: classes.resolve,
   };
 
   // A value worked out at boot lowers its slot against the app's environment.

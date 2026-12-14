@@ -46,6 +46,7 @@ import {
 } from './boot.mts';
 import {
   HiddenField,
+  InstanceValue,
   RuntimeLeaf,
   evalStatic,
   setBinding,
@@ -2264,6 +2265,93 @@ export function bindBuiltValues(body: t.Statement[], environment: Env): void {
 }
 
 /**
+ * The class instance an expression folds to, when it names one.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns The instance, or null.
+ */
+function instanceValueOf(node: t.Node, environment: Env): InstanceValue | null {
+  try {
+    const value = evalStatic(
+      node,
+      foldScope(environment, environment.constants ?? {}),
+      'boot',
+    );
+    return value instanceof InstanceValue ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The refusal of a class instance where a value the app works out is wanted.
+ *
+ * @param instance  The instance.
+ * @param node  Where it is.
+ *
+ * @returns The error.
+ */
+function instanceAsValue(instance: InstanceValue, node: t.Node): AotError {
+  const error = aotError(
+    `AOT: instance "${instance.display}" can't be used as a value here`,
+    'an instance can be passed as a prop or through a context, and its fields read and its methods called in ' +
+      'the component it arrives in.',
+  );
+  error.aotLoc = node.loc?.start;
+  return error;
+}
+
+/**
+ * The refusal of a class instance picked by a test the app works out as it runs.
+ *
+ * @param branches  The expressions the test picks between.
+ * @param node  The whole expression.
+ * @param environment  The expression environment.
+ *
+ * @returns The error, or null when no branch is an instance.
+ */
+function pickedInstance(
+  branches: t.Node[],
+  node: t.Node,
+  environment: Env,
+): AotError | null {
+  const picked = branches
+    .map(branch => instanceValueOf(branch, environment))
+    .find(instance => instance !== null);
+  if (!picked) return null;
+  const error = aotError(
+    `AOT: instance "${picked.display}" is picked by a test worked out while the app runs`,
+    "which instance a prop or a context holds is settled at build time, so it can't follow a state. " +
+      'Pass one instance, and keep what changes in a field of it.',
+  );
+  error.aotLoc = node.loc?.start;
+  return error;
+}
+
+/**
+ * The refusal of a member of a class instance reached through a name the compiler doesn't follow.
+ *
+ * @param node  The member, or the call of it.
+ * @param environment  The expression environment.
+ *
+ * @returns The error, or null when the member's object is no instance.
+ */
+function unfollowedInstance(node: t.Node, environment: Env): AotError | null {
+  if (node.type !== 'MemberExpression') return null;
+  const instance = instanceValueOf(node.object, environment);
+  if (!instance) return null;
+  const error = aotError(
+    `AOT: instance "${instance.display}" is used through a name the compiler can't follow`,
+    'use it through the prop or the context value that holds it, or a const made from one at the top of the ' +
+      'component. An instance passed to a function as an argument is not followed.',
+  );
+  error.aotLoc = node.loc?.start;
+  return error;
+}
+
+/**
  * Lowers one JS expression to its source: names resolved, constants folded, and each operand lowered and typed
  * in turn, so an error in it is reported before anything after it.
  *
@@ -2317,6 +2405,9 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
           return {kind: 'local', local: constantValue.local, location};
         }
         if (constantValue instanceof HiddenField) throw constantValue.error();
+        if (constantValue instanceof InstanceValue) {
+          throw instanceAsValue(constantValue, node);
+        }
         if (isBoot(constantValue)) return bootSource(constantValue, location);
         if (typeof constantValue === 'number')
           return numberSource(constantValue, location);
@@ -2406,6 +2497,8 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       );
     }
     case 'LogicalExpression': {
+      const picked = pickedInstance([node.left, node.right], node, environment);
+      if (picked) throw picked;
       // `a ?? b`: b where a is a list item's field that isn't there; a value that is always there is a.
       if (node.operator === '??') {
         const present = presenceOf(node.left, environment);
@@ -2447,6 +2540,13 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       };
     }
     case 'ConditionalExpression': {
+      // Which instance a name holds is settled at build time, so a test that isn't can't pick one.
+      const picked = pickedInstance(
+        [node.consequent, node.alternate],
+        node,
+        environment,
+      );
+      if (picked) throw picked;
       const narrowing = narrowOn(node.test, environment);
       return {
         kind: 'conditional',
@@ -2463,6 +2563,10 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       };
     }
     case 'MemberExpression': {
+      const memberInstance = instanceValueOf(node, environment);
+      if (memberInstance) throw instanceAsValue(memberInstance, node);
+      const unfollowed = unfollowedInstance(node, environment);
+      if (unfollowed) throw unfollowed;
       // Static fold: member access that resolves to a compile-time constant (e.g., a .map item's `.key`).
       try {
         const constantValue = evalStatic(
@@ -2631,6 +2735,8 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
     }
     case 'CallExpression': {
       const callee = node.callee;
+      const unfollowedCall = unfollowedInstance(callee, environment);
+      if (unfollowedCall) throw unfollowedCall;
       const unkeptScroll = unkeptScrollError(node);
       if (unkeptScroll) throw unkeptScroll;
       // `Sensors.read(channel)`: a native method's result.
