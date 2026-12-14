@@ -1030,7 +1030,15 @@ export function lowerClasses(ast: t.File): LoweredClasses {
           parameter,
         );
       }
-      const given = constructorArguments[index];
+      // An argument of `undefined` takes the default, as one left out does.
+      const passed = constructorArguments[index];
+      const isUndefined =
+        passed?.kind === 'expression' &&
+        ((passed.node.type === 'Identifier' &&
+          passed.node.name === 'undefined') ||
+          (passed.node.type === 'UnaryExpression' &&
+            passed.node.operator === 'void'));
+      const given = fallback && isUndefined ? undefined : passed;
       if (!given && !fallback) {
         throw refusal(
           `AOT: new ${classRecord.name}(…) must be passed "${pattern.name}"`,

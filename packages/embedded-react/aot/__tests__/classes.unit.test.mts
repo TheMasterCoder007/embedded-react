@@ -347,6 +347,19 @@ describe('a class instance made at module level', () => {
     expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
   });
 
+  it('gives a parameter its default when the argument is undefined', () => {
+    const slots = slotsOf(
+      appOf(
+        'class Counter {\n  count = 0;\n  step: number;\n' +
+          '  constructor(step = 2) { this.step = step; this.count = step * 10; }\n' +
+          '  next() { this.count += this.step; return this.count; }\n}\n' +
+          'const counter = new Counter(undefined);\n',
+        ['setShown(counter.next());'],
+      ),
+    );
+    expect(slots.get('counter.count')).toMatchObject({initial: 20});
+  });
+
   it('uses an instance from a component, an effect and a timer', () => {
     const source = appOf(
       `${COUNTER}function Row() {\n` +
