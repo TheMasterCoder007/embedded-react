@@ -546,6 +546,30 @@ describe('a refused class form names its rule', () => {
     ).toContain("AOT: super(…) in Square can't take a spread");
   });
 
+  it('a class that makes an instance of itself while it is constructed', () => {
+    expect(
+      failure(
+        appOf(
+          'class Link { size = 1; next = new Link(); }\nconst link = new Link();\n',
+          ['setShown(link.size);'],
+        ),
+      ),
+    ).toContain(
+      'AOT: class Link makes an instance of itself while it is constructed',
+    );
+    expect(
+      failure(
+        appOf(
+          'class Ping { size = 1; other = new Pong(); }\nclass Pong { other = new Ping(); }\n' +
+            'const ping = new Ping();\n',
+          ['setShown(ping.size);'],
+        ),
+      ),
+    ).toContain(
+      'AOT: class Ping makes an instance of itself while it is constructed',
+    );
+  });
+
   it('a constructor that does more than set fields', () => {
     expect(
       failure(

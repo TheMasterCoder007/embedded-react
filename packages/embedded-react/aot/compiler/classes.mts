@@ -541,6 +541,8 @@ export function lowerClasses(ast: t.File): LoweredClasses {
 
   // The statement being worked out, by its place in the module.
   let place = 0;
+  // The classes whose instances are being constructed, outermost first.
+  const constructing: ClassRecord[] = [];
   const instances: Instance[] = [];
   const instancesByName = new Map<string, Instance>();
   const instancesByNode = new Map<t.Node, Instance>();
@@ -896,7 +898,17 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         `${display}.argument${index + 1}`,
       );
     });
+    if (constructing.includes(classRecord)) {
+      throw refusal(
+        `AOT: class ${classRecord.name} makes an instance of itself while it is constructed`,
+        `each new ${classRecord.name}(…) would make another without end. Make the inner instance at module ` +
+          'level and pass it to the constructor.',
+        node,
+      );
+    }
+    constructing.push(classRecord);
     construct(instance, classRecord, constructorArguments, node);
+    constructing.pop();
     for (const [name, field] of instance.fields) {
       if (field.kind === 'unset') {
         throw refusal(
