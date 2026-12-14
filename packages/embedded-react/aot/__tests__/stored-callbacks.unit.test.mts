@@ -225,6 +225,32 @@ describe('a callback stored in a class field', () => {
     ).toContain('AOT: the starting value of field "other.watcher" is null');
   });
 
+  it('is a callback of its own for each argument a helper gives it to read', () => {
+    const helper =
+      'const addScaled = (scale: number) => { bus.subscribe(value => setShown(value * scale)); };';
+    const stored = (handler: string) =>
+      lower(appOf([handler], helper)).output.storedCallbacks.length;
+    expect(stored('addScaled(2); addScaled(3); bus.publish(1);')).toBe(2);
+    expect(stored('addScaled(2); addScaled(2); bus.publish(1);')).toBe(1);
+  });
+
+  it('is one callback in an effect and its cleanup when it reads a prop', () => {
+    const child =
+      'function Scaled({by}: {by: number}) {\n' +
+      '  const [sum, setSum] = useState(0);\n' +
+      '  useEffect(() => {\n' +
+      '    const add = (value: number) => setSum(previous => previous + value * by);\n' +
+      '    bus.subscribe(add);\n' +
+      '    return () => bus.unsubscribe(add);\n' +
+      '  }, [sum]);\n' +
+      '  return <Text>{sum}</Text>;\n' +
+      '}\n';
+    const {output} = lower(
+      appOf(['bus.publish(1);'], '', '<Scaled by={10} />', child),
+    );
+    expect(output.storedCallbacks.length).toBe(1);
+  });
+
   it('types what the calls pass: a string, a boolean and a number', () => {
     const before =
       'type Sink = (line: string, on: boolean) => void;\n' +
@@ -351,6 +377,18 @@ describe('a stored callback is refused', () => {
         OPTIONS,
       ),
     ).not.toThrow();
+  });
+
+  it('when a block inside it declares the name it captures', () => {
+    expect(
+      failure(
+        appOf([
+          'const twice = shown * 2; const show = (value: number) => { if (value > 1) { const twice = 4; setShown(twice); } setShown(value + twice); }; bus.subscribe(show);',
+        ]),
+      ),
+    ).toContain(
+      'AOT: callback "show" captures "twice", a local of the function it is written in',
+    );
   });
 
   it('when it is async', () => {

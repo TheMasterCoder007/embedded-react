@@ -483,34 +483,58 @@ function bindPattern(
 }
 
 /**
- * Every name one function's body declares for itself. The functions inside it keep their own.
+ * Every `var` a function's body declares, wherever it is written. The functions inside it keep their own.
  *
  * @param node  The node to search.
  * @param names  Takes the names.
  */
-function declaredIn(node: unknown, names: Set<string>): void {
+function hoistedIn(node: unknown, names: Set<string>): void {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) {
-    node.forEach(each => declaredIn(each, names));
+    node.forEach(each => hoistedIn(each, names));
     return;
   }
   const astNode = node as t.Node;
-  if (typeof astNode.type !== 'string') return;
-  if (astNode.type === 'FunctionDeclaration') {
-    bindPattern(astNode.id, names);
-    return;
+  if (typeof astNode.type !== 'string' || isFn(astNode)) return;
+  if (astNode.type === 'VariableDeclaration' && astNode.kind === 'var') {
+    astNode.declarations.forEach(declarator =>
+      bindPattern(declarator.id, names),
+    );
   }
-  if (isFn(astNode)) return;
-  if (astNode.type === 'VariableDeclarator') bindPattern(astNode.id, names);
-  if (astNode.type === 'CatchClause') bindPattern(astNode.param, names);
   for (const [key, child] of Object.entries(astNode)) {
-    if (key !== 'loc' && key !== 'extra') declaredIn(child, names);
+    if (key !== 'loc' && key !== 'extra') hoistedIn(child, names);
+  }
+}
+
+/**
+ * The names a block's own statements declare: `let`, `const`, a function and a class. A block inside it keeps
+ * its own.
+ *
+ * @param statements  The block's statements, or a loop's declaration.
+ * @param names  Takes the names.
+ */
+function blockDeclared(
+  statements: (t.Node | null | undefined)[],
+  names: Set<string>,
+): void {
+  for (const statement of statements) {
+    if (!statement) continue;
+    if (statement.type === 'VariableDeclaration' && statement.kind !== 'var') {
+      statement.declarations.forEach(declarator =>
+        bindPattern(declarator.id, names),
+      );
+    } else if (
+      statement.type === 'FunctionDeclaration' ||
+      statement.type === 'ClassDeclaration'
+    ) {
+      bindPattern(statement.id, names);
+    }
   }
 }
 
 /**
  * Every name a function reads from outside itself: identifiers that are values, not keys or member names, and
- * that neither it nor a function around the read declares.
+ * that no function or block around the read declares.
  *
  * @param node  The node to search.
  * @param bound  The names declared around it.
@@ -534,15 +558,40 @@ function readsIn(
     }
     return;
   }
+
+  // A function, a block, a loop, a switch and a catch each hide the names they declare, inside them only.
+  let inside: ReadonlySet<string> = bound;
+  const declared = new Set(bound);
   if (isFn(astNode)) {
-    // A function's parameters and locals hide the names around it, inside it only.
-    const inside = new Set(bound);
-    astNode.params.forEach(parameter => bindPattern(parameter, inside));
-    declaredIn(astNode.body, inside);
-    readsIn(astNode.params, inside, found);
-    readsIn(astNode.body, inside, found);
-    return;
+    astNode.params.forEach(parameter => bindPattern(parameter, declared));
+    hoistedIn(astNode.body, declared);
+    inside = declared;
+  } else if (
+    astNode.type === 'BlockStatement' ||
+    astNode.type === 'StaticBlock'
+  ) {
+    blockDeclared(astNode.body, declared);
+    inside = declared;
+  } else if (astNode.type === 'SwitchStatement') {
+    blockDeclared(
+      astNode.cases.flatMap(switchCase => switchCase.consequent),
+      declared,
+    );
+    inside = declared;
+  } else if (astNode.type === 'ForStatement') {
+    blockDeclared([astNode.init], declared);
+    inside = declared;
+  } else if (
+    astNode.type === 'ForInStatement' ||
+    astNode.type === 'ForOfStatement'
+  ) {
+    blockDeclared([astNode.left], declared);
+    inside = declared;
+  } else if (astNode.type === 'CatchClause') {
+    bindPattern(astNode.param, declared);
+    inside = declared;
   }
+
   for (const [key, child] of Object.entries(astNode)) {
     if (key === 'loc' || key === 'extra') continue;
     const isMemberName =
@@ -552,7 +601,7 @@ function readsIn(
       !astNode.computed;
     const isKey =
       key === 'key' && astNode.type === 'ObjectProperty' && !astNode.computed;
-    if (!isMemberName && !isKey) readsIn(child, bound, found);
+    if (!isMemberName && !isKey) readsIn(child, inside, found);
   }
 }
 
@@ -610,10 +659,13 @@ function goneWith(local: Local): string | null {
  * it was written in, that one's event, or a list row's item.
  *
  * @param value  The function.
+ *
+ * @returns The props, helper arguments and constants it reads, which tell two uses of one function apart.
  */
-function checkCaptures({name, node, environment}: FunctionValue): void {
+function checkCaptures({name, node, environment}: FunctionValue): unknown[] {
   const reads = new Map<string, t.Node>();
   readsIn(node, new Set(), reads);
+  const standIns: unknown[] = [];
   for (const [read, at] of reads) {
     const local = environment.locals.get(read);
     const what = local
@@ -623,7 +675,15 @@ function checkCaptures({name, node, environment}: FunctionValue): void {
         : environment.functions?.has(read)
           ? 'another function written beside it'
           : null;
-    if (!what) continue;
+    if (!what) {
+      // A helper's argument reaches it as a local that stands for an expression, or as a constant.
+      if (local) {
+        standIns.push(local);
+      } else if (environment.constants && read in environment.constants) {
+        standIns.push(environment.constants[read]);
+      }
+      continue;
+    }
     const error = aotError(
       `AOT: callback "${name}" captures "${read}", ${what}`,
       'a stored callback is called after the function it was written in has ended, so it can read state, refs, ' +
@@ -633,6 +693,7 @@ function checkCaptures({name, node, environment}: FunctionValue): void {
     error.aotLoc = at.loc?.start;
     throw error;
   }
+  return standIns;
 }
 
 /**
@@ -655,10 +716,17 @@ function storedCallbackOf(
     throw new Error('AOT internal: no table for stored callbacks');
   }
   const instance = value.environment.callbackPrefix ?? '';
-  const known = stored.byFunction.get(value.node)?.get(instance);
+  // The same function written once is one callback, unless a helper called twice gave it other arguments to read.
+  const standIns = checkCaptures(value);
+  const variants = stored.byFunction.get(value.node)?.get(instance) ?? [];
+  const known = variants.find(
+    variant =>
+      variant.standIns.length === standIns.length &&
+      variant.standIns.every((local, index) => local === standIns[index]),
+  );
   if (known) {
-    mergeSets(set, known.set);
-    return known;
+    mergeSets(set, known.callback.set);
+    return known.callback;
   }
   if (value.node.async || value.node.generator) {
     throw aotError(
@@ -666,7 +734,6 @@ function storedCallbackOf(
       'a stored callback runs to its end when it is called. Write a plain function.',
     );
   }
-  checkCaptures(value);
   const callback = unwalked<StoredCallback>(
     {
       name: `callback_${stored.all.length}`,
@@ -682,7 +749,9 @@ function storedCallbackOf(
   if (!stored.byFunction.has(value.node)) {
     stored.byFunction.set(value.node, new Map());
   }
-  stored.byFunction.get(value.node)!.set(instance, callback);
+  stored.byFunction
+    .get(value.node)!
+    .set(instance, [...variants, {standIns, callback}]);
   return callback;
 }
 

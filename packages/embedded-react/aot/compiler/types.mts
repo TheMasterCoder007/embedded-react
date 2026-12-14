@@ -467,7 +467,10 @@ export interface CallbackMap {
 /** The app's stored callbacks, and where they are kept. */
 export interface StoredCallbacks {
   /** Each callback, by its function, then the component instance it was written in. */
-  byFunction: Map<t.Node, Map<string, StoredCallback>>;
+  byFunction: Map<
+    t.Node,
+    Map<string, {standIns: unknown[]; callback: StoredCallback}[]>
+  >;
   /** Every callback, in the order they were first stored. */
   all: StoredCallback[];
   /** The function each callback was written as. */
