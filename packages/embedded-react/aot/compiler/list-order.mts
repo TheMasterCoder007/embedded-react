@@ -773,7 +773,8 @@ export function heldObjectNamed(
 }
 
 /**
- * An object with each spread of an object that holds a function written out in its place.
+ * An object with each spread of an object that holds a function written out in its place, and only the last
+ * property of each key kept.
  *
  * @param object  The object.
  * @param environment  The expression environment where it is written.
@@ -784,18 +785,14 @@ export function withHeldSpreads(
   object: t.ObjectExpression,
   environment: Env,
 ): t.ObjectExpression {
-  let changed = false;
   const properties = object.properties.flatMap(property => {
     const held =
       property.type === 'SpreadElement' &&
       property.argument.type === 'Identifier'
         ? heldObjectNamed(property.argument.name, environment)
         : undefined;
-    if (!held) return [property];
-    changed = true;
-    return held.properties;
+    return held ? held.properties : [property];
   });
-  if (!changed) return object;
 
   // A later key wins, as in JavaScript: an earlier property of the same key is dropped.
   const keyOf = (property: t.ObjectExpression['properties'][number]) =>
@@ -811,13 +808,14 @@ export function withHeldSpreads(
     const key = keyOf(property);
     if (key !== null) lastAt.set(key, index);
   });
-  return {
-    ...object,
-    properties: properties.filter((property, index) => {
-      const key = keyOf(property);
-      return key === null || lastAt.get(key) === index;
-    }),
-  };
+  const kept = properties.filter((property, index) => {
+    const key = keyOf(property);
+    return key === null || lastAt.get(key) === index;
+  });
+  return kept.length === object.properties.length &&
+    kept.every((property, index) => property === object.properties[index])
+    ? object
+    : {...object, properties: kept};
 }
 
 /**

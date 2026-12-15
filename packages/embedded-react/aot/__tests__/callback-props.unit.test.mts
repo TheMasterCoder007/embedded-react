@@ -382,6 +382,37 @@ describe('a function from a context', () => {
     }
   });
 
+  it('takes the last of two properties of a key written in one object', () => {
+    const last =
+      'bump: () => setDark(true), count: done, bump: (by: number) => setDone(done + by)';
+    for (const [build, value] of [
+      [`  const value = {${last}};`, 'value'],
+      [`  const value = useMemo(() => ({${last}}), [done]);`, 'value'],
+      ['', `{${last}}`],
+    ]) {
+      expect(
+        handlersOf(
+          appOf(
+            CONTEXT,
+            `<Counter.Provider value={${value}}><B /></Counter.Provider>`,
+            build,
+          ),
+        ),
+      ).toEqual([['done']]);
+    }
+    expect(
+      failure(
+        appOf(
+          CONTEXT,
+          '<Counter.Provider value={value}><B /></Counter.Provider>',
+          '  const value = {bump: (by: number) => setDone(done + by), count: done, bump: 0};',
+        ),
+      ),
+    ).toContain(
+      '"bump" from context "Counter" is called, but holds no function',
+    );
+  });
+
   it('takes the last of two properties of a key when one is spread', () => {
     expect(
       handlersOf(
