@@ -17,6 +17,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B passes a class instance as a prop or through a context.
 - Flow B stores callbacks in a class field and calls them later: an array, a `Map` with constant keys, or a
   single field. An event bus with subscribe, unsubscribe and publish compiles.
+- Flow B compiles `async` functions and `await` when nothing they reach waits. An `await` that would wait is
+  refused.
 
 ## [0.28.0] - 2026-12-13
 ### Added

@@ -1605,9 +1605,9 @@ export function lowerClasses(ast: t.File): LoweredClasses {
 
     const what =
       role === 'get' ? 'getter' : role === 'set' ? 'setter' : 'method';
-    if (functionNode.async || functionNode.generator) {
+    if (functionNode.generator) {
       throw refusal(
-        `AOT: ${what} "${display}" is ${functionNode.async ? 'async' : 'a generator'}`,
+        `AOT: ${what} "${display}" is a generator`,
         'a method must run to its end without waiting.',
         functionNode,
       );

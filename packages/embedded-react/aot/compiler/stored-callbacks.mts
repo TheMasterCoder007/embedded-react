@@ -728,9 +728,9 @@ function storedCallbackOf(
     mergeSets(set, known.callback.set);
     return known.callback;
   }
-  if (value.node.async || value.node.generator) {
+  if (value.node.generator) {
     throw aotError(
-      `AOT: callback "${value.name}" is async`,
+      `AOT: callback "${value.name}" is a generator`,
       'a stored callback runs to its end when it is called. Write a plain function.',
     );
   }

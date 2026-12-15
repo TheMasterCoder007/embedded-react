@@ -266,9 +266,7 @@ describe('Alert.alert', () => {
       "Alert.alert('Saved');",
       '  const Alert = {alert: 1};',
     );
-    expect(failure(source)).toContain(
-      'a handler statement must be a state setter',
-    );
+    expect(failure(source)).toContain('a handler cannot hold this statement');
   });
 
   it('refuses a dialog that reads what the handler works out', () => {

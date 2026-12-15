@@ -70,6 +70,7 @@ import {normalizeUndefined, parseApp} from './parse.mts';
 import {collectNativeModules, optionalModulesOf} from './native-modules.mts';
 import type {NativeModule} from './native-modules.mts';
 import {inlineCustomHooks} from './custom-hooks.mts';
+import {lowerAsync} from './async.mts';
 import {collectFields, lowerClasses} from './classes.mts';
 import {
   bindCallbackFields,
@@ -329,6 +330,7 @@ function lowerProgram(
   // A node's offsets count through every file, the entry first.
   setBootSource(layout.files.map(file => file.source).join(''));
   normalizeUndefined(ast);
+  lowerAsync(ast);
   const classes = lowerClasses(ast);
   rewriteWindowDimensions(ast);
   const raisesAlerts = rewriteAlerts(ast);

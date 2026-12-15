@@ -162,11 +162,11 @@ describe('console in a package', () => {
       '  const console = {log: 1};\n',
     ]) {
       expect(failure(appOf("console.log('tap');", binding))).toContain(
-        'a handler statement must be a state setter',
+        'a handler cannot hold this statement',
       );
     }
     expect(failure(appOf("const console = 1; console.log('tap');"))).toContain(
-      'a handler statement must be a state setter',
+      'a handler cannot hold this statement',
     );
   });
 

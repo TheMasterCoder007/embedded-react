@@ -412,14 +412,14 @@ describe('a stored callback is refused', () => {
     );
   });
 
-  it('when it is async', () => {
+  it('when it is a generator', () => {
     expect(
       failure(
         appOf([
-          'const show = async (value: number) => setShown(value); bus.subscribe(show);',
+          'const show = function* (value: number) { setShown(value); }; bus.subscribe(show);',
         ]),
       ),
-    ).toContain('AOT: callback "show" is async');
+    ).toContain('AOT: callback "show" is a generator');
   });
 
   it('when it takes more than its store passes', () => {
