@@ -684,7 +684,7 @@ describe('a refused class form names its rule', () => {
     );
   });
 
-  it('an array that is set, an async method and a field set inside an expression', () => {
+  it('an array that is set, a generator method and a field set inside an expression', () => {
     expect(
       failure(
         appOf(
@@ -697,11 +697,11 @@ describe('a refused class form names its rule', () => {
     expect(
       failure(
         appOf(
-          'class Box { value = 0; async load() { this.value = 1; } }\nconst box = new Box();\n',
+          'class Box { value = 0; *load() { this.value = 1; } }\nconst box = new Box();\n',
           ['box.load();'],
         ),
       ),
-    ).toContain('AOT: method "box.load" is async');
+    ).toContain('AOT: method "box.load" is a generator');
     expect(
       failure(
         appOf(COUNTER, ['const now = (counter.count = 4); setShown(now);']),

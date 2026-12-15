@@ -755,7 +755,24 @@ const SCENARIOS: Scenario[] = [
     taps: '32,20 32,104 32,20 32,20 84,104 32,20 84,20',
     flowA: true,
   },
-  {name: 'context', file: fixture('context'), screen: PORTRAIT},
+  // An event bus with async handlers: theme, then the service's count of changes and the bus's count of sends.
+  {name: 'async', file: fixture('async'), screen: PORTRAIT, flowA: true},
+  // Two theme changes and one more: dark, 3 changes, 3 sent.
+  {
+    name: 'async-theme',
+    file: fixture('async'),
+    screen: PORTRAIT,
+    taps: '32,20 32,20 32,20',
+    flowA: true,
+  },
+  // Awaited publishes add 2 and 20 twice; one not awaited adds 200; a void toggle reads sent before it sends.
+  {
+    name: 'async-count',
+    file: fixture('async'),
+    screen: PORTRAIT,
+    taps: '32,48 32,48 84,48 136,48 136,48',
+    flowA: true,
+  },
   {
     name: 'context-dark',
     file: fixture('context'),

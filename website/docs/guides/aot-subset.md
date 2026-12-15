@@ -218,6 +218,44 @@ that reads it, when what its loop reads changes. Each component instance has its
 list row; work it out for the whole list in a `useMemo` instead.
 `setInterval`/`setTimeout` callbacks must be inline functions. `updateText` is Flow A only.
 
+### Async functions
+
+A package can't wait: it has no `Promise`, and a function isn't kept alive from one event to the next. An `async`
+function, method, handler or stored callback still compiles when nothing it reaches waits, as an event bus's
+`publish` does when its handlers return at once. It runs to its end as an ordinary call, and `await` on it is the
+call.
+
+```tsx
+class EventBus {
+  handlers: Handler[] = [];
+
+  async publish(value: number): Promise<void> {
+    for (const handler of this.handlers) {
+      await handler(value);
+    }
+  }
+}
+
+<Pressable
+  onPress={async () => {
+    await bus.publish(1);
+    setSent(bus.sent);
+  }}
+/>;
+```
+
+- `await` goes on a call to one of the app's own functions. An `await` on anything else is refused, since it would
+  wait: a `Promise`, `fetch`, a native module call. `new Promise`, `Promise.all` and `.then` are refused too. For a
+  delay, call `setTimeout` with what comes next.
+- Await every call to an `async` function that itself awaits, or make the call the last thing its function does
+  (`onPress={() => bus.publish(1)}`, or `void bus.publish(1)` as the last statement). React would run what follows
+  an un-awaited call before the call finishes, a package can't, and so the compiler refuses it rather than run the
+  two in another order.
+- The same goes for a loop: `handlers.forEach(async handler => { await … })` starts every call side by side, and is
+  refused. Write a `for…of` that awaits each one.
+- The result of an `async` call is read through `await`: `const count = await service.count()`.
+- State set before and after an `await` lands in one update, where React may draw between the two.
+
 ## Classes
 
 A class declared at module level compiles when its instances are made there too, each a `const` of its own. The
@@ -272,8 +310,8 @@ const counter = new Counter(2);
 - Which instance a prop or a context holds is settled at build time. A choice the app makes as it runs,
   `dark ? darkTheme : lightTheme`, is refused: pass one instance and keep what changes in a field of it.
 
-Not supported: `new` in a handler, a loop or render; passing an instance to a function as an argument; `async`
-methods; and a class declared inside a function.
+Not supported: `new` in a handler, a loop or render; passing an instance to a function as an argument; and a
+class declared inside a function.
 
 ### Callbacks stored in a field
 
@@ -333,8 +371,8 @@ useEffect(() => {
 - An effect with no dependencies never runs its cleanup, since the app is never unmounted, so its `unsubscribe`
   is left out.
 
-Not supported: calling a stored callback in render; an `async` callback; and calling a function where it is
-written, `const add = …; add(1)`. Write those steps in place.
+Not supported: calling a stored callback in render, and calling a function where it is written,
+`const add = …; add(1)`. Write those steps in place.
 
 ## Styles and colours
 

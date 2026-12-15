@@ -1630,10 +1630,10 @@ export function nativeEventOf(
       usage,
     );
   }
-  if (handler.async || handler.generator) {
+  if (handler.generator) {
     throw errorAt(
       handler,
-      "AOT: useNativeEvent()'s handler can't be async or a generator",
+      "AOT: useNativeEvent()'s handler can't be a generator",
       'write a plain function; the firmware posts the event when its work is done.',
     );
   }

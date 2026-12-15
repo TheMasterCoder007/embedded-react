@@ -2518,10 +2518,10 @@ function lowerHandlerExprImpl(
     expression.callee.type !== 'Identifier'
   ) {
     throw aotError(
-      'AOT: a handler statement must be a state setter, a ref write, or Animated.timing/spring(...).start()',
-      'each statement in a handler must be one of: setX(value) / setX(prev => …), a ' +
-        '`ref.current = …` write, an `updateVector(…)` call, or `Animated.timing|spring(v, ' +
-        '…).start()`. Wrap conditional logic in `if (…) { … }`.',
+      'AOT: a handler cannot hold this statement',
+      'a handler holds state setter calls, `ref.current` writes, locals, `if`, `switch` and loops, timers, calls ' +
+        'to helpers, methods and native modules, `Alert.alert`, `Keyboard.dismiss()`, `console.log` and ' +
+        '`.start()` or `.stop()` on an animation. The Flow B subset guide lists each under "Handlers".',
     );
   }
 
