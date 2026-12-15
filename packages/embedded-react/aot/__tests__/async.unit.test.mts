@@ -166,6 +166,34 @@ describe('an async call that is not awaited is refused', () => {
     );
   });
 
+  it('when its result comes back through a function that returns it', () => {
+    expect(
+      failure(
+        appOf(
+          '() => { const count = forward(); setShown(count); }',
+          '',
+          'function forward() { return bus.count(); }\n',
+        ),
+      ),
+    ).toContain(
+      'AOT: "forward" returns an async call, and its result is used without await',
+    );
+  });
+
+  it('when a method of the same name in another class is async', () => {
+    expect(
+      failure(
+        appOf(
+          '() => setShown(1)',
+          '',
+          'class Plain { count() { return 1; } }\nclass Holder { plain = new Plain(); read() { const count = this.plain.count(); return count; } }\n',
+        ),
+      ),
+    ).toContain(
+      'AOT: "this.plain.count" can be an async method, and its result is used without await',
+    );
+  });
+
   it('when it awaits and more follows the call', () => {
     expect(
       failure(
@@ -208,6 +236,19 @@ describe('an async call that is not awaited is refused', () => {
           '() => bus.send(3)',
           '',
           'class Sender extends Bus { send(value: number) { [1, 2].forEach(async each => { await this.publish(each); }); } }\n',
+        ).replace('new Bus()', 'new Sender()'),
+      ),
+    ).toContain('AOT: a function that awaits is passed to "forEach"');
+  });
+
+  it('when a function that awaits is passed to forEach and a class has a forEach of its own', () => {
+    expect(
+      failure(
+        appOf(
+          '() => bus.send(3)',
+          '',
+          'class Each { forEach(value: number) { return value; } }\n' +
+            'class Sender extends Bus { send(value: number) { this.handlers.forEach(async each => { await each(value); }); } }\n',
         ).replace('new Bus()', 'new Sender()'),
       ),
     ).toContain('AOT: a function that awaits is passed to "forEach"');

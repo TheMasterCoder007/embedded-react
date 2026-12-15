@@ -43,7 +43,8 @@ type Level = 0 | 1 | 2;
 
 /** What a call calls. */
 type Target =
-  | {kind: 'functions'; nodes: t.Function[]}
+  /** Functions of the app. `byName` when the receiver's class is not known, so any method of the name may be it. */
+  | {kind: 'functions'; nodes: t.Function[]; byName?: boolean}
   /** A function held in a parameter, a local or a field. */
   | {kind: 'value'}
   /** A method the language gives, such as an array's. */
@@ -67,6 +68,8 @@ interface FunctionRecord {
   hasAwait: boolean;
   /** Whether it is stored or passed, so a call through a value may reach it. */
   isValue: boolean;
+  /** Whether a call to it gives a Promise in JS: it is async, or returns a call that does. */
+  givesPromise: boolean;
   level: Level;
 }
 
@@ -83,6 +86,24 @@ const ROOT_CALLS = new Set([
   'setTimeout',
   'setInterval',
   'requestAnimationFrame',
+]);
+
+/** Methods of the language's own arrays that call the function they are given. */
+const CALLING_METHODS = new Set([
+  'forEach',
+  'map',
+  'flatMap',
+  'filter',
+  'find',
+  'findIndex',
+  'findLast',
+  'findLastIndex',
+  'some',
+  'every',
+  'reduce',
+  'reduceRight',
+  'sort',
+  'toSorted',
 ]);
 
 const NO_WAIT_HINT =
@@ -368,6 +389,34 @@ class Calls {
   }
 
   /**
+   * The methods of one name `this` can reach in a class: its own, those it inherits, and those of the classes that
+   * extend it.
+   *
+   * @param classNode  The class `this` is written in.
+   * @param name  The method's name.
+   *
+   * @returns The methods.
+   */
+  private methodsAround(classNode: t.Class, name: string): t.Function[] {
+    const found = new Set(this.methodsOf(classNode, name));
+    for (const other of this.classes.values()) {
+      const seen = new Set<t.Class>();
+      let current: t.Class | undefined = other;
+      while (current && !seen.has(current) && current !== classNode) {
+        seen.add(current);
+        const parent: t.Node | null | undefined = current.superClass;
+        current =
+          parent?.type === 'Identifier'
+            ? this.classes.get(parent.name)
+            : undefined;
+      }
+      if (current !== classNode || other === classNode) continue;
+      for (const method of this.methodsOf(other, name)) found.add(method);
+    }
+    return [...found];
+  }
+
+  /**
    * What a call calls.
    *
    * @param path  The call.
@@ -414,6 +463,14 @@ class Calls {
       root = root.object;
       depth += 1;
     }
+    // `this.next()` is a method of the class it is written in, or of one that extends it.
+    if (root.type === 'ThisExpression' && depth === 1 && name !== null) {
+      const owner = callee.findParent(parent => parent.isClass());
+      const methods = owner
+        ? this.methodsAround(owner.node as t.Class, name)
+        : [];
+      if (methods.length > 0) return {kind: 'functions', nodes: methods};
+    }
     if (root.type === 'Identifier') {
       const binding = callee.scope.getBinding(root.name);
       if (!binding || binding.kind === 'module') return {kind: 'outside'};
@@ -434,7 +491,7 @@ class Calls {
     }
     if (name === null) return {kind: 'value'};
     const named = this.members.get(name);
-    if (named) return {kind: 'functions', nodes: named};
+    if (named) return {kind: 'functions', nodes: named, byName: true};
     return this.fields.has(name) ? {kind: 'value'} : {kind: 'builtin'};
   }
 }
@@ -464,6 +521,7 @@ export function lowerAsync(ast: t.File): void {
       isAsync: node.async === true,
       hasAwait: false,
       isValue: false,
+      givesPromise: node.async === true,
       level: 0,
     };
     records.set(node, record);
@@ -546,7 +604,16 @@ export function lowerAsync(ast: t.File): void {
         awaited,
         position: positionOf(awaited ? outer.parentPath! : outer),
       });
-      if (target.kind !== 'builtin') return;
+      // A method found by name alone may still be an array's own.
+      const {callee} = call.node;
+      const mayBeBuiltin =
+        target.kind === 'builtin' ||
+        (target.kind === 'functions' &&
+          target.byName === true &&
+          (callee.type === 'MemberExpression' ||
+            callee.type === 'OptionalMemberExpression') &&
+          CALLING_METHODS.has(memberName(callee) ?? ''));
+      if (!mayBeBuiltin) return;
       for (const argument of call.get('arguments')) {
         if (argument.isFunction()) {
           passed.push({call, node: argument.node});
@@ -621,6 +688,23 @@ export function lowerAsync(ast: t.File): void {
     }
   }
 
+  // A function that returns an async call's result gives a Promise too.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const call of found) {
+      if (!call.owner || call.awaited || call.position !== 'return') continue;
+      const record = recordOf(call.owner);
+      if (
+        !record.givesPromise &&
+        call.target.kind === 'functions' &&
+        call.target.nodes.some(node => recordOf(node).givesPromise)
+      ) {
+        record.givesPromise = true;
+        changed = true;
+      }
+    }
+  }
+
   for (const call of found) {
     const {callee} = call.path.node;
     const text = textOf(callee);
@@ -629,10 +713,15 @@ export function lowerAsync(ast: t.File): void {
       !call.awaited &&
       call.position === 'value' &&
       target.kind === 'functions' &&
-      target.nodes.every(node => recordOf(node).isAsync)
+      target.nodes.some(node => recordOf(node).givesPromise)
     ) {
+      const what = target.nodes.every(node => recordOf(node).isAsync)
+        ? 'is async'
+        : target.nodes.every(node => recordOf(node).givesPromise)
+          ? 'returns an async call'
+          : 'can be an async method';
       throw refusal(
-        `AOT: "${text}" is async, and its result is used without await`,
+        `AOT: "${text}" ${what}, and its result is used without await`,
         `without await the result is a Promise, which a package does not have. Write \`await ${text}(…)\`.`,
         call.path.node,
       );
