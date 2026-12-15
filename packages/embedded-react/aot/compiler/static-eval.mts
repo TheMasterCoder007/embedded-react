@@ -111,14 +111,18 @@ export class RuntimeLeaf {
 export class RefusedValue {
   readonly message: string;
   readonly hint: string;
+  /** Text it builds, which a destination that holds text still takes. */
+  readonly text?: WrittenValue;
 
   /**
    * @param message  Why a read of it is refused.
    * @param hint  What to write instead.
+   * @param text  Text it builds, for a destination that holds text.
    */
-  constructor(message: string, hint: string) {
+  constructor(message: string, hint: string, text?: WrittenValue) {
     this.message = message;
     this.hint = hint;
+    this.text = text;
   }
 
   /**

@@ -108,6 +108,7 @@ import type {
   ScalarState,
   Scope,
   SlotValue,
+  WrittenValue,
 } from './types.mts';
 import type {
   FloatMath,
@@ -3210,7 +3211,8 @@ export function buildsText(node: t.Node, environment: Env): boolean {
     return true;
   }
 
-  // A helper that returns built text builds it.
+  // A const that builds text, or a helper that returns built text, builds it.
+  if (builtTextOf(node, environment)) return true;
   const returned = returnedExpression(node, environment);
   if (returned) return buildsText(returned.node, returned.environment);
 
@@ -3700,6 +3702,48 @@ export function jsxChildText(value: unknown): string {
 }
 
 /**
+ * The text a render const builds, where a name reads one.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns The text's expression, or undefined.
+ */
+function builtTextOf(node: t.Node, environment: Env): WrittenValue | undefined {
+  if (
+    node.type !== 'Identifier' ||
+    environment.locals.has(node.name) ||
+    environment.state.has(node.name) ||
+    !hasBinding(environment.constants, node.name)
+  ) {
+    return undefined;
+  }
+  const bound = environment.constants[node.name];
+  return bound instanceof RefusedValue ? bound.text : undefined;
+}
+
+/**
+ * The refusal of a render const that can't be worked out, by name, from the error that says why.
+ *
+ * @param name  The const's name.
+ * @param error  The error.
+ *
+ * @returns The refusal, or the error itself when it names a const already.
+ */
+export function renderConstError(name: string, error: unknown): AotError {
+  rethrowFoldLimit(error);
+  const cause = error as AotError;
+  if (cause.message.startsWith('AOT: the const "')) return cause;
+  const refusal = aotError(
+    `AOT: the const "${name}" can't be worked out as the app runs: ${cause.message.replace(/^AOT: /, '')}`,
+    cause.aotHint ??
+      'work it out from state, props and other consts with numbers, booleans and strings.',
+  );
+  refusal.aotLoc = cause.aotLoc;
+  return refusal;
+}
+
+/**
  * Splits a string-building `+` chain into text parts, following JS's own left-to-right typing: a `+`
  * is a concatenation only once one of its sides is a string, so `n + 1 + 'ms'` still adds before it
  * appends. Each part is literal text, a runtime value, or a boolean printed as a word.
@@ -3763,6 +3807,21 @@ function lowerTextParts(
       }
     });
     return {isString: true, parts};
+  }
+
+  // A const that builds text is that text, built where it is shown.
+  const builtText = builtTextOf(node, environment);
+  if (builtText) {
+    try {
+      return lowerTextParts(
+        builtText.node,
+        builtText.environment,
+        foldScope(builtText.environment, builtText.environment.constants),
+        isOperand,
+      );
+    } catch (error) {
+      throw renderConstError((node as t.Identifier).name, error);
+    }
   }
 
   // A helper that returns text on its only path is that text, built where it is called.

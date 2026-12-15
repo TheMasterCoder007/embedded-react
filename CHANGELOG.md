@@ -17,6 +17,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B calls a function written in a handler where it is written.
 - Flow B passes a plain function a component writes as a prop or a context value, and takes a context value built
   first in a `const` or `useMemo`.
+- Flow B compiles a `const` in a component body worked out from state or props, such as `const doubled = count * 2`,
+  without `useMemo`.
 
 ## [0.29.0] - 2026-12-15
 ### Added

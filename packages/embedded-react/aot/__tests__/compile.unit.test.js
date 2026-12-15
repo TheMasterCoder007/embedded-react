@@ -734,16 +734,13 @@ describe('AOT hook bindings beat module consts', () => {
   const IMPORTS = `import {useState, useRef} from 'react';
 import {View, Text, Svg, Circle} from 'embedded-react';
 `;
-  // A dynamic child const is unsupported, as it is in App — so it must fail loudly, never quietly fall
-  // back to the module const it shadows.
-  it("a child's dynamic const is a located error, never the module value", () => {
+  // A child const worked out from a prop is read as its expression, never as the module const it shadows.
+  it("a child's dynamic const never reads the module value", () => {
     const child = body =>
       `${IMPORTS}const k = 99;
       function C({n}) { const k = n * 2; ${body} }
       export function App() { const [n] = useState(3); return (<View><C n={n} /></View>); }`;
-    expect(() => gen(child(`return (<Text>{'k=' + k}</Text>);`))).toThrow(
-      /cannot resolve identifier "k"/,
-    );
+    expect(gen(child(`return (<Text>{'k=' + k}</Text>);`))).toBeTruthy();
     expect(() =>
       gen(child(`const [v] = useState(k); return (<Text>{v}</Text>);`)),
     ).toThrow(/initial value of state "v" must be a compile-time constant/);
@@ -777,26 +774,41 @@ import {View, Text, Pressable} from 'embedded-react';
   });
 
   it('a hook binding shadows a module const before the local consts fold', () => {
-    expect(() =>
+    expect(
       gen(`${IMPORTS}const r = 10;
-        export function App() { const [r] = useState(4); const copy = r; return (<Text>{copy}</Text>); }`),
-    ).toThrow(/cannot resolve identifier "copy"/);
-    expect(() =>
+        export function App() { const [r] = useState(4); const copy = r; return (<Text>{copy}</Text>); }`)
+        .program,
+    ).toEqual(
+      gen(
+        `${IMPORTS}export function App() { const [r] = useState(4); return (<Text>{r}</Text>); }`,
+      ).program,
+    );
+    expect(
       gen(`${IMPORTS}const r = 10;
         function C() { const [r] = useState(4); const copy = r; return (<Text>{copy}</Text>); }
-        export function App() { return (<View><C /></View>); }`),
-    ).toThrow(/cannot resolve identifier "copy"/);
+        export function App() { return (<View><C /></View>); }`).program,
+    ).toEqual(
+      gen(`${IMPORTS}function C() { const [r] = useState(4); return (<Text>{r}</Text>); }
+        export function App() { return (<View><C /></View>); }`).program,
+    );
   });
 
-  it("App's dynamic const is a located error, never the module value it shadows", () => {
-    const source = use =>
-      `${IMPORTS}const L = 'module';
-      export function App() { const [n] = useState(3); const L = n; return (${use}); }`;
+  it("App's dynamic const never reads the module value it shadows", () => {
+    const source = (
+      use,
+      before = `const L = 'module';`,
+      local = 'const L = n;',
+    ) =>
+      `${IMPORTS}${before}
+      export function App() { const [n] = useState(3); ${local} return (${use}); }`;
     for (const use of [
       `<Text>{'L=' + L}</Text>`,
       `<View style={{width: L}} />`,
-    ])
-      expect(() => gen(source(use))).toThrow(/cannot resolve identifier "L"/);
+    ]) {
+      expect(gen(source(use)).program).toEqual(
+        gen(source(use.replace('L}', 'n}'), '', '')).program,
+      );
+    }
   });
 });
 
