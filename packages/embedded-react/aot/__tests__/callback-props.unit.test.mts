@@ -156,6 +156,17 @@ describe('a function prop called from a handler', () => {
     expect(output.dependencyEffects).toHaveLength(1);
     expect(output.dependencyEffects[0].dependencies).toHaveLength(1);
     expect(sets(output.dependencyEffects[0].body)).toEqual(['dark']);
+
+    // So is one the component is given none of.
+    const omitted = lower(
+      appOf(
+        'function E({value, onChange}: any) { useEffect(() => { onChange?.(value); }, [value, onChange]); ' +
+          'return <Text>{value}</Text>; }',
+        '<E value={done} />',
+      ),
+    ).output;
+    expect(omitted.dependencyEffects[0].dependencies).toHaveLength(1);
+    expect(omitted.dependencyEffects[0].body).toEqual([]);
   });
 
   it('is skipped by an optional call or a test when the component is given none', () => {

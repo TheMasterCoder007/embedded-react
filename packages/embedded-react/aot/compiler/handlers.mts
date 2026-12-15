@@ -3966,14 +3966,16 @@ export function lowerEffect(
       ? body.body
       : [{type: 'ExpressionStatement', expression: body}];
 
-  // A function in the list never changes in a package, so it is left out.
+  // A function in the list, or a prop or context value given none, never changes in a package, so it is left out.
   if (effect.dependencies.type === 'ArrayExpression') {
     effect = {
       ...effect,
       dependencies: {
         ...effect.dependencies,
         elements: effect.dependencies.elements.filter(
-          element => !element || !namesFunction(element, environment),
+          element =>
+            element?.type !== 'Identifier' ||
+            settledFunctionTest(element, environment).type !== 'BooleanLiteral',
         ),
       },
     };
