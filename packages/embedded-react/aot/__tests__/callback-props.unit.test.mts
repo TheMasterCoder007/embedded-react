@@ -127,6 +127,23 @@ describe('a function prop called from a handler', () => {
         '<Pressable onPress={() => stepped()}><Text>x</Text></Pressable>',
       ),
     ).toBe(false);
+
+    // A module function calls the module's function of a name, not the component's.
+    for (const jsx of [
+      '<C onDone={relay} />',
+      '<Pressable onPress={() => relay()}><Text>x</Text></Pressable>',
+    ]) {
+      expect(
+        handlersOf(
+          appOf(
+            'const finish = () => setDone(1);\nconst relay = () => finish();\n' +
+              caller('onDone();'),
+            jsx,
+            '  const finish = () => setDark(true);',
+          ),
+        ),
+      ).toEqual([['done']]);
+    }
   });
 
   it('takes a function named like an Object.prototype member', () => {

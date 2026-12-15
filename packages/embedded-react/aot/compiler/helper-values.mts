@@ -146,28 +146,40 @@ export function hidesFunction(name: string, environment: Env): boolean {
  * any other is the caller's.
  *
  * @param environment  The environment it is called in.
+ * @param ofModule  The module's functions, by name.
  *
  * @returns The environment.
  */
-function moduleEnvironment(environment: Env): Env {
-  const module = environment.moduleConstants;
-  if (!module || module === environment.constants) return environment;
+function moduleEnvironment(
+  environment: Env,
+  ofModule: Map<string, FunctionNode>,
+): Env {
+  const module = environment.moduleConstants ?? {};
+  const helpers = new Map(environment.helpers);
+  const callbacks = new Map(environment.callbacks);
   const locals = new Map(environment.locals);
   const state = new Map(environment.state);
   const functions = new Map(environment.functions);
   const functionProps = new Map(environment.functionProps);
   const passed = new Map(environment.passed);
   const constants: Scope = {...environment.constants};
-  for (const name of Object.keys(module)) {
+  for (const name of new Set([...Object.keys(module), ...ofModule.keys()])) {
+    callbacks.delete(name);
+    const written = ofModule.get(name);
+    if (written) helpers.set(name, written);
+    else helpers.delete(name);
     locals.delete(name);
     state.delete(name);
     functions.delete(name);
     functionProps.delete(name);
     passed.delete(name);
-    constants[name] = module[name];
+    if (hasBinding(module, name)) constants[name] = module[name];
+    else delete constants[name];
   }
   return {
     ...environment,
+    helpers,
+    callbacks,
     constants,
     locals,
     state,
@@ -325,8 +337,9 @@ export function helperEnvironment(
   }
 
   // The body reads the names where it was written, and runs where it is called.
-  const base: Env = moduleFunctions.has(helper)
-    ? moduleEnvironment(environment)
+  const ofModule = moduleFunctions.get(helper);
+  const base: Env = ofModule
+    ? moduleEnvironment(environment, ofModule)
     : home
       ? withAlertBase({
           ...home.environment,
