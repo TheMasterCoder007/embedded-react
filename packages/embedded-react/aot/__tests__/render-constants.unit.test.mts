@@ -218,8 +218,15 @@ describe('render constants', () => {
     );
   });
 
+  const UNWORKABLE = [
+    'items.indexOf(count)',
+    'typeof count',
+    "items.indexOf(count) + 'x'",
+    '`${items.indexOf(count)}`',
+  ];
+
   it('are refused by name where they are read when they cannot be worked out', () => {
-    for (const init of ['items.indexOf(count)', 'typeof count']) {
+    for (const init of UNWORKABLE) {
       expect(() =>
         lowerApp(
           appOf(`const v = ${init};`, '<Text>{v}</Text>'),
@@ -230,12 +237,14 @@ describe('render constants', () => {
   });
 
   it('are refused only when read', () => {
-    expect(() =>
-      lowerApp(
-        appOf('const v = typeof count;', '<Text>{count}</Text>'),
-        resolveOptions(SCREEN),
-      ),
-    ).not.toThrow();
+    for (const init of UNWORKABLE) {
+      expect(() =>
+        lowerApp(
+          appOf(`const v = ${init};`, '<Text>{count}</Text>'),
+          resolveOptions(SCREEN),
+        ),
+      ).not.toThrow();
+    }
   });
 
   it('build text where it is shown, and set a string state with it', () => {

@@ -23,7 +23,6 @@
 
 import {shapeOf, walkedEntries, walkedKind} from './typing.mts';
 import {aotError} from './diagnostics.mts';
-import type {AotError} from './diagnostics.mts';
 import {bindConst, declaredNames, isFn, memoHelperName} from './collect.mts';
 import {patternNames} from './updaters.mts';
 import {holdsFunction} from './helper-values.mts';
@@ -34,6 +33,7 @@ import {
   fieldType,
   lowerExprWide,
   lowerLocal,
+  renderConstError,
 } from './expressions.mts';
 import {builtValueOf, unknownPick} from './picked-values.mts';
 import {splitListOf} from './list-split.mts';
@@ -1052,31 +1052,26 @@ function bindRenderConst(
   ) {
     return;
   }
-  if (buildsText(init, environment)) {
-    setBinding(
-      scope,
-      name,
-      new RefusedValue(
-        `AOT: the const "${name}" builds text, which can only be shown`,
-        'show it in a <Text>, or set a string state or a <TextInput value> with it.',
-        {node: init, environment},
-      ),
-    );
-    return;
-  }
   try {
+    if (buildsText(init, environment)) {
+      setBinding(
+        scope,
+        name,
+        new RefusedValue(
+          `AOT: the const "${name}" builds text, which can only be shown`,
+          'show it in a <Text>, or set a string state or a <TextInput value> with it.',
+          {node: init, environment},
+        ),
+      );
+      return;
+    }
     environment.locals.set(name, lowerLocal(init, environment));
   } catch (error) {
-    rethrowFoldLimit(error);
-    const reason = (error as Error).message.replace(/^AOT: /, '');
+    const refusal = renderConstError(name, error);
     setBinding(
       scope,
       name,
-      new RefusedValue(
-        `AOT: the const "${name}" can't be worked out as the app runs: ${reason}`,
-        (error as AotError).aotHint ??
-          'work it out from state, props and other consts with numbers, booleans and strings.',
-      ),
+      new RefusedValue(refusal.message, refusal.aotHint!),
     );
   }
 }

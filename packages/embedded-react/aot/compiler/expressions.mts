@@ -3700,6 +3700,27 @@ export function jsxChildText(value: unknown): string {
 }
 
 /**
+ * The refusal of a render const that can't be worked out, by name, from the error that says why.
+ *
+ * @param name  The const's name.
+ * @param error  The error.
+ *
+ * @returns The refusal, or the error itself when it names a const already.
+ */
+export function renderConstError(name: string, error: unknown): AotError {
+  rethrowFoldLimit(error);
+  const cause = error as AotError;
+  if (cause.message.startsWith('AOT: the const "')) return cause;
+  const refusal = aotError(
+    `AOT: the const "${name}" can't be worked out as the app runs: ${cause.message.replace(/^AOT: /, '')}`,
+    cause.aotHint ??
+      'work it out from state, props and other consts with numbers, booleans and strings.',
+  );
+  refusal.aotLoc = cause.aotLoc;
+  return refusal;
+}
+
+/**
  * Splits a string-building `+` chain into text parts, following JS's own left-to-right typing: a `+`
  * is a concatenation only once one of its sides is a string, so `n + 1 + 'ms'` still adds before it
  * appends. Each part is literal text, a runtime value, or a boolean printed as a word.
@@ -3775,12 +3796,16 @@ function lowerTextParts(
       : undefined;
   if (bound instanceof RefusedValue && bound.text) {
     const {text} = bound;
-    return lowerTextParts(
-      text.node,
-      text.environment,
-      foldScope(text.environment, text.environment.constants),
-      isOperand,
-    );
+    try {
+      return lowerTextParts(
+        text.node,
+        text.environment,
+        foldScope(text.environment, text.environment.constants),
+        isOperand,
+      );
+    } catch (error) {
+      throw renderConstError((node as t.Identifier).name, error);
+    }
   }
 
   // A helper that returns text on its only path is that text, built where it is called.
