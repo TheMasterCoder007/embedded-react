@@ -207,6 +207,23 @@ describe('a function prop called from a handler', () => {
     );
   });
 
+  it('is hidden by a parameter or a function written in the handler', () => {
+    expect(
+      handlersOf(
+        appOf(
+          'function C({onDone}: any) { const run = (onDone: any) => { onDone(); }; ' +
+            'return <Pressable onPress={() => run(() => setDone(1))}><Text>x</Text></Pressable>; }',
+          '<C />',
+        ),
+      ),
+    ).toEqual([['done']]);
+    expect(
+      handlersOf(
+        appOf(caller('const onDone = () => setDark(true); onDone();'), '<C />'),
+      ),
+    ).toEqual([['dark']]);
+  });
+
   it('gives a value to an expression', () => {
     const source = appOf(
       'function C({format}: any) { const [v, setV] = useState(0); ' +

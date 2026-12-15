@@ -119,7 +119,7 @@ export interface FunctionHome {
 
 /**
  * Whether a name hides any function of that name from further out: a local, a state, or a prop or context value
- * the component is given that holds no function.
+ * the component is given that holds no function, unless a function of that name is written closer in.
  *
  * @param name  The name.
  * @param environment  The expression environment.
@@ -131,7 +131,8 @@ export function hidesFunction(name: string, environment: Env): boolean {
     environment.locals.has(name) ||
     environment.state.has(name) ||
     (Boolean(environment.passed?.has(name)) &&
-      !environment.functionProps?.has(name))
+      !environment.functionProps?.has(name) &&
+      !environment.functions?.has(name))
   );
 }
 
@@ -269,6 +270,7 @@ export function helperEnvironment(
   const constants = {...base.constants};
   const functions = new Map(base.functions);
   const functionProps = new Map(base.functionProps);
+  const passed = new Map(base.passed);
   const scope = foldScope(environment, environment.constants ?? {});
   helper.params.forEach((parameter, index) => {
     if (parameter.type !== 'Identifier') {
@@ -292,6 +294,7 @@ export function helperEnvironment(
     state.delete(parameter.name);
     functions.delete(parameter.name);
     functionProps.delete(parameter.name);
+    passed.delete(parameter.name);
     delete constants[parameter.name];
     // A function is passed on as itself, for the helper to store.
     const given = functionValueOf(argument, environment, componentState);
@@ -337,6 +340,7 @@ export function helperEnvironment(
     constants,
     functions,
     functionProps,
+    passed,
     inlining: new Set([...(environment.inlining ?? []), key]),
   };
 }
