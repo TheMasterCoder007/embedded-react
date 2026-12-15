@@ -10,6 +10,7 @@ ESP-IDF Component Registry, PlatformIO) — a single version drives every artifa
 See [Releasing](https://embedded-react.dev/internals/releasing) for the release process.
 
 ## [Unreleased]
+
 ### Added
 
 - Flow B compiles classes whose instances are made at module level: fields, methods, getters, setters, statics
@@ -19,8 +20,12 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   single field. An event bus with subscribe, unsubscribe and publish compiles.
 - Flow B compiles `async` functions and `await` when nothing they reach waits. An `await` that would wait is
   refused.
+- Flow B compiles themes as React Native apps write them: a choice by state between constant palettes or styles, in a
+  context, a prop, a `const` or a hook's result.
+- The thermostat demo's Flow B build switches between its dark and light themes.
 
 ## [0.28.0] - 2026-12-13
+
 ### Added
 
 - `ScrollView` snap paging in both flows: `pagingEnabled` and `snapToInterval` settle a released drag on a page,
@@ -120,6 +125,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   are too large for the debugger fails rather than misreading them.
 
 ## [0.27.0] - 2026-12-02
+
 ### Changed
 
 - Update the firmware and the CLI together. 0.26 firmware refuses a Flow B package from this release whose app

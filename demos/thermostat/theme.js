@@ -17,6 +17,9 @@
 // Palettes. Values the design writes as rgba() are pre-mixed to SOLID hex wherever they land on a View
 // background or Text color — the engine ignores alpha on a View fill. Alpha survives on borders and on
 // vector paints, so `line` / `tick` (both strokes or borders) keep theirs.
+//
+// `cores` is the dial's centre disc, the surface tinted towards each accent as components/dial.jsx mixes it.
+// Flow B picks between the two palettes key by key, so both must have the same keys.
 export const THEMES = {
   dark: {
     background: '#0a0b0c',
@@ -37,6 +40,7 @@ export const THEMES = {
       off: '#8A8F94',
     },
     tints: {cool: '#1a2732', heat: '#2e261d', auto: '#192a28', off: '#212426'},
+    cores: {cool: '#1b2a36', heat: '#32291e', auto: '#1a2e2b', off: '#242629'},
   },
   light: {
     background: '#eeeeec',
@@ -57,5 +61,6 @@ export const THEMES = {
       off: '#767B80',
     },
     tints: {cool: '#edf5fc', heat: '#fbf5ed', auto: '#ecf7f5', off: '#f4f4f5'},
+    cores: {cool: '#dfedf9', heat: '#f7eddf', auto: '#ddf1ed', off: '#eceded'},
   },
 };

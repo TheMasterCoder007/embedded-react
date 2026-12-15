@@ -72,7 +72,7 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
     ERUI_ONSCREEN_KEYBOARD=1
     ERUI_TRANSFORMS_TRANSLATE_ONLY=1
     ERUI_PROFILE_MCU=1
-    ERUI_MAX_NODES=78           # the thermostat uses 41; each slot is ~0.7 KB of .bss
+    ERUI_MAX_NODES=78           # the thermostat uses 48; each slot is ~0.7 KB of .bss
     ERUI_IMAGE_REGISTRY_MAX=16  # ~80 B a slot; DRAM here is 93% full
 )
 

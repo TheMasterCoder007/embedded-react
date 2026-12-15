@@ -18,11 +18,15 @@
  - Imports
  ---------------------------------------------------------------------------------------------------------------------*/
 
-import {parseColorValue} from '../../style-map.mts';
 import {aotError, currentLoc, currentUses} from '../diagnostics.mts';
 import {evalStatic} from '../static-eval.mts';
 import {lowerExpr} from '../expressions.mts';
-import {attrExpr, styleWrites, collectStyleAssigns} from '../style-text.mts';
+import {
+  assignColor,
+  attrExpr,
+  styleWrites,
+  collectStyleAssigns,
+} from '../style-text.mts';
 import {emitChildren} from '../control-flow.mts';
 import {checkInterpolations, lowerRefBinds} from '../nodes.mts';
 import {at, elementSpec} from './props.mts';
@@ -111,9 +115,9 @@ export function emitModal(
     if (name === 'visible') {
       visibleNode = node;
     } else if (name === 'backdropColor') {
-      staticAssigns.push({
-        field: 'backdrop_color',
-        value: parseColorValue(String(evalStatic(node, scope))),
+      assignColor('backdrop_color', node, scope, environment, {
+        staticAssigns,
+        dynamicAssigns,
       });
     } else if (name === 'animationType') {
       // The engine shows and hides a Modal at once, which is RN's 'none'.

@@ -108,9 +108,12 @@ describe('shadow styles', () => {
     ).not.toThrow();
   });
 
-  it('refuses a state-driven shadowOffset', () => {
+  it('takes a choice by state in a shadowOffset, and no other state-driven one', () => {
     expect(() =>
       programOf(styled('{shadowOffset: {width: 0, height: on ? 4 : 1}}')),
+    ).not.toThrow();
+    expect(() =>
+      programOf(styled('{shadowOffset: {width: 0, height: on}}')),
     ).toThrow(/state-driven value for style "shadowOffset" is not supported/);
   });
 

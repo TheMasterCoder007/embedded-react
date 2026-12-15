@@ -33,6 +33,7 @@ import {
   STYLE_KEYS,
   FONT_FAMILY_KEY,
   DYN_FIELDS,
+  OPACITY_OPAQUE,
   parseColorValue,
   angleDegrees,
   lowerTransformEntry,
@@ -50,8 +51,27 @@ import {
   inlineFragments,
   TEXT_SPAN,
 } from './elements/props.mts';
-import {evalStatic, foldScope, withUndefined} from './static-eval.mts';
-import {jsxChildText, lowerExpr, lowerText} from './expressions.mts';
+import {
+  RuntimeLeaf,
+  evalStatic,
+  foldScope,
+  holdsRuntime,
+  rethrowFoldLimit,
+  withUndefined,
+} from './static-eval.mts';
+import {
+  asWritten,
+  builtValueOf,
+  choiceIn,
+  writtenOf,
+} from './picked-values.mts';
+import {
+  foldRuntime,
+  jsxChildText,
+  lowerExpr,
+  lowerText,
+  knownTest,
+} from './expressions.mts';
 import {
   ANIMATED_COLOR_KEYS,
   ANIMATED_STYLE_PROPS,
@@ -86,6 +106,9 @@ export interface AnimBind {
   prop: string;
   interpolation?: Interpolation;
 }
+
+/** What a style writes to an ERProps field: a constant, or a state-driven value. */
+type FieldWrite = {constant: PropConstant} | {value: IrPropValue};
 
 /** An element's merged style: constant field writes, state-driven ones, animated-value binds and its font. */
 export interface StyleAssigns {
@@ -204,6 +227,14 @@ export function lowerColorValue(node: t.Node, environment: Env): IrPropValue {
   }
 
   if (node.type === 'ConditionalExpression') {
+    const known = knownTest(
+      node.test,
+      foldScope(environment, environment.constants ?? {}),
+    );
+    if (known !== null) {
+      const picked = known ? node.consequent : node.alternate;
+      return lowerColorValue(picked, environment);
+    }
     return {
       kind: 'select',
       test: lowerExpr(node.test, environment),
@@ -211,6 +242,10 @@ export function lowerColorValue(node: t.Node, environment: Env): IrPropValue {
       whenFalse: lowerColorValue(node.alternate, environment),
     };
   }
+
+  // A name or a field takes what it was given: a theme's color, a prop, a memo.
+  const written = writtenOf(node, environment);
+  if (written) return lowerColorValue(written.node, written.environment);
 
   // A const worked out at boot picks its color at boot, from its own expression.
   const bootAlias = bootAliasOf(node, environment);
@@ -237,6 +272,62 @@ export function lowerColorValue(node: t.Node, environment: Env): IrPropValue {
   throw new Error(
     'AOT: a dynamic color must be a color string literal or a ternary of them',
   );
+}
+
+/**
+ * Sets a color prop: a constant, or a value state drives.
+ *
+ * @param field  The ERProps field.
+ * @param node  The color expression.
+ * @param scope  Compile-time constants in reach.
+ * @param environment  The expression environment.
+ * @param assigns  The element's constant and state-driven writes, which take it.
+ */
+export function assignColor(
+  field: string,
+  node: t.Node,
+  scope: Scope,
+  environment: Env,
+  assigns: Pick<StyleAssigns, 'staticAssigns' | 'dynamicAssigns'>,
+): void {
+  let color: unknown;
+  try {
+    color = evalStatic(node, scope);
+  } catch {
+    assigns.dynamicAssigns.push({
+      field,
+      value: lowerColorValue(node, environment),
+    });
+    return;
+  }
+  assigns.staticAssigns.push({field, value: parseColorValue(String(color))});
+}
+
+/**
+ * Sets a color field from an entry of a folded object, which can be a value worked out at run time.
+ *
+ * @param field  The ERProps field.
+ * @param entry  The entry.
+ * @param location  What to blame for an error.
+ * @param environment  The expression environment.
+ * @param assigns  The assigns it joins.
+ */
+export function assignColorEntry(
+  field: string,
+  entry: unknown,
+  location: t.Node,
+  environment: Env,
+  assigns: Pick<StyleAssigns, 'staticAssigns' | 'dynamicAssigns'>,
+): void {
+  if (!holdsRuntime(entry) && !isBoot(entry)) {
+    assigns.staticAssigns.push({field, value: parseColorValue(String(entry))});
+    return;
+  }
+  const written = asWritten(entry, environment, location.loc);
+  assigns.dynamicAssigns.push({
+    field,
+    value: lowerColorValue(written.node, written.environment),
+  });
 }
 
 /**
@@ -268,6 +359,14 @@ export function lowerEnumValue(
     return {kind: 'constant', value: enumConstant};
   }
   if (node.type === 'ConditionalExpression') {
+    const known = knownTest(
+      node.test,
+      foldScope(environment, environment.constants ?? {}),
+    );
+    if (known !== null) {
+      const picked = known ? node.consequent : node.alternate;
+      return lowerEnumValue(picked, table, environment);
+    }
     return {
       kind: 'select',
       test: lowerExpr(node.test, environment),
@@ -275,6 +374,11 @@ export function lowerEnumValue(
       whenFalse: lowerEnumValue(node.alternate, table, environment),
     };
   }
+
+  // A name or a field takes what it was given: a theme's value, a prop, a memo.
+  const written = writtenOf(node, environment);
+  if (written) return lowerEnumValue(written.node, table, written.environment);
+
   // A const worked out at boot picks its value at boot, from its own expression.
   const bootAlias = bootAliasOf(node, environment);
   if (bootAlias) {
@@ -703,6 +807,98 @@ export const styleWrites = (
   );
 
 /**
+ * Whether two writes set a field to the same thing.
+ *
+ * @param left  One.
+ * @param right  The other.
+ *
+ * @returns Whether they do.
+ */
+const isSameWrite = (left: FieldWrite, right: FieldWrite): boolean =>
+  left === right ||
+  ('constant' in left &&
+    'constant' in right &&
+    Object.is(left.constant, right.constant));
+
+/**
+ * One side of a choice between two writes of a field.
+ *
+ * @param write  The side.
+ * @param other  The other side.
+ * @param environment  The expression environment.
+ *
+ * @returns The value.
+ */
+function choiceValue(
+  write: FieldWrite,
+  other: FieldWrite,
+  environment: Env,
+): IrPropValue {
+  if ('value' in write) return write.value;
+  // A constant opacity is scaled to a byte already, so one beside a state-driven opacity is scaled back.
+  if (
+    'value' in other &&
+    other.value.kind === 'opacity' &&
+    typeof write.constant === 'number'
+  ) {
+    const opacity = {
+      type: 'NumericLiteral',
+      value: write.constant / OPACITY_OPAQUE,
+    } as t.NumericLiteral;
+    return {kind: 'opacity', value: lowerExpr(opacity, environment)};
+  }
+  return {kind: 'constant', value: write.constant};
+}
+
+/**
+ * The style key an ERProps field is set by, for an error.
+ *
+ * @param field  The field.
+ *
+ * @returns The key.
+ */
+function styleKeyOf(field: string): string {
+  if (field.startsWith('transform_origin')) return 'transformOrigin';
+  if (field.startsWith('transform_')) return 'transform';
+  if (field.startsWith('gradient_')) return 'backgroundImage';
+  if (field.startsWith('shadow_offset')) return 'shadowOffset';
+  return field
+    .replace(/_percent$/, '')
+    .replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+}
+
+/**
+ * The refusal of a style picked by state where only one side sets a key, and no style before it does.
+ *
+ * @param field  The key's ERProps field.
+ * @param other  What the side without it sets.
+ *
+ * @returns The error.
+ */
+function oneSidedStyle(
+  field: string,
+  other: ReadonlyMap<string, FieldWrite>,
+): AotError {
+  const key = styleKeyOf(field);
+  if (
+    [...other.keys()].some(
+      otherField =>
+        otherField === `${field}_percent` || `${otherField}_percent` === field,
+    )
+  ) {
+    return aotError(
+      `AOT: a style picked by state has "${key}" in pixels on one side and as a percentage on the other`,
+      'use the same unit on both sides.',
+    );
+  }
+  return aotError(
+    `AOT: a style picked by state needs the same keys on both sides, but only one sets "${key}"`,
+    `set "${key}" on both sides, or in a style before this one: ` +
+      'style={[styles.card, dark ? styles.dark : styles.light]}.',
+  );
+}
+
+/**
  * Collects an element's merged style into static field assigns and dynamic (state-driven) field assigns.
  * Inline object values are tried statically first; a value that references state becomes a dynAssign.
  * Later style sources override earlier ones per field (RN merge), kept in `fields` by ERProps field. A key the
@@ -724,18 +920,13 @@ export function collectStyleAssigns(
   bootValues: 'boot' | 'fold' = 'boot',
 ): StyleAssigns {
   // ERProps field → its last write: a constant, or a state-driven value.
-  const fields = new Map<
-    string,
-    {constant: PropConstant} | {value: IrPropValue}
-  >();
+  const fields = new Map<string, FieldWrite>();
   const binds: AnimBind[] = []; // animated values bound to node properties (native driver)
-  let fontFamily: IrFontFamily | null = null;
+  // Undefined until a style names one; null is the built-in font.
+  let fontFamily: IrFontFamily | null | undefined;
 
   // A size in pixels and its percentage twin are one style key, so a later write of either replaces both.
-  const setField = (
-    field: string,
-    write: {constant: PropConstant} | {value: IrPropValue},
-  ): void => {
+  const setField = (field: string, write: FieldWrite): void => {
     fields.delete(
       field.endsWith('_percent')
         ? field.slice(0, -'_percent'.length)
@@ -941,7 +1132,167 @@ export function collectStyleAssigns(
     }
   };
 
-  // Lowers one style source (an array, an inline object, or a static reference) into `fields` and `binds`.
+  // Applies a style picked by state: each side over the style so far, then a choice for each field they leave apart.
+  const applyChoice = (
+    test: t.Expression,
+    testEnvironment: Env,
+    applyTrue: () => void,
+    applyFalse: () => void,
+    location: t.Node,
+  ): void => {
+    const fieldsBefore = new Map(fields);
+    const fontBefore = fontFamily;
+    const bindsBefore = [...binds];
+    const applySide = (apply: () => void) => {
+      fields.clear();
+      fieldsBefore.forEach((write, field) => fields.set(field, write));
+      fontFamily = fontBefore;
+      apply();
+      if (
+        binds.length !== bindsBefore.length ||
+        binds.some((bind, index) => bind !== bindsBefore[index])
+      ) {
+        throw at(
+          aotError(
+            "AOT: a style picked by state can't set or replace an animated value",
+            'put the animated value in a style of its own, after the one state picks.',
+          ),
+          location,
+        );
+      }
+      return {fields: new Map(fields), fontFamily};
+    };
+    const whenTrue = applySide(applyTrue);
+    const whenFalse = applySide(applyFalse);
+
+    fields.clear();
+    for (const field of new Set([
+      ...whenTrue.fields.keys(),
+      ...whenFalse.fields.keys(),
+    ])) {
+      const trueWrite = whenTrue.fields.get(field);
+      const falseWrite = whenFalse.fields.get(field);
+      if (!trueWrite || !falseWrite) {
+        const other = trueWrite ? whenFalse.fields : whenTrue.fields;
+        throw at(oneSidedStyle(field, other), location);
+      }
+      fields.set(
+        field,
+        isSameWrite(trueWrite, falseWrite)
+          ? trueWrite
+          : {
+              value: {
+                kind: 'select',
+                test: lowerExpr(test, testEnvironment),
+                whenTrue: choiceValue(trueWrite, falseWrite, environment),
+                whenFalse: choiceValue(falseWrite, trueWrite, environment),
+              },
+            },
+      );
+    }
+
+    // A font family is a string, so it takes a ternary of the two names.
+    const [trueFont, falseFont] = [whenTrue.fontFamily, whenFalse.fontFamily];
+    if (trueFont === falseFont) return;
+    if (trueFont === undefined || falseFont === undefined) {
+      throw at(oneSidedStyle('font_family', new Map()), location);
+    }
+    if (trueFont?.kind === 'value' || falseFont?.kind === 'value') {
+      throw at(
+        aotError(
+          "AOT: a style picked by state can't hold a state-driven fontFamily",
+          'set the fontFamily in a style of its own, after the one state picks.',
+        ),
+        location,
+      );
+    }
+    const trueName = trueFont?.name ?? '';
+    const falseName = falseFont?.name ?? '';
+    fontFamily =
+      trueName === falseName
+        ? trueFont
+        : dynamicFontFamily(
+            {
+              type: 'ConditionalExpression',
+              test,
+              consequent: {type: 'StringLiteral', value: trueName},
+              alternate: {type: 'StringLiteral', value: falseName},
+              loc: location.loc,
+            } as t.ConditionalExpression,
+            testEnvironment,
+          );
+  };
+
+  // Applies one key of a style object that folded, which can hold values worked out at run time.
+  const applyEntry = (
+    styleKey: string,
+    entry: unknown,
+    expression: t.Node,
+  ): void => {
+    const choice = choiceIn(entry);
+    if (choice) {
+      applyChoice(
+        choice.test,
+        choice.environment,
+        () => applyEntry(styleKey, choice.whenTrue, expression),
+        () => applyEntry(styleKey, choice.whenFalse, expression),
+        expression,
+      );
+      return;
+    }
+    if (holdsRuntime(entry)) {
+      checkStyleKey(spec, styleKey, expression);
+      if (!(entry instanceof RuntimeLeaf)) {
+        throw at(
+          aotError(
+            `AOT: style "${styleKey}" holds a value worked out at run time`,
+            'write it in an inline style, where the value is used.',
+          ),
+          expression,
+        );
+      }
+      const {node, environment: entryEnvironment} =
+        entry.written ?? asWritten(entry, environment, expression.loc);
+      for (const assign of lowerDynamicStyleValue(
+        styleKey,
+        node,
+        entryEnvironment,
+      )) {
+        setField(assign.field, {value: assign.value});
+      }
+      return;
+    }
+
+    // An entry worked out at boot is set once at build, if its key takes a runtime value.
+    const bootAssign =
+      bootValues === 'boot' && isBoot(entry)
+        ? bootStyleAssign(styleKey, entry)
+        : null;
+    if (bootAssign) {
+      checkStyleKey(spec, styleKey, expression);
+      setField(bootAssign.field, {value: bootAssign.value});
+      return;
+    }
+
+    const styleValue = foldBoot(entry);
+    if (styleValue === undefined || styleValue === null) return;
+
+    checkStyleKey(spec, styleKey, expression);
+    if (styleKey === FONT_FAMILY_KEY) {
+      fontFamily = staticFontFamily(styleValue);
+      return;
+    }
+
+    if (styleKey === 'transform') {
+      clearTransform();
+    }
+
+    for (const assign of lowerStyleChecked(styleKey, styleValue)) {
+      setField(assign.field, {constant: assign.value});
+    }
+  };
+
+  // Lowers one style source (an array, an inline object, a reference, or a choice of them) into `fields` and `binds`.
   const applyStyle = (expression: t.Node): void => {
     // RN ignores an undefined style or style-array entry; so does Flow A's flattenStyle.
     if (expression.type === 'Identifier' && expression.name === 'undefined')
@@ -1060,6 +1411,12 @@ export function collectStyleAssigns(
           staticValue = {value: evalStatic(prop.value, withUndefined(scope))};
         }
 
+        // An object whose fields state picks is a constant only in its shape.
+        if (staticValue && holdsRuntime(staticValue.value)) {
+          applyEntry(key, staticValue.value, prop);
+          continue;
+        }
+
         if (staticValue) {
           if (staticValue.value != null) {
             checkStyleKey(spec, key, prop);
@@ -1073,21 +1430,32 @@ export function collectStyleAssigns(
           }
         } else {
           checkStyleKey(spec, key, prop);
-          if (key === 'transform') {
-            throw at(
-              aotError(
-                'AOT: a state-driven "transform" must be an array written in place',
-                'put the changing value inside an entry: transform: [{rotate: `${turn}deg`}].',
-              ),
-              prop,
+          let assigns: DynAssign[];
+          try {
+            if (key === 'transform') {
+              throw at(
+                aotError(
+                  'AOT: a state-driven "transform" must be an array written in place',
+                  'put the changing value inside an entry: transform: [{rotate: `${turn}deg`}].',
+                ),
+                prop,
+              );
+            }
+            assigns = lowerDynamicStyleValue(key, prop.value, environment);
+          } catch (error) {
+            // A key no state-driven value fits still takes a choice by state between two constants.
+            const kind = Object.hasOwn(DYN_FIELDS, key)
+              ? DYN_FIELDS[key].kind
+              : null;
+            if (kind === 'color' || kind === 'enum') throw error;
+            const picked = tryLowering(() =>
+              foldRuntime(prop.value, environment, scope),
             );
+            if (!choiceIn(picked)) throw error;
+            applyEntry(key, picked, prop);
+            continue;
           }
-
-          for (const assign of lowerDynamicStyleValue(
-            key,
-            prop.value,
-            environment,
-          )) {
+          for (const assign of assigns) {
             setField(assign.field, {value: assign.value});
           }
         }
@@ -1096,8 +1464,31 @@ export function collectStyleAssigns(
       return;
     }
 
-    // A static style reference; null, undefined or false (`cond && s`) means no style, as in RN.
-    let resolved = evalStatic(expression, withUndefined(scope), 'boot');
+    // A style reference; null, undefined or false (`cond && s`) means no style, as in RN.
+    let resolved: unknown;
+    try {
+      resolved = evalStatic(expression, withUndefined(scope), 'boot');
+    } catch (error) {
+      rethrowFoldLimit(error);
+      if (expression.type === 'ConditionalExpression') {
+        const {test, consequent, alternate} = expression;
+        const known = knownTest(test, scope);
+        if (known !== null) {
+          applyStyle(known ? consequent : alternate);
+        } else {
+          applyChoice(
+            test,
+            environment,
+            () => applyStyle(consequent),
+            () => applyStyle(alternate),
+            expression,
+          );
+        }
+        return;
+      }
+      resolved = builtValueOf(expression, environment, scope);
+      if (!resolved) throw error;
+    }
     if (isBoot(resolved)) {
       resolved = foldBoot(resolved);
     }
@@ -1107,33 +1498,7 @@ export function collectStyleAssigns(
     }
 
     for (const [styleKey, entry] of Object.entries(resolved as object)) {
-      // An entry worked out at boot is set once at build, if its key takes a runtime value.
-      const bootAssign =
-        bootValues === 'boot' && isBoot(entry)
-          ? bootStyleAssign(styleKey, entry)
-          : null;
-      if (bootAssign) {
-        checkStyleKey(spec, styleKey, expression);
-        setField(bootAssign.field, {value: bootAssign.value});
-        continue;
-      }
-
-      const styleValue = foldBoot(entry);
-      if (styleValue === undefined || styleValue === null) continue;
-
-      checkStyleKey(spec, styleKey, expression);
-      if (styleKey === FONT_FAMILY_KEY) {
-        fontFamily = staticFontFamily(styleValue);
-        continue;
-      }
-
-      if (styleKey === 'transform') {
-        clearTransform();
-      }
-
-      for (const assign of lowerStyleChecked(styleKey, styleValue)) {
-        setField(assign.field, {constant: assign.value});
-      }
+      applyEntry(styleKey, entry, expression);
     }
   };
 
@@ -1160,7 +1525,12 @@ export function collectStyleAssigns(
     }
   }
 
-  return {staticAssigns, dynamicAssigns, binds, fontFamily};
+  return {
+    staticAssigns,
+    dynamicAssigns,
+    binds,
+    fontFamily: fontFamily ?? null,
+  };
 }
 
 /**

@@ -42,7 +42,7 @@ from a 1280×800 tablet down to the 240×320 panel on a no-PSRAM ESP32:
   works out its sizes, and both apps import it. COOL and HEAT each keep their
   own setpoint; AUTO's pair is held 4 °F apart by pushing the far end along.
 - `RichApp.jsx` (Flow A only) is the `split` and `stack` layouts with the imperative drag dial, the 14-day
-  weather panel, and the theme switch. `index.jsx` picks it on those panels.
+  weather panel, and the hand-set clock. `index.jsx` picks it on those panels.
 - `components/dial.jsx` is one `<Dial>` node. The engine tracks the finger, quantises to `step`,
   latches the nearer setpoint in AUTO, and repaints only what moved. The centre number is updated
   imperatively with `updateText`, so a move costs no React work; state is committed on release.
@@ -58,12 +58,10 @@ from a 1280×800 tablet down to the 240×320 panel on a no-PSRAM ESP32:
 **Where the two flows differ.** One Flow B package holds all three layouts, and the panel picks at boot. Its
 `split` and `stack` show the same dial and 14-day weather panel, and it keeps every layout simpler:
 
-- The settings sheet offers units, and the WI-FI and TIME ZONE pages on a board with the `wifi` module. A live theme
-  switch would require every colour in the tree to be a ternary of literals, so the theme is baked at build time.
+- The settings sheet offers the theme and units, and the WI-FI and TIME ZONE pages on a board with the `wifi` module.
 - The header clock shows the network time only; there is no page to set it by hand.
 - AUTO's pair renders as one `<Text>` (`59°-76°`) rather than two tappable numbers: a `<Text>` lowers
-  to a single formatted string, so that is one node against four, and the CYD has little node headroom (41
-  of 42).
+  to a single formatted string, so that is one node against four, and the CYD's node pool is small.
 - The centre readout is state-driven rather than imperative. The drag itself is native in both
   flows.
 

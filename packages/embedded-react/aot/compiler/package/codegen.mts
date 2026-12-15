@@ -2893,24 +2893,58 @@ export class Codegen {
       }
       case 'select': {
         const test = this.condition(value.test);
-        const whenTrue = this.propValue(value.whenTrue);
-        const whenFalse = this.propValue(value.whenFalse);
-        if (whenTrue.conversion !== whenFalse.conversion) {
-          notYet('a state-driven prop that converts one of its choices only');
-        }
-        const type = usual(whenTrue.type, whenFalse.type);
+        // Only the side picked is worked out: the other may read a list row that isn't there.
+        const {type, conversion} = this.propShape(value);
         return {
           ...plain(
             this.choose(
               test,
-              () => this.convert(whenTrue.register, type),
-              () => this.convert(whenFalse.register, type),
+              () => this.convert(this.propValue(value.whenTrue).register, type),
+              () =>
+                this.convert(this.propValue(value.whenFalse).register, type),
               type,
             ),
           ),
-          conversion: whenTrue.conversion,
+          conversion,
         };
       }
+    }
+  }
+
+  /**
+   * The type and conversion propValue() gives a value, without working the value out.
+   *
+   * @param value  The value.
+   *
+   * @returns The two.
+   */
+  private propShape(value: IrPropValue): Omit<PropResult, 'register'> {
+    switch (value.kind) {
+      case 'constant':
+        return {type: constantType(value.value), conversion: null};
+      case 'opacity':
+      case 'dimension':
+        return {type: this.typeOf(value.value), conversion: value.kind};
+      case 'float':
+        return {type: 'float', conversion: null};
+      case 'byte':
+      case 'whileShown':
+        return this.propShape(value.value);
+      case 'select': {
+        const whenTrue = this.propShape(value.whenTrue);
+        const whenFalse = this.propShape(value.whenFalse);
+        // A constant dimension is whole already, so converting it as the other side is changes nothing.
+        const conversion = whenTrue.conversion ?? whenFalse.conversion;
+        if (
+          whenTrue.conversion !== whenFalse.conversion &&
+          conversion !== 'dimension'
+        ) {
+          notYet('a state-driven prop that converts one of its choices only');
+        }
+        return {type: usual(whenTrue.type, whenFalse.type), conversion};
+      }
+      default:
+        return {type: 'int', conversion: null};
     }
   }
 
@@ -2926,7 +2960,7 @@ export class Codegen {
     if (value === null) {
       return notYet(`the constant \`${constant}\``);
     }
-    return this.load('int', value);
+    return this.load(constantType(constant), value);
   }
 
   /** ER_DISPLAY_FLEX while a test holds, else ER_DISPLAY_NONE. */
@@ -3072,6 +3106,16 @@ export function slotType(slot: Slot): ExprType {
     } as Record<number, ExprType>
   )[slot.type];
 }
+
+/**
+ * The type a constant prop value loads as.
+ *
+ * @param constant  The constant.
+ *
+ * @returns The type.
+ */
+const constantType = (constant: PropConstant): 'int' | 'float' =>
+  Number.isInteger(constantNumber(constant) ?? 0) ? 'int' : 'float';
 
 /**
  * The type an operation on two values is worked out in: the wider of the two, a double over a float over a 64-bit

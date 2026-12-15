@@ -71,12 +71,11 @@ import {
 // AUTO lights only the band between a low/high pair, with a handle on each end and a conic warm→cool
 // gradient across it. OFF shows the bare track.
 //
-// This file and layout.js, which holds the sizes and the model, stay inside the Flow B subset: hex color
-// literals, and dynamic shapes expressed with <Dial>/<Arc> rather than a state-driven <Path d>. The Flow B
+// This file and layout.js, which holds the sizes and the model, stay inside the Flow B subset: constant
+// palettes picked by state, and dynamic shapes drawn with <Dial>/<Arc> rather than a state-driven <Path d>. The Flow B
 // compiler follows the import and compiles the two as one app. One package holds a layout for each
 // of the three, and the panel picks at boot. A Flow A build shows RichApp.jsx on the split and stack panels,
-// with the imperative drag dial, the theme switch and the hand-set clock. See the README for the full list of
-// what differs.
+// with the imperative drag dial and the hand-set clock. See the README for the full list of what differs.
 
 // The cog and the two steppers, as Flow A draws them; solo keeps them smaller to fund the dial.
 const COG_SIZE = SOLO ? 24 : 30;
@@ -112,6 +111,7 @@ export function App() {
   const [unit, setUnit] = useState('F');
   const [themeName, setTheme] = useState('dark');
   const [settings, setSettings] = useState(false);
+  const theme = themeName === 'light' ? THEMES.light : THEMES.dark;
 
   // The live single setpoint for the current mode. OFF mirrors COOL's ring position — its readout is
   // "––" regardless — and AUTO ignores this entirely, using the low/high pair instead. A plain ternary so
@@ -120,11 +120,9 @@ export function App() {
 
   // ---- The tree ---------------------------------------------------------------------------------
   // What still differs from Flow A, and why:
-  //   - the settings sheet offers UNITS only. A live theme switch would need every color in the tree to
-  //     be a ternary of literals, so the palette is baked at build time, and this file is dark-only.
   //   - the AUTO pair renders as ONE Text ("59°-76°"). The AOT lowers a Text's children to a single
-  //     formatted string, so that costs one node where two tappable numbers would cost four, and the CYD has
-  //     little node headroom (41 of 42).
+  //     formatted string, so that costs one node where two tappable numbers would cost four, and the CYD's
+  //     node pool is small.
   //   - which AUTO end the steppers move is set by the last drag rather than by tapping a number.
   //   - the center readout is state-driven, not imperative: a move re-renders that Text rather than
   //     calling updateText. The DRAG itself is native here too — the engine owns it in both flows.
@@ -149,7 +147,7 @@ export function App() {
       style={{
         width: SCREEN_WIDTH,
         height: SCREEN_HEIGHT,
-        backgroundColor: '#0a0b0c',
+        backgroundColor: theme.background,
         padding: ROOT_PADDING,
         flexDirection: LAYOUT === 'split' ? 'row' : 'column',
         gap: CARD_GAP,
@@ -158,9 +156,9 @@ export function App() {
         style={{
           width: THERMOSTAT_OUTER_WIDTH,
           height: THERMOSTAT_OUTER_HEIGHT,
-          backgroundColor: '#131517',
+          backgroundColor: theme.surface,
           borderWidth: 1,
-          borderColor: '#ffffff1a',
+          borderColor: theme.line,
           borderRadius: 18,
           padding: CARD_PADDING,
           gap: ROW_GAP,
@@ -178,14 +176,14 @@ export function App() {
                 fontSize: FONT_SIZES.room,
                 fontWeight: '600',
                 letterSpacing: 1,
-                color: '#f2f3f4',
+                color: theme.foreground,
               }}>
               LIVING ROOM
             </Text>
             {/* What the equipment is doing: it runs until the room reaches the target. Solo's header has no
                 room for it. */}
             {SOLO ? null : (
-              <Text style={{fontSize: 10, letterSpacing: 1, color: '#7d7e7f'}}>
+              <Text style={{fontSize: 10, letterSpacing: 1, color: theme.dim}}>
                 {(
                   mode === 'cool'
                     ? INSIDE_FAHRENHEIT > coolSetpoint
@@ -206,7 +204,7 @@ export function App() {
           ) : (
             <View style={{flexDirection: 'row', alignItems: 'center', gap: 16}}>
               {Wifi.available ? (
-                <HeaderClock onPress={() => setSettings(true)} />
+                <HeaderClock theme={theme} onPress={() => setSettings(true)} />
               ) : null}
               <CogButton onPress={() => setSettings(true)} />
             </View>
@@ -250,7 +248,7 @@ export function App() {
               startAngle={DIAL_START_ANGLE}
               sweepAngle={SWEEP_ANGLE}
               thickness={DIAL_RING_WIDTH}
-              trackColor="#26282a"
+              trackColor={theme.tick}
               cap="butt"
               range={mode === 'auto'}
               valueStart={mode === 'auto' ? low : MIN_FAHRENHEIT}
@@ -266,22 +264,25 @@ export function App() {
               }
               indicatorColor={
                 mode === 'heat'
-                  ? '#F2A64B'
+                  ? theme.accents.heat
                   : mode === 'auto'
-                    ? '#46C4A8'
-                    : '#4FA9F5'
+                    ? theme.accents.auto
+                    : theme.accents.cool
               }
               indicatorGradient={
                 mode === 'auto'
                   ? {
                       type: 'conic',
-                      stops: [{color: '#F2A64B'}, {color: '#4FA9F5'}],
+                      stops: [
+                        {color: theme.accents.heat},
+                        {color: theme.accents.cool},
+                      ],
                     }
                   : null
               }
               knob={mode === 'off' ? 'none' : 'circle'}
               knobSize={26 * SCALE}
-              knobColor="#f2f3f4"
+              knobColor={theme.foreground}
               adjustable={mode !== 'off'}
               onChange={onDialChange}>
               <View
@@ -294,12 +295,12 @@ export function App() {
                   borderRadius: DIAL_CORE_RADIUS,
                   backgroundColor:
                     mode === 'off'
-                      ? '#242629'
+                      ? theme.cores.off
                       : mode === 'heat'
-                        ? '#32291e'
+                        ? theme.cores.heat
                         : mode === 'auto'
-                          ? '#1a2e2b'
-                          : '#1b2a36',
+                          ? theme.cores.auto
+                          : theme.cores.cool,
                 }}
               />
 
@@ -320,7 +321,7 @@ export function App() {
                   gap: 3,
                 }}>
                 <Text
-                  style={{fontSize: 10, letterSpacing: 2, color: '#7d7e7f'}}>
+                  style={{fontSize: 10, letterSpacing: 2, color: theme.dim}}>
                   INSIDE{' '}
                   {unit === 'C'
                     ? Math.round(((INSIDE_FAHRENHEIT - 32) * 5) / 9)
@@ -335,7 +336,7 @@ export function App() {
                     style={{
                       fontSize: FONT_SIZES.big,
                       fontWeight: '500',
-                      color: '#f2f3f4',
+                      color: theme.foreground,
                     }}>
                     ––
                   </Text>
@@ -346,7 +347,7 @@ export function App() {
                     style={{
                       fontSize: FONT_SIZES.dual,
                       fontWeight: '500',
-                      color: '#f2f3f4',
+                      color: theme.foreground,
                     }}>
                     {unit === 'C'
                       ? Math.round(((low - 32) * 5) / 9)
@@ -362,7 +363,7 @@ export function App() {
                     style={{
                       fontSize: FONT_SIZES.big,
                       fontWeight: '500',
-                      color: '#f2f3f4',
+                      color: theme.foreground,
                     }}>
                     {unit === 'C'
                       ? Math.round(
@@ -424,13 +425,17 @@ export function App() {
                 height: STEP_SIZE,
                 borderRadius: STEP_SIZE / 2,
                 borderWidth: 1,
-                borderColor: '#ffffff1a',
-                backgroundColor: '#131517',
+                borderColor: theme.line,
+                backgroundColor: theme.surface,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}>
               <View
-                style={{width: 16, height: 2, backgroundColor: '#f2f3f4'}}
+                style={{
+                  width: 16,
+                  height: 2,
+                  backgroundColor: theme.foreground,
+                }}
               />
             </Pressable>
 
@@ -476,12 +481,12 @@ export function App() {
                 height: STEP_SIZE,
                 borderRadius: STEP_SIZE / 2,
                 borderWidth: 1,
-                borderColor: '#ffffff1a',
-                backgroundColor: '#131517',
+                borderColor: theme.line,
+                backgroundColor: theme.surface,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}>
-              <Text style={{fontSize: 20, color: '#f2f3f4'}}>+</Text>
+              <Text style={{fontSize: 20, color: theme.foreground}}>+</Text>
             </Pressable>
           </View>
 
@@ -510,8 +515,10 @@ export function App() {
                   flex: 1,
                   borderRadius: 10,
                   borderWidth: 1,
-                  borderColor: mode === item.key ? item.accent : '#ffffff1a',
-                  backgroundColor: mode === item.key ? item.tint : '#131517',
+                  borderColor:
+                    mode === item.key ? theme.accents[item.key] : theme.line,
+                  backgroundColor:
+                    mode === item.key ? theme.tints[item.key] : theme.surface,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}>
@@ -519,7 +526,8 @@ export function App() {
                   style={{
                     fontSize: FONT_SIZES.mode,
                     letterSpacing: SOLO ? 0 : 1,
-                    color: mode === item.key ? item.accent : '#7d7e7f',
+                    color:
+                      mode === item.key ? theme.accents[item.key] : theme.dim,
                   }}>
                   {item.label}
                 </Text>
@@ -531,15 +539,15 @@ export function App() {
 
       {SOLO ? null : (
         <WeatherPanel
-          theme={THEMES.dark}
+          theme={theme}
           unit={unit}
           barWidth={WEATHER_BAR_WIDTH}
           style={{
             width: WEATHER_OUTER_WIDTH,
             height: WEATHER_OUTER_HEIGHT,
-            backgroundColor: '#131517',
+            backgroundColor: theme.surface,
             borderWidth: 1,
-            borderColor: '#ffffff1a',
+            borderColor: theme.line,
             borderRadius: 18,
             padding: CARD_PADDING,
             gap: 14,
@@ -547,10 +555,14 @@ export function App() {
         />
       )}
 
-      {/* Settings. The theme is baked at build time; a wide panel adds the Wi-Fi and time-zone pages. */}
+      {/* Settings. A wide panel adds the Wi-Fi and time-zone pages. */}
       {LAYOUT === 'split' ? (
         <WideSettings
           visible={settings}
+          theme={theme}
+          themeName={themeName}
+          onDark={() => setTheme('dark')}
+          onLight={() => setTheme('light')}
           unit={unit}
           onFahrenheit={() => setUnit('F')}
           onCelsius={() => setUnit('C')}
@@ -559,6 +571,10 @@ export function App() {
       ) : (
         <CompactSettings
           visible={settings}
+          theme={theme}
+          themeName={themeName}
+          onDark={() => setTheme('dark')}
+          onLight={() => setTheme('light')}
           unit={unit}
           onFahrenheit={() => setUnit('F')}
           onCelsius={() => setUnit('C')}

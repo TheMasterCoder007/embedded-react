@@ -40,15 +40,13 @@ import {
   ZONES,
 } from './network-views.jsx';
 import {OVERLAY, SCREEN_HEIGHT, SCREEN_WIDTH} from '../layout.js';
-import {THEMES} from '../theme.js';
 
-// Flow B's settings sheet: units, and on a wide panel the Wi-Fi and time-zone pages beside them, drawn as
+// Flow B's settings sheet: theme, units, and on a wide panel the Wi-Fi and time-zone pages beside them, drawn as
 // RichApp.jsx draws them in Flow A. The sheet holds the network state itself, since a Flow B component can't
 // call a prop with arguments: the lists are mapped here, where their taps are bound.
 //
-// The firmware's Wifi module fills these pages. On a board without it, the sheet has units only.
+// The firmware's Wifi module fills these pages. On a board without it, the sheet has theme and units only.
 
-const THEME = THEMES.dark;
 const UTC_ZONE = 11; // ZONES' index of UTC
 
 // Wifi's states and failure reasons
@@ -227,8 +225,8 @@ function useNetwork() {
   };
 }
 
-/** A °F / °C segment. */
-function Segment({label, on, onPress}) {
+/** One of a row's two choices. */
+function Segment({theme, label, on, onPress}) {
   return (
     <Pressable
       onPress={onPress}
@@ -238,13 +236,13 @@ function Segment({label, on, onPress}) {
         borderRadius: 9,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: on ? THEME.foreground : THEME.trackBackground,
+        backgroundColor: on ? theme.foreground : theme.trackBackground,
       }}>
       <Text
         style={{
           fontSize: 12,
           letterSpacing: 1,
-          color: on ? THEME.background : THEME.dim,
+          color: on ? theme.background : theme.dim,
         }}>
         {label}
       </Text>
@@ -253,7 +251,7 @@ function Segment({label, on, onPress}) {
 }
 
 /** The sheet's title and close button. */
-function SheetHeader({onClose}) {
+function SheetHeader({theme, onClose}) {
   return (
     <View
       style={{
@@ -266,7 +264,7 @@ function SheetHeader({onClose}) {
           fontSize: 12,
           fontWeight: '600',
           letterSpacing: 1,
-          color: THEME.foreground,
+          color: theme.foreground,
         }}>
         SETTINGS
       </Text>
@@ -278,55 +276,107 @@ function SheetHeader({onClose}) {
           alignItems: 'center',
           justifyContent: 'center',
         }}>
-        <Text style={{fontSize: 24, color: THEME.dim}}>×</Text>
+        <Text style={{fontSize: 24, color: theme.dim}}>×</Text>
       </Pressable>
     </View>
   );
 }
 
-/** The units row. */
-function Units({unit, onFahrenheit, onCelsius}) {
+/** The theme row. */
+function ThemeRow({theme, themeName, onDark, onLight}) {
   return (
     <View style={{gap: 9}}>
-      <Label theme={THEME} text="UNITS" />
+      <Label theme={theme} text="THEME" />
       <View style={{flexDirection: 'row', gap: 4}}>
-        <Segment label="°F" on={unit === 'F'} onPress={onFahrenheit} />
-        <Segment label="°C" on={unit === 'C'} onPress={onCelsius} />
+        <Segment
+          theme={theme}
+          label="DARK"
+          on={themeName === 'dark'}
+          onPress={onDark}
+        />
+        <Segment
+          theme={theme}
+          label="LIGHT"
+          on={themeName === 'light'}
+          onPress={onLight}
+        />
       </View>
     </View>
   );
 }
 
-/** The sheet with units only, for a panel too narrow for the network column. */
+/** The units row. */
+function Units({theme, unit, onFahrenheit, onCelsius}) {
+  return (
+    <View style={{gap: 9}}>
+      <Label theme={theme} text="UNITS" />
+      <View style={{flexDirection: 'row', gap: 4}}>
+        <Segment
+          theme={theme}
+          label="°F"
+          on={unit === 'F'}
+          onPress={onFahrenheit}
+        />
+        <Segment
+          theme={theme}
+          label="°C"
+          on={unit === 'C'}
+          onPress={onCelsius}
+        />
+      </View>
+    </View>
+  );
+}
+
+/** The sheet with theme and units only, for a panel too narrow for the network column. */
 export function CompactSettings({
   visible,
+  theme,
+  themeName,
+  onDark,
+  onLight,
   unit,
   onFahrenheit,
   onCelsius,
   onClose,
 }) {
   return (
-    <Modal visible={visible} backdropColor={THEME.scrim} style={OVERLAY}>
+    <Modal visible={visible} backdropColor={theme.scrim} style={OVERLAY}>
       <View
         style={{
           width: COMPACT_WIDTH,
-          backgroundColor: THEME.surface,
+          backgroundColor: theme.surface,
           borderWidth: 1,
-          borderColor: THEME.line,
+          borderColor: theme.line,
           borderRadius: 16,
           padding: 22,
           gap: 20,
         }}>
-        <SheetHeader onClose={onClose} />
-        <Units unit={unit} onFahrenheit={onFahrenheit} onCelsius={onCelsius} />
+        <SheetHeader theme={theme} onClose={onClose} />
+        <ThemeRow
+          theme={theme}
+          themeName={themeName}
+          onDark={onDark}
+          onLight={onLight}
+        />
+        <Units
+          theme={theme}
+          unit={unit}
+          onFahrenheit={onFahrenheit}
+          onCelsius={onCelsius}
+        />
       </View>
     </Modal>
   );
 }
 
-/** The sheet with the network column beside the units, and the Wi-Fi and time-zone pages it opens. */
+/** The sheet with the network column beside the theme and units, and the Wi-Fi and time-zone pages it opens. */
 export function WideSettings({
   visible,
+  theme,
+  themeName,
+  onDark,
+  onLight,
   unit,
   onFahrenheit,
   onCelsius,
@@ -360,23 +410,30 @@ export function WideSettings({
   } = useNetwork();
 
   return (
-    <Modal visible={visible} backdropColor={THEME.scrim} style={OVERLAY}>
+    <Modal visible={visible} backdropColor={theme.scrim} style={OVERLAY}>
       {/* The sheet. */}
       <View
         style={{
           display: page === '' ? 'flex' : 'none',
           width: Wifi.available ? WIDE_WIDTH : COMPACT_WIDTH,
-          backgroundColor: THEME.surface,
+          backgroundColor: theme.surface,
           borderWidth: 1,
-          borderColor: THEME.line,
+          borderColor: theme.line,
           borderRadius: 16,
           padding: 22,
           gap: 20,
         }}>
-        <SheetHeader onClose={onClose} />
+        <SheetHeader theme={theme} onClose={onClose} />
         <View style={{flexDirection: 'row', gap: 28}}>
           <View style={{width: 296, gap: 20}}>
+            <ThemeRow
+              theme={theme}
+              themeName={themeName}
+              onDark={onDark}
+              onLight={onLight}
+            />
             <Units
+              theme={theme}
               unit={unit}
               onFahrenheit={onFahrenheit}
               onCelsius={onCelsius}
@@ -385,13 +442,13 @@ export function WideSettings({
           {Wifi.available ? (
             <View style={{width: 296, gap: 20}}>
               <SettingRow
-                theme={THEME}
+                theme={theme}
                 label="WI-FI"
                 value={wifiLine}
                 onPress={() => openWifi()}
               />
               <SettingRow
-                theme={THEME}
+                theme={theme}
                 label="TIME ZONE"
                 value={ZONES[zoneIndex].name}
                 onPress={() => openZone()}
@@ -407,20 +464,20 @@ export function WideSettings({
           display: page === 'wifi' && pendingSsid === '' ? 'flex' : 'none',
           width: PAGE_WIDTH,
           height: PAGE_HEIGHT,
-          backgroundColor: THEME.surface,
+          backgroundColor: theme.surface,
           borderWidth: 1,
-          borderColor: THEME.line,
+          borderColor: theme.line,
           borderRadius: 16,
           padding: PAGE_PADDING,
           gap: GAP,
         }}>
-        <Header theme={THEME} title="WI-FI  •  " detail={wifiLine}>
-          <Button theme={THEME} label="RESCAN" onPress={() => scan()} />
+        <Header theme={theme} title="WI-FI  •  " detail={wifiLine}>
+          <Button theme={theme} label="RESCAN" onPress={() => scan()} />
           {connectedSsid !== '' ? (
-            <Button theme={THEME} label="FORGET" onPress={() => forget()} />
+            <Button theme={theme} label="FORGET" onPress={() => forget()} />
           ) : null}
           <Button
-            theme={THEME}
+            theme={theme}
             label="DONE"
             strong
             onPress={() => setPage('')}
@@ -433,19 +490,19 @@ export function WideSettings({
                 style={{
                   fontSize: 10,
                   letterSpacing: 1,
-                  color: THEME.accents.heat,
+                  color: theme.accents.heat,
                 }}>
                 {wifiError}
               </Text>
             ) : null}
-            {scanning ? <Label theme={THEME} text="SCANNING..." /> : null}
+            {scanning ? <Label theme={theme} text="SCANNING..." /> : null}
             {!scanning && networks.length === 0 ? (
-              <Label theme={THEME} text="NO NETWORKS FOUND" />
+              <Label theme={theme} text="NO NETWORKS FOUND" />
             ) : null}
             {networks.map(network => (
               <NetworkRow
                 key={network.ssid}
-                theme={THEME}
+                theme={theme}
                 accessPoint={network}
                 connected={network.ssid === connectedSsid}
                 onPress={() => pickNetwork(network.ssid, network.secure)}
@@ -471,20 +528,20 @@ export function WideSettings({
           style={{
             width: PAGE_WIDTH,
             height: PASSWORD_PAGE_HEIGHT,
-            backgroundColor: THEME.surface,
+            backgroundColor: theme.surface,
             borderWidth: 1,
-            borderColor: THEME.line,
+            borderColor: theme.line,
             borderRadius: 16,
             padding: PAGE_PADDING,
             gap: GAP,
           }}>
-          <Header theme={THEME} title="PASSWORD FOR " detail={pendingSsid}>
+          <Header theme={theme} title="PASSWORD FOR " detail={pendingSsid}>
             <Button
-              theme={THEME}
+              theme={theme}
               label="CANCEL"
               onPress={() => setPendingSsid('')}
             />
-            <Button theme={THEME} label="JOIN" strong onPress={() => join()} />
+            <Button theme={theme} label="JOIN" strong onPress={() => join()} />
           </Header>
           <View style={{flexDirection: 'row', alignItems: 'center', gap: 10}}>
             <TextInput
@@ -496,7 +553,7 @@ export function WideSettings({
               }}
               onSubmitEditing={() => join()}
               placeholder="Tap to type the password"
-              placeholderTextColor={THEME.dim}
+              placeholderTextColor={theme.dim}
               style={{
                 flex: 1,
                 height: 44,
@@ -504,12 +561,12 @@ export function WideSettings({
                 paddingLeft: 12,
                 paddingRight: 12,
                 fontSize: 16,
-                color: THEME.foreground,
-                backgroundColor: THEME.trackBackground,
+                color: theme.foreground,
+                backgroundColor: theme.trackBackground,
               }}
             />
             <Button
-              theme={THEME}
+              theme={theme}
               label={showPassword ? 'HIDE' : 'SHOW'}
               onPress={() => setShowPassword(!showPassword)}
             />
@@ -518,7 +575,7 @@ export function WideSettings({
             style={{
               fontSize: 10,
               letterSpacing: 1,
-              color: passwordError !== '' ? THEME.accents.heat : THEME.dim,
+              color: passwordError !== '' ? theme.accents.heat : theme.dim,
             }}>
             {passwordError !== '' ? passwordError : 'SAVED ONCE IT CONNECTS'}
           </Text>
@@ -531,16 +588,16 @@ export function WideSettings({
           display: page === 'zone' ? 'flex' : 'none',
           width: PAGE_WIDTH,
           height: PAGE_HEIGHT,
-          backgroundColor: THEME.surface,
+          backgroundColor: theme.surface,
           borderWidth: 1,
-          borderColor: THEME.line,
+          borderColor: theme.line,
           borderRadius: 16,
           padding: PAGE_PADDING,
           gap: GAP,
         }}>
-        <Header theme={THEME} title="TIME ZONE" detail="">
+        <Header theme={theme} title="TIME ZONE" detail="">
           <Button
-            theme={THEME}
+            theme={theme}
             label="DONE"
             strong
             onPress={() => setPage('')}
@@ -553,7 +610,7 @@ export function WideSettings({
                 style={{
                   fontSize: 10,
                   letterSpacing: 1,
-                  color: THEME.accents.heat,
+                  color: theme.accents.heat,
                 }}>
                 {zoneError}
               </Text>
@@ -571,22 +628,22 @@ export function WideSettings({
                   paddingRight: 14,
                   backgroundColor:
                     index === zoneIndex
-                      ? THEME.foreground
-                      : THEME.trackBackground,
+                      ? theme.foreground
+                      : theme.trackBackground,
                 }}>
                 <Text
                   style={{
                     flex: 1,
                     fontSize: 16,
                     color:
-                      index === zoneIndex ? THEME.background : THEME.foreground,
+                      index === zoneIndex ? theme.background : theme.foreground,
                   }}>
                   {zone.name}
                 </Text>
                 <Text
                   style={{
                     fontSize: 12,
-                    color: index === zoneIndex ? THEME.background : THEME.dim,
+                    color: index === zoneIndex ? theme.background : theme.dim,
                   }}>
                   UTC{zone.utc}
                 </Text>
