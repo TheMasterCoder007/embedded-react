@@ -306,9 +306,21 @@ const counter = new Counter(2);
   call `super(…)`, and nothing else. A field can hold an instance, passed in or made in place:
   `bus = new Bus()`.
 - Each field that is set gets a slot, typed from its starting value as a state is: a number, a boolean, a string,
-  or an object of those. It keeps that kind, and needs a starting value where it is declared or in the
-  constructor. A field nothing sets is a constant, which folds wherever a constant can go, a `StyleSheet`
+  an object of those, or a list of them. It keeps that kind, and needs a starting value where it is declared or in
+  the constructor. A field nothing sets is a constant, which folds wherever a constant can go, a `StyleSheet`
   included, and can hold an array.
+- A field that holds an array of numbers, strings, booleans or flat objects is a list, with the list cap
+  (`ER_AOT_LIST_CAP`) and rows that are fixed when it starts, as a list state's are. It takes `push(item)`, `pop()`,
+  `shift()`, `splice(n, 1)`, `sort(…)`, `items[n] = item`, `items[n].done = true`, `length = n`, and being set to
+  anything a list state's setter takes: `this.todos = this.todos.filter(todo => !todo.done)`. Each change is a
+  statement of its own. A full list drops the item and logs the limit to raise.
+- Render reads a list field as it reads a list state: `map`, `filter`, a sort, `length` and `items[i]`.
+- A field that starts as `[]` holds values when values are added to it, and its rows are worked out from them, so
+  the compiler must be able to tell each one's kind: a literal, a state, a constant, another field, a method's
+  argument given one of those, or what is worked out from them. One that is given functions holds callbacks (see
+  below), and one given both is refused.
+- A method's argument that reads a field is read once, before the method runs, as JavaScript reads it. In a
+  statement that calls two methods, keep such an argument in a `const` first.
 - A method compiles as a helper does (see Handlers), once for each instance that calls it, so it can't call itself.
   Getters and setters, `#private` fields, `private`, `readonly`, `static`, `extends` and `super.method()` work. A
   function kept in a field, `flip = () => { … }`, can be passed as a handler: `onPress={toggle.flip}`. A method
@@ -331,8 +343,9 @@ const counter = new Counter(2);
 - Which instance a prop or a context holds is settled at build time. A choice the app makes as it runs,
   `dark ? darkTheme : lightTheme`, is refused: pass one instance and keep what changes in a field of it.
 
-Not supported: `new` in a handler, a loop or render; passing an instance to a function as an argument; and a
-class declared inside a function.
+Not supported: `new` in a handler, a loop or render; passing an instance to a function as an argument; a class
+declared inside a function; an array inside a list field's item; and `unshift`, `reverse` and `fill` on a list
+field.
 
 ### Callbacks stored in a field
 
@@ -370,7 +383,7 @@ useEffect(() => {
 }, [step]);
 ```
 
-- A field that starts as `[]` holds callbacks, up to `ER_AOT_LIST_CAP` of them. A full one drops the callback and
+- A field that starts as `[]` and is given functions holds callbacks, up to `ER_AOT_LIST_CAP` of them. A full one drops the callback and
   logs the limit to raise, as a full list does. It takes `push`, `indexOf`, `splice(n, 1)`, `filter`, `forEach`,
   `for…of`, `.length`, and being set to `[]`, `[...handlers, handler]` or a filter of itself. Callbacks are
   compared by reference: `each !== handler`. Keep an `indexOf` in a `const` of its own, then test it:

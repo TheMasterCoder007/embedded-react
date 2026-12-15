@@ -19,6 +19,13 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   first in a `const` or `useMemo`.
 - Flow B compiles a `const` in a component body worked out from state or props, such as `const doubled = count * 2`,
   without `useMemo`.
+- Flow B keeps a list of values in a class field, such as a todo store's todos, changed with `push`, `splice` and
+  the other array methods and rendered with `map`.
+
+### Fixed
+
+- Flow B reads a method's argument once, before the method runs, so a method that changes a field the argument
+  reads gets the value it was called with.
 
 ## [0.29.0] - 2026-12-15
 ### Added

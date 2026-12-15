@@ -76,6 +76,8 @@ import {
   mapCallOf,
   storedCallOf,
 } from './stored-callbacks.mts';
+import {listFieldChangeOf} from './list-fields.mts';
+import {methodOf} from './classes.mts';
 import {switchAsIf} from './switch-cases.mts';
 import {isReturnSet, updaterStatements} from './updaters.mts';
 import {
@@ -141,6 +143,7 @@ import {
   SCROLL_POSITION_FIELDS,
 } from './scroll-to.mts';
 import {armedFlag} from './ir/functions.mts';
+import {types} from '@babel/core';
 import type * as t from '@babel/types';
 import type {Out} from './out.mts';
 import type {IrExpr, NativeType} from './ir/expressions.mts';
@@ -964,7 +967,7 @@ function lowerListOp(
   listState: ListState,
   nextList: t.CallExpression['arguments'][number],
   environment: Env,
-  listName = listState.name,
+  listName = listState.field ? listState.slotName : listState.name,
 ): IrStmt[] {
   const {capacity: capacity, struct} = listState;
 
@@ -2209,6 +2212,191 @@ function inlineReducer(
 }
 
 /**
+ * Whether an expression reads what changes at once: a field, or a ref's `current`.
+ *
+ * @param node  The expression.
+ *
+ * @returns Whether it does.
+ */
+function readsChanging(node: t.Node): boolean {
+  // A field is kept as `store::count`, a name no local can have.
+  if (node.type === 'Identifier') return node.name.includes('::');
+  if (
+    node.type === 'MemberExpression' &&
+    !node.computed &&
+    node.property.type === 'Identifier' &&
+    node.property.name === 'current'
+  ) {
+    return true;
+  }
+  if (isFn(node)) return false;
+  return (types.VISITOR_KEYS[node.type] ?? []).some(key => {
+    const child = (node as unknown as Record<string, unknown>)[key];
+    return (Array.isArray(child) ? child : [child]).some(
+      each =>
+        each !== null &&
+        typeof each === 'object' &&
+        typeof (each as t.Node).type === 'string' &&
+        readsChanging(each as t.Node),
+    );
+  });
+}
+
+/**
+ * Whether an argument that reads a field can be held in a const: it gives a number, a boolean or a string, not a
+ * list, an object or a function.
+ *
+ * @param node  The argument.
+ * @param environment  The expression environment.
+ *
+ * @returns Whether it can.
+ */
+function holdsScalar(node: t.Node, environment: Env): boolean {
+  switch (node.type) {
+    case 'Identifier':
+      return environment.state.get(node.name)?.kind === 'scalar';
+    case 'MemberExpression': {
+      if (
+        node.computed &&
+        node.object.type === 'Identifier' &&
+        environment.state.get(node.object.name)?.kind === 'list'
+      ) {
+        const list = environment.state.get(node.object.name) as ListState;
+        return Boolean(list.struct.plain);
+      }
+      return !node.computed || node.object.type !== 'MemberExpression';
+    }
+    case 'ObjectExpression':
+    case 'ArrayExpression':
+    case 'SpreadElement':
+      return false;
+    default:
+      return !isFn(node);
+  }
+}
+
+/** Counts the locals made to hold a method's arguments. */
+let heldCount = 0;
+
+/**
+ * A statement whose method call has arguments that read a field or a ref, with each held in a const before it. A
+ * method's parameters stand for what they are passed, and a field changes as soon as it is set, so its body would
+ * read the field again after changing it. Only a statement with one method call is changed, as holding the
+ * arguments of a later call would read them before an earlier one ran.
+ *
+ * @param statement  The statement.
+ * @param environment  The expression environment.
+ *
+ * @returns The consts and the statement, or null when nothing needs holding.
+ */
+function heldArguments(
+  statement: t.Statement,
+  environment: Env,
+): t.Statement[] | null {
+  const evaluated =
+    statement.type === 'ExpressionStatement'
+      ? statement.expression
+      : statement.type === 'ReturnStatement'
+        ? statement.argument
+        : statement.type === 'VariableDeclaration' &&
+            statement.declarations.length === 1
+          ? statement.declarations[0].init
+          : null;
+  if (!evaluated) return null;
+
+  // The method calls the statement makes, outside functions written in it and other calls' arguments.
+  const calls: t.CallExpression[] = [];
+  const visit = (node: t.Node): void => {
+    if (isFn(node)) return;
+    if (
+      node.type === 'CallExpression' &&
+      node.callee.type === 'Identifier' &&
+      methodOf(node.callee.name) !== undefined
+    ) {
+      calls.push(node);
+      return;
+    }
+    for (const key of types.VISITOR_KEYS[node.type] ?? []) {
+      const child = (node as unknown as Record<string, unknown>)[key];
+      for (const each of Array.isArray(child) ? child : [child]) {
+        if (each && typeof each === 'object' && 'type' in each) {
+          visit(each as t.Node);
+        }
+      }
+    }
+  };
+  visit(evaluated);
+  if (calls.length !== 1) return null;
+  const [call] = calls;
+  const callee = call.callee as t.Identifier;
+
+  const declarations: t.Statement[] = [];
+  const callArguments = call.arguments.map((argument, index) => {
+    if (
+      argument.type === 'SpreadElement' ||
+      !readsChanging(argument) ||
+      !holdsScalar(argument, environment)
+    ) {
+      return argument;
+    }
+    const name = `${callee.name}@argument${index + 1}#${heldCount++}`;
+    declarations.push({
+      type: 'VariableDeclaration',
+      kind: 'const',
+      declarations: [
+        {
+          type: 'VariableDeclarator',
+          id: {type: 'Identifier', name},
+          init: argument,
+        },
+      ],
+      loc: argument.loc,
+    } as t.VariableDeclaration);
+    return {type: 'Identifier', name, loc: argument.loc} as t.Identifier;
+  });
+  if (!declarations.length) return null;
+  // The statement is shared by every call of the function it is in, so the call is replaced in a copy.
+  return [
+    ...declarations,
+    replacedOnPath(statement, call, {...call, arguments: callArguments}),
+  ];
+}
+
+/**
+ * A node with one node under it replaced, copying only the nodes on the way to it.
+ *
+ * @param node  The node.
+ * @param target  The node to replace.
+ * @param replacement  What takes its place.
+ *
+ * @returns The node, or a copy of it.
+ */
+function replacedOnPath<Node extends t.Node>(
+  node: Node,
+  target: t.Node,
+  replacement: t.Node,
+): Node {
+  if ((node as t.Node) === target) return replacement as Node;
+  let copy: Node | null = null;
+  for (const key of types.VISITOR_KEYS[node.type] ?? []) {
+    const child = (node as unknown as Record<string, unknown>)[key];
+    const replace = (each: unknown): unknown =>
+      each && typeof each === 'object' && 'type' in each
+        ? replacedOnPath(each as t.Node, target, replacement)
+        : each;
+    const next = Array.isArray(child) ? child.map(replace) : replace(child);
+    const isChanged = Array.isArray(child)
+      ? child.some((each, index) => each !== (next as unknown[])[index])
+      : next !== child;
+    if (isChanged) {
+      copy ??= {...node};
+      (copy as unknown as Record<string, unknown>)[key] = next;
+    }
+  }
+  return copy ?? node;
+}
+
+/**
  * Inlines a handler-statement call to a function: binds the call's args to its params, then lowers its body here,
  * in the current context. A helper's body is lowered in the current env and state; a function written elsewhere
  * (a prop, a context value, one written in a handler) in the env and state it was written in. A `return` in it
@@ -2639,6 +2827,12 @@ function lowerHandlerExprImpl(
     lowerStoreMethod(expression, environment, state, context);
   if (stored) return stored;
 
+  // `todos.push(todo)` on a list field: its setter given the new list.
+  const listChange = listFieldChangeOf(expression, environment);
+  if (listChange) {
+    return lowerHandlerExprImpl(listChange, environment, state, context);
+  }
+
   // `onDone?.()`: the function it names, or nothing when the prop or context value holds none.
   if (
     expression.type === 'OptionalCallExpression' &&
@@ -2716,6 +2910,18 @@ function lowerHandlerExprImpl(
       lowerSetter(setterCall, targetState, environment, state, context),
       new Set(slots.filter(slot => slot !== undefined)),
     );
+  }
+  if (targetState.kind === 'list' && targetState.field) {
+    // The list is named `store::todos` inside; its errors show it as the app writes it.
+    try {
+      return lowerSetter(setterCall, targetState, environment, state, context);
+    } catch (error) {
+      const aot = error as AotError;
+      if (typeof aot.message === 'string' && aot.message.startsWith('AOT:')) {
+        aot.message = aot.message.replaceAll('::', '.');
+      }
+      throw error;
+    }
   }
   return lowerSetter(setterCall, targetState, environment, state, context);
 }
@@ -3326,6 +3532,15 @@ export function lowerStmts(
     statementIndex++
   ) {
     settle();
+    // A method's arguments that read a field are read before its body runs.
+    const held = heldArguments(statements[statementIndex], environment);
+    if (held) {
+      statements = [
+        ...statements.slice(0, statementIndex),
+        ...held,
+        ...statements.slice(statementIndex + 1),
+      ];
+    }
     const statement = statements[statementIndex];
     from = lowered.length;
     location = startOf(statement);
