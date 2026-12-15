@@ -778,6 +778,29 @@ const SCENARIOS: Scenario[] = [
     taps: '32,76 84,76 84,76 32,104 32,104',
     flowA: true,
   },
+  // Plain consts worked out from state, read in text, a style, an `&&`, a handler, an effect and a child.
+  {
+    name: 'render-constants',
+    file: fixture('render-constants'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // Three presses and a save: doubled 6, low, saved 6, and the child's triple 9 in yellow.
+  {
+    name: 'render-constants-odd',
+    file: fixture('render-constants'),
+    screen: PORTRAIT,
+    taps: '32,20 32,20 32,20 84,20',
+    flowA: true,
+  },
+  // Then one more: doubled 8, high on a wide red bar, big, saved still 6, peak 8 from the effect, triple 12.
+  {
+    name: 'render-constants-big',
+    file: fixture('render-constants'),
+    screen: PORTRAIT,
+    taps: '32,20 32,20 32,20 84,20 32,20',
+    flowA: true,
+  },
   // An event bus with async handlers: theme, then the service's count of changes and the bus's count of sends.
   {name: 'async', file: fixture('async'), screen: PORTRAIT, flowA: true},
   // Two theme changes and one more: dark, 3 changes, 3 sent.

@@ -23,11 +23,13 @@
 
 import {shapeOf, walkedEntries, walkedKind} from './typing.mts';
 import {aotError} from './diagnostics.mts';
+import type {AotError} from './diagnostics.mts';
 import {bindConst, declaredNames, isFn, memoHelperName} from './collect.mts';
 import {patternNames} from './updaters.mts';
 import {holdsFunction} from './helper-values.mts';
 import {
   bindBuiltValue,
+  buildsText,
   constantListOf,
   fieldType,
   lowerExprWide,
@@ -39,6 +41,7 @@ import {
   evalStatic,
   foldScope,
   hasBinding,
+  RefusedValue,
   rethrowFoldLimit,
   setBinding,
 } from './static-eval.mts';
@@ -750,6 +753,9 @@ export function bindRenderValues(
       } else {
         bindBuiltValue({...declarator, init}, environment);
         keepHeld();
+        if (id.type === 'Identifier') {
+          bindRenderConst(id.name, init, environment);
+        }
       }
     }
   }
@@ -1015,6 +1021,139 @@ function bindMemo(
   if (unknown) throw unknown.error();
   environment.locals.set(name, lowerLocal(expression, environment));
   delete scope[name]; // a runtime binding beats a module const of its name in every fold
+}
+
+/**
+ * Binds a `const` of a component body worked out from state, props and other such consts: every read of it is its
+ * expression, as a memo's is. One that builds text is built where it is shown; one that can't be worked out is
+ * refused by name where it is read.
+ *
+ * @param name  The const's name.
+ * @param init  What it is set to.
+ * @param environment  The component's environment, which takes the binding.
+ */
+function bindRenderConst(
+  name: string,
+  init: t.Expression,
+  environment: Env,
+): void {
+  const scope = environment.constants;
+  if (
+    hasBinding(scope, name) ||
+    environment.locals.has(name) ||
+    environment.state.has(name) ||
+    environment.helpers.has(name) ||
+    environment.callbacks.has(name) ||
+    environment.refs?.has(name) ||
+    environment.animations?.has(name) ||
+    environment.pans?.has(name) ||
+    environment.heldObjects?.has(name) ||
+    !mayBeWorkedOut(init)
+  ) {
+    return;
+  }
+  if (buildsText(init, environment)) {
+    setBinding(
+      scope,
+      name,
+      new RefusedValue(
+        `AOT: the const "${name}" builds text, which can only be shown`,
+        'show it in a <Text>, or set a string state or a <TextInput value> with it.',
+        {node: init, environment},
+      ),
+    );
+    return;
+  }
+  try {
+    environment.locals.set(name, lowerLocal(init, environment));
+  } catch (error) {
+    rethrowFoldLimit(error);
+    const reason = (error as Error).message.replace(/^AOT: /, '');
+    setBinding(
+      scope,
+      name,
+      new RefusedValue(
+        `AOT: the const "${name}" can't be worked out as the app runs: ${reason}`,
+        (error as AotError).aotHint ??
+          'work it out from state, props and other consts with numbers, booleans and strings.',
+      ),
+    );
+  }
+}
+
+/**
+ * Whether an expression may be a number, a boolean or a string worked out as the app runs: not a function, an
+ * element, a hook, an instance or an array or object, which are bound elsewhere.
+ *
+ * @param expression  The expression.
+ *
+ * @returns True when it may be.
+ */
+function mayBeWorkedOut(expression: t.Expression): boolean {
+  let root: t.Node = expression;
+  while (
+    root.type === 'TSAsExpression' ||
+    root.type === 'TSSatisfiesExpression' ||
+    root.type === 'TSNonNullExpression' ||
+    root.type === 'ParenthesizedExpression' ||
+    root.type === 'MemberExpression'
+  ) {
+    root = root.type === 'MemberExpression' ? root.object : root.expression;
+  }
+  if (
+    isFn(root) ||
+    root.type === 'NewExpression' ||
+    root.type === 'ObjectExpression' ||
+    root.type === 'ArrayExpression' ||
+    root.type === 'AwaitExpression' ||
+    holdsElement(expression)
+  ) {
+    return false;
+  }
+  if (root.type !== 'CallExpression') return true;
+  const callee = root.callee;
+  const calleeName =
+    callee.type === 'Identifier'
+      ? callee.name
+      : callee.type === 'MemberExpression' &&
+          callee.property.type === 'Identifier'
+        ? callee.property.name
+        : '';
+  const owner =
+    callee.type === 'MemberExpression' && callee.object.type === 'Identifier'
+      ? callee.object.name
+      : '';
+  return (
+    !/^use[A-Z0-9]/.test(calleeName) &&
+    owner !== 'Animated' &&
+    owner !== 'PanResponder' &&
+    owner !== 'StyleSheet'
+  );
+}
+
+/**
+ * Whether an expression holds an element anywhere.
+ *
+ * @param node  The expression.
+ *
+ * @returns True when it does.
+ */
+function holdsElement(node: t.Node): boolean {
+  if (node.type === 'JSXElement' || node.type === 'JSXFragment') return true;
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'loc' || key === 'extra' || key.endsWith('Comments')) continue;
+    for (const child of Array.isArray(value) ? value : [value]) {
+      if (
+        child &&
+        typeof child === 'object' &&
+        'type' in child &&
+        holdsElement(child as t.Node)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**

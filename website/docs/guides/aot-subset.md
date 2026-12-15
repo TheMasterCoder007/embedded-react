@@ -85,6 +85,11 @@ while the code that breaks it is still one line.
 - `useState`, `setState` (including the updater form), `useEffect` with an array-literal dependency
   list and an optional cleanup as its last statement, `useRef`, `useCallback`, `useMemo`, and
   `useAnimatedValue` with a constant initial value (every `Animated` call drives one).
+- A `const` in a component body worked out from state, props and other such consts, `const doubled = count * 2`
+  or `const label = count > 3 ? 'high' : 'low'`, is its expression wherever it is read: text, styles, conditions,
+  handlers and effects. One that builds text, `const line = 'n=' + count`, is shown in a `<Text>`, a string state or a
+  `<TextInput value>`, and refused anywhere else. One that can't be worked out is refused by name where it is read.
+  A `let` reassigned in render is not supported.
 - `useMemo` can have a block body, worked out like a helper that returns a value (see Handlers): locals, `if`,
   `switch`, loops and a `return` on every path. An updater can have a block body too:
   `setN(v => { const next = v + 1; if (next > 9) return 0; return next; })`. It can use locals, branches, and loops,

@@ -3765,6 +3765,24 @@ function lowerTextParts(
     return {isString: true, parts};
   }
 
+  // A const that builds text is that text, built where it is shown.
+  const bound =
+    node.type === 'Identifier' &&
+    !environment.locals.has(node.name) &&
+    !environment.state.has(node.name) &&
+    hasBinding(environment.constants, node.name)
+      ? environment.constants[node.name]
+      : undefined;
+  if (bound instanceof RefusedValue && bound.text) {
+    const {text} = bound;
+    return lowerTextParts(
+      text.node,
+      text.environment,
+      foldScope(text.environment, text.environment.constants),
+      isOperand,
+    );
+  }
+
   // A helper that returns text on its only path is that text, built where it is called.
   const returned = returnedExpression(node, environment);
   if (returned) {
