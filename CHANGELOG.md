@@ -24,6 +24,10 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   context, a prop, a `const` or a hook's result.
 - The thermostat demo's Flow B build switches between its dark and light themes.
 
+### Changed
+
+- Flow B packages are now format minor 32. Firmware built before this version does not load them.
+
 ## [0.28.0] - 2026-12-13
 
 ### Added
