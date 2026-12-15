@@ -26,9 +26,8 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 import {traverse} from '@babel/core';
-import {isFn} from './collect.mts';
 import {aotError} from './diagnostics.mts';
-import {hidesFunction} from './helper-values.mts';
+import {holdsFunction} from './helper-values.mts';
 import {evalStatic} from './static-eval.mts';
 import {attrExpr} from './style-text.mts';
 import {bindProp, propDescriptorOf} from './control-flow.mts';
@@ -271,6 +270,15 @@ export function providedEnvironment(
     value = attrExpr(attribute) as t.Expression;
   }
 
+  // An object built in render that holds a function is read as written, as one written in place is.
+  if (
+    value?.type === 'Identifier' &&
+    !environment.locals.has(value.name) &&
+    !environment.state.has(value.name)
+  ) {
+    value = environment.heldObjects?.get(value.name) ?? value;
+  }
+
   const providers = new Map(environment.providers);
   providers.set(context, {value, scope, environment, state});
   return {...environment, providers};
@@ -391,19 +399,7 @@ function functionKeyOf(provider: Provider): string | null {
         : property.key.type === 'Identifier' && !property.computed
           ? property.key.name
           : null;
-    if (!key) continue;
-    if (property.type === 'ObjectMethod') return key;
-    const held = property.value;
-    if (isFn(held)) return key;
-    if (
-      held.type === 'Identifier' &&
-      !hidesFunction(held.name, environment) &&
-      (environment.callbacks?.has(held.name) ||
-        environment.helpers?.has(held.name) ||
-        environment.functionProps?.has(held.name))
-    ) {
-      return key;
-    }
+    if (key && holdsFunction(property, environment)) return key;
   }
   return null;
 }

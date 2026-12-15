@@ -25,7 +25,7 @@ import type {IrStmt} from '../compiler/ir/statements.mts';
 const SCREEN = {filename: 'App.tsx', screen: {width: 240, height: 320}};
 
 const HEAD =
-  "import {createContext, useCallback, useContext, useEffect, useState} from 'react';\n" +
+  "import {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';\n" +
   "import {Pressable, Text, View} from 'embedded-react';\n";
 
 /** An app with `before` at module level, the states `done` and `dark`, and `jsx` in its View. */
@@ -295,6 +295,24 @@ describe('a function from a context', () => {
     ).toEqual([['done']]);
   });
 
+  it('compiles from an object the provider builds by name, with useMemo or without', () => {
+    for (const build of [
+      '  const counter = {count: done, bump: (by: number) => setDone(done + by)};',
+      '  const bump = (by: number) => setDone(done + by);\n' +
+        '  const counter = useMemo(() => ({count: done, bump}), [done]);',
+    ]) {
+      expect(
+        handlersOf(
+          appOf(
+            CONTEXT,
+            '<Counter.Provider value={counter}><B /><Text>{counter.count}</Text></Counter.Provider>',
+            build,
+          ),
+        ),
+      ).toEqual([['done']]);
+    }
+  });
+
   it('is refused by name when the provider gives none', () => {
     expect(failure(appOf(CONTEXT, '<B />'))).toContain(
       'AOT: "bump" from context "Counter" is called, but holds no function',
@@ -321,6 +339,19 @@ describe('a function from a context', () => {
             'function B() { const counter = useContext(Counter); ' +
             'return <Pressable onPress={() => counter.bump()}><Text>+</Text></Pressable>; }',
           "<Counter.Provider value={{['bump']: () => setDone(1)}}><B /></Counter.Provider>",
+        ),
+      ),
+    ).toContain(
+      'AOT: the value of context "Counter" holds the function "bump", so it must be destructured',
+    );
+    expect(
+      failure(
+        appOf(
+          'const Counter = createContext({bump: () => {}});\n' +
+            'function B() { const counter = useContext(Counter); ' +
+            'return <Pressable onPress={() => counter.bump()}><Text>+</Text></Pressable>; }',
+          '<Counter.Provider value={counter}><B /></Counter.Provider>',
+          '  const counter = {bump: () => setDone(1)};',
         ),
       ),
     ).toContain(

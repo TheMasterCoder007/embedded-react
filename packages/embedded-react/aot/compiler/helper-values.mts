@@ -21,6 +21,7 @@
 import {withAlertBase} from './alerts.mts';
 import {aotError} from './diagnostics.mts';
 import {methodOf} from './classes.mts';
+import {isFn} from './collect.mts';
 import {listValueOf, lowerLocal, lowerSource} from './expressions.mts';
 import {objectTreeOf} from './records.mts';
 import {evalStatic, foldScope} from './static-eval.mts';
@@ -137,6 +138,34 @@ export function hidesFunction(name: string, environment: Env): boolean {
   return (
     Boolean(environment.passed?.has(name)) ||
     name in (environment.constants ?? {})
+  );
+}
+
+/**
+ * Whether an object's property holds a function: a method, one written in place, or a name for one.
+ *
+ * @param property  The property.
+ * @param environment  The expression environment where the object is written.
+ *
+ * @returns True when it holds one.
+ */
+export function holdsFunction(
+  property: t.ObjectExpression['properties'][number],
+  environment: Env,
+): boolean {
+  if (property.type === 'ObjectMethod') return true;
+  if (property.type === 'SpreadElement') return false;
+  const held = property.value;
+  if (isFn(held)) return true;
+  return (
+    held.type === 'Identifier' &&
+    !hidesFunction(held.name, environment) &&
+    Boolean(
+      environment.functions?.has(held.name) ||
+      environment.functionProps?.has(held.name) ||
+      environment.callbacks?.has(held.name) ||
+      environment.helpers?.has(held.name),
+    )
   );
 }
 

@@ -24,6 +24,7 @@
 import {shapeOf, walkedEntries, walkedKind} from './typing.mts';
 import {aotError} from './diagnostics.mts';
 import {bindConst, isFn} from './collect.mts';
+import {holdsFunction} from './helper-values.mts';
 import {
   bindBuiltValue,
   constantListOf,
@@ -679,9 +680,32 @@ export function bindRenderValues(
   for (const statement of body.body) {
     if (statement.type !== 'VariableDeclaration') continue;
     for (const declarator of statement.declarations) {
-      const {id, init} = declarator;
+      const {id} = declarator;
+      let {init} = declarator;
       if (!init) continue;
-      const memo = id.type === 'Identifier' ? memos.get(id.name) : undefined;
+      let memo = id.type === 'Identifier' ? memos.get(id.name) : undefined;
+
+      // An object that holds a function is kept as written for a provider, and its other fields bound.
+      const built = memo ?? (statement.kind === 'const' ? init : undefined);
+      if (
+        id.type === 'Identifier' &&
+        built?.type === 'ObjectExpression' &&
+        built.properties.some(property => holdsFunction(property, environment))
+      ) {
+        environment.heldObjects = new Map(environment.heldObjects).set(
+          id.name,
+          built,
+        );
+        const fields: t.ObjectExpression = {
+          ...built,
+          properties: built.properties.filter(
+            property => !holdsFunction(property, environment),
+          ),
+        };
+        if (memo) memo = fields;
+        else init = fields;
+      }
+
       if (memo) {
         bindMemo((id as t.Identifier).name, memo, environment);
         continue;
@@ -697,7 +721,7 @@ export function bindRenderValues(
       ) {
         bindDerivedList(id.name, init, environment);
       } else {
-        bindBuiltValue(declarator, environment);
+        bindBuiltValue({...declarator, init}, environment);
       }
     }
   }
