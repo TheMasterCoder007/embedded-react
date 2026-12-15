@@ -100,6 +100,16 @@ describe('a function prop called from a handler', () => {
     expect(handlersOf(source)).toEqual([['dark', 'done']]);
   });
 
+  it('hides a module-level function of the same name when passed on', () => {
+    const source = appOf(
+      'const onDone = () => {};\n' +
+        caller('onDone();', 'Inner') +
+        '\nfunction Mid({onDone}: any) { return <Inner onDone={onDone} />; }',
+      '<Mid onDone={() => setDone(1)} />',
+    );
+    expect(handlersOf(source)).toEqual([['done']]);
+  });
+
   it('takes a plain function the caller writes', () => {
     const source = appOf(
       caller('onDone();'),
@@ -214,6 +224,18 @@ describe('a function from a context', () => {
             'function B() { const counter = useContext(Counter); ' +
             'return <Pressable onPress={() => counter.bump()}><Text>+</Text></Pressable>; }',
           '<Counter.Provider value={{bump: () => setDone(1)}}><B /></Counter.Provider>',
+        ),
+      ),
+    ).toContain(
+      'AOT: the value of context "Counter" holds the function "bump", so it must be destructured',
+    );
+    expect(
+      failure(
+        appOf(
+          'const Counter = createContext({bump: () => {}});\n' +
+            'function B() { const counter = useContext(Counter); ' +
+            'return <Pressable onPress={() => counter.bump()}><Text>+</Text></Pressable>; }',
+          "<Counter.Provider value={{['bump']: () => setDone(1)}}><B /></Counter.Provider>",
         ),
       ),
     ).toContain(

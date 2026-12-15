@@ -246,6 +246,11 @@ export function propDescriptorOf(
     );
   }
 
+  // A forwarded callback prop keeps its original {node, env, state}, and hides a helper of the same name.
+  if (node.type === 'Identifier' && environment.functionProps?.has(node.name)) {
+    return {isCallback: true, ...environment.functionProps.get(node.name)!};
+  }
+
   if (node.type === 'Identifier' && environment.callbacks?.has(node.name)) {
     return {isCallback: true, node: environment.callbacks.get(node.name)!};
   }
@@ -258,11 +263,6 @@ export function propDescriptorOf(
     !environment.state.has(node.name)
   ) {
     return {isCallback: true, node: environment.helpers.get(node.name)!};
-  }
-
-  // A forwarded callback prop keeps its original {node, env, state}.
-  if (node.type === 'Identifier' && environment.functionProps?.has(node.name)) {
-    return {isCallback: true, ...environment.functionProps.get(node.name)!};
   }
 
   // A list state passes as it is, and so does a list filtered or sorted in render.

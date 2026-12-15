@@ -383,12 +383,12 @@ function functionKeyOf(provider: Provider): string | null {
   const {value, environment} = provider;
   if (value?.type !== 'ObjectExpression') return null;
   for (const property of value.properties) {
-    if (property.type === 'SpreadElement' || property.computed) continue;
+    if (property.type === 'SpreadElement') continue;
     const key =
-      property.key.type === 'Identifier'
-        ? property.key.name
-        : property.key.type === 'StringLiteral'
-          ? property.key.value
+      property.key.type === 'StringLiteral'
+        ? property.key.value
+        : property.key.type === 'Identifier' && !property.computed
+          ? property.key.name
           : null;
     if (!key) continue;
     if (property.type === 'ObjectMethod') return key;
