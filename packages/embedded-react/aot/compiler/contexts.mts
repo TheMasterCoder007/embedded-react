@@ -28,7 +28,7 @@
 import {traverse} from '@babel/core';
 import {aotError} from './diagnostics.mts';
 import {holdsFunction} from './helper-values.mts';
-import {heldObjectNamed, withHeldSpreads} from './list-order.mts';
+import {heldObjectNamed, lastKeysOnly, withHeldSpreads} from './list-order.mts';
 import {evalStatic} from './static-eval.mts';
 import {attrExpr} from './style-text.mts';
 import {bindProp, propDescriptorOf} from './control-flow.mts';
@@ -148,7 +148,10 @@ export function contextsOf(program: t.Program): Map<string, ContextRecord> {
       const argument = (declarator.init as t.CallExpression).arguments[0];
       contexts.set(declarator.id.name, {
         name: declarator.id.name,
-        value: (argument as t.Expression | undefined) ?? null,
+        value:
+          argument?.type === 'ObjectExpression'
+            ? {...argument, properties: lastKeysOnly(argument.properties)}
+            : ((argument as t.Expression | undefined) ?? null),
       });
     }
   }

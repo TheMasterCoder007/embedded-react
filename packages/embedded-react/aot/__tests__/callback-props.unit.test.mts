@@ -455,6 +455,46 @@ describe('a function from a context', () => {
     ).toEqual([['done'], []]);
   });
 
+  it('is refused where a list row names something that object reads', () => {
+    for (const [build, row] of [
+      [
+        '  const bump = (by: number) => setDone(done + by);\n  const counter = {count: done, bump};',
+        'bump',
+      ],
+      [
+        '  const counter = {count: done, bump: (by: number) => setDone(done + by)};',
+        'done',
+      ],
+    ]) {
+      expect(
+        failure(
+          appOf(
+            CONTEXT,
+            `{[7, 8].map(${row} => <Counter.Provider key={${row}} value={counter}><B /></Counter.Provider>)}`,
+            build,
+          ),
+        ),
+      ).toContain(
+        `AOT: the object "counter" reads "${row}", which names something else where "counter" is used`,
+      );
+    }
+  });
+
+  it('takes the last of two keys in the default value', () => {
+    expect(
+      failure(
+        appOf(
+          'const Counter = createContext<any>({bump: () => {}, bump: 0});\n' +
+            'function B() { const {bump} = useContext(Counter); ' +
+            'return <Pressable onPress={() => bump?.()}><Text>+</Text></Pressable>; }',
+          '<B />',
+        ),
+      ),
+    ).toContain(
+      '"bump" from context "Counter" is called, but holds no function',
+    );
+  });
+
   it('is refused by name when the provider gives none', () => {
     expect(failure(appOf(CONTEXT, '<B />'))).toContain(
       'AOT: "bump" from context "Counter" is called, but holds no function',

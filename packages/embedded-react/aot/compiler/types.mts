@@ -542,10 +542,13 @@ export interface Env {
   /** The names the component being inlined was given, as props or from a context: what each is, for errors. */
   passed?: Map<string, string>;
   /**
-   * Objects the component builds in render that hold a function, by name, as written, with what the name is bound
-   * to: a provider reads them where the name is still bound to that.
+   * Objects the component builds in render that hold a function, by name, as written, with what the name and each
+   * name the object reads are bound to: a provider reads them where those are still bound the same.
    */
-  heldObjects?: Map<string, {node: t.ObjectExpression; bound: unknown}>;
+  heldObjects?: Map<
+    string,
+    {node: t.ObjectExpression; bound: unknown; reads: Map<string, unknown[]>}
+  >;
   /** Namespaces the handlers an inlined component instance emits. */
   callbackPrefix?: string;
   /** The handler's event parameter, whose touch fields read EREventData. */
