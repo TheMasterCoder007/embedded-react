@@ -795,7 +795,29 @@ export function withHeldSpreads(
     changed = true;
     return held.properties;
   });
-  return changed ? {...object, properties} : object;
+  if (!changed) return object;
+
+  // A later key wins, as in JavaScript: an earlier property of the same key is dropped.
+  const keyOf = (property: t.ObjectExpression['properties'][number]) =>
+    property.type === 'SpreadElement'
+      ? null
+      : property.key.type === 'StringLiteral'
+        ? property.key.value
+        : property.key.type === 'Identifier' && !property.computed
+          ? property.key.name
+          : null;
+  const lastAt = new Map<string, number>();
+  properties.forEach((property, index) => {
+    const key = keyOf(property);
+    if (key !== null) lastAt.set(key, index);
+  });
+  return {
+    ...object,
+    properties: properties.filter((property, index) => {
+      const key = keyOf(property);
+      return key === null || lastAt.get(key) === index;
+    }),
+  };
 }
 
 /**

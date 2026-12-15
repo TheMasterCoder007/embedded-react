@@ -367,6 +367,7 @@ describe('a function from a context', () => {
     for (const [build, value] of [
       ['  const value = {...counter, extra: 1};', 'value'],
       ['', '{...counter}'],
+      ['  const value = {bump: () => setDark(true), ...counter};', 'value'],
     ]) {
       expect(
         handlersOf(
@@ -379,6 +380,19 @@ describe('a function from a context', () => {
         ),
       ).toEqual([['done']]);
     }
+  });
+
+  it('takes the last of two properties of a key when one is spread', () => {
+    expect(
+      handlersOf(
+        appOf(
+          CONTEXT,
+          '<Counter.Provider value={value}><B /></Counter.Provider>',
+          '  const counter = {count: done, bump: (by: number) => setDone(done + by)};\n' +
+            '  const value = {...counter, bump: () => setDark(true)};',
+        ),
+      ),
+    ).toEqual([['dark']]);
   });
 
   it('is refused from a useMemo that builds the object in a block', () => {

@@ -337,18 +337,18 @@ export function helperEnvironment(
   }
 
   // The body reads the names where it was written, and runs where it is called.
+  const written: Env = home
+    ? withAlertBase({
+        ...home.environment,
+        outsideRender: environment.outsideRender,
+        workedInRender: environment.workedInRender,
+        before: environment.before,
+        math64: environment.math64,
+      })
+    : environment;
+  // A function written at module level reads the module's names over those of where it was passed or called.
   const ofModule = moduleFunctions.get(helper);
-  const base: Env = ofModule
-    ? moduleEnvironment(environment, ofModule)
-    : home
-      ? withAlertBase({
-          ...home.environment,
-          outsideRender: environment.outsideRender,
-          workedInRender: environment.workedInRender,
-          before: environment.before,
-          math64: environment.math64,
-        })
-      : environment;
+  const base: Env = ofModule ? moduleEnvironment(written, ofModule) : written;
   const locals = new Map(base.locals);
   const state = new Map(base.state);
   const constants = {...base.constants};
