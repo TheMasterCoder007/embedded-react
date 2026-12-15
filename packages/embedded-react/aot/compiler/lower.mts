@@ -417,6 +417,7 @@ function lowerProgram(
   // The App has no provider above it, so a context it reads is the default.
   const appLocals = new Map<string, Local>();
   const appFunctionProps = new Map<string, FunctionProp>();
+  const appPassed = new Map<string, string>();
   const contextNames = bindContextUses(
     declared.body as BlockStatement,
     moduleEnvironment,
@@ -425,6 +426,7 @@ function lowerProgram(
       locals: appLocals,
       functionProps: appFunctionProps,
       lists: new Map(),
+      passed: appPassed,
     },
   );
   // An instance a context gives is used through the name bound to it.
@@ -531,6 +533,7 @@ function lowerProgram(
     workedValues: moduleEnvironment.workedValues,
     splitLists: moduleEnvironment.splitLists,
     functionProps: appFunctionProps,
+    passed: appPassed,
     contexts: moduleEnvironment.contexts,
     nativeModules,
     resolveInstances: classes.resolve,

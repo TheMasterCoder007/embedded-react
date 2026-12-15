@@ -23,7 +23,9 @@
 
 import {shapeOf, walkedEntries, walkedKind} from './typing.mts';
 import {aotError} from './diagnostics.mts';
-import {bindConst, isFn} from './collect.mts';
+import {bindConst, declaredNames, isFn, memoHelperName} from './collect.mts';
+import {patternNames} from './updaters.mts';
+import {holdsFunction} from './helper-values.mts';
 import {
   bindBuiltValue,
   constantListOf,
@@ -36,6 +38,7 @@ import {splitListOf} from './list-split.mts';
 import {
   evalStatic,
   foldScope,
+  hasBinding,
   rethrowFoldLimit,
   setBinding,
 } from './static-eval.mts';
@@ -679,11 +682,59 @@ export function bindRenderValues(
   for (const statement of body.body) {
     if (statement.type !== 'VariableDeclaration') continue;
     for (const declarator of statement.declarations) {
-      const {id, init} = declarator;
+      const {id} = declarator;
+      let {init} = declarator;
       if (!init) continue;
-      const memo = id.type === 'Identifier' ? memos.get(id.name) : undefined;
+      let memo = id.type === 'Identifier' ? memos.get(id.name) : undefined;
+      if (memo && returnsHeldObject((id as t.Identifier).name, environment)) {
+        throw aotError(
+          `AOT: the useMemo "${(id as t.Identifier).name}" returns an object that holds a function from a block`,
+          'write the function in the component and return the object at once: ' +
+            'useMemo(() => ({count, bump}), [count]).',
+        );
+      }
+
+      // An object that holds a function is kept as written for a provider, and its other fields bound. One spread
+      // into another is written out there first, so the function isn't lost.
+      let built = memo ?? (statement.kind === 'const' ? init : undefined);
+      if (built?.type === 'ObjectExpression') {
+        built = withHeldSpreads(built, environment);
+        if (memo) memo = built;
+        else init = built;
+      }
+      let held: t.ObjectExpression | undefined;
+      const keepHeld = () => {
+        if (!held || id.type !== 'Identifier') return;
+        const reads = new Map(
+          [...namesReadIn(held)].map(read => [
+            read,
+            bindingOf(read, environment),
+          ]),
+        );
+        environment.heldObjects = new Map(environment.heldObjects).set(
+          id.name,
+          {node: held, bound: (environment.constants ?? {})[id.name], reads},
+        );
+      };
+      if (
+        id.type === 'Identifier' &&
+        built?.type === 'ObjectExpression' &&
+        built.properties.some(property => holdsFunction(property, environment))
+      ) {
+        held = built;
+        const fields: t.ObjectExpression = {
+          ...built,
+          properties: built.properties.filter(
+            property => !holdsFunction(property, environment),
+          ),
+        };
+        if (memo) memo = fields;
+        else init = fields;
+      }
+
       if (memo) {
         bindMemo((id as t.Identifier).name, memo, environment);
+        keepHeld();
         continue;
       }
       if (statement.kind !== 'const') continue;
@@ -697,10 +748,236 @@ export function bindRenderValues(
       ) {
         bindDerivedList(id.name, init, environment);
       } else {
-        bindBuiltValue(declarator, environment);
+        bindBuiltValue({...declarator, init}, environment);
+        keepHeld();
       }
     }
   }
+}
+
+/**
+ * The object built in render that holds a function, as written, that a name stands for where it is read: none where
+ * the name is bound to something else, such as a list row.
+ *
+ * @param name  The name.
+ * @param environment  The expression environment where it is read.
+ *
+ * @returns The object, or undefined.
+ */
+export function heldObjectNamed(
+  name: string,
+  environment: Env,
+): t.ObjectExpression | undefined {
+  const held = environment.heldObjects?.get(name);
+  if (
+    !held ||
+    environment.locals.has(name) ||
+    environment.state.has(name) ||
+    (environment.constants ?? {})[name] !== held.bound
+  ) {
+    return undefined;
+  }
+  for (const [read, binding] of held.reads) {
+    const here = bindingOf(read, environment);
+    if (here.some((bound, index) => bound !== binding[index])) {
+      throw aotError(
+        `AOT: the object "${name}" reads "${read}", which names something else where "${name}" is used`,
+        `rename one of the two "${read}"s.`,
+      );
+    }
+  }
+  return held.node;
+}
+
+const UNBOUND = Symbol('unbound');
+
+/**
+ * What a name is bound to in an environment, from each table that can bind it.
+ *
+ * @param name  The name.
+ * @param environment  The expression environment.
+ *
+ * @returns The bindings.
+ */
+function bindingOf(name: string, environment: Env): unknown[] {
+  const constants = environment.constants ?? {};
+  return [
+    environment.locals.get(name),
+    environment.state.get(name),
+    environment.functions?.get(name),
+    environment.functionProps?.get(name),
+    environment.passed?.get(name),
+    environment.helpers.get(name),
+    environment.callbacks.get(name),
+    hasBinding(constants, name) ? constants[name] : UNBOUND,
+  ];
+}
+
+/**
+ * The names an expression reads from where it is written: not those its own functions bind.
+ *
+ * @param root  The expression.
+ *
+ * @returns The names.
+ */
+function namesReadIn(root: t.Node): Set<string> {
+  const names = new Set<string>();
+  const skipped = new Set([
+    'loc',
+    'start',
+    'end',
+    'extra',
+    'leadingComments',
+    'trailingComments',
+    'innerComments',
+    'typeAnnotation',
+    'returnType',
+    'typeParameters',
+    'typeArguments',
+    'label',
+  ]);
+  const visit = (node: t.Node, bound: Set<string>): void => {
+    switch (node.type) {
+      case 'Identifier':
+        if (!bound.has(node.name)) names.add(node.name);
+        return;
+      case 'MemberExpression':
+      case 'OptionalMemberExpression':
+        visit(node.object, bound);
+        if (node.computed) visit(node.property, bound);
+        return;
+      case 'ObjectProperty':
+        if (node.computed) visit(node.key, bound);
+        visit(node.value, bound);
+        return;
+      case 'ArrowFunctionExpression':
+      case 'FunctionExpression':
+      case 'FunctionDeclaration':
+      case 'ObjectMethod': {
+        if (node.type === 'ObjectMethod' && node.computed) {
+          visit(node.key, bound);
+        }
+        const inner = new Set(bound);
+        for (const parameter of node.params) {
+          for (const parameterName of patternNames(parameter)) {
+            inner.add(parameterName);
+          }
+        }
+        if ('id' in node && node.id) inner.add(node.id.name);
+        if (node.body.type === 'BlockStatement') {
+          for (const declared of declaredNames(node.body.body)) {
+            inner.add(declared);
+          }
+        }
+        visit(node.body, inner);
+        return;
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (skipped.has(key)) continue;
+      for (const child of Array.isArray(value) ? value : [value]) {
+        if (child && typeof child === 'object' && 'type' in child) {
+          visit(child as t.Node, bound);
+        }
+      }
+    }
+  };
+  visit(root, new Set());
+  return names;
+}
+
+/**
+ * An object with each spread of an object that holds a function written out in its place, and only the last
+ * property of each key kept.
+ *
+ * @param object  The object.
+ * @param environment  The expression environment where it is written.
+ *
+ * @returns The object, or the same one when it spreads none.
+ */
+export function withHeldSpreads(
+  object: t.ObjectExpression,
+  environment: Env,
+): t.ObjectExpression {
+  const properties = object.properties.flatMap(property => {
+    const held =
+      property.type === 'SpreadElement' &&
+      property.argument.type === 'Identifier'
+        ? heldObjectNamed(property.argument.name, environment)
+        : undefined;
+    return held ? held.properties : [property];
+  });
+  const kept = lastKeysOnly(properties);
+  return kept.length === object.properties.length &&
+    kept.every((property, index) => property === object.properties[index])
+    ? object
+    : {...object, properties: kept};
+}
+
+/**
+ * An object's properties with only the last of each key kept, as in JavaScript.
+ *
+ * @param properties  The properties.
+ *
+ * @returns The properties kept.
+ */
+export function lastKeysOnly(
+  properties: t.ObjectExpression['properties'],
+): t.ObjectExpression['properties'] {
+  const keyOf = (property: t.ObjectExpression['properties'][number]) =>
+    property.type === 'SpreadElement'
+      ? null
+      : property.key.type === 'StringLiteral'
+        ? property.key.value
+        : property.key.type === 'Identifier' && !property.computed
+          ? property.key.name
+          : null;
+  const lastAt = new Map<string, number>();
+  properties.forEach((property, index) => {
+    const key = keyOf(property);
+    if (key !== null) lastAt.set(key, index);
+  });
+  return properties.filter((property, index) => {
+    const key = keyOf(property);
+    return key === null || lastAt.get(key) === index;
+  });
+}
+
+/**
+ * Whether a useMemo with a block body returns an object that holds a function.
+ *
+ * @param name  The memo's name.
+ * @param environment  The component's expression environment.
+ *
+ * @returns True when it does.
+ */
+function returnsHeldObject(name: string, environment: Env): boolean {
+  const body = environment.helpers?.get(memoHelperName(name))?.body;
+  if (body?.type !== 'BlockStatement') return false;
+  const written = new Set<string>();
+  for (const statement of body.body) {
+    if (statement.type === 'FunctionDeclaration' && statement.id) {
+      written.add(statement.id.name);
+    }
+    if (statement.type !== 'VariableDeclaration') continue;
+    for (const declarator of statement.declarations) {
+      if (declarator.id.type === 'Identifier' && isFn(declarator.init)) {
+        written.add(declarator.id.name);
+      }
+    }
+  }
+  return body.body.some(
+    statement =>
+      statement.type === 'ReturnStatement' &&
+      statement.argument?.type === 'ObjectExpression' &&
+      statement.argument.properties.some(
+        property =>
+          holdsFunction(property, environment) ||
+          (property.type === 'ObjectProperty' &&
+            property.value.type === 'Identifier' &&
+            written.has(property.value.name)),
+      ),
+  );
 }
 
 /**

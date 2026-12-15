@@ -27,6 +27,8 @@
 
 import {traverse} from '@babel/core';
 import {aotError} from './diagnostics.mts';
+import {holdsFunction} from './helper-values.mts';
+import {heldObjectNamed, lastKeysOnly, withHeldSpreads} from './list-order.mts';
 import {evalStatic} from './static-eval.mts';
 import {attrExpr} from './style-text.mts';
 import {bindProp, propDescriptorOf} from './control-flow.mts';
@@ -146,7 +148,10 @@ export function contextsOf(program: t.Program): Map<string, ContextRecord> {
       const argument = (declarator.init as t.CallExpression).arguments[0];
       contexts.set(declarator.id.name, {
         name: declarator.id.name,
-        value: (argument as t.Expression | undefined) ?? null,
+        value:
+          argument?.type === 'ObjectExpression'
+            ? {...argument, properties: lastKeysOnly(argument.properties)}
+            : ((argument as t.Expression | undefined) ?? null),
       });
     }
   }
@@ -269,6 +274,17 @@ export function providedEnvironment(
     value = attrExpr(attribute) as t.Expression;
   }
 
+  // An object built in render that holds a function is read as written, as one written in place is, where its name
+  // isn't bound to something else, such as a list row.
+  const held =
+    value?.type === 'Identifier'
+      ? heldObjectNamed(value.name, environment)
+      : undefined;
+  if (held) value = held;
+  else if (value?.type === 'ObjectExpression') {
+    value = withHeldSpreads(value, environment);
+  }
+
   const providers = new Map(environment.providers);
   providers.set(context, {value, scope, environment, state});
   return {...environment, providers};
@@ -372,6 +388,29 @@ function valueOfKey(
 }
 
 /**
+ * The first key of a provider's object value that holds a function, if any.
+ *
+ * @param provider  The provider.
+ *
+ * @returns The key, or null.
+ */
+function functionKeyOf(provider: Provider): string | null {
+  const {value, environment} = provider;
+  if (value?.type !== 'ObjectExpression') return null;
+  for (const property of value.properties) {
+    if (property.type === 'SpreadElement') continue;
+    const key =
+      property.key.type === 'StringLiteral'
+        ? property.key.value
+        : property.key.type === 'Identifier' && !property.computed
+          ? property.key.name
+          : null;
+    if (key && holdsFunction(property, environment)) return key;
+  }
+  return null;
+}
+
+/**
  * Binds the values a component body reads with `const x = useContext(C)` or `const {a, b} = useContext(C)`, each as
  * a prop of that value from the nearest provider would be. A `useContext` call anywhere else is refused.
  *
@@ -417,12 +456,21 @@ export function bindContextUses(
           provider.environment,
           provider.state,
         );
+        tables.passed?.set(name, `"${name}" from context "${context.name}"`);
         names.add(name);
       };
 
-      // `const value = useContext(C)`: the whole value.
+      // `const value = useContext(C)`: the whole value. One holding functions is read by key.
       const pattern = declarator.id;
       if (pattern.type === 'Identifier') {
+        const held = functionKeyOf(provider);
+        if (held) {
+          throw refusal(
+            `AOT: the value of context "${context.name}" holds the function "${held}", so it must be destructured`,
+            `name each key: const {${held}} = useContext(${context.name}), then call ${held}(…).`,
+            pattern,
+          );
+        }
         bind(pattern.name, describe(pattern.name, provider.value, provider));
         continue;
       }

@@ -1315,6 +1315,12 @@ export function collectComponents(
 }
 
 /**
+ * The functions written at module level, which read the module's names wherever they are called: each with the
+ * module's functions, by name.
+ */
+export const moduleFunctions = new WeakMap<t.Node, Map<string, FunctionNode>>();
+
+/**
  * Collects callable HELPER functions (non-component, non-hook) a handler can inline: module-level
  * `function f(){}` / `const f = () => {}` and the component's own local `const f = (args) => {…}` arrows.
  * A helper is any function that does NOT return JSX (those are components) and is a plain function (not a
@@ -1346,6 +1352,7 @@ export function collectHelpers(
   };
 
   // Module-level function declarations and function-valued variables.
+  const ofModule = new Map<string, FunctionNode>();
   for (const statement of program.body) {
     const declaration =
       statement.type === 'ExportNamedDeclaration'
@@ -1354,14 +1361,22 @@ export function collectHelpers(
     if (!declaration) continue;
     if (declaration.type === 'FunctionDeclaration' && declaration.id) {
       addHelper(declaration.id.name, declaration);
+      ofModule.set(declaration.id.name, declaration);
     }
     if (declaration.type === 'VariableDeclaration') {
       for (const declarator of declaration.declarations) {
         if (declarator.id?.type === 'Identifier') {
           addHelper(declarator.id.name, declarator.init);
+          if (isFn(declarator.init)) {
+            ofModule.set(declarator.id.name, declarator.init);
+          }
         }
       }
     }
+  }
+
+  for (const functionNode of ofModule.values()) {
+    moduleFunctions.set(functionNode, ofModule);
   }
 
   // The component's own top-level arrows and functions (a hook call is not a function, so it is skipped).

@@ -755,6 +755,29 @@ const SCENARIOS: Scenario[] = [
     taps: '32,20 32,104 32,20 32,20 84,104 32,20 84,20',
     flowA: true,
   },
+  // Functions a component is given: a panel, chips in a list, context bumps, a forwarded adder and an effect.
+  {
+    name: 'callback-props',
+    file: fixture('callback-props'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The panel shuts and opens again (done 2), then chip 2 is picked.
+  {
+    name: 'callback-props-panel',
+    file: fixture('callback-props'),
+    screen: PORTRAIT,
+    taps: '32,20 32,20 84,48',
+    flowA: true,
+  },
+  // +1 and +5 twice through the context (count 11), then two adds of 7 (added 14, echo 140).
+  {
+    name: 'callback-props-context',
+    file: fixture('callback-props'),
+    screen: PORTRAIT,
+    taps: '32,76 84,76 84,76 32,104 32,104',
+    flowA: true,
+  },
   // An event bus with async handlers: theme, then the service's count of changes and the bus's count of sends.
   {name: 'async', file: fixture('async'), screen: PORTRAIT, flowA: true},
   // Two theme changes and one more: dark, 3 changes, 3 sent.

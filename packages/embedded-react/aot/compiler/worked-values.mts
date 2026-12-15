@@ -45,6 +45,7 @@ import {
 } from './expressions.mts';
 import {lowerStmts} from './handlers.mts';
 import {helperEnvironment} from './helper-values.mts';
+import type {FunctionHome} from './helper-values.mts';
 import {BOOL, FLOAT, INT, INT64_NUMBER, STRING, TIME} from './ir/types.mts';
 import {Out} from './out.mts';
 import {checkValueBody} from './updaters.mts';
@@ -255,6 +256,7 @@ const zeroOf = (type: IrType): IrExpr =>
  * @param environment  The caller's environment.
  * @param state  The component's state table.
  * @param output  Everything emitted so far.
+ * @param home  Where the function was written, when that is not where it is called.
  *
  * @returns The statements and the local.
  */
@@ -265,6 +267,7 @@ function lowerValueStatements(
   environment: Env,
   state: StateTable,
   output: Out,
+  home?: FunctionHome,
 ): ValueStatements {
   const {what, memo} = describe(name);
   checkValueBody(helper.body, what, memo !== null);
@@ -292,8 +295,15 @@ function lowerValueStatements(
   };
   const body = lowerStmts(
     helper.body.body,
-    helperEnvironment(name, helper, call.arguments, environment),
-    state,
+    helperEnvironment(
+      name,
+      helper,
+      call.arguments,
+      environment,
+      undefined,
+      home,
+    ),
+    home?.state ?? state,
     context,
   );
 
@@ -343,6 +353,7 @@ function lowerValueStatements(
  * @param name  The helper's name.
  * @param helper  The helper.
  * @param environment  The caller's environment.
+ * @param home  Where the function was written, when that is not where it is called.
  *
  * @returns The value.
  */
@@ -351,6 +362,7 @@ export function workedValueOf(
   name: string,
   helper: FunctionNode & {body: t.BlockStatement},
   environment: Env,
+  home?: FunctionHome,
 ): IrSource {
   const location = call.loc?.start;
   const {what, memo} = describe(name);
@@ -365,6 +377,7 @@ export function workedValueOf(
       environment,
       sink.state,
       sink.output,
+      home,
     );
     sink.statements.push(...statements);
     return {kind: 'local', local: result, location};
