@@ -106,7 +106,8 @@ while the code that breaks it is still one line.
   provider adds no node: where one element is wanted, like a component's root, it must wrap one. A value can hold
   functions, but not a setter: pass a function that calls it. A function is read by key,
   `const {bump} = useContext(C)`, and called as a function prop is. An object that holds functions can be written in
-  place or built first, `const value = {count, bump}` or with `useMemo`. `<C.Consumer>` is not supported.
+  place or built first, `const value = {count, bump}` or `useMemo(() => ({count, bump}), [count])`, but not
+  returned from a block in `useMemo`. `<C.Consumer>` is not supported.
 - An effect runs after the render, as React's does, and what it sets is drawn at once. One that keeps changing what
   it depends on stops the app after 50 passes, where React reports an update loop. The error names the line where
   the last effect changed a state; it may not be the only effect in the loop.

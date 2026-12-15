@@ -18,7 +18,7 @@
 // reports back, chips in a list that report their id, buttons that call a function from a context, a function passed
 // down through two components, and an effect that calls one when its value changes.
 
-import {createContext, useContext, useEffect, useState} from 'react';
+import {createContext, useContext, useEffect, useMemo, useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'embedded-react';
 
 const CountContext = createContext<{
@@ -102,6 +102,7 @@ export function App() {
   const [added, setAdded] = useState(0);
   const [echo, setEcho] = useState(0);
   const bump = (by: number) => setCount(count + by);
+  const counter = useMemo(() => ({count, bump}), [count]);
 
   return (
     <View style={styles.root}>
@@ -115,7 +116,7 @@ export function App() {
         ))}
         <Text style={styles.text}>picked {picked}</Text>
       </View>
-      <CountContext.Provider value={{count, bump}}>
+      <CountContext.Provider value={counter}>
         <View style={styles.bar}>
           <Bumper by={1} />
           <Bumper by={5} />

@@ -23,7 +23,7 @@
 
 import {shapeOf, walkedEntries, walkedKind} from './typing.mts';
 import {aotError} from './diagnostics.mts';
-import {bindConst, isFn} from './collect.mts';
+import {bindConst, isFn, memoHelperName} from './collect.mts';
 import {holdsFunction} from './helper-values.mts';
 import {
   bindBuiltValue,
@@ -684,6 +684,13 @@ export function bindRenderValues(
       let {init} = declarator;
       if (!init) continue;
       let memo = id.type === 'Identifier' ? memos.get(id.name) : undefined;
+      if (memo && returnsHeldObject((id as t.Identifier).name, environment)) {
+        throw aotError(
+          `AOT: the useMemo "${(id as t.Identifier).name}" returns an object that holds a function from a block`,
+          'write the function in the component and return the object at once: ' +
+            'useMemo(() => ({count, bump}), [count]).',
+        );
+      }
 
       // An object that holds a function is kept as written for a provider, and its other fields bound.
       const built = memo ?? (statement.kind === 'const' ? init : undefined);
@@ -732,6 +739,43 @@ export function bindRenderValues(
       }
     }
   }
+}
+
+/**
+ * Whether a useMemo with a block body returns an object that holds a function.
+ *
+ * @param name  The memo's name.
+ * @param environment  The component's expression environment.
+ *
+ * @returns True when it does.
+ */
+function returnsHeldObject(name: string, environment: Env): boolean {
+  const body = environment.helpers?.get(memoHelperName(name))?.body;
+  if (body?.type !== 'BlockStatement') return false;
+  const written = new Set<string>();
+  for (const statement of body.body) {
+    if (statement.type === 'FunctionDeclaration' && statement.id) {
+      written.add(statement.id.name);
+    }
+    if (statement.type !== 'VariableDeclaration') continue;
+    for (const declarator of statement.declarations) {
+      if (declarator.id.type === 'Identifier' && isFn(declarator.init)) {
+        written.add(declarator.id.name);
+      }
+    }
+  }
+  return body.body.some(
+    statement =>
+      statement.type === 'ReturnStatement' &&
+      statement.argument?.type === 'ObjectExpression' &&
+      statement.argument.properties.some(
+        property =>
+          holdsFunction(property, environment) ||
+          (property.type === 'ObjectProperty' &&
+            property.value.type === 'Identifier' &&
+            written.has(property.value.name)),
+      ),
+  );
 }
 
 /**

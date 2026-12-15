@@ -313,6 +313,21 @@ describe('a function from a context', () => {
     }
   });
 
+  it('is refused from a useMemo that builds the object in a block', () => {
+    expect(
+      failure(
+        appOf(
+          CONTEXT,
+          '<Counter.Provider value={counter}><B /></Counter.Provider>',
+          '  const counter = useMemo(() => { const bump = (by: number) => setDone(done + by); ' +
+            'return {count: done, bump}; }, [done]);',
+        ),
+      ),
+    ).toContain(
+      'AOT: the useMemo "counter" returns an object that holds a function from a block',
+    );
+  });
+
   it('is not taken from that object where a list row has its name', () => {
     expect(
       handlersOf(
