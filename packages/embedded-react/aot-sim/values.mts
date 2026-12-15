@@ -65,6 +65,7 @@ const VALUE_BYTES: Record<string, number> = {
   bool: 4,
   float: 4,
   enum: 4,
+  function: 4,
   int64: 8,
   double: 8,
 };
@@ -76,6 +77,7 @@ const KIND_NAMES: Record<string, string> = {
   double: 'a number',
   bool: 'true or false',
   enum: 'one of a set of strings',
+  function: 'a stored callback',
   list: 'a list',
 };
 
@@ -1075,6 +1077,13 @@ export function readTyped(
       return values && index >= 0 && index < values.length
         ? values[index]
         : new Unreadable(`<value ${index}>`);
+    }
+    case 'function': {
+      // A stored callback is shown by the name its function was written under.
+      const index = view.getUint32(at, true);
+      return index === NO_FUNCTION
+        ? null
+        : new Unreadable(`<function ${values?.[index] ?? index}>`);
     }
     case 'string': {
       const text = data.subarray(at, at + (cap ?? 0) + 1);

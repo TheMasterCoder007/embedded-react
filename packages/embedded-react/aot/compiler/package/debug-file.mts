@@ -92,6 +92,8 @@ export interface DebugField {
   offset: number;
   /** A string's most bytes, without its NUL. */
   cap?: number;
+  /** A stored callback's names, by the number the field holds. */
+  values?: string[];
 }
 
 export interface DebugState {
@@ -112,7 +114,7 @@ export interface DebugState {
   dirtyBit?: number;
   /** A string's most bytes, without its NUL; a list's most rows. */
   cap?: number;
-  /** An interned string's values, by the number its slot holds. */
+  /** An interned string's values, or a stored callback's names, by the number its slot holds. */
   values?: string[];
   /** A list's row size and fields. */
   rowBytes?: number;
@@ -277,6 +279,13 @@ function debugPanel(program: Program, files: SourceLayout): DebugPanel {
     return {...(place.file > 0 && {file: place.file}), line: place.line};
   };
   const typeName = (type: number): string => TYPE_NAMES.get(type) ?? `${type}`;
+  // Each callback of a set, by the name its function was written under.
+  const callbackNames = (set: number): string[] =>
+    program.callbacks[set].map(
+      index =>
+        program.functions[index].debug?.name.replace(/^callback /, '') ??
+        `${index}`,
+    );
   const states = (program.states ?? []).map(state => {
     const slot = program.slots[state.slot];
     const described: DebugState = {
@@ -302,6 +311,9 @@ function debugPanel(program: Program, files: SourceLayout): DebugPanel {
         string => program.strings[string],
       );
     }
+    if (slot.type === ValueType.function) {
+      described.values = callbackNames(slot.aux);
+    }
     if (slot.type === ValueType.list) {
       const row = program.rows[slot.aux];
       described.rowBytes = row.size;
@@ -310,6 +322,9 @@ function debugPanel(program: Program, files: SourceLayout): DebugPanel {
         type: typeName(field.type),
         offset: field.offset,
         ...(field.type === ValueType.string && {cap: field.cap}),
+        ...(field.type === ValueType.function && {
+          values: callbackNames(field.cap),
+        }),
       }));
     }
     return described;

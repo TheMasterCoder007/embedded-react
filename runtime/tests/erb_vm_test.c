@@ -584,6 +584,85 @@ static void test_loops_and_calls(void)
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
+ - Function references
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** @brief A helper that stores callback @p member of set 0 (or no function) in the function slot. */
+static uint16_t store_callback(uint16_t member)
+{
+    const uint8_t types[] = {ERB_TYPE_FUNCTION};
+    const uint32_t code[] = {OP_ABX(LOADFN, 0, member), 0u, OP_ABX(SET32, 0, SLOT_MODE), OP_ABC(RET, 0, 0, 0)};
+    return helper(types, 1, 0, 0, code, 4);
+}
+
+static void test_callbacks(void)
+{
+    base();
+    TPkg* package = &s_package_spec;
+    package->slots[SLOT_MODE].type = ERB_TYPE_FUNCTION;
+    package->slots[SLOT_MODE].init = ERB_NO_FUNCTION;
+    package->fields[0] = (TField){ERB_TYPE_FUNCTION, 0, 0};
+
+    const uint16_t store_first = store_callback(0);
+    const uint16_t store_second = store_callback(1);
+    const uint16_t store_none = store_callback(ERB_NO_FUNCTION);
+    /* Calls whatever the slot holds with the argument, and gives back the count it left. */
+    const uint8_t publish_types[] = {ERB_TYPE_INT, ERB_TYPE_FUNCTION};
+    const uint32_t publish_code[] = {
+        OP_ABX(GET32, 1, SLOT_MODE), OP_ABC(CALLI, 0, 1, 0), 0u, OP_ABX(GET32, 0, SLOT_COUNT), OP_ABC(RET, 0, 0, 0),
+    };
+    const uint16_t publish = helper(publish_types, 2, 1, ERB_TYPE_INT, publish_code, 5);
+    const uint8_t same_types[] = {ERB_TYPE_FUNCTION, ERB_TYPE_FUNCTION, ERB_TYPE_BOOL};
+    const uint32_t same_code[] = {
+        OP_ABX(GET32, 0, SLOT_MODE), OP_ABX(LOADFN, 1, 1), 0u, OP_ABC(EQ, 2, 0, 1), OP_ABC(RET, 2, 0, 0),
+    };
+    const uint16_t same = helper(same_types, 3, 0, ERB_TYPE_BOOL, same_code, 5);
+    /* Appends the second callback to the list, then calls the row's. */
+    const uint8_t row_types[] = {ERB_TYPE_INT, ERB_TYPE_FUNCTION, ERB_TYPE_FLOAT, ERB_TYPE_INT, ERB_TYPE_FUNCTION};
+    const uint32_t row_code[] = {
+        OP_ABX(LOADFN, 1, 1),
+        0u,
+        OP_ABX(APPEND, 1, SLOT_ITEMS),
+        OP_ABX(LOADI, 3, 0),
+        OP_ABC(ROWGET, 4, 3, 0),
+        SLOT_ITEMS,
+        OP_ABC(CALLI, 0, 4, 0),
+        0u,
+        OP_ABX(GET32, 0, SLOT_COUNT),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    const uint16_t row = helper(row_types, 5, 1, ERB_TYPE_INT, row_code, 10);
+
+    const uint8_t callback_types[] = {ERB_TYPE_INT, ERB_TYPE_INT};
+    const uint32_t first_code[] = {OP_ABX(SET32, 0, SLOT_COUNT), OP_ABC(RET, 0, 0, 0)};
+    const uint32_t second_code[] = {
+        OP_ABX(LOADI, 1, 2), OP_ABC(MUL, 0, 0, 1), OP_ABX(SET32, 0, SLOT_COUNT), OP_ABC(RET, 0, 0, 0),
+    };
+    package->callback_members[0] =
+        tpkg_function(package, ERB_FUNCTION_KIND_CALLBACK, 1, 0, callback_types, 2, first_code, 2);
+    package->callback_members[1] =
+        tpkg_function(package, ERB_FUNCTION_KIND_CALLBACK, 1, 0, callback_types, 2, second_code, 4);
+    package->callback_member_count = 2;
+    package->callback_sets[0] = (TSet){0, 2};
+    package->callback_set_count = 1;
+
+    CHECK(load(), "loads");
+    call(publish, 7, 0);
+    CHECK(s_status == ERB_ERROR_NO_FUNCTION, "calling a slot that holds no function stops the app");
+    CHECK(load(), "loads again");
+    call(store_first, 0, 0);
+    CHECK(call(publish, 7, 0) == 7, "a stored callback is called with the argument");
+    CHECK(call(same, 0, 0) == 0, "two callbacks are different references");
+    call(store_second, 0, 0);
+    CHECK(call(publish, 7, 0) == 14, "the slot calls whichever callback it holds");
+    CHECK(call(same, 0, 0) == 1, "a callback equals itself");
+    CHECK(call(row, 9, 0) == 18, "a callback kept in a list row is called");
+    call(store_none, 0, 0);
+    call(publish, 7, 0);
+    CHECK(s_status == ERB_ERROR_NO_FUNCTION, "and a slot cleared back to no function stops it again");
+}
+
+/*----------------------------------------------------------------------------------------------------------------------
  - Text
  ---------------------------------------------------------------------------------------------------------------------*/
 
@@ -2533,6 +2612,7 @@ int main(void)
     test_int64_arithmetic();
     test_float_rules();
     test_loops_and_calls();
+    test_callbacks();
     test_native_events();
     test_native_values();
     test_native_records();

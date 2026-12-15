@@ -76,6 +76,7 @@ import {
 import {armedFlag} from '../ir/functions.mts';
 import {AnimationPlan, doneFunctions, startPressFade} from './animations.mts';
 import {Arena} from './arena.mts';
+import {CallbackPlan} from './callbacks.mts';
 import {FunctionBuilder, OP} from './bytecode.mts';
 import {internedStates} from './enums.mts';
 import {longestLiteral, stringCaps} from './string-caps.mts';
@@ -88,6 +89,7 @@ import {
   FRAME_CELLS,
   FunctionKind,
   MAX_SPANS,
+  NO_FUNCTION,
   NONE,
   Resource,
   SlotFlag,
@@ -104,6 +106,7 @@ import {ProgramTables} from './tables.mts';
 import {itemValueAt, rowEntries} from '../list-items.mts';
 import {commitDrawing, VectorPlan} from './vectors.mts';
 import type {Slot} from './arena.mts';
+import type {CallbackSet, StoredCallback} from '../types.mts';
 import type {Label, Register} from './bytecode.mts';
 import type {ExprType, InputText, ProgramSlots} from './codegen.mts';
 import type {SourcePosition} from '../diagnostics.mts';
@@ -487,6 +490,20 @@ function statesSet(statements: IrStmt[], found: Set<StateRecord>): void {
 }
 
 /**
+ * A slot that holds a stored callback, or none.
+ *
+ * @param set  The callbacks it can name.
+ * @param slots  The program's slots.
+ *
+ * @returns The slot, which starts with none.
+ */
+function functionSlot(set: CallbackSet, slots: ProgramSlots): Slot {
+  return Object.assign(slots.arena.slot(ValueType.function, NO_FUNCTION), {
+    aux: slots.callbacks.set(set),
+  });
+}
+
+/**
  * The type a dep's copy is kept in.
  *
  * @param dependency  The dep.
@@ -549,6 +566,7 @@ function bodies(app: IrApp): IrStmt[][] {
           : [],
     ),
     ...output.timerFunctions.map(timer => timer.callback!.body),
+    ...output.storedCallbacks.map(stored => stored.callback!.body),
     ...output.nativeEventHandlers.map(handler => handler.callback.body),
     ...output.effectFunctions.map(effectFunction =>
       effectFunction.kind === 'mount'
@@ -762,6 +780,7 @@ function planSlots(
     hoisted: new Map(),
     armed: new Map(),
     timerFunctions: new Map(),
+    callbacks: new CallbackPlan(),
     animations,
     gestures: new Map(),
     vectors: new VectorPlan(arena),
@@ -790,25 +809,27 @@ function planSlots(
     const interned = slots.enums.get(state);
     // One the boot function sets starts at 0, so nothing of the build's panel is left in the package.
     const initial = state.bootInitial ? 0 : state.initial;
-    const slot = interned
-      ? Object.assign(arena.slot(ValueType.enum, 0), {aux: interned.set})
-      : state.slotKind === 'string'
-        ? arena.slot(
-            ValueType.string,
-            tables.string(String(initial)),
-            stringCap.state(state),
-          )
-        : state.slotKind === 'i64'
+    const slot = state.callbacks
+      ? functionSlot(state.callbacks, slots)
+      : interned
+        ? Object.assign(arena.slot(ValueType.enum, 0), {aux: interned.set})
+        : state.slotKind === 'string'
           ? arena.slot(
-              ValueType.int64,
-              tables.constant64(BigInt(Math.trunc(Number(initial)))),
+              ValueType.string,
+              tables.string(String(initial)),
+              stringCap.state(state),
             )
-          : state.slotKind === 'float'
-            ? arena.slot(ValueType.float, floatBits(Number(initial)))
-            : arena.slot(
-                state.isBoolean ? ValueType.bool : ValueType.int,
-                Math.trunc(Number(initial)) | 0,
-              );
+          : state.slotKind === 'i64'
+            ? arena.slot(
+                ValueType.int64,
+                tables.constant64(BigInt(Math.trunc(Number(initial)))),
+              )
+            : state.slotKind === 'float'
+              ? arena.slot(ValueType.float, floatBits(Number(initial)))
+              : arena.slot(
+                  state.isBoolean ? ValueType.bool : ValueType.int,
+                  Math.trunc(Number(initial)) | 0,
+                );
     // A host value an effect's deps may read runs an update when it is set.
     if (state.isWatched || (state.host && output.dependencyEffects.length)) {
       arena.track(slot);
@@ -821,19 +842,24 @@ function planSlots(
     const interned = slots.enums.get(state);
     slots.kept.set(
       state,
-      interned
-        ? Object.assign(arena.slot(ValueType.enum, 0), {aux: interned.set})
-        : state.slotKind === 'string'
-          ? arena.slot(
-              ValueType.string,
-              tables.string(''),
-              stringCap.state(state),
-            )
-          : state.slotKind === 'i64'
-            ? arena.slot(ValueType.int64, tables.constant64(0n))
-            : state.slotKind === 'float'
-              ? arena.slot(ValueType.float, 0)
-              : arena.slot(state.isBoolean ? ValueType.bool : ValueType.int, 0),
+      state.callbacks
+        ? functionSlot(state.callbacks, slots)
+        : interned
+          ? Object.assign(arena.slot(ValueType.enum, 0), {aux: interned.set})
+          : state.slotKind === 'string'
+            ? arena.slot(
+                ValueType.string,
+                tables.string(''),
+                stringCap.state(state),
+              )
+            : state.slotKind === 'i64'
+              ? arena.slot(ValueType.int64, tables.constant64(0n))
+              : state.slotKind === 'float'
+                ? arena.slot(ValueType.float, 0)
+                : arena.slot(
+                    state.isBoolean ? ValueType.bool : ValueType.int,
+                    0,
+                  ),
     );
   }
 
@@ -858,9 +884,15 @@ function planSlots(
     const fields = entries.map(({field, presence}) => {
       const isString = !presence && field.kind === 'string';
       const capacity = isString ? stringCap.field(state, field.key) : 0;
+      // A callback field names its set where a string field keeps its cap.
+      const holdsCallback = !presence && field.callbacks;
       const entry = {
-        type: presence ? ValueType.bool : ValueType[field.kind],
-        cap: capacity,
+        type: presence
+          ? ValueType.bool
+          : holdsCallback
+            ? ValueType.function
+            : ValueType[field.kind],
+        cap: holdsCallback ? slots.callbacks.set(holdsCallback) : capacity,
         offset: size,
       };
       size += isString ? (capacity + 1 + 3) & ~3 : 4;
@@ -1168,6 +1200,7 @@ function planSlots(
         : handler.kind === 'panEvent' && !!handler.event.callback?.updatesState,
     ) ||
     output.timerFunctions.some(timer => timer.callback!.updatesState) ||
+    output.storedCallbacks.some(stored => stored.callback!.updatesState) ||
     output.nativeEventHandlers.some(handler => handler.callback.updatesState) ||
     output.mountEffects.some(mountUpdates) ||
     output.dependencyEffects.some(setsState) ||
@@ -2585,14 +2618,104 @@ function completionBody(
 }
 
 /**
+ * A stored callback's function: entered with what the call passes, in the registers its set's callbacks share.
+ *
+ * @param stored  The callback.
+ * @param lowering  The program being lowered.
+ *
+ * @returns The function.
+ */
+function storedCallbackBody(
+  stored: StoredCallback,
+  lowering: Lowering,
+): ProgramFunction {
+  const builder = new FunctionBuilder(
+    FunctionKind.callback,
+    `callback ${stored.display}`,
+  );
+  const values = lowering.slots.callbacks
+    .parameters(stored.set)
+    .map(type => builder.reserved(type));
+  const codegen = new Codegen(builder, lowering.slots, {
+    values: new Map(
+      stored.values.map((name, position) => [name, values[position]]),
+    ),
+  });
+  stored.valueNames.forEach((name, position) =>
+    codegen.nameValue(name, {register: values[position]}, true),
+  );
+  codegen.statements(stored.callback!.body);
+  if (stored.callback!.updatesState) {
+    requestUpdate(codegen, lowering);
+  }
+  return builder.finish(values.length);
+}
+
+/**
+ * The stored callbacks' functions, each before the callbacks it calls: a function only calls later ones. A callback
+ * names another by its place in a set, so the code is the same wherever its function is put.
+ *
+ * @param lowering  The program being lowered.
+ *
+ * @returns The functions, in order, each with its callback.
+ */
+function storedCallbackFunctions(
+  lowering: Lowering,
+): {stored: StoredCallback; body: ProgramFunction}[] {
+  const plan = lowering.slots.callbacks;
+  const bodies = new Map(
+    lowering.app.output.storedCallbacks.map(stored => [
+      stored,
+      storedCallbackBody(stored, lowering),
+    ]),
+  );
+  const ordered: {stored: StoredCallback; body: ProgramFunction}[] = [];
+  const state = new Map<StoredCallback, 'visiting' | 'done'>();
+  const visit = (stored: StoredCallback): void => {
+    if (state.get(stored) === 'done') return;
+    if (state.get(stored) === 'visiting') {
+      throw aotError(
+        `AOT: callback "${stored.display}" can end up calling itself`,
+        'a stored callback calls through a store that holds it, directly or through another callback. A call ' +
+          'path that loops has no worst case, so publish from a handler, an effect or a timer instead.',
+      );
+    }
+    state.set(stored, 'visiting');
+    const {code} = bodies.get(stored)!;
+    for (let at = 0; at < code.length; at += wordsOf(code[at])) {
+      const opcode = code[at] & 0xff;
+      if (opcode === OP.CALL.code) {
+        throw aotError(
+          `AOT: callback "${stored.display}" starts or stops an animation that has a completion function`,
+          'a stored callback is compiled after the completion functions, and a function only calls later ones. ' +
+            'Set a state in the callback, and start the animation from an effect that depends on it.',
+        );
+      }
+      if (opcode === OP.CALLI.code) {
+        plan.callbacks(code[at + 1] & 0xffff).forEach(visit);
+      }
+    }
+    state.set(stored, 'done');
+    // Callers are finished after what they call, so the order is reversed below.
+    ordered.push({stored, body: bodies.get(stored)!});
+  };
+  lowering.app.output.storedCallbacks.forEach(visit);
+  return ordered.reverse();
+}
+
+/**
  * The register-stack cells each function's deepest call path takes, its own frame included, as the runtime's
  * verifier works it out. A function only calls later ones.
  *
  * @param functions  The functions.
+ * @param callbacks  The callback sets: each one's functions.
  *
  * @returns The deepest.
  */
-function stackCells(functions: ProgramFunction[]): number {
+function stackCells(
+  functions: ProgramFunction[],
+  callbacks: number[][],
+): number {
   const depths: number[] = [];
   for (let index = functions.length - 1; index >= 0; index--) {
     const {code, types} = functions[index];
@@ -2600,6 +2723,11 @@ function stackCells(functions: ProgramFunction[]): number {
     for (let at = 0; at < code.length; at += wordsOf(code[at])) {
       if ((code[at] & 0xff) === OP.CALL.code) {
         deepest = Math.max(deepest, depths[code[at] >>> 16]);
+      }
+      if ((code[at] & 0xff) === OP.CALLI.code) {
+        for (const callee of callbacks[code[at + 1] & 0xffff]) {
+          deepest = Math.max(deepest, depths[callee]);
+        }
       }
     }
     depths[index] = FRAME_CELLS + types.length + deepest;
@@ -3180,6 +3308,11 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
       completionBody(completion, lowering),
     ),
   ];
+  // Then the stored callbacks, after everything that calls through a store.
+  for (const {stored, body} of storedCallbackFunctions(lowering)) {
+    lowering.slots.callbacks.functions.set(stored, functions.push(body) - 1);
+  }
+  const callbacks = lowering.slots.callbacks.table();
   const boot = bootFunction(app.boot.slots, lowering);
   const update = updateFunction(lowering);
   const bootIndex = boot ? functions.push(boot) - 1 : NONE;
@@ -3226,7 +3359,9 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
   ) {
     lowering.slots.arena.eventQueue(1);
   }
-  const {regions, bytes} = lowering.slots.arena.regions(stackCells(functions));
+  const {regions, bytes} = lowering.slots.arena.regions(
+    stackCells(functions, callbacks),
+  );
 
   // Host values, by name, for erb_input_find().
   const inputs = app.state
@@ -3287,6 +3422,7 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
     enums: [...lowering.slots.enums.values()].map(({values}) =>
       values.map(value => tables.string(value)),
     ),
+    callbacks,
     rows: lowering.rows,
     propSets: tables.propSets,
     templates: [{kind: TemplateKind.root, nodes}, ...lowering.templates],

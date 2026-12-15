@@ -68,7 +68,9 @@ export type IrType =
   /** A list row's item, read only through its fields. */
   | {kind: 'struct'}
   /** A node ref's handle. */
-  | {kind: 'node'};
+  | {kind: 'node'}
+  /** A stored callback, or none. */
+  | {kind: 'function'};
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Constants
@@ -83,6 +85,7 @@ export const INT64_NUMBER: IrType = {kind: 'int64', source: 'number'};
 export const INT64_MATH: IrType = {kind: 'int64', source: 'math'};
 export const STRUCT: IrType = {kind: 'struct'};
 export const NODE: IrType = {kind: 'node'};
+export const FUNCTION: IrType = {kind: 'function'};
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
@@ -106,6 +109,8 @@ export function slotOf(type: IrType): SlotKind | undefined {
       return undefined;
     case 'node':
       return 'node' as SlotKind; // a handle, which no number or text slot holds
+    case 'function':
+      return 'int';
     default:
       return type.kind;
   }

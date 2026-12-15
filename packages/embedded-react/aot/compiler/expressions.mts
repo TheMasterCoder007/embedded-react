@@ -61,6 +61,12 @@ import {
 } from './static-eval.mts';
 import {lowerGestureField} from './pan-responder.mts';
 import {derivedListOf, rowItemOf} from './list-order.mts';
+import {
+  callbackComparison,
+  callbackListOf,
+  functionAsValue,
+  mapReadOf,
+} from './stored-callbacks.mts';
 import {MAX_LIST_CAPACITY} from './options.mts';
 import {
   fieldsUnder,
@@ -123,6 +129,7 @@ import {TEXT_END} from './ir/text.mts';
 import {
   BOOL,
   FLOAT,
+  FUNCTION,
   INT,
   INT64_NUMBER,
   INT64_MATH,
@@ -1728,7 +1735,11 @@ interface ItemPath {
  * @returns Its type.
  */
 export const fieldType = (field: ItemField): IrType =>
-  field.kind === 'bool' ? BOOL : typeOfSlot(field.kind);
+  field.callbacks
+    ? FUNCTION
+    : field.kind === 'bool'
+      ? BOOL
+      : typeOfSlot(field.kind);
 
 /**
  * A member's key when it is a name: `a.b`, or `a['b']`.
@@ -1839,6 +1850,9 @@ export function listValueOf(
   if (node.type === 'Identifier' && environment.locals.has(node.name)) {
     return null;
   }
+  // A Map of callbacks keeps a list for each key.
+  const kept = mapReadOf(node, environment);
+  if (kept) return kept;
   if (node.type === 'Identifier' && environment.state.has(node.name)) {
     const record = environment.state.get(node.name)!;
     return record.kind === 'list' ? record : null;
@@ -2388,8 +2402,20 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         return {kind: 'local', local, location};
       }
 
+      if (environment.functions?.has(node.name)) {
+        throw functionAsValue(node.name);
+      }
+
       if (environment.state.has(node.name)) {
         const stateRecord = environment.state.get(node.name)!;
+        // A field that holds a callback reads as the callback, or none.
+        if (stateRecord.kind === 'scalar' && stateRecord.callbacks) {
+          return {
+            kind: 'fixed',
+            expression: {kind: 'state', state: stateRecord, type: FUNCTION},
+            location,
+          };
+        }
         if (stateRecord.kind === 'list') {
           throw new Error(
             `AOT: a list state ("${node.name}") can only be used via .length, .map or [index]`,
@@ -2460,6 +2486,12 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       throw new Error(`AOT: unsupported unary operator "${node.operator}"`);
     }
     case 'BinaryExpression': {
+      // `handlers[i] === handler`: whether two stored callbacks are the same one.
+      const sameCallback = callbackComparison(node, environment);
+      if (sameCallback) {
+        return {kind: 'fixed', expression: sameCallback, location};
+      }
+
       // `s.kind === 'busy'`: a test of a tagged object's hidden tag.
       const tagTest = tagTestOf(node, environment);
       if (tagTest) {
@@ -2734,6 +2766,21 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       );
     }
     case 'CallExpression': {
+      // A search of a callback array is a statement of its own, since it is a loop.
+      if (
+        node.callee.type === 'MemberExpression' &&
+        !node.callee.computed &&
+        node.callee.property.type === 'Identifier' &&
+        (node.callee.property.name === 'indexOf' ||
+          node.callee.property.name === 'includes') &&
+        callbackListOf(node.callee.object, environment)
+      ) {
+        throw aotError(
+          `AOT: ${node.callee.property.name} on a callback array is used inside an expression`,
+          'keep where the callback is in a const first, then test it: ' +
+            'const index = handlers.indexOf(handler); if (index < 0) { … }.',
+        );
+      }
       const callee = node.callee;
       const unfollowedCall = unfollowedInstance(callee, environment);
       if (unfollowedCall) throw unfollowedCall;

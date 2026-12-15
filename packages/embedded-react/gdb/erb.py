@@ -893,6 +893,12 @@ def read_typed(kind, data, at, cap=None, values=None):
     if kind == "enum":
         index = unpack("i", data, at)
         return values[index] if values and 0 <= index < len(values) else Unreadable("<value %d>" % index)
+    if kind == "function":
+        # A stored callback is shown by the name its function was written under.
+        index = unpack("I", data, at)
+        if index == NO_FUNCTION:
+            return None
+        return Unreadable("<function %s>" % (values[index] if values and index < len(values) else index))
     if kind == "string":
         text = data[at : at + (cap or 0) + 1]
         end = text.find(b"\0")
@@ -950,7 +956,7 @@ def type_name(value):
     return "row" if isinstance(value, Row) else "list" if isinstance(value, Rows) else ""
 
 
-VALUE_BYTES = {"int": 4, "bool": 4, "float": 4, "enum": 4, "int64": 8, "double": 8}
+VALUE_BYTES = {"int": 4, "bool": 4, "float": 4, "enum": 4, "function": 4, "int64": 8, "double": 8}
 
 
 def state_read(app, state):
@@ -2002,6 +2008,7 @@ KIND_NAMES = {
     "double": "a number",
     "bool": "true or false",
     "enum": "one of a set of strings",
+    "function": "a stored callback",
     "list": "a list",
 }
 

@@ -256,6 +256,7 @@ const char* const erb_status_reasons[ERB_STATUS_COUNT_] = {
     [ERB_ERROR_STALE_NODE] = "stale node handle",
     [ERB_ERROR_OUT_OF_NODES] = "out of nodes",
     [ERB_ERROR_OTHER_ASSETS] = "built against an asset pack this firmware doesn't keep",
+    [ERB_ERROR_NO_FUNCTION] = "called a function that isn't set",
 };
 
 const char* erb_status_name(ErbStatus status)
@@ -2156,6 +2157,7 @@ static ErbStatus init_slots(void)
             case ERB_TYPE_BOOL:
             case ERB_TYPE_FLOAT:
             case ERB_TYPE_ENUM:
+            case ERB_TYPE_FUNCTION:
                 memcpy(data, &initial_bits, sizeof(initial_bits));
                 break;
             case ERB_TYPE_INT64:

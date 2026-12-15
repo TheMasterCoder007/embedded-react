@@ -26,6 +26,8 @@ import type {
   Local,
   RefRecord,
   ScalarState,
+  StoredCallback,
+  CallbackSet,
 } from '../types.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -366,6 +368,14 @@ export interface IrNative extends IrTyped {
   call: IrNativeCall;
 }
 
+/** A stored callback named outright, or no callback: what a store that holds none reads as. */
+export interface IrCallbackValue extends IrTyped {
+  kind: 'callback';
+  callback: StoredCallback | null;
+  /** The store it is compared with or put in, which says what no callback is one of. */
+  store: CallbackSet;
+}
+
 /** A lowered JS expression, before any backend prints it. */
 export type IrExpr =
   | IrNumber
@@ -400,4 +410,5 @@ export type IrExpr =
   | IrLogical
   | IrPick
   | IrConditional
-  | IrNative;
+  | IrNative
+  | IrCallbackValue;

@@ -39,6 +39,7 @@ import type {
   FunctionNode,
   RefRecord,
   StateRecord,
+  StoredCallback,
 } from './types.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -63,6 +64,8 @@ export class Out {
   /** Numbers the next <Svg> (which names its tapes). */
   svgCount = 0;
   readonly timerFunctions: IrTimerFunction[] = [];
+  /** The callbacks stored to be called later, each a function of its own. */
+  storedCallbacks: StoredCallback[] = [];
   /** A release build, which leaves the console calls out. */
   release = false;
   /** The states a handler, effect or timer keeps a copy of, to read after setting them. */

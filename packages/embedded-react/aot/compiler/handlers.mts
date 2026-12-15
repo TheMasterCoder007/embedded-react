@@ -53,7 +53,17 @@ import {
 import type {ObjectBinding, RecordLowering} from './records.mts';
 import {narrowOn, narrowed} from './tagged-records.mts';
 import {exits, helperEnvironment, statementsOf} from './helper-values.mts';
-import {lowerFor, lowerForOf} from './loops.mts';
+import {lowerFor, lowerForOf, visitLocal} from './loops.mts';
+import {rowItemOf} from './list-order.mts';
+import {
+  callbackFieldOf,
+  callbackListOf,
+  callbackValue,
+  callbacksOf,
+  functionValueOf,
+  mapCallOf,
+  storedCallOf,
+} from './stored-callbacks.mts';
 import {switchAsIf} from './switch-cases.mts';
 import {isReturnSet, updaterStatements} from './updaters.mts';
 import {
@@ -67,6 +77,7 @@ import {
   holdLater,
   localShape,
   setLater,
+  settledOf,
   shapeOf,
   typedLater,
 } from './typing.mts';
@@ -122,6 +133,8 @@ import type * as t from '@babel/types';
 import type {Out} from './out.mts';
 import type {IrExpr, NativeType} from './ir/expressions.mts';
 import {
+  BOOL,
+  FUNCTION,
   INT,
   isConvertible64,
   isIntSlot,
@@ -311,6 +324,12 @@ function itemValue(
     return {field, text};
   }
   const value = lowerExpr(valueNode, environment);
+  if (settledOf(value)?.type.kind === 'function') {
+    throw aotError(
+      `AOT: list state "${listState.name}" holds values, and a stored callback isn't one`,
+      'keep callbacks in a class field that starts as [] or new Map().',
+    );
+  }
   if ((field.kind === 'bool') !== (shapeOf(value) === 'bool')) {
     throw aotError(
       `AOT: field "${field.key || 'value'}" of list state "${listState.name}" holds ${field.kind === 'bool' ? 'a boolean' : 'a number'}`,
@@ -2212,7 +2231,7 @@ function inlineHelperCall(
   try {
     const lowered = lowerStmts(
       statements,
-      helperEnvironment(helperName, helper, callArguments, environment),
+      helperEnvironment(helperName, helper, callArguments, environment, state),
       state,
       context,
     );
@@ -2487,6 +2506,12 @@ function lowerHandlerExprImpl(
     return [lowerAnimateStart(expression, environment, state, context)];
   }
 
+  // A stored callback's call, or a callback store's method.
+  const stored =
+    storedCallOf(expression, environment) ??
+    lowerStoreMethod(expression, environment, state, context);
+  if (stored) return stored;
+
   // What is left must be a plain call: to a helper or a state setter.
   if (
     expression.type !== 'CallExpression' ||
@@ -2497,6 +2522,14 @@ function lowerHandlerExprImpl(
       'each statement in a handler must be one of: setX(value) / setX(prev => …), a ' +
         '`ref.current = …` write, an `updateVector(…)` call, or `Animated.timing|spring(v, ' +
         '…).start()`. Wrap conditional logic in `if (…) { … }`.',
+    );
+  }
+
+  if (functionValueOf(expression.callee, environment)) {
+    throw aotError(
+      `AOT: function "${expression.callee.name}" is called where it is written`,
+      'a function written in a handler, an effect or a timer is stored to be called later. Write the steps ' +
+        'in place, or move them to a helper outside the component.',
     );
   }
 
@@ -2623,6 +2656,32 @@ function lowerSetter(
     );
   }
 
+  // A field that holds callbacks takes callbacks.
+  if (targetState.kind === 'list' && callbacksOf(targetState)) {
+    return lowerCallbackListSet(
+      targetState,
+      setterArgument,
+      environment,
+      state,
+    );
+  }
+  if (targetState.kind === 'scalar' && targetState.callbacks) {
+    return [
+      {
+        kind: 'setState',
+        state: targetState,
+        value: callbackValue(
+          setterArgument,
+          targetState.callbacks,
+          environment,
+          state,
+          targetState.name,
+          true,
+        ),
+      },
+    ];
+  }
+
   if (targetState.kind === 'list') {
     // setItems(prev => …): the parameter names the list.
     if (isFn(setterArgument)) {
@@ -2681,6 +2740,416 @@ function lowerSetter(
   }
 
   return [lowerScalarSet(targetState, setterArgument, environment)];
+}
+
+/**
+ * An expression with one node inside it replaced.
+ *
+ * @param node  The expression.
+ * @param target  The node to replace.
+ * @param replacement  What takes its place.
+ *
+ * @returns The expression, copied where it changed.
+ */
+function withReplaced<Node>(
+  node: Node,
+  target: t.Node,
+  replacement: t.Node,
+): Node {
+  if ((node as unknown) === target) return replacement as unknown as Node;
+  if (!node || typeof node !== 'object') return node;
+  if (Array.isArray(node)) {
+    return node.map(each =>
+      withReplaced(each, target, replacement),
+    ) as unknown as Node;
+  }
+  const copy: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(node)) {
+    copy[key] = POSITION_KEYS.has(key)
+      ? child
+      : withReplaced(child, target, replacement);
+  }
+  return copy as Node;
+}
+
+/**
+ * The statements that append callbacks to a callback list.
+ *
+ * @param list  The list.
+ * @param values  The callbacks.
+ * @param environment  The expression environment.
+ * @param state  The component's state table.
+ *
+ * @returns One append for each.
+ */
+function appendCallbacks(
+  list: ListState,
+  values: (t.Node | null)[],
+  environment: Env,
+  state: StateTable,
+): IrStmt[] {
+  const [field] = list.struct.fields;
+  return values.map(value => {
+    if (!value || value.type === 'SpreadElement') {
+      throw aotError(
+        `AOT: "${list.name}" can only spread itself, first: [...handlers, handler]`,
+      );
+    }
+    return {
+      kind: 'appendItem',
+      list,
+      values: [
+        {
+          field,
+          value: callbackValue(
+            value,
+            field.callbacks!,
+            environment,
+            state,
+            list.name,
+          ),
+        },
+      ],
+    };
+  });
+}
+
+/**
+ * Lowers what a callback list is set to: itself, itself with callbacks added, a new array of callbacks, or itself
+ * filtered.
+ *
+ * @param list  The list.
+ * @param next  Its next value.
+ * @param environment  The expression environment.
+ * @param state  The component's state table.
+ *
+ * @returns The statements.
+ */
+function lowerCallbackListSet(
+  list: ListState,
+  next: t.Node,
+  environment: Env,
+  state: StateTable,
+): IrStmt[] {
+  const names = (node: t.Node): boolean =>
+    callbackListOf(node, environment) === list;
+  if (names(next)) return [];
+  if (next.type === 'ArrayExpression') {
+    const [first, ...rest] = next.elements;
+    if (first?.type === 'SpreadElement') {
+      if (!names(first.argument)) {
+        throw aotError(
+          `AOT: "${list.name}" can only spread itself, first: [...handlers, handler]`,
+        );
+      }
+      return appendCallbacks(list, rest, environment, state);
+    }
+    return [
+      {kind: 'clearList', list},
+      ...appendCallbacks(list, next.elements, environment, state),
+    ];
+  }
+
+  // A filter or a toSpliced of the list itself, read through a name the list is bound to.
+  const chain = listChainOf(next as t.CallExpression['arguments'][number]);
+  const base =
+    chain?.base ??
+    (next.type === 'CallExpression' && next.callee.type === 'MemberExpression'
+      ? next.callee.object
+      : null);
+  if (base && names(base)) {
+    const listName = `${list.slotName}@set`;
+    return lowerListOp(
+      list,
+      withReplaced(next, base, {
+        type: 'Identifier',
+        name: listName,
+      } as t.Identifier) as t.CallExpression['arguments'][number],
+      {
+        ...environment,
+        state: new Map(environment.state).set(listName, list),
+      },
+      listName,
+    );
+  }
+  throw aotError(
+    `AOT: unsupported value for "${list.name}", which holds callbacks`,
+    'set it to [], to itself with callbacks added, [...handlers, handler], or to itself filtered: ' +
+      'handlers.filter(each => each !== handler).',
+  );
+}
+
+/**
+ * Lowers a method of a callback store called as a statement: push, splice and forEach on a callback list, and
+ * set, delete and clear on a Map of them.
+ *
+ * @param expression  The statement's expression.
+ * @param environment  The expression environment.
+ * @param state  The component's state table.
+ * @param context  The statement compiler's context.
+ *
+ * @returns The statements, or null when it is no such call.
+ */
+function lowerStoreMethod(
+  expression: t.Expression,
+  environment: Env,
+  state: StateTable,
+  context: StatementContext,
+): IrStmt[] | null {
+  if (!environment.storedCallbacks) return null;
+  const mapCall = mapCallOf(expression, environment);
+  if (mapCall) {
+    const {map, method, callArguments} = mapCall;
+    if (method === 'clear' && !callArguments.length) {
+      // The lists are only all known once the app is lowered, so each is named when the statement is typed.
+      const clear: IrStmt = {kind: 'block', body: []};
+      whenTyped(() => {
+        (clear as Extract<IrStmt, {kind: 'block'}>).body = [
+          ...map.lists.values(),
+        ].map(list => ({kind: 'clearList', list}));
+      });
+      return [clear];
+    }
+    const list = callArguments.length
+      ? callbackListOf(
+          {
+            type: 'CallExpression',
+            callee: {
+              type: 'MemberExpression',
+              object: (
+                (expression as t.CallExpression).callee as t.MemberExpression
+              ).object,
+              property: {type: 'Identifier', name: 'get'},
+              computed: false,
+            },
+            arguments: [callArguments[0]],
+          } as t.CallExpression,
+          environment,
+        )
+      : null;
+    if (list && method === 'set' && callArguments.length === 2) {
+      return lowerCallbackListSet(list, callArguments[1], environment, state);
+    }
+    if (list && method === 'delete' && callArguments.length === 1) {
+      return [{kind: 'clearList', list}];
+    }
+    throw aotError(
+      `AOT: unsupported call "${map.what}.${method}(…)" on a Map of callbacks`,
+      'a Map of callbacks takes get(key), set(key, handlers), delete(key) and clear().',
+    );
+  }
+
+  if (
+    expression.type !== 'CallExpression' ||
+    expression.callee.type !== 'MemberExpression' ||
+    expression.callee.computed ||
+    expression.callee.property.type !== 'Identifier'
+  ) {
+    return null;
+  }
+  const list = callbackListOf(expression.callee.object, environment);
+  if (!list) return null;
+  const method = expression.callee.property.name;
+  const callArguments = expression.arguments;
+  switch (method) {
+    case 'push':
+      return appendCallbacks(list, callArguments, environment, state);
+    case 'splice': {
+      const [start, count] = callArguments;
+      if (
+        callArguments.length !== 2 ||
+        start.type === 'SpreadElement' ||
+        staticInt(count, environment) !== 1
+      ) {
+        throw aotError(
+          `AOT: only splice(n, 1) is supported on "${list.name}"`,
+          'it removes the callback at n.',
+        );
+      }
+      return [
+        {
+          kind: 'removeItem',
+          list,
+          index: asInt(lowerExpr(start, environment)),
+          negative: 'spliced',
+        },
+      ];
+    }
+    case 'forEach': {
+      const [each] = callArguments;
+      if (
+        callArguments.length !== 1 ||
+        !isFn(each) ||
+        each.params.length !== 1 ||
+        each.params[0].type !== 'Identifier'
+      ) {
+        throw aotError(
+          `AOT: forEach on "${list.name}" takes one function of the callback: handlers.forEach(each => each(value))`,
+        );
+      }
+      const body: t.Statement =
+        each.body.type === 'BlockStatement'
+          ? each.body
+          : ({
+              type: 'ExpressionStatement',
+              expression: each.body,
+              loc: each.body.loc,
+            } as t.ExpressionStatement);
+      return lowerForOf(
+        {
+          type: 'ForOfStatement',
+          await: false,
+          left: {
+            type: 'VariableDeclaration',
+            kind: 'const',
+            declarations: [
+              {type: 'VariableDeclarator', id: each.params[0], init: null},
+            ],
+          },
+          right: expression.callee.object,
+          body,
+          loc: expression.loc,
+          start: expression.start,
+        } as t.ForOfStatement,
+        environment,
+        state,
+        context,
+        lowerStmts,
+        true,
+      );
+    }
+    default:
+      throw aotError(
+        `AOT: unsupported call "${method}" on "${list.name}", which holds callbacks`,
+        'a callback array takes push(handler), indexOf(handler), splice(n, 1), filter(each => …), forEach and ' +
+          'for…of.',
+      );
+  }
+}
+
+/**
+ * Binds a `const` that holds no number, boolean or string of its own: a function, which later statements store; a
+ * callback list, which they read by the name; or `handlers.indexOf(handler)`, a search of one.
+ *
+ * @param name  The name declared.
+ * @param declarator  The declaration.
+ * @param kind  `const`, `let` or `var`.
+ * @param environment  The expression environment.
+ * @param state  The component's state table.
+ *
+ * @returns The statements and the environment after them, or null when it is none of these.
+ */
+function bindStored(
+  name: string,
+  declarator: t.VariableDeclarator,
+  kind: t.VariableDeclaration['kind'],
+  environment: Env,
+  state: StateTable,
+): {statements: IrStmt[]; environment: Env} | null {
+  const init = declarator.init!;
+  const locals = new Map(environment.locals);
+  locals.delete(name);
+  const mustBeConst = (what: string): void => {
+    if (kind !== 'const') {
+      throw aotError(
+        `AOT: ${what} in a handler, effect or timer must be a const`,
+        `declare it with const: const ${name} = ….`,
+      );
+    }
+  };
+  if (isFn(init)) {
+    mustBeConst('a function');
+    const functions = new Map(environment.functions);
+    const bound = {...environment, locals, functions};
+    // The function reads the names around it, its own included.
+    functions.set(name, {name, node: init, environment: bound, state});
+    return {statements: [{kind: 'debugName', name}], environment: bound};
+  }
+  if (!environment.storedCallbacks) return null;
+
+  const list = callbackListOf(init, environment);
+  if (list) {
+    mustBeConst('a callback array');
+    const functions = new Map(environment.functions);
+    functions.delete(name);
+    return {
+      statements: [{kind: 'debugName', name, listName: list.slotName}],
+      environment: {
+        ...environment,
+        locals,
+        functions,
+        state: new Map(environment.state).set(name, list),
+      },
+    };
+  }
+
+  // `handlers.indexOf(handler)`: the first row that holds the callback, or -1.
+  if (
+    init.type !== 'CallExpression' ||
+    init.callee.type !== 'MemberExpression' ||
+    init.callee.computed ||
+    (init.callee.property as t.Identifier).name !== 'indexOf' ||
+    init.arguments.length !== 1
+  ) {
+    return null;
+  }
+  const searched = callbackListOf(init.callee.object, environment);
+  if (!searched) return null;
+  const [field] = searched.struct.fields;
+  const wanted = callbackValue(
+    init.arguments[0],
+    field.callbacks!,
+    environment,
+    state,
+    searched.name,
+  );
+  const localName = `local_${name}@${declarator.start ?? 0}`;
+  const found: Local = {name: localName, slotKind: 'int'};
+  const visit = visitLocal();
+  const row: IrExpr = {kind: 'local', local: visit, type: INT};
+  const item = rowItemOf(searched, {name: 'item', index: row} as Local);
+  return {
+    statements: [
+      {
+        kind: 'declareLocal',
+        name: localName,
+        initializer: {kind: 'number', value: -1, type: INT},
+        isHoisted: false,
+        sourceName: name,
+      },
+      {
+        kind: 'loop',
+        bound: searched.capacity,
+        visit,
+        test: {
+          kind: 'compare',
+          operator: '<',
+          left: row,
+          right: {kind: 'listLength', list: searched, type: INT},
+          type: BOOL,
+        },
+        body: [
+          {
+            kind: 'if',
+            test: {
+              kind: 'compare',
+              operator: '==',
+              left: {kind: 'itemField', item, field, type: FUNCTION},
+              right: wanted,
+              type: BOOL,
+            },
+            consequent: [
+              {kind: 'assignLocal', name: localName, value: row},
+              {kind: 'break'},
+            ],
+            alternate: null,
+          },
+        ],
+        step: [],
+      },
+    ],
+    environment: {...environment, locals: locals.set(name, found)},
+  };
 }
 
 /** lowerHandlerExprImpl, with the expression's source location attached to any AOT error it throws. */
@@ -2812,6 +3281,20 @@ export function lowerStmts(
 
         if (!declarator.init) {
           throw new Error('AOT: a handler local must have an initializer');
+        }
+
+        // A function, a callback list or a callback's place in one: each is bound for the statements after it.
+        const kept = bindStored(
+          declarator.id.name,
+          declarator,
+          statement.kind,
+          environment,
+          state,
+        );
+        if (kept) {
+          lowered.push(...kept.statements);
+          environment = kept.environment;
+          continue;
         }
 
         // `const anim = Animated.…` holds no value; `anim.start()`/`anim.stop()` compile the animation it names.

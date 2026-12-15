@@ -20,6 +20,7 @@
 
 import type {SourcePosition} from '../diagnostics.mts';
 import type {
+  CallbackSet,
   ItemField,
   ListState,
   Local,
@@ -362,6 +363,14 @@ export interface IrKeepField {
   state: ScalarState;
 }
 
+/** Calls whichever stored callback a value names. Calling none stops the app. */
+export interface IrCallStored {
+  kind: 'callStored';
+  target: IrExpr;
+  /** The callbacks the value can name. */
+  set: CallbackSet;
+  callArguments: IrExpr[];
+}
 /** A callback lowered to statements: an event handler, a timer, or a PanResponder callback. */
 /** A native method called for what it does, its result if any dropped; or a record's, kept in locals. */
 export interface IrCallNative {
@@ -417,6 +426,7 @@ export type IrStmt = {
   | IrAnimationStart
   | IrUpdateVector
   | IrCallNative
+  | IrCallStored
   | IrLog
   | IrKeepStates
   | IrKeepField

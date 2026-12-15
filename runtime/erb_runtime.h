@@ -147,6 +147,8 @@ typedef enum
     ERB_ERROR_OUT_OF_NODES, /**< The engine couldn't give a node. */
     /* Load, added after the debugger's tools took the numbers above */
     ERB_ERROR_OTHER_ASSETS, /**< Sent without its asset pack, and the firmware doesn't keep that pack. */
+    /* Run, added later too */
+    ERB_ERROR_NO_FUNCTION, /**< A call through a function reference that names no function. */
     ERB_STATUS_COUNT_,
 } ErbStatus;
 

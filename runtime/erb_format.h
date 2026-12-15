@@ -35,7 +35,7 @@
 #define ERB_FORMAT_MAJOR 1u
 
 /** @brief Additions within the major. A package's minor may be at most this. */
-#define ERB_FORMAT_MINOR 31u
+#define ERB_FORMAT_MINOR 32u
 
 /** @brief The minor whose table directory names each table's panel. Before it, every table is every panel's. */
 #define ERB_FORMAT_MINOR_PANELS 4u
@@ -97,6 +97,12 @@
 
 /** @brief The minor whose keyboard table header holds the slide duration. Before it, the word is padding. */
 #define ERB_FORMAT_MINOR_KEYBOARD_SLIDE 28u
+
+/**
+ * @brief The minor whose packages can hold function references: ERB_TYPE_FUNCTION, ERB_TABLE_CALLBACKS,
+ * ERB_FUNCTION_KIND_CALLBACK, LOADFN and CALLI.
+ */
+#define ERB_FORMAT_MINOR_CALLBACKS 32u
 
 /** @brief The container tag of a Flow B package. */
 #define ERB_TAG "erb"
@@ -207,7 +213,8 @@ enum
     ERB_TABLE_KEYBOARD = 19,       /**< Since minor 3. */
     ERB_TABLE_CHECKS = 20,         /**< Since minor 6. */
     ERB_TABLE_NATIVE_EVENTS = 21,  /**< Since minor 11. */
-    ERB_TABLE_COUNT_ = 22,
+    ERB_TABLE_CALLBACKS = 22,      /**< Since minor 32. */
+    ERB_TABLE_COUNT_ = 23,
 };
 
 /** @brief Record sizes, in bytes. */
@@ -244,7 +251,7 @@ enum
 #define ERB_STRINGS_COUNT_AT 0u
 #define ERB_STRINGS_OFFSETS_AT 4u
 
-/** @brief Tables with a header array (enums, rows, props, templates) start with its u32 count. */
+/** @brief Tables with a header array (enums, rows, props, templates, callbacks) start with its u32 count. */
 #define ERB_HEADERS_COUNT_AT 0u
 #define ERB_HEADERS_FIRST_AT 4u
 
@@ -261,9 +268,13 @@ enum
 #define ERB_SLOT_OFFSET_AT 4u
 #define ERB_SLOT_INIT_AT 8u
 #define ERB_SLOT_CAP_AT 12u
-#define ERB_SLOT_AUX_AT 14u /**< The enum set of an enum slot, the row layout of a list slot. */
+#define ERB_SLOT_AUX_AT 14u /**< An enum slot's enum set, a list slot's row layout, a function slot's callback set. */
 
-/** @brief Enum set and prop set headers. */
+/**
+ * @brief Enum set, prop set and callback set headers. A callback set lists u16 function indexes: the callbacks a
+ * function reference of the set can name, which all take the same parameters. A reference holds a member's place in
+ * its set, or ERB_NO_FUNCTION.
+ */
 #define ERB_SET_FIRST_AT 0u
 #define ERB_SET_COUNT_AT 2u
 
@@ -272,7 +283,7 @@ enum
 #define ERB_ROW_FIRST_AT 2u
 #define ERB_ROW_FIELD_COUNT_AT 4u
 #define ERB_FIELD_TYPE_AT 0u
-#define ERB_FIELD_CAP_AT 2u
+#define ERB_FIELD_CAP_AT 2u /**< A string field's cap, or a function field's callback set. */
 #define ERB_FIELD_OFFSET_AT 4u
 
 /** @brief Constant prop entry. */
@@ -492,8 +503,16 @@ enum
     ERB_TYPE_REGISTER_COUNT_ = 10,
     ERB_TYPE_ANIMATED_VALUE = 10, /**< Slot only: an animated value the app owns. */
     ERB_TYPE_LIST = 11,           /**< Slot only: a list pool. */
-    ERB_TYPE_COUNT_ = 12,
+    ERB_TYPE_FUNCTION = 12,       /**< A register, slot or row field: a member of a callback set. Since minor 32. */
+    ERB_TYPE_COUNT_ = 13,
 };
+
+/** @brief Whether a function's register may have a type. */
+#define ERB_TYPE_IS_REGISTER(type)                                                                                     \
+    (((type) >= ERB_TYPE_INT && (type) < ERB_TYPE_REGISTER_COUNT_) || (type) == ERB_TYPE_FUNCTION)
+
+/** @brief A function reference that names no function. */
+#define ERB_NO_FUNCTION 0xFFFFu
 
 /** @brief Slot flag bits. */
 #define ERB_SLOT_TRACKED 0x01u   /**< Has a dirty bit, set when the value changes. */
@@ -521,7 +540,7 @@ enum
 /**
  * @brief Function kinds. Below ERB_FUNCTION_KIND_QUERY a kind is the EREventType its handler is bound to; between
  *        ERB_FUNCTION_KIND_QUERY and ERB_FUNCTION_KIND_TIMER it is ERB_FUNCTION_KIND_QUERY + an ERResponderQuery. Only
- * a helper can be called; every other kind is an entry point the runtime runs.
+ * a helper can be called, and a callback through a reference; every other kind is an entry point the runtime runs.
  */
 enum
 {
@@ -534,6 +553,7 @@ enum
     ERB_FUNCTION_KIND_ANIMATION_DONE = 0x85,
     ERB_FUNCTION_KIND_NATIVE_EVENT = 0x86, /**< Entered with the event's arguments. Since minor 11. */
     ERB_FUNCTION_KIND_RESIZE = 0x87,       /**< Works the screen's boot values out again. Since minor 17. */
+    ERB_FUNCTION_KIND_CALLBACK = 0x88,     /**< Called through a function reference, by CALLI. Since minor 32. */
 };
 
 /** @brief Constant prop value kinds (each ABI prop has one; see erb_props.c). */
@@ -906,7 +926,10 @@ enum
     /* Scrolling, since minor 16 */                                                                                    \
     X(SCROLLAT, ERB_F_ABC, 1, 0, ERBO_N, ERBO_F, ERBO_X)  /* B .. B + 3 = node A's scroll x, y, max x, max y */ \
     /* Scrolling, since minor 22 */                                                                                    \
-    X(SCROLLE,  ERB_F_ABC, 1, 0, ERBO_N, ERBO_F, ERBO_F)  /* ease node A's scroll to x B, y C */
+    X(SCROLLE,  ERB_F_ABC, 1, 0, ERBO_N, ERBO_F, ERBO_F)  /* ease node A's scroll to x B, y C */                    \
+    /* Function references, since minor 32: ext = a callback set */                                                    \
+    X(LOADFN,   ERB_F_ABX, 2, 1, ERBO_R, ERBO_K, ERBO_X)  /* A = member Bx of the set, or no function */               \
+    X(CALLI,    ERB_F_ABC, 2, 0, ERBO_R, ERBO_R, ERBO_X)  /* the set's member B holds, arguments from A */
 /* clang-format on */
 
 /** @brief Opcodes. 0 is never an instruction. */

@@ -1817,6 +1817,37 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 next = 0;
                 break;
             }
+            case ERB_OP_LOADFN:
+                registers[operand_a] = operand_bx;
+                next = program_counter + 2u;
+                break;
+            case ERB_OP_CALLI:
+            {
+                /* The reference holds a place in the set the verifier checked this call against. */
+                const uint32_t set = ERB_LOW16(code[program_counter + 1u]);
+                const uint32_t member = (uint32_t)registers[operand_b];
+                if (member >= erb_callback_count(program, set))
+                {
+                    return fault(ERB_ERROR_NO_FUNCTION, "the app called a function that isn't set", NULL);
+                }
+                const uint16_t target = erb_callback_function(program, set, member);
+                const uint8_t* callee = erb_function(program, target);
+                const uint32_t callee_base = base + ERB_FRAME_CELLS + record[ERB_FUNCTION_REGISTERS_AT];
+                int32_t* callee_registers = stack + callee_base + ERB_FRAME_CELLS;
+                stack[callee_base + FRAME_CALLER] = g_erb_vm.function;
+                stack[callee_base + FRAME_RETURN_PC] = (int32_t)(program_counter + 2u);
+                stack[callee_base + FRAME_CALLER_BASE] = (int32_t)base;
+                memset(callee_registers, 0, callee[ERB_FUNCTION_REGISTERS_AT] * sizeof(int32_t));
+                memcpy(callee_registers, &registers[operand_a], callee[ERB_FUNCTION_PARAMS_AT] * sizeof(int32_t));
+                record = callee;
+                code = program->code + erb_u32(record + ERB_FUNCTION_CODE_AT);
+                base = callee_base;
+                registers = callee_registers;
+                g_erb_vm.function = target;
+                g_erb_vm.frame_base = base;
+                next = 0;
+                break;
+            }
             case ERB_OP_CALLN:
             case ERB_OP_CALLNS:
             {

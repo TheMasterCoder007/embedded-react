@@ -1464,6 +1464,102 @@ static void test_calls(void)
     }
 }
 
+static uint16_t s_callback_caller;
+
+/** @brief The baseline plus a caller of callback set 0 and its two callbacks, each taking an int. */
+static TPkg* with_callbacks(void)
+{
+    TPkg* package = base();
+    const uint8_t caller_types[] = {ERB_TYPE_INT, ERB_TYPE_FUNCTION};
+    const uint32_t caller_code[] = {
+        OP_ABX(LOADFN, 1, 1), 0u, OP_ABC(CALLI, 0, 1, 0), 0u, OP_ABC(RET, 0, 0, 0),
+    };
+    s_callback_caller = tpkg_function(package, ERB_FUNCTION_KIND_HELPER, 1, 0, caller_types, 2, caller_code, 5);
+    const uint8_t types[] = {ERB_TYPE_INT};
+    const uint32_t code[] = {OP_ABX(SET32, 0, SLOT_COUNT), OP_ABC(RET, 0, 0, 0)};
+    package->callback_members[0] = tpkg_function(package, ERB_FUNCTION_KIND_CALLBACK, 1, 0, types, 1, code, 2);
+    package->callback_members[1] = tpkg_function(package, ERB_FUNCTION_KIND_CALLBACK, 1, 0, types, 1, code, 2);
+    package->callback_member_count = 2;
+    package->callback_sets[0] = (TSet){0, 2};
+    package->callback_set_count = 1;
+    return package;
+}
+
+static void test_callbacks(void)
+{
+    with_callbacks();
+    EXPECT(ERB_OK, "a call through a function reference passes");
+    const uint16_t caller = s_callback_caller;
+    const uint16_t second = s_package_spec.callback_members[1];
+
+    with_callbacks()->callback_sets[0].count = 3u;
+    EXPECT(ERB_ERROR_TABLE, "a callback set past the members");
+    with_callbacks()->callback_members[1] = FUNCTION_DOUBLE;
+    EXPECT(ERB_ERROR_FUNCTION, "a callback set listing a helper");
+    with_callbacks()->callback_members[1] = 99u;
+    EXPECT(ERB_ERROR_FUNCTION, "a callback set listing no function");
+    with_callbacks()->functions[second].result = ERB_TYPE_INT;
+    EXPECT(ERB_ERROR_FUNCTION, "a callback with a result");
+    {
+        const uint8_t types[] = {ERB_TYPE_BOOL};
+        const uint32_t code[] = {OP_ABC(RET, 0, 0, 0)};
+        with_callbacks();
+        set_code_types(second, types, 1, code, 1);
+        EXPECT(ERB_ERROR_FUNCTION, "a set's callbacks taking different parameters");
+    }
+    {
+        const uint8_t types[] = {ERB_TYPE_BOOL, ERB_TYPE_FUNCTION};
+        const uint32_t code[] = {OP_ABX(LOADFN, 1, 1), 0u, OP_ABC(CALLI, 0, 1, 0), 0u, OP_ABC(RET, 0, 0, 0)};
+        with_callbacks();
+        set_code_types(caller, types, 2, code, 5);
+        s_package_spec.functions[caller].params = 0;
+        EXPECT(ERB_ERROR_BYTECODE, "CALLI arguments of the wrong type");
+    }
+    {
+        const uint8_t types[] = {ERB_TYPE_INT, ERB_TYPE_FUNCTION};
+        const uint32_t member[] = {OP_ABX(LOADFN, 1, 2), 0u, OP_ABC(RET, 0, 0, 0)};
+        with_callbacks();
+        set_code_types(caller, types, 2, member, 3);
+        EXPECT(ERB_ERROR_BYTECODE, "LOADFN of a member past the set");
+        const uint32_t set[] = {OP_ABX(LOADFN, 1, 0), 1u, OP_ABC(RET, 0, 0, 0)};
+        with_callbacks();
+        set_code_types(caller, types, 2, set, 3);
+        EXPECT(ERB_ERROR_BYTECODE, "LOADFN of a set the package doesn't have");
+        const uint32_t integer[] = {OP_ABX(LOADFN, 0, 0), 0u, OP_ABC(RET, 0, 0, 0)};
+        with_callbacks();
+        set_code_types(caller, types, 2, integer, 3);
+        EXPECT(ERB_ERROR_BYTECODE, "LOADFN into an int register");
+        const uint32_t through_int[] = {OP_ABC(CALLI, 0, 0, 0), 0u, OP_ABC(RET, 0, 0, 0)};
+        with_callbacks();
+        set_code_types(caller, types, 2, through_int, 3);
+        EXPECT(ERB_ERROR_BYTECODE, "CALLI through an int register");
+        const uint32_t none[] = {OP_ABX(LOADFN, 1, ERB_NO_FUNCTION), 0u, OP_ABC(RET, 0, 0, 0)};
+        with_callbacks();
+        set_code_types(caller, types, 2, none, 3);
+        EXPECT(ERB_OK, "LOADFN of no function passes");
+    }
+    {
+        /* A callback that calls its own set: a call back up the table. */
+        const uint8_t types[] = {ERB_TYPE_INT, ERB_TYPE_FUNCTION};
+        const uint32_t code[] = {OP_ABX(LOADFN, 1, 0), 0u, OP_ABC(CALLI, 0, 1, 0), 0u, OP_ABC(RET, 0, 0, 0)};
+        with_callbacks();
+        set_code_types(second, types, 2, code, 5);
+        EXPECT(ERB_ERROR_RECURSION, "a callback calling its own set");
+    }
+
+    with_callbacks()->slots[SLOT_MODE].type = ERB_TYPE_FUNCTION;
+    s_package_spec.slots[SLOT_MODE].init = ERB_NO_FUNCTION;
+    EXPECT(ERB_OK, "a function slot passes");
+    s_package_spec.slots[SLOT_MODE].init = 0u;
+    EXPECT(ERB_ERROR_STATE, "a function slot that doesn't start empty");
+    with_callbacks()->slots[SLOT_MODE].type = ERB_TYPE_FUNCTION;
+    s_package_spec.slots[SLOT_MODE].init = ERB_NO_FUNCTION;
+    s_package_spec.slots[SLOT_MODE].aux = 1u;
+    EXPECT(ERB_ERROR_STATE, "a function slot naming no callback set");
+    with_callbacks()->fields[0] = (TField){ERB_TYPE_FUNCTION, 1, 0};
+    EXPECT(ERB_ERROR_STATE, "a function field naming no callback set");
+}
+
 static void test_budget(void)
 {
     /* Two nested loops of 1000 run past the default budget, so the timer is run counting. */
@@ -2258,6 +2354,7 @@ int main(void)
     test_bytecode();
     test_control_flow();
     test_calls();
+    test_callbacks();
     test_budget();
     test_imports_and_inputs();
     test_native_events();

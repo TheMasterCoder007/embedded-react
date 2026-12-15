@@ -145,7 +145,7 @@ function readsName(node: unknown, name: string): boolean {
  *
  * @returns The local.
  */
-const visitLocal = (): Local => ({
+export const visitLocal = (): Local => ({
   slotKind: 'int',
   name: `#visit${loopVisits++}`,
 });
@@ -760,6 +760,7 @@ export function lowerForOf(
   state: StateTable,
   context: StatementContext,
   lowerStatements: LowerStatements,
+  fixedCount = false,
 ): IrStmt[] {
   if (statement.await) {
     throw errorAt(statement, 'AOT: for await is not supported');
@@ -790,7 +791,28 @@ export function lowerForOf(
     context,
     lowerStatements,
   );
+  const inList: IrExpr = {
+    kind: 'compare',
+    operator: '<',
+    left: row,
+    right: {kind: 'listLength', list, type: INT},
+    type: BOOL,
+  };
+  // forEach visits no row added while it runs: it stops at the count it started with.
+  const countName = `forEach_count@${statement.start ?? 0}`;
+  const count: Local = {name: countName, slotKind: 'int'};
+  const counted = fixedCount && !list.constant;
   return [
+    ...(counted
+      ? [
+          {
+            kind: 'declareLocal',
+            name: countName,
+            initializer: {kind: 'listLength', list, type: INT},
+            isHoisted: false,
+          } as IrStmt,
+        ]
+      : []),
     {
       kind: 'loop',
       bound: list.capacity,
@@ -798,13 +820,21 @@ export function lowerForOf(
       // A constant array is always full.
       test: list.constant
         ? null
-        : {
-            kind: 'compare',
-            operator: '<',
-            left: row,
-            right: {kind: 'listLength', list, type: INT},
-            type: BOOL,
-          },
+        : counted
+          ? {
+              kind: 'logical',
+              operator: '&&',
+              left: {
+                kind: 'compare',
+                operator: '<',
+                left: row,
+                right: {kind: 'local', local: count, type: INT},
+                type: BOOL,
+              },
+              right: inList,
+              type: BOOL,
+            }
+          : inList,
       body,
       step: [],
       names: {

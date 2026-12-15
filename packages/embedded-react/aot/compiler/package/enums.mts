@@ -150,6 +150,7 @@ export function internedStates(app: IrApp): Map<ScalarState, string[]> {
     nodesOf(app.root),
     output.handlers,
     output.timerFunctions,
+    output.storedCallbacks.map(stored => stored.callback),
     output.nativeEventHandlers,
     output.effectFunctions,
     output.mountEffects,
