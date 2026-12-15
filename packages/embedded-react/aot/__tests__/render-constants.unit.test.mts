@@ -66,6 +66,12 @@ const SOURCES: Record<string, Source> = {
     shown: 'v',
     other: "'n=1'",
   },
+  'built text through a name': {
+    declare: from => `const base = 'n=' + ${from};\n  const v = base;`,
+    test: "v === 'n=1'",
+    shown: 'v',
+    other: "'n=1'",
+  },
   chained: {
     declare: from => `const base = ${from} + 1;\n  const v = base * 2;`,
     test: 'v > 4',
@@ -182,7 +188,7 @@ describe('render constants worked out from state', () => {
     const source = SOURCES[name];
     const app = appFor(source, closer, use)!;
     const readsTheConst = closer === 'none' || closer === 'module const';
-    if (readsTheConst && name === 'built text' && use !== 'text') {
+    if (readsTheConst && name.startsWith('built text') && use !== 'text') {
       expect(() => readsCount(app)).toThrow(
         /the const "v" builds text, which can only be shown/,
       );
@@ -251,9 +257,9 @@ describe('render constants', () => {
     expect(() =>
       lowerApp(
         `${HEAD}export function App() {\n  const [count, setCount] = useState(1);\n  const [last, setLast] = useState('');\n` +
-          "  const label = `n=${count}`;\n  const line = label + '!';\n" +
-          '  return <View><Text>{line} {last}</Text><TextInput value={label} />' +
-          '<Pressable onPress={() => setLast(label)}><Text>+</Text></Pressable></View>;\n}\n',
+          "  const label = `n=${count}`;\n  const line = label + '!';\n  const same = label;\n" +
+          '  return <View><Text>{line} {same} {last}</Text><TextInput value={same} />' +
+          '<Pressable onPress={() => setLast(same)}><Text>+</Text></Pressable></View>;\n}\n',
         resolveOptions(SCREEN),
       ),
     ).not.toThrow();

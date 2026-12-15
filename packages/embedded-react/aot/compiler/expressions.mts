@@ -108,6 +108,7 @@ import type {
   ScalarState,
   Scope,
   SlotValue,
+  WrittenValue,
 } from './types.mts';
 import type {
   FloatMath,
@@ -3210,7 +3211,8 @@ export function buildsText(node: t.Node, environment: Env): boolean {
     return true;
   }
 
-  // A helper that returns built text builds it.
+  // A const that builds text, or a helper that returns built text, builds it.
+  if (builtTextOf(node, environment)) return true;
   const returned = returnedExpression(node, environment);
   if (returned) return buildsText(returned.node, returned.environment);
 
@@ -3700,6 +3702,27 @@ export function jsxChildText(value: unknown): string {
 }
 
 /**
+ * The text a render const builds, where a name reads one.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns The text's expression, or undefined.
+ */
+function builtTextOf(node: t.Node, environment: Env): WrittenValue | undefined {
+  if (
+    node.type !== 'Identifier' ||
+    environment.locals.has(node.name) ||
+    environment.state.has(node.name) ||
+    !hasBinding(environment.constants, node.name)
+  ) {
+    return undefined;
+  }
+  const bound = environment.constants[node.name];
+  return bound instanceof RefusedValue ? bound.text : undefined;
+}
+
+/**
  * The refusal of a render const that can't be worked out, by name, from the error that says why.
  *
  * @param name  The const's name.
@@ -3787,20 +3810,13 @@ function lowerTextParts(
   }
 
   // A const that builds text is that text, built where it is shown.
-  const bound =
-    node.type === 'Identifier' &&
-    !environment.locals.has(node.name) &&
-    !environment.state.has(node.name) &&
-    hasBinding(environment.constants, node.name)
-      ? environment.constants[node.name]
-      : undefined;
-  if (bound instanceof RefusedValue && bound.text) {
-    const {text} = bound;
+  const builtText = builtTextOf(node, environment);
+  if (builtText) {
     try {
       return lowerTextParts(
-        text.node,
-        text.environment,
-        foldScope(text.environment, text.environment.constants),
+        builtText.node,
+        builtText.environment,
+        foldScope(builtText.environment, builtText.environment.constants),
         isOperand,
       );
     } catch (error) {
