@@ -11,6 +11,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-15
 ### Added
 
 - Flow B compiles classes whose instances are made at module level: fields, methods, getters, setters, statics
@@ -2067,7 +2068,8 @@ Initial public release.
 - Versioning foundation with a single source of truth propagated to every artifact.
 - The first publish to npm as embedded-react.
 
-[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.25.0...v0.26.0
