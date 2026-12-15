@@ -235,6 +235,18 @@ describe('a function prop called from a handler', () => {
     ).toEqual([['dark']]);
   });
 
+  it('is not found behind a parameter given a value', () => {
+    expect(
+      failure(
+        appOf(
+          'function C({onDone}: any) { return <Pressable onPress={() => onDone(0)}><Text>x</Text></Pressable>; }',
+          '<C onDone={(finish: any) => finish()} />',
+          '  const finish = () => setDone(1);',
+        ),
+      ),
+    ).toContain('AOT: "finish" is not a known state setter');
+  });
+
   it('gives a value to an expression', () => {
     const source = appOf(
       'function C({format}: any) { const [v, setV] = useState(0); ' +

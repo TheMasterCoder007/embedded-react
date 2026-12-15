@@ -118,8 +118,8 @@ export interface FunctionHome {
 }
 
 /**
- * Whether a name hides any function of that name from further out: a local, a state, or a prop or context value
- * the component is given that holds no function, unless a function of that name is written closer in.
+ * Whether a name hides any function of that name from further out: a local, a state, a constant, or a prop or
+ * context value the component is given that holds no function, unless a function of that name is written closer in.
  *
  * @param name  The name.
  * @param environment  The expression environment.
@@ -127,12 +127,16 @@ export interface FunctionHome {
  * @returns True when it hides one.
  */
 export function hidesFunction(name: string, environment: Env): boolean {
+  if (environment.locals.has(name) || environment.state.has(name)) return true;
+  if (
+    environment.functionProps?.has(name) ||
+    environment.functions?.has(name)
+  ) {
+    return false;
+  }
   return (
-    environment.locals.has(name) ||
-    environment.state.has(name) ||
-    (Boolean(environment.passed?.has(name)) &&
-      !environment.functionProps?.has(name) &&
-      !environment.functions?.has(name))
+    Boolean(environment.passed?.has(name)) ||
+    name in (environment.constants ?? {})
   );
 }
 
