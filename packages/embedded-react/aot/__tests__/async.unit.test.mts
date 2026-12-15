@@ -241,6 +241,25 @@ describe('an async call that is not awaited is refused', () => {
     ).toContain('AOT: a function that awaits is passed to "forEach"');
   });
 
+  it('when an async function is passed to a method that reads its result', () => {
+    expect(
+      failure(
+        appOf(
+          '() => setShown([1, 2, 3].filter(async each => each > shown).length)',
+        ),
+      ),
+    ).toContain('AOT: an async function is passed to "filter"');
+  });
+
+  it('but not when a function that awaits is pushed onto a callback array', () => {
+    const source = appOf(
+      'async () => { await bus.publish(3); }',
+      'useEffect(() => { const show = async (value: number) => { await bus.count(); setShown(value); }; ' +
+        'bus.handlers.push(show); }, []);',
+    );
+    expect(programOf(source)).toEqual(programOf(plain(source)));
+  });
+
   it('when a function that awaits is passed to forEach and a class has a forEach of its own', () => {
     expect(
       failure(

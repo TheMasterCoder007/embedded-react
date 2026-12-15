@@ -748,19 +748,32 @@ export function lowerAsync(ast: t.File): void {
     }
   }
   for (const {call, node} of passed) {
-    if (recordOf(node).level === 0) continue;
     const {callee} = call.node;
     const text =
       (callee.type === 'MemberExpression' ||
       callee.type === 'OptionalMemberExpression'
         ? memberName(callee)
         : null) ?? textOf(callee);
-    throw refusal(
-      `AOT: a function that awaits is passed to "${text}"`,
-      `"${text}" does not wait for it, so its calls would run side by side. Write a \`for…of\` loop that ` +
-        'awaits each call.',
-      node,
-    );
+    // A method that only keeps the function, such as push, calls nothing.
+    if (!CALLING_METHODS.has(text)) continue;
+    const record = recordOf(node);
+    if (record.level > 0) {
+      throw refusal(
+        `AOT: a function that awaits is passed to "${text}"`,
+        `"${text}" does not wait for it, so its calls would run side by side. Write a \`for…of\` loop that ` +
+          'awaits each call.',
+        node,
+      );
+    }
+    // Only forEach ignores what the function gives back.
+    if (record.givesPromise && text !== 'forEach') {
+      throw refusal(
+        `AOT: an async function is passed to "${text}"`,
+        `"${text}" reads what the function gives back, and an async function gives a Promise. Write a plain ` +
+          'function.',
+        node,
+      );
+    }
   }
 
   for (const path of awaits) path.replaceWith(path.node.argument);
