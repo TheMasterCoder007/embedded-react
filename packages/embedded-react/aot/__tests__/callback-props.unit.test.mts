@@ -110,6 +110,20 @@ describe('a function prop called from a handler', () => {
     expect(handlersOf(source)).toEqual([['done']]);
   });
 
+  it('takes a function named like an Object.prototype member', () => {
+    for (const name of ['toString', 'constructor', 'valueOf']) {
+      expect(
+        handlersOf(
+          appOf(
+            caller('onDone();'),
+            `<C onDone={${name}} />`,
+            `  const ${name} = () => setDone(1);`,
+          ),
+        ),
+      ).toEqual([['done']]);
+    }
+  });
+
   it('takes a plain function the caller writes', () => {
     const source = appOf(
       caller('onDone();'),

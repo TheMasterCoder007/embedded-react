@@ -27,7 +27,12 @@ import {
   withLoc,
 } from './diagnostics.mts';
 import type {AotError, SourcePosition} from './diagnostics.mts';
-import {evalStatic, foldScope, RuntimeLeaf} from './static-eval.mts';
+import {
+  evalStatic,
+  foldScope,
+  hasBinding,
+  RuntimeLeaf,
+} from './static-eval.mts';
 import {ALERT_CALL, raiseAlert, withAlertBase} from './alerts.mts';
 import {KEYBOARD_DISMISS_CALL} from './keyboard-dismiss.mts';
 import {fieldsUnder} from './list-items.mts';
@@ -2270,7 +2275,7 @@ function holdsNothing(name: string, environment: Env): boolean {
     return false;
   }
   const constants = environment.constants ?? {};
-  return name in constants && constants[name] == null;
+  return hasBinding(constants, name) && constants[name] == null;
 }
 
 /**

@@ -24,7 +24,7 @@ import {methodOf} from './classes.mts';
 import {isFn} from './collect.mts';
 import {listValueOf, lowerLocal, lowerSource} from './expressions.mts';
 import {objectTreeOf} from './records.mts';
-import {evalStatic, foldScope} from './static-eval.mts';
+import {evalStatic, foldScope, hasBinding} from './static-eval.mts';
 import {functionValueOf} from './stored-callbacks.mts';
 import {switchAsIf} from './switch-cases.mts';
 import {narrowOn, narrowed} from './tagged-records.mts';
@@ -137,7 +137,7 @@ export function hidesFunction(name: string, environment: Env): boolean {
   }
   return (
     Boolean(environment.passed?.has(name)) ||
-    name in (environment.constants ?? {})
+    hasBinding(environment.constants ?? {}, name)
   );
 }
 
