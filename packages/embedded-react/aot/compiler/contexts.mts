@@ -270,13 +270,19 @@ export function providedEnvironment(
     value = attrExpr(attribute) as t.Expression;
   }
 
-  // An object built in render that holds a function is read as written, as one written in place is.
+  // An object built in render that holds a function is read as written, as one written in place is, where its name
+  // isn't bound to something else, such as a list row.
+  const held =
+    value?.type === 'Identifier'
+      ? environment.heldObjects?.get(value.name)
+      : undefined;
   if (
-    value?.type === 'Identifier' &&
-    !environment.locals.has(value.name) &&
-    !environment.state.has(value.name)
+    held &&
+    !environment.locals.has((value as t.Identifier).name) &&
+    !environment.state.has((value as t.Identifier).name) &&
+    (environment.constants ?? {})[(value as t.Identifier).name] === held.bound
   ) {
-    value = environment.heldObjects?.get(value.name) ?? value;
+    value = held.node;
   }
 
   const providers = new Map(environment.providers);

@@ -687,15 +687,20 @@ export function bindRenderValues(
 
       // An object that holds a function is kept as written for a provider, and its other fields bound.
       const built = memo ?? (statement.kind === 'const' ? init : undefined);
+      let held: t.ObjectExpression | undefined;
+      const keepHeld = () => {
+        if (!held || id.type !== 'Identifier') return;
+        environment.heldObjects = new Map(environment.heldObjects).set(
+          id.name,
+          {node: held, bound: (environment.constants ?? {})[id.name]},
+        );
+      };
       if (
         id.type === 'Identifier' &&
         built?.type === 'ObjectExpression' &&
         built.properties.some(property => holdsFunction(property, environment))
       ) {
-        environment.heldObjects = new Map(environment.heldObjects).set(
-          id.name,
-          built,
-        );
+        held = built;
         const fields: t.ObjectExpression = {
           ...built,
           properties: built.properties.filter(
@@ -708,6 +713,7 @@ export function bindRenderValues(
 
       if (memo) {
         bindMemo((id as t.Identifier).name, memo, environment);
+        keepHeld();
         continue;
       }
       if (statement.kind !== 'const') continue;
@@ -722,6 +728,7 @@ export function bindRenderValues(
         bindDerivedList(id.name, init, environment);
       } else {
         bindBuiltValue({...declarator, init}, environment);
+        keepHeld();
       }
     }
   }

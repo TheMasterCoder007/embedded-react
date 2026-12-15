@@ -313,6 +313,20 @@ describe('a function from a context', () => {
     }
   });
 
+  it('is not taken from that object where a list row has its name', () => {
+    expect(
+      handlersOf(
+        appOf(
+          CONTEXT.replace('bump(2)', 'bump?.(2)') +
+            '\nconst ROWS = [{count: 7}];',
+          '<Counter.Provider value={counter}><B /></Counter.Provider>' +
+            '{ROWS.map(counter => <Counter.Provider key={counter.count} value={counter}><B /></Counter.Provider>)}',
+          '  const counter = {count: done, bump: (by: number) => setDone(done + by)};',
+        ),
+      ),
+    ).toEqual([['done'], []]);
+  });
+
   it('is refused by name when the provider gives none', () => {
     expect(failure(appOf(CONTEXT, '<B />'))).toContain(
       'AOT: "bump" from context "Counter" is called, but holds no function',

@@ -541,8 +541,11 @@ export interface Env {
   functionProps?: Map<string, FunctionProp>;
   /** The names the component being inlined was given, as props or from a context: what each is, for errors. */
   passed?: Map<string, string>;
-  /** Objects the component builds in render that hold a function, by name, as written: a provider reads them. */
-  heldObjects?: Map<string, t.ObjectExpression>;
+  /**
+   * Objects the component builds in render that hold a function, by name, as written, with what the name is bound
+   * to: a provider reads them where the name is still bound to that.
+   */
+  heldObjects?: Map<string, {node: t.ObjectExpression; bound: unknown}>;
   /** Namespaces the handlers an inlined component instance emits. */
   callbackPrefix?: string;
   /** The handler's event parameter, whose touch fields read EREventData. */
