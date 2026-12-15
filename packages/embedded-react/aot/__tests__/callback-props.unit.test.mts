@@ -235,6 +235,18 @@ describe('a function prop called from a handler', () => {
     ).toEqual([['dark']]);
   });
 
+  it('is refused when the function it holds calls itself', () => {
+    expect(
+      failure(
+        appOf(
+          caller('onDone();'),
+          '<C onDone={finish} />',
+          '  const finish = () => { setDone(1); finish(); };',
+        ),
+      ),
+    ).toContain('AOT: helper "finish" is recursive');
+  });
+
   it('is not found behind a parameter given a value', () => {
     expect(
       failure(
