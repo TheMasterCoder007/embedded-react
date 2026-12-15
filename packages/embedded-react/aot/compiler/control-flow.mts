@@ -25,6 +25,7 @@ import {
   withUses,
 } from './diagnostics.mts';
 import {foldBoot, isBoot} from './boot.mts';
+import {hidesFunction} from './helper-values.mts';
 import {mergeBranchElements} from './branch-merge.mts';
 import {evalStatic, setBinding, withUndefined} from './static-eval.mts';
 import {holdSame, shapeOf} from './typing.mts';
@@ -197,11 +198,7 @@ function extractProps(
  */
 function namesFunction(node: t.Node, environment: Env): boolean {
   if (isFn(node)) return true;
-  if (
-    node.type !== 'Identifier' ||
-    environment.locals.has(node.name) ||
-    environment.state.has(node.name)
-  ) {
+  if (node.type !== 'Identifier' || hidesFunction(node.name, environment)) {
     return false;
   }
   return Boolean(
@@ -251,7 +248,11 @@ export function propDescriptorOf(
     return {isCallback: true, ...environment.functionProps.get(node.name)!};
   }
 
-  if (node.type === 'Identifier' && environment.callbacks?.has(node.name)) {
+  if (
+    node.type === 'Identifier' &&
+    environment.callbacks?.has(node.name) &&
+    !hidesFunction(node.name, environment)
+  ) {
     return {isCallback: true, node: environment.callbacks.get(node.name)!};
   }
 
@@ -259,8 +260,7 @@ export function propDescriptorOf(
   if (
     node.type === 'Identifier' &&
     environment.helpers?.has(node.name) &&
-    !environment.locals.has(node.name) &&
-    !environment.state.has(node.name)
+    !hidesFunction(node.name, environment)
   ) {
     return {isCallback: true, node: environment.helpers.get(node.name)!};
   }

@@ -28,6 +28,7 @@
 import {traverse} from '@babel/core';
 import {isFn} from './collect.mts';
 import {aotError} from './diagnostics.mts';
+import {hidesFunction} from './helper-values.mts';
 import {evalStatic} from './static-eval.mts';
 import {attrExpr} from './style-text.mts';
 import {bindProp, propDescriptorOf} from './control-flow.mts';
@@ -396,8 +397,7 @@ function functionKeyOf(provider: Provider): string | null {
     if (isFn(held)) return key;
     if (
       held.type === 'Identifier' &&
-      !environment.locals.has(held.name) &&
-      !environment.state.has(held.name) &&
+      !hidesFunction(held.name, environment) &&
       (environment.callbacks?.has(held.name) ||
         environment.helpers?.has(held.name) ||
         environment.functionProps?.has(held.name))

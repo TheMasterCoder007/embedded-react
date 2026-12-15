@@ -118,8 +118,26 @@ export interface FunctionHome {
 }
 
 /**
+ * Whether a name hides any function of that name from further out: a local, a state, or a prop or context value
+ * the component is given that holds no function.
+ *
+ * @param name  The name.
+ * @param environment  The expression environment.
+ *
+ * @returns True when it hides one.
+ */
+export function hidesFunction(name: string, environment: Env): boolean {
+  return (
+    environment.locals.has(name) ||
+    environment.state.has(name) ||
+    (Boolean(environment.passed?.has(name)) &&
+      !environment.functionProps?.has(name))
+  );
+}
+
+/**
  * The function a name calls, if the compiler can follow it: one written in a handler, a function prop or context
- * value, a plain function or a useCallback. A local or a state of that name hides it.
+ * value, a plain function or a useCallback. See hidesFunction for the names that hide one.
  *
  * @param name  The name called.
  * @param environment  The expression environment.
@@ -130,7 +148,7 @@ export function calledFunctionOf(
   name: string,
   environment: Env,
 ): CalledFunction | null {
-  if (environment.locals.has(name) || environment.state.has(name)) return null;
+  if (hidesFunction(name, environment)) return null;
   const written = environment.functions?.get(name);
   if (written) return {name, helper: written.node, home: written};
 

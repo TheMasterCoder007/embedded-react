@@ -56,6 +56,7 @@ import {
   calledFunctionOf,
   exits,
   helperEnvironment,
+  hidesFunction,
   helperOf,
   statementsOf,
 } from './helper-values.mts';
@@ -2316,11 +2317,7 @@ function notCallable(name: string, environment: Env): AotError {
  * @returns Whether it does.
  */
 function namesFunction(node: t.Node, environment: Env): boolean {
-  if (
-    node.type !== 'Identifier' ||
-    environment.locals.has(node.name) ||
-    environment.state.has(node.name)
-  ) {
+  if (node.type !== 'Identifier' || hidesFunction(node.name, environment)) {
     return false;
   }
   return Boolean(
@@ -2332,33 +2329,45 @@ function namesFunction(node: t.Node, environment: Env): boolean {
 }
 
 /**
- * A test with each function it checks for, `if (onDone)`, read as true: the function is there.
+ * A test with each function it checks for settled: `if (onDone)` reads as true when the component was given a
+ * function and false when it was given none. A `!`, `&&` or `||` over a settled side settles too.
  *
  * @param test  The test.
  * @param environment  The expression environment.
  *
  * @returns The test.
  */
-function functionsAsTrue(test: t.Expression, environment: Env): t.Expression {
-  if (namesFunction(test, environment)) {
-    return {
-      type: 'BooleanLiteral',
-      value: true,
-      loc: test.loc,
-    } as t.BooleanLiteral;
+function settledFunctionTest(
+  test: t.Expression,
+  environment: Env,
+): t.Expression {
+  const literal = (value: boolean) =>
+    ({type: 'BooleanLiteral', value, loc: test.loc}) as t.BooleanLiteral;
+  if (namesFunction(test, environment)) return literal(true);
+  if (
+    test.type === 'Identifier' &&
+    environment.passed?.has(test.name) &&
+    holdsNothing(test.name, environment)
+  ) {
+    return literal(false);
   }
   if (test.type === 'UnaryExpression' && test.operator === '!') {
-    return {...test, argument: functionsAsTrue(test.argument, environment)};
+    const argument = settledFunctionTest(test.argument, environment);
+    return argument.type === 'BooleanLiteral'
+      ? literal(!argument.value)
+      : {...test, argument};
   }
   if (
     test.type === 'LogicalExpression' &&
     (test.operator === '&&' || test.operator === '||')
   ) {
-    return {
-      ...test,
-      left: functionsAsTrue(test.left, environment),
-      right: functionsAsTrue(test.right, environment),
-    };
+    const left = settledFunctionTest(test.left, environment);
+    const right = settledFunctionTest(test.right, environment);
+    if (left.type === 'BooleanLiteral') {
+      const decides = test.operator === '&&' ? !left.value : left.value;
+      return decides ? left : right;
+    }
+    return {...test, left, right};
   }
   return test;
 }
@@ -3757,30 +3766,34 @@ export function lowerStmts(
 
     // `if (…) { … } else { … }` lowers each branch in order: the test, then the consequent, then the alternate.
     if (statement.type === 'IfStatement') {
-      const test = lowerExprWide(
-        functionsAsTrue(statement.test, environment),
-        environment,
-      );
+      const settled = settledFunctionTest(statement.test, environment);
+      const test = lowerExprWide(settled, environment);
+      // A settled test lowers only the branch that runs, so a call to a function that isn't there is never made.
+      const runs = settled.type === 'BooleanLiteral' ? settled.value : null;
       // A test on a tagged object's tag narrows the fields each branch can read.
       const narrowing = narrowOn(statement.test, environment);
       const consequentStatements = statementsOf(statement.consequent);
       const alternateStatements = statement.alternate
         ? statementsOf(statement.alternate)
         : [];
-      const consequent = lowerStmts(
-        consequentStatements,
-        narrowed(environment, narrowing.whenTrue),
-        state,
-        context,
-      );
-      const alternate = statement.alternate
-        ? lowerStmts(
-            alternateStatements,
-            narrowed(environment, narrowing.whenFalse),
-            state,
-            context,
-          )
-        : null;
+      const consequent =
+        runs === false
+          ? []
+          : lowerStmts(
+              consequentStatements,
+              narrowed(environment, narrowing.whenTrue),
+              state,
+              context,
+            );
+      const alternate =
+        statement.alternate && runs !== true
+          ? lowerStmts(
+              alternateStatements,
+              narrowed(environment, narrowing.whenFalse),
+              state,
+              context,
+            )
+          : null;
       lowered.push({kind: 'if', test, consequent, alternate});
 
       // The statements after a branch that returns, breaks or continues read what the other branch's test leaves.
@@ -3789,6 +3802,13 @@ export function lowerStmts(
         environment = narrowed(environment, narrowing.whenFalse);
       } else if (exits(alternateStatements, inLoop)) {
         environment = narrowed(environment, narrowing.whenTrue);
+      }
+      // Nothing after a settled branch that exits can run.
+      if (
+        (runs === true && exits(consequentStatements, inLoop)) ||
+        (runs === false && exits(alternateStatements, inLoop))
+      ) {
+        break;
       }
       continue;
     }

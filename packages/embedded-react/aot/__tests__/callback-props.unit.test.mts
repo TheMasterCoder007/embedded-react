@@ -168,10 +168,43 @@ describe('a function prop called from a handler', () => {
       handlersOf(
         appOf(
           caller('if (onDone) onDone();'),
-          '<C onDone={() => setDone(1)} />',
+          '<C onDone={() => setDone(1)} /><C />',
         ),
       ),
-    ).toEqual([[{if: ['done']}]]);
+    ).toEqual([[{if: ['done']}], [{if: []}]]);
+    expect(
+      handlersOf(
+        appOf(
+          caller('if (!onDone) { setDark(true); return; } onDone();'),
+          '<C onDone={() => setDone(1)} /><C />',
+        ),
+      ),
+    ).toEqual([[{if: []}, 'done'], [{if: ['dark']}]]);
+  });
+
+  it('hides a module-level function of the same name when the component is given none', () => {
+    const MODULE = 'const onDone = () => console.log("module");\n';
+    expect(
+      handlersOf(
+        appOf(
+          MODULE + caller('onDone?.(); if (onDone) { onDone(); }'),
+          '<C />',
+        ),
+      ),
+    ).toEqual([[{if: []}]]);
+    expect(
+      handlersOf(
+        appOf(
+          MODULE +
+            caller('onDone?.();', 'Inner') +
+            '\nfunction Mid({onDone}: any) { return <Inner onDone={onDone} />; }',
+          '<Mid />',
+        ),
+      ),
+    ).toEqual([[]]);
+    expect(failure(appOf(MODULE + caller('onDone();'), '<C />'))).toContain(
+      'AOT: prop "onDone" of <C> is called, but holds no function',
+    );
   });
 
   it('gives a value to an expression', () => {
