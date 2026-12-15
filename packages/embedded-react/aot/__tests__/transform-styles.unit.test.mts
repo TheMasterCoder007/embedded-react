@@ -177,10 +177,11 @@ describe('transform styles', () => {
     ).toThrow(/state-driven "transform" must be an array written in place/);
   });
 
-  it('refuses a state-driven transformOrigin', () => {
+  it('takes a choice by state in a transformOrigin, and no other state-driven one', () => {
     expect(() =>
       programOf(styled('{transformOrigin: [on ? 0 : 1, 0.5]}')),
-    ).toThrow(
+    ).not.toThrow();
+    expect(() => programOf(styled('{transformOrigin: [turn, 0.5]}'))).toThrow(
       /state-driven value for style "transformOrigin" is not supported/,
     );
   });

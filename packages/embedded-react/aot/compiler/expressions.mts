@@ -45,19 +45,21 @@ import {
   wholeBootValue,
 } from './boot.mts';
 import {
-  HiddenField,
   InstanceValue,
+  RefusedValue,
   RuntimeLeaf,
   evalStatic,
   setBinding,
   fixedDigitsProblem,
   foldScope,
   hasBinding,
+  holdsRuntime,
   includesProblem,
   padFillProblem,
   padWidthProblem,
   rethrowFoldLimit,
   slicePositionProblem,
+  withUndefined,
 } from './static-eval.mts';
 import {lowerGestureField} from './pan-responder.mts';
 import {derivedListOf, rowItemOf} from './list-order.mts';
@@ -68,14 +70,17 @@ import {
   mapReadOf,
 } from './stored-callbacks.mts';
 import {MAX_LIST_CAPACITY} from './options.mts';
-import {
-  fieldsUnder,
-  inferItemStruct,
-  isPlainObject,
-  itemReadOf,
-} from './list-items.mts';
+import {fieldsUnder, inferItemStruct, itemReadOf} from './list-items.mts';
 import {helperValueOf, returnedExpression} from './helper-values.mts';
 import {isObjectTree, propertyKey} from './records.mts';
+import {
+  builtValueOf,
+  keepWritten,
+  pickedMember,
+  runtimeFieldOf,
+  unknownPick,
+  writtenOf,
+} from './picked-values.mts';
 import {
   lowerNativeCall,
   nativeAvailableOf,
@@ -1748,24 +1753,12 @@ export const fieldType = (field: ItemField): IrType =>
  *
  * @returns The key, or null for a computed one.
  */
-function memberKey(
+export function memberKey(
   node: t.MemberExpression | t.OptionalMemberExpression,
 ): string | null {
   if (!node.computed) return (node.property as t.Identifier).name;
   return node.property.type === 'StringLiteral' ? node.property.value : null;
 }
-
-/**
- * Whether a value holds a value worked out at run time, at any depth.
- *
- * @param value  The value.
- *
- * @returns Whether it does.
- */
-const holdsRuntime = (value: unknown): boolean =>
-  value instanceof RuntimeLeaf ||
-  ((Array.isArray(value) || isPlainObject(value)) &&
-    Object.values(value).some(holdsRuntime));
 
 /**
  * A constant array read by a runtime index, kept as a list whose rows are set at boot and never change.
@@ -2082,25 +2075,26 @@ function runtimeLeafOf(
   node: t.MemberExpression,
   environment: Env,
 ): Local | null {
-  const key = memberKey(node);
-  const scope = foldScope(environment, environment.constants ?? {});
-  let container: unknown;
-  let index: unknown = key;
+  const value = runtimeFieldOf(node, environment);
+  if (value instanceof RefusedValue) throw value.error();
+  return value instanceof RuntimeLeaf ? value.local : null;
+}
+
+/**
+ * A test's outcome, when it is known at build time: an optional prop left out, say.
+ *
+ * @param test  The test.
+ * @param scope  Compile-time constants in reach.
+ *
+ * @returns The outcome, or null when the app works it out.
+ */
+export function knownTest(test: t.Expression, scope: Scope): boolean | null {
   try {
-    container = evalStatic(node.object, scope, 'boot');
-    if (key === null) {
-      index = evalStatic(node.property, scope);
-    }
+    return Boolean(evalStatic(test, withUndefined(scope), 'strict'));
   } catch (error) {
     rethrowFoldLimit(error);
     return null;
   }
-  const value =
-    typeof container === 'object' && container !== null
-      ? (container as Record<string, unknown>)[index as string]
-      : undefined;
-  if (value instanceof HiddenField) throw value.error();
-  return value instanceof RuntimeLeaf ? value.local : null;
 }
 
 /**
@@ -2163,6 +2157,15 @@ export function foldRuntime(
     }
     return folded;
   }
+
+  const bound = node.type === 'Identifier' ? scope[node.name] : undefined;
+  if (bound instanceof RuntimeLeaf) return bound;
+
+  // A choice between two objects, or a field of one, is an object too.
+  const built = builtValueOf(node, environment, scope);
+  if (built) return built;
+  const unknown = unknownPick(node, environment);
+  if (unknown) throw unknown.error();
 
   return new RuntimeLeaf(lowerLocal(node, environment));
 }
@@ -2234,47 +2237,48 @@ function isPatternBound(pattern: t.ObjectPattern, scope: Scope): boolean {
 }
 
 /**
- * Binds each `const` of a component body that builds an array or object in render from runtime values, as
- * foldRuntime folds it. A const that folds is bound already, and a hook's binding is not a literal.
+ * Binds a `const` of a component body that builds an array or object in render from runtime values, as builtValueOf
+ * gives it. A const that folds is bound already, and one that holds anything else is left alone.
  *
- * @param body  The component's body.
- * @param environment  Its expression environment; the bindings go into its constants.
+ * @param declarator  The const.
+ * @param environment  The component's expression environment; the bindings go into its constants.
  */
-export function bindBuiltValues(body: t.Statement[], environment: Env): void {
+export function bindBuiltValue(
+  {id, init}: t.VariableDeclarator,
+  environment: Env,
+): void {
   const scope = environment.constants;
-  for (const statement of body) {
-    if (
-      statement.type !== 'VariableDeclaration' ||
-      statement.kind !== 'const'
-    ) {
-      continue;
+  if (!init || isContextRead(init)) return; // a context is bound from its provider (see bindContextUses)
+  if (id.type === 'ObjectPattern') {
+    if (isPatternBound(id, scope)) return; // folded already
+    const value = foldRuntime(init, environment, scope);
+    if (!isObjectTree(value)) {
+      throw aotError(
+        'AOT: only an object can be destructured',
+        'destructure an object state, or an object built from fields.',
+      );
     }
-    for (const declarator of statement.declarations) {
-      const {id, init} = declarator;
-      if (isContextRead(init)) continue; // bound from its provider (see bindContextUses)
-      if (id.type === 'ObjectPattern' && init) {
-        if (isPatternBound(id, scope)) continue; // folded already
-        const value = foldRuntime(init, environment, scope);
-        if (!isObjectTree(value)) {
-          throw aotError(
-            'AOT: only an object can be destructured',
-            'destructure an object state, or an object built from fields.',
-          );
-        }
-        bindPattern(id, value, environment);
-        continue;
-      }
-      if (
-        id.type !== 'Identifier' ||
-        (init?.type !== 'ArrayExpression' &&
-          init?.type !== 'ObjectExpression') ||
-        hasBinding(scope, id.name) ||
-        environment.locals.has(id.name)
-      ) {
-        continue;
-      }
-      setBinding(scope, id.name, foldRuntime(init, environment, scope));
-    }
+    bindPattern(id, value, environment);
+    return;
+  }
+  if (
+    id.type !== 'Identifier' ||
+    hasBinding(scope, id.name) ||
+    environment.locals.has(id.name)
+  ) {
+    return;
+  }
+
+  const value =
+    init.type === 'ArrayExpression' ||
+    init.type === 'ObjectExpression' ||
+    init.type === 'ConditionalExpression' ||
+    init.type === 'MemberExpression'
+      ? (builtValueOf(init, environment, scope) ??
+        unknownPick(init, environment))
+      : null;
+  if (value) {
+    setBinding(scope, id.name, value);
   }
 }
 
@@ -2430,7 +2434,7 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         if (constantValue instanceof RuntimeLeaf) {
           return {kind: 'local', local: constantValue.local, location};
         }
-        if (constantValue instanceof HiddenField) throw constantValue.error();
+        if (constantValue instanceof RefusedValue) throw constantValue.error();
         if (constantValue instanceof InstanceValue) {
           throw instanceAsValue(constantValue, node);
         }
@@ -2579,6 +2583,13 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         environment,
       );
       if (picked) throw picked;
+      const known = knownTest(
+        node.test,
+        foldScope(environment, environment.constants ?? {}),
+      );
+      if (known !== null) {
+        return operand(known ? node.consequent : node.alternate);
+      }
       const narrowing = narrowOn(node.test, environment);
       return {
         kind: 'conditional',
@@ -2648,6 +2659,12 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       const leaf = runtimeLeafOf(node, environment);
       if (leaf) {
         return {kind: 'local', local: leaf, location};
+      }
+
+      // `(dark ? DARK : LIGHT).gap`: a field of a choice written in place.
+      const picked = pickedMember(node, environment);
+      if (picked) {
+        return lowerSource(picked.node, picked.environment).source;
       }
 
       // `item.field`, `item.pos.x`, `items[i].field` and `values[i]`: a field of a list item.
@@ -3077,11 +3094,16 @@ export function lowerSourcedWide(
 ): SlotValue & {source: IrSource; expression: IrExpr} {
   const lowered = lowerSource(node, environment);
   const local = bareLocalOf(lowered);
-  return local
+  const held = local
     ? (copyLocal(local, lowered) as Local & typeof lowered)
     : holdLater({...lowered}, shapeOf(lowered.expression), () =>
         slotValueOf(lowered.expression),
       );
+  keepWritten(
+    held,
+    writtenOf(node, environment) ?? {node: node as t.Expression, environment},
+  );
+  return held;
 }
 
 /**
@@ -3093,10 +3115,13 @@ export function lowerSourcedWide(
  * @returns The local.
  */
 export function lowerLocal(node: t.Node, environment: Env): Local {
-  const {source, expression} = lowerSourcedWide(node, environment);
-  return holdLater({source, expression}, shapeOf(expression), () =>
+  const sourced = lowerSourcedWide(node, environment);
+  const {source, expression} = sourced;
+  const local = holdLater({source, expression}, shapeOf(expression), () =>
     slotValueOf(expression),
   );
+  keepWritten(local, sourced);
+  return local;
 }
 
 /**

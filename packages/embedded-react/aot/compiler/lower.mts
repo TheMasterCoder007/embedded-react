@@ -33,11 +33,8 @@ import {
   setBootSource,
 } from './boot.mts';
 import {
-  bindBuiltValues,
   findShadowedClockCalls,
-  foldRuntime,
   inferWideSlots,
-  lowerLocal,
   lowerExpr,
 } from './expressions.mts';
 import {
@@ -103,7 +100,7 @@ import {wideSlotOf} from './ir/types.mts';
 import type {SlotWidths} from './ir/types.mts';
 import type {IrElement} from './ir/nodes.mts';
 import type {IrCallback, IrStmt} from './ir/statements.mts';
-import {bindDerivedList, renderBindings} from './list-order.mts';
+import {bindRenderValues} from './list-order.mts';
 import type {
   Env,
   FunctionProp,
@@ -451,7 +448,7 @@ function lowerProgram(
         try {
           bindFoldedPattern(scope, declarator.id, declarator.init);
         } catch (error) {
-          rethrowFoldLimit(error); // not a fold, so bindBuiltValues binds it
+          rethrowFoldLimit(error); // not a fold, so bindRenderValues binds it
         }
         continue;
       }
@@ -544,39 +541,8 @@ function lowerProgram(
   setBootLowering(environment, lowerExpr);
   settleBootInitials(state.byName.values());
 
-  // Before emit, fold each memo or inline its expression at each use (no cache needed: dep tracking re-applies).
-  for (const {name, expression, isMemo} of renderBindings(
-    component.body,
-    memos,
-  )) {
-    if (!isMemo) {
-      bindDerivedList(name, expression, environment);
-      continue;
-    }
-    try {
-      setBinding(
-        scope,
-        name,
-        bindConst(name, evalStatic(expression, scope, 'boot')),
-      );
-    } catch (error) {
-      rethrowFoldLimit(error);
-      if (bindDerivedList(name, expression, environment)) {
-        continue;
-      }
-      if (
-        expression.type === 'ArrayExpression' ||
-        expression.type === 'ObjectExpression'
-      ) {
-        setBinding(scope, name, foldRuntime(expression, environment));
-        continue;
-      }
-      environment.locals.set(name, lowerLocal(expression, environment));
-      delete scope[name]; // a runtime binding beats a module const of its name in every fold
-    }
-  }
-
-  bindBuiltValues((component.body as BlockStatement).body, environment);
+  // Before emit, bind what the body works out in render.
+  bindRenderValues(component.body, memos, environment);
 
   // Emit the scene graph from the root JSX; `output` collects everything else it lowers.
   const output = new Out(components, ast.program);

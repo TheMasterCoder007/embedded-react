@@ -133,14 +133,18 @@ describe('backgroundImage', () => {
     ).toThrow(/backgroundImage/);
   });
 
-  it('refuses a state-driven gradient', () => {
+  it('takes a choice by state between two gradients', () => {
     expect(() =>
       programOf(
         styled(
           "{backgroundImage: on ? 'linear-gradient(red, blue)' : 'linear-gradient(blue, red)'}",
         ),
       ),
-    ).toThrow(
+    ).not.toThrow();
+  });
+
+  it('refuses any other state-driven gradient', () => {
+    expect(() => programOf(styled('{backgroundImage: on}'))).toThrow(
       /state-driven value for style "backgroundImage" is not supported/,
     );
   });

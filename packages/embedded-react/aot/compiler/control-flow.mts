@@ -29,11 +29,9 @@ import {mergeBranchElements} from './branch-merge.mts';
 import {evalStatic, setBinding, withUndefined} from './static-eval.mts';
 import {holdSame, shapeOf} from './typing.mts';
 import {
-  bindBuiltValues,
   foldRuntime,
   listItemOf,
   lowerExpr,
-  lowerLocal,
   lowerSourcedWide,
 } from './expressions.mts';
 import {BOOL, INT, STRUCT} from './ir/types.mts';
@@ -56,13 +54,9 @@ import {collectAnims, collectRefs} from './animations.mts';
 import {attrExpr} from './style-text.mts';
 import {inlineFragments} from './elements/props.mts';
 import {lowerEffect, lowerNativeEvent} from './handlers.mts';
-import {
-  bindDerivedList,
-  derivedListOf,
-  renderBindings,
-  rowItemOf,
-} from './list-order.mts';
+import {derivedListOf, bindRenderValues, rowItemOf} from './list-order.mts';
 import {collectPanResponders, panSpreadTarget} from './pan-responder.mts';
+import {builtValueOf, keepWritten, unknownPick} from './picked-values.mts';
 import {emitNode} from './nodes.mts';
 import {
   bindContextUses,
@@ -240,18 +234,21 @@ export function propDescriptorOf(
     };
   } catch {
     const item = listItemOf(node, environment);
-    return item
-      ? {
-          static: false,
-          ...item,
-          source: {kind: 'local', local: item, location: node.loc?.start},
-          expression: {kind: 'local', local: item, type: STRUCT},
-        }
-      : node.type === 'ArrayExpression' || node.type === 'ObjectExpression'
-        ? {static: true, value: foldRuntime(node, environment, scope)}
-        : Object.assign(lowerSourcedWide(node, environment), {
-            static: false as const,
-          });
+    if (item) {
+      return {
+        static: false,
+        ...item,
+        source: {kind: 'local', local: item, location: node.loc?.start},
+        expression: {kind: 'local', local: item, type: STRUCT},
+      };
+    }
+    const built = builtValueOf(node, environment, scope);
+    if (built) return {static: true, value: built};
+    const unknown = unknownPick(node, environment);
+    if (unknown) throw unknown.error();
+    return Object.assign(lowerSourcedWide(node, environment), {
+      static: false as const,
+    });
   }
 }
 
@@ -367,22 +364,21 @@ export function bindProp(
     setBinding(tables.scope, name, descriptor.value);
   } else {
     // What it holds crosses the prop boundary, a boolean as a boolean (extractProps supplies it).
-    tables.locals.set(
-      name,
-      holdSame(
-        {
-          name: descriptor.name,
-          struct: descriptor.struct,
-          list: descriptor.list,
-          row: descriptor.row,
-          index: descriptor.index,
-          guarded: descriptor.guarded,
-          source: descriptor.source,
-          expression: descriptor.expression,
-        },
-        descriptor,
-      ),
+    const local = holdSame(
+      {
+        name: descriptor.name,
+        struct: descriptor.struct,
+        list: descriptor.list,
+        row: descriptor.row,
+        index: descriptor.index,
+        guarded: descriptor.guarded,
+        source: descriptor.source,
+        expression: descriptor.expression,
+      },
+      descriptor,
     );
+    keepWritten(local, descriptor);
+    tables.locals.set(name, local);
 
     // A dynamic prop is a runtime binding; drop any same-named module const so no fold emits it instead.
     delete tables.scope[name];
@@ -583,7 +579,7 @@ function expandComponent(
           try {
             bindFoldedPattern(childScope, declarator.id, declarator.init);
           } catch {
-            // Not a fold, so bindBuiltValues binds it.
+            // Not a fold, so bindRenderValues binds it.
           }
           continue;
         }
@@ -657,40 +653,8 @@ function expandComponent(
     callbackPrefix: prefix,
   };
 
-  // Resolve memos in order (fold, else a local expression), then compile its effects, all in the child's env/state.
-  for (const {name, expression, isMemo} of renderBindings(
-    functionNode.body,
-    childMemos,
-  )) {
-    if (!isMemo) {
-      bindDerivedList(name, expression, childEnvironment);
-      continue;
-    }
-    try {
-      setBinding(
-        childScope,
-        name,
-        bindConst(name, evalStatic(expression, childScope, 'boot')),
-      );
-    } catch {
-      if (bindDerivedList(name, expression, childEnvironment)) {
-        continue;
-      }
-      if (
-        expression.type === 'ArrayExpression' ||
-        expression.type === 'ObjectExpression'
-      ) {
-        setBinding(childScope, name, foldRuntime(expression, childEnvironment));
-        continue;
-      }
-      childLocals.set(name, lowerLocal(expression, childEnvironment));
-      delete childScope[name]; // a runtime binding beats a module const of its name in every fold
-    }
-  }
-
-  if (functionNode.body.type === 'BlockStatement') {
-    bindBuiltValues(functionNode.body.body, childEnvironment);
-  }
+  // Bind what the body works out in render, then compile its effects, all in the child's env/state.
+  bindRenderValues(functionNode.body, childMemos, childEnvironment);
 
   for (const effect of collectEffects(functionNode.body)) {
     lowerEffect(effect, childEnvironment, childState, output);

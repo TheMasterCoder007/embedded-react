@@ -144,12 +144,11 @@ export const DIAL_START_ANGLE = START_ANGLE - 90;
 const GRADIENT_CONIC = 3; // ERGradientType: center (ax,ay) + start angle r, sweeping clockwise from the top
 
 export const MODES = [
-  // `accent` / `tint` are the DARK palette's values — the solo branch is dark-only and reads them
-  // directly, because the AOT resolves `item.accent` on this literal but not a THEME[…][item.key] lookup.
-  {key: 'cool', label: 'COOL', accent: '#4FA9F5', tint: '#1a2732'},
-  {key: 'heat', label: 'HEAT', accent: '#F2A64B', tint: '#2e261d'},
-  {key: 'auto', label: 'AUTO', accent: '#46C4A8', tint: '#192a28'},
-  {key: 'off', label: 'OFF', accent: '#8A8F94', tint: '#212426'},
+  // `key` also names the mode's colors in a palette (theme.js).
+  {key: 'cool', label: 'COOL'},
+  {key: 'heat', label: 'HEAT'},
+  {key: 'auto', label: 'AUTO'},
+  {key: 'off', label: 'OFF'},
 ];
 
 // Full-screen centring overlay for the settings sheet

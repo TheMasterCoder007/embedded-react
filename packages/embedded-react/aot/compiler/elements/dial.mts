@@ -21,10 +21,12 @@
 import {check, checkNumber, DIAL_MAX_GRADIENT_STOPS} from '../check.mts';
 import {floatConstant, parseColorValue} from '../../style-map.mts';
 import {aotError, currentLoc, currentUses} from '../diagnostics.mts';
-import {evalStaticOrThrow, evalStatic} from '../static-eval.mts';
+import {evalStatic, holdsRuntime} from '../static-eval.mts';
 import {lowerExpr} from '../expressions.mts';
 import {isFn} from '../collect.mts';
+import {builtValueOf} from '../picked-values.mts';
 import {
+  assignColorEntry,
   attrExpr,
   lowerColorValue,
   lowerEnumValue,
@@ -320,23 +322,35 @@ export function emitDial(
       }
 
       // Validate and normalize the static gradient definition, keeping only the engine-supported stop count.
-      const gradient = evalStaticOrThrow(
-        gradientNode,
+      const gradient = builtValueOf(
+        gradientNode as t.Expression,
+        environment,
         scope,
-        'AOT: <Dial indicatorGradient> must be a static object (optionally behind a ternary against null)',
-        "indicatorGradient={{ type: 'conic', stops: [{ color: '#00f' }, { color: '#f00' }] }}, or " +
-          'indicatorGradient={on ? {…} : null}',
-      ) as
-        | {type?: unknown; stops?: {color?: unknown; offset?: unknown}[]}
-        | null
-        | undefined;
-      const allStops = Array.isArray(gradient?.stops) ? gradient!.stops! : [];
+      ) as {
+        type?: unknown;
+        stops?: {color?: unknown; offset?: unknown}[];
+      } | null;
+      const allStops = Array.isArray(gradient?.stops) ? gradient.stops : [];
+      // Only the stops' colors can change while the app runs.
+      if (
+        !gradient ||
+        [gradient.type, ...allStops.map(stop => stop.offset)].some(holdsRuntime)
+      ) {
+        throw at(
+          aotError(
+            'AOT: <Dial indicatorGradient> must be a static object (optionally behind a ternary against null)',
+            "indicatorGradient={{ type: 'conic', stops: [{ color: '#00f' }, { color: '#f00' }] }}, or " +
+              'indicatorGradient={on ? {…} : null}. Only the colors of its stops can follow state.',
+          ),
+          attribute,
+        );
+      }
       check({kind: 'dialGradientStops', count: allStops.length});
       const stops = allStops.slice(0, DIAL_MAX_GRADIENT_STOPS);
       staticAssigns.push({
         field: 'gradient_type',
         value:
-          gradient!.type === 'radial'
+          gradient.type === 'radial'
             ? 'ER_GRADIENT_RADIAL'
             : 'ER_GRADIENT_CONIC',
       });
@@ -366,10 +380,13 @@ export function emitDial(
           typeof stop.offset === 'number'
             ? stop.offset
             : index / (stops.length - 1);
-        staticAssigns.push({
-          field: `gradient_stops[${index}].color`,
-          value: parseColorValue(String(stop.color)),
-        });
+        assignColorEntry(
+          `gradient_stops[${index}].color`,
+          stop.color,
+          attribute,
+          environment,
+          {staticAssigns, dynamicAssigns},
+        );
         staticAssigns.push({
           field: `gradient_stops[${index}].position`,
           value: floatConstant(offset),

@@ -86,7 +86,7 @@ A value outside this (several gradients, a `url()`, a fifth stop, a length in pi
 console warning in Flow A, and the node paints its `backgroundColor`. Gradients need a build with
 `ERUI_GRADIENT`; without it the node also paints its `backgroundColor`, so set both.
 
-**Flow B:** `backgroundImage` must be static, and a value the engine does not draw is a compile error.
+**Flow B:** `backgroundImage` must be a constant or a ternary of constants, and a value the engine does not draw is a compile error.
 
 ## Borders
 
@@ -111,7 +111,7 @@ both axes at once. `transformOrigin` is a fractional `[x, y]` pivot in 0 to 1, d
 in one array. A state-driven angle is written `` `${turn}deg` `` or as a number of degrees, and a
 ternary of angle strings works too. The array itself is written in place, so state goes inside an
 entry. An `Animated.Value` drives `scale`, `scaleX`, `scaleY`, `translateX`, `translateY` and
-`rotate`/`rotateZ`. `transformOrigin` is a constant.
+`rotate`/`rotateZ`. `transformOrigin` is a constant or a ternary of constants.
 
 An `<Svg>` transforms directly: its shapes are drawn through the transform, at any size, and strokes
 and gradients turn and scale with them. An `<Image>` transforms directly too: its asset is sampled
@@ -126,8 +126,8 @@ that can rotate or scale; see [Memory](../guides/memory.md). The buffer is also 
 rendered only in a build with `ERUI_SHADOWS`. A node casts a shadow when its `shadowOpacity` is above
 0; otherwise an `elevation` above 0 casts a black one sized from it. Shadows are a two-pass
 blur through scratch memory; the small-board examples build without them. They work on `View`,
-`ScrollView`, `Pressable`, `TouchableOpacity` and `Modal`. **Flow B:** `shadowOffset` must be static;
-the other four can follow state.
+`ScrollView`, `Pressable`, `TouchableOpacity` and `Modal`. **Flow B:** `shadowOffset` must be
+a constant or a ternary of constants; the other four can follow state.
 
 ## Text
 
@@ -147,7 +147,7 @@ Two components add a property of their own: `Modal` reads `backdropColor` for it
 Flow A parses `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()` and the names `transparent`,
 `black`, `white`, `red`, `green`, `blue`, `gray`/`grey`, `yellow`, `cyan`, `magenta` and `orange`, in
 any case and with their CSS values (`green` is `#008000`). **Flow B** accepts `#rgb`, `#rrggbb`,
-`#rrggbbaa` and the same names, and a state-driven color must be a literal or a ternary of literals.
+`#rrggbbaa` and the same names, and a state-driven color must be a constant or a ternary of constants.
 Neither flow parses `#rgba` in a style.
 
 ## StyleSheet
@@ -158,11 +158,10 @@ merges an array into one object. `StyleSheet.hairlineWidth` is `1` and `StyleShe
 `{position: 'absolute', top: 0, left: 0, right: 0, bottom: 0}`; Flow B cannot reference either, so
 write the values out.
 
-**Flow B:** a style object holding any state-driven value may contain only keys the compiler can
-update at runtime (colors, opacity, sizes, margins, padding, the flex alignment enums, `position`,
-`display`). Keep the rest in `StyleSheet.create` and overlay the dynamic part:
-`style={[styles.btn, {backgroundColor: on ? A : B}]}`, with the static layer a `StyleSheet.create`
-reference rather than an inline object.
+**Flow B:** colors, opacity, sizes, margins, padding, the flex alignment enums, `position` and `display` can follow
+state. Any other key takes a constant or a ternary of constants. A whole style can be picked by state too,
+`style={dark ? darkStyles.card : lightStyles.card}`, when both sides set the same keys: see
+[Themes](../guides/aot-subset.md#themes).
 
 ## Flow B
 

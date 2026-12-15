@@ -18,12 +18,10 @@ import {useEffect, useState} from 'react';
 import {Pressable, Text} from 'embedded-react';
 import {Wifi} from 'example-device';
 import {MINUTE, MONTHS, WEEKDAYS} from './calendar.js';
-import {THEMES} from '../theme.js';
 
 // Flow B's header clock, drawn as clock.jsx's HeaderClock is in Flow A. It shows the board's network time in the
 // saved time zone, so render it only where Wifi.available is true.
 
-const THEME = THEMES.dark;
 const CLOCK_POLL_MS = 1000;
 const MS_PER_SECOND = 1000;
 const DAY = 1440 * MINUTE;
@@ -35,7 +33,7 @@ const DAYS_PER_ERA = 146097;
 const EPOCH_DAYS = 719468; // 0000-03-01 to 1970-01-01
 
 /** The header readout: the local time and date once the board has synced, and --:-- until then. */
-export function HeaderClock({onPress}) {
+export function HeaderClock({theme, onPress}) {
   const [known, setKnown] = useState(false);
   const [timeText, setTimeText] = useState('--:--');
   const [dateText, setDateText] = useState('SET CLOCK');
@@ -93,11 +91,11 @@ export function HeaderClock({onPress}) {
         style={{
           fontSize: 20,
           fontWeight: '500',
-          color: known ? THEME.foreground : THEME.dim,
+          color: known ? theme.foreground : theme.dim,
         }}>
         {timeText}
       </Text>
-      <Text style={{fontSize: 10, letterSpacing: 1, color: THEME.dim}}>
+      <Text style={{fontSize: 10, letterSpacing: 1, color: theme.dim}}>
         {dateText}
       </Text>
     </Pressable>

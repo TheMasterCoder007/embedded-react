@@ -23,10 +23,22 @@
 
 import {shapeOf, walkedEntries, walkedKind} from './typing.mts';
 import {aotError} from './diagnostics.mts';
-import {isFn} from './collect.mts';
-import {constantListOf, fieldType, lowerExprWide} from './expressions.mts';
+import {bindConst, isFn} from './collect.mts';
+import {
+  bindBuiltValue,
+  constantListOf,
+  fieldType,
+  lowerExprWide,
+  lowerLocal,
+} from './expressions.mts';
+import {builtValueOf, unknownPick} from './picked-values.mts';
 import {splitListOf} from './list-split.mts';
-import {evalStatic, foldScope, rethrowFoldLimit} from './static-eval.mts';
+import {
+  evalStatic,
+  foldScope,
+  rethrowFoldLimit,
+  setBinding,
+} from './static-eval.mts';
 import {INT} from './ir/types.mts';
 import {nextRebuild} from './worked-values.mts';
 import type * as t from '@babel/types';
@@ -651,46 +663,81 @@ export function rowItemOf(list: ListState, item: Local): Local {
 }
 
 /**
- * A component's memos and the lists its body filters, sorts or splits by name, in the order the body has them, so each
- * can read the ones before it.
+ * Binds what a component's body works out in render, in the order the body has it, so each can read the ones before
+ * it: its memos, the lists it filters, sorts or splits by name, and the arrays and objects it builds.
  *
  * @param body  The component's body.
  * @param memos  Its useMemo bindings.
- *
- * @returns Each binding's name, its expression, and whether it is a memo.
+ * @param environment  Its expression environment, which takes the bindings.
  */
-export function renderBindings(
+export function bindRenderValues(
   body: t.BlockStatement | t.Expression,
   memos: Map<string, t.Expression>,
-): {name: string; expression: t.Expression; isMemo: boolean}[] {
-  if (body.type !== 'BlockStatement') {
-    return [...memos].map(([name, expression]) => ({
-      name,
-      expression,
-      isMemo: true,
-    }));
-  }
-  const bindings = [];
+  environment: Env,
+): void {
+  if (body.type !== 'BlockStatement') return;
   for (const statement of body.body) {
     if (statement.type !== 'VariableDeclaration') continue;
-    for (const {id, init} of statement.declarations) {
-      if (id.type !== 'Identifier' || !init) continue;
-      const memo = memos.get(id.name);
-      const method = methodCall(init)?.method;
+    for (const declarator of statement.declarations) {
+      const {id, init} = declarator;
+      if (!init) continue;
+      const memo = id.type === 'Identifier' ? memos.get(id.name) : undefined;
       if (memo) {
-        bindings.push({name: id.name, expression: memo, isMemo: true});
-      } else if (
-        statement.kind === 'const' &&
+        bindMemo((id as t.Identifier).name, memo, environment);
+        continue;
+      }
+      if (statement.kind !== 'const') continue;
+      const method = methodCall(init)?.method;
+      if (
+        id.type === 'Identifier' &&
         (method === 'filter' ||
           method === 'toSorted' ||
           method === 'sort' ||
           method === 'split')
       ) {
-        bindings.push({name: id.name, expression: init, isMemo: false});
+        bindDerivedList(id.name, init, environment);
+      } else {
+        bindBuiltValue(declarator, environment);
       }
     }
   }
-  return bindings;
+}
+
+/**
+ * Folds a memo, or inlines its expression at each use: no cache is needed, since the update re-applies what reads a
+ * changed state.
+ *
+ * @param name  The memo's name.
+ * @param expression  Its expression.
+ * @param environment  The component's environment, which takes the binding.
+ */
+function bindMemo(
+  name: string,
+  expression: t.Expression,
+  environment: Env,
+): void {
+  const scope = environment.constants;
+  try {
+    setBinding(
+      scope,
+      name,
+      bindConst(name, evalStatic(expression, scope, 'boot')),
+    );
+    return;
+  } catch (error) {
+    rethrowFoldLimit(error);
+  }
+
+  if (bindDerivedList(name, expression, environment)) return;
+  const built = builtValueOf(expression, environment);
+  if (built) {
+    setBinding(scope, name, built);
+    return;
+  }
+  const unknown = unknownPick(expression, environment);
+  if (unknown) throw unknown.error();
+  environment.locals.set(name, lowerLocal(expression, environment));
+  delete scope[name]; // a runtime binding beats a module const of its name in every fold
 }
 
 /**

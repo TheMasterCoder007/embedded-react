@@ -377,18 +377,19 @@ Not supported: calling a stored callback in render, and calling a function where
 ## Styles and colours
 
 - Colors are `#rgb`, `#rrggbb`, `#rrggbbaa` or a named color. `rgba()` and `hsl()` are not parsed.
-  A state-driven color must be a color literal or a ternary of literals.
+  A state-driven color must be a color constant or a ternary of constants, such as a [theme's](#themes).
 - A `View`'s `backgroundColor` alpha is ignored (the fill is opaque); borders and vector paints do
   blend. For a "10% tint" fill, pre-mix a solid color.
 - Static or state-driven is decided per style key, so constants and state can share one inline
   object. A state-driven value works on colors, `opacity`, sizes, margins, padding, `gap`,
   `flexGrow`/`flexShrink`, border radii, `borderWidth`, `zIndex`, `fontSize`, `lineHeight`,
   `letterSpacing` and the enums `flexDirection`, `flexWrap`, `alignItems`, `alignSelf`, `justifyContent`,
-  `position` and `display`. `flex`, `flexBasis`, `left`/`top`/`right`/`bottom` and `fontWeight` must
-  be constants.
+  `position` and `display`. The other keys, `flex`, `flexBasis`, `left`/`top`/`right`/`bottom` and `fontWeight`
+  among them, must be constants or a ternary of constants.
 - A `transform` takes constant, state-driven and animated entries in one array:
   ``transform: [{translateX: 10}, {rotate: `${turn}deg`}, {scale: pulse}]``. The array is written in
-  place, and `transformOrigin` must be a constant.
+  place, or picked by a ternary between two constant arrays. `transformOrigin` must be a constant or a ternary of
+  constants.
 - A state-driven enum style (`display`, `flexDirection` and the like) must be a string literal or a
   ternary of literals. `display: page === 'home' ? 'flex' : 'none'` compiles; `visible={bool}` takes
   any boolean.
@@ -397,6 +398,41 @@ Not supported: calling a stored callback in render, and calling a function where
   at that text's sizes. A weight is its own file and its own family.
 - `textAlign` and `overflow` are not in the subset. Center text with a wrapping `View` and
   `alignItems: 'center'`.
+
+### Themes
+
+Keep each palette as a constant object and pick one by state:
+
+```jsx
+const DARK = {surface: '#131517', text: '#ffffff', gap: 8};
+const LIGHT = {surface: '#ffffff', text: '#101112', gap: 12};
+const Theme = createContext(LIGHT);
+
+function Card() {
+  const theme = useContext(Theme);
+  return (
+    <View style={{backgroundColor: theme.surface, padding: theme.gap}}>
+      <Text style={{color: theme.text}}>Hello</Text>
+    </View>
+  );
+}
+
+export function App() {
+  const [dark, setDark] = useState(true);
+  return (
+    <Theme.Provider value={dark ? DARK : LIGHT}>
+      <Card />
+    </Theme.Provider>
+  );
+}
+```
+
+- The choice is split into one ternary per key, and a key both palettes agree on stays a constant. It works in a
+  provider's value, a `const`, a prop and a custom hook's result, and through nested objects and arrays.
+- The palettes must be constant objects with the same keys. `{...BASE, surface: '#000'}` at module level is a constant.
+- A style can be picked too: `style={dark ? darkStyles.card : lightStyles.card}`, or
+  `const styles = dark ? darkStyles : lightStyles`. Both sides must set the same keys, except where an earlier entry of
+  a style array sets the one left out: `style={[styles.card, dark ? styles.cardDark : null]}`.
 
 ## Text
 

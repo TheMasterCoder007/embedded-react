@@ -24,7 +24,6 @@ import {
   SUBMIT_BEHAVIORS,
   keyboardTypeNumber,
 } from '../../../src/keyboard-types.mts';
-import {parseColorValue} from '../../style-map.mts';
 import {
   aotError,
   currentLoc,
@@ -35,7 +34,7 @@ import {
 import {evalStatic} from '../static-eval.mts';
 import {lowerExpr, lowerText} from '../expressions.mts';
 import {isFn} from '../collect.mts';
-import {attrExpr, collectStyleAssigns} from '../style-text.mts';
+import {assignColor, attrExpr, collectStyleAssigns} from '../style-text.mts';
 import {recordFontUse} from '../fonts.mts';
 import {lowerValueHandler} from '../handlers.mts';
 import {
@@ -267,14 +266,14 @@ export function emitTextInput(
         'a <TextInput> placeholder',
       );
     } else if (name === 'placeholderTextColor') {
-      staticAssigns.push({
-        field: 'placeholder_color',
-        value: parseColorValue(String(evalStatic(node, scope))),
+      assignColor('placeholder_color', node, scope, environment, {
+        staticAssigns,
+        dynamicAssigns,
       });
     } else if (name === 'cursorColor') {
-      staticAssigns.push({
-        field: 'cursor_color',
-        value: parseColorValue(String(evalStatic(node, scope))),
+      assignColor('cursor_color', node, scope, environment, {
+        staticAssigns,
+        dynamicAssigns,
       });
     } else if (Object.hasOwn(FLAG_FIELDS, name)) {
       const field = FLAG_FIELDS[name];

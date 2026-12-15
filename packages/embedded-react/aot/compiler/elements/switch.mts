@@ -18,13 +18,19 @@
  - Imports
  ---------------------------------------------------------------------------------------------------------------------*/
 
-import {parseColorValue} from '../../style-map.mts';
 import {aotError, currentLoc, currentUses} from '../diagnostics.mts';
 import {evalStatic} from '../static-eval.mts';
 import {lowerExpr} from '../expressions.mts';
 import {BOOL} from '../ir/types.mts';
 import {isFn} from '../collect.mts';
-import {attrExpr, styleWrites, collectStyleAssigns} from '../style-text.mts';
+import {builtValueOf} from '../picked-values.mts';
+import {
+  assignColor,
+  assignColorEntry,
+  attrExpr,
+  styleWrites,
+  collectStyleAssigns,
+} from '../style-text.mts';
 import {lowerValueHandler} from '../handlers.mts';
 import {checkInterpolations, lowerRefBinds} from '../nodes.mts';
 import {at, elementSpec} from './props.mts';
@@ -85,6 +91,8 @@ export function emitSwitch(
     staticAssigns.push({field: 'height', value: DEFAULT_HEIGHT});
   }
 
+  const assigns = {staticAssigns, dynamicAssigns};
+
   // process element attributes
   let valueNode: t.Node | null = null;
   let onChangeFunction: t.Node | null = null;
@@ -106,18 +114,14 @@ export function emitSwitch(
     } else if (name === 'onValueChange') {
       onChangeFunction = node;
     } else if (name === 'thumbColor') {
-      staticAssigns.push({
-        field: 'thumb_color',
-        value: parseColorValue(String(evalStatic(node, scope))),
-      });
+      assignColor('thumb_color', node, scope, environment, assigns);
     } else if (name === 'trackColor') {
-      const trackColor = evalStatic(node, scope) as {
+      const trackColor = builtValueOf(node, environment, scope) as {
         false?: unknown;
         true?: unknown;
       } | null;
       if (
         trackColor == null ||
-        typeof trackColor !== 'object' ||
         Object.keys(trackColor).some(key => key !== 'false' && key !== 'true')
       ) {
         throw at(
@@ -129,17 +133,13 @@ export function emitSwitch(
         );
       }
 
-      if (trackColor.false != null) {
-        staticAssigns.push({
-          field: 'track_color_false',
-          value: parseColorValue(String(trackColor.false)),
-        });
-      }
-      if (trackColor.true != null) {
-        staticAssigns.push({
-          field: 'track_color_true',
-          value: parseColorValue(String(trackColor.true)),
-        });
+      for (const [field, color] of [
+        ['track_color_false', trackColor.false],
+        ['track_color_true', trackColor.true],
+      ] as const) {
+        if (color != null) {
+          assignColorEntry(field, color, attribute, environment, assigns);
+        }
       }
     } else if (name === 'disabled') {
       // The engine flips a Switch on every press, so only a Switch that is never disabled lowers.

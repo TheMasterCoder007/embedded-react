@@ -30,7 +30,7 @@ import {
 import {ENGINE_STRING_MAX, aotError} from './diagnostics.mts';
 import type {AotError} from './diagnostics.mts';
 import type * as t from '@babel/types';
-import type {Env, Local, ScalarState, Scope} from './types.mts';
+import type {Env, Local, ScalarState, Scope, WrittenValue} from './types.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Interfaces
@@ -78,35 +78,45 @@ const RUNTIME_BINDING = Symbol('runtime binding');
  * @class RuntimeLeaf
  */
 export class RuntimeLeaf {
-  readonly local: Local;
+  #local: Local | (() => Local);
+  /** The expression it stands for, if it was written as one. */
+  readonly written: WrittenValue | null;
 
   /**
-   * @param local  What a read of the value lowers to.
+   * @param local  What a read of the value lowers to, or works it out at the first read.
+   * @param written  The expression it stands for.
    */
-  constructor(local: Local) {
-    this.local = local;
+  constructor(
+    local: Local | (() => Local),
+    written: WrittenValue | null = null,
+  ) {
+    this.#local = local;
+    this.written = written;
+  }
+
+  /** What a read of the value lowers to. */
+  get local(): Local {
+    if (typeof this.#local === 'function') {
+      this.#local = this.#local();
+    }
+    return this.#local;
   }
 }
 
 /**
- * A field of a tagged object that only some of its shapes have, where the shape isn't known: a test on the tag
- * reveals it.
+ * A name or a field that is bound but can't be read: a read of it is refused with its own message.
  *
- * @class HiddenField
+ * @class RefusedValue
  */
-export class HiddenField {
-  /** The field's slot. */
-  readonly field: ScalarState;
+export class RefusedValue {
   readonly message: string;
   readonly hint: string;
 
   /**
-   * @param field  The field's slot.
    * @param message  Why a read of it is refused.
-   * @param hint  How to read it.
+   * @param hint  What to write instead.
    */
-  constructor(field: ScalarState, message: string, hint: string) {
-    this.field = field;
+  constructor(message: string, hint: string) {
     this.message = message;
     this.hint = hint;
   }
@@ -116,6 +126,27 @@ export class HiddenField {
    */
   error(): AotError {
     return aotError(this.message, this.hint);
+  }
+}
+
+/**
+ * A field of a tagged object that only some of its shapes have, where the shape isn't known: a test on the tag
+ * reveals it.
+ *
+ * @class HiddenField
+ */
+export class HiddenField extends RefusedValue {
+  /** The field's slot. */
+  readonly field: ScalarState;
+
+  /**
+   * @param field  The field's slot.
+   * @param message  Why a read of it is refused.
+   * @param hint  How to read it.
+   */
+  constructor(field: ScalarState, message: string, hint: string) {
+    super(message, hint);
+    this.field = field;
   }
 }
 
@@ -136,6 +167,18 @@ export class InstanceValue {
     this.display = display;
   }
 }
+
+/**
+ * Whether a value holds a value worked out at run time, at any depth.
+ *
+ * @param value  The value.
+ *
+ * @returns Whether it does.
+ */
+export const holdsRuntime = (value: unknown): boolean =>
+  value instanceof RuntimeLeaf ||
+  value instanceof RefusedValue ||
+  (isContainer(value) && Object.values(value).some(holdsRuntime));
 
 /** Globals a fold calls as JS does, unless the code shadows them. */
 const FOLDED_GLOBALS = ['String'];
@@ -679,7 +722,7 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
         hasBinding(scope, node.name) &&
         scope[node.name] !== RUNTIME_BINDING &&
         !(scope[node.name] instanceof RuntimeLeaf) &&
-        !(scope[node.name] instanceof HiddenField)
+        !(scope[node.name] instanceof RefusedValue)
       ) {
         return scope[node.name];
       }
@@ -713,7 +756,7 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
       }
       if (
         object[key] instanceof RuntimeLeaf ||
-        object[key] instanceof HiddenField
+        object[key] instanceof RefusedValue
       ) {
         throw new Error(`AOT: "${key}" is worked out at run time`);
       }
@@ -722,9 +765,24 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
     case 'ObjectExpression': {
       const folded: Record<string, unknown> = {};
       for (const prop of node.properties) {
+        // A constant object's fields, as JS copies them; one with runtime values isn't a constant.
+        if (prop.type === 'SpreadElement') {
+          const spread = evaluate(prop.argument, scope, fold);
+          if (
+            !isContainer(spread) ||
+            Array.isArray(spread) ||
+            holdsRuntime(spread)
+          ) {
+            throw new Error('AOT: only a constant object is spread here');
+          }
+          for (const [name, value] of Object.entries(spread)) {
+            setBinding(folded, name, value);
+          }
+          continue;
+        }
         if (prop.type !== 'ObjectProperty') {
           throw new Error(
-            'AOT: object spreads/methods not supported in static objects',
+            'AOT: object methods not supported in static objects',
           );
         }
         const key: any = prop.computed

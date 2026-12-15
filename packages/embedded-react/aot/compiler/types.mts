@@ -109,6 +109,12 @@ export interface Local extends SlotValue {
   range?: [number, number];
 }
 
+/** An expression and the environment it is read in, for a value lowered again where it is used. */
+export interface WrittenValue {
+  node: t.Expression;
+  environment: Env;
+}
+
 /** What a useState / useHostValue slot and a list state have in common. */
 interface StateSlot {
   /** The JS name, which reads resolve. */

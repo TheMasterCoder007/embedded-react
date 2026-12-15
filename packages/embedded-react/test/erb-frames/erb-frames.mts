@@ -786,6 +786,23 @@ const SCENARIOS: Scenario[] = [
     screen: PORTRAIT,
     taps: '84,20 136,20 188,20',
   },
+  // Palettes and style sheets picked by state: dark first, then light.
+  {name: 'themes', file: fixture('themes'), screen: PORTRAIT, flowA: true},
+  {
+    name: 'themes-light',
+    file: fixture('themes'),
+    screen: PORTRAIT,
+    taps: '50,26',
+    flowA: true,
+  },
+  // Light with the switch on, and back to dark.
+  {
+    name: 'themes-back',
+    file: fixture('themes'),
+    screen: PORTRAIT,
+    taps: '50,26 30,190 50,26',
+    flowA: true,
+  },
   // Buttons: count, add a row, and a disabled one; a picture with text over it; a section of state rows and a fixed one.
   {name: 'wrappers', file: fixture('wrappers'), screen: PORTRAIT, listCap: 6},
   // count twice, add two rows, then the disabled button, which leaves the count at 2.
