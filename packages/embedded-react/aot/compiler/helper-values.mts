@@ -18,6 +18,7 @@
  - Imports
  ---------------------------------------------------------------------------------------------------------------------*/
 
+import {withAlertBase} from './alerts.mts';
 import {aotError} from './diagnostics.mts';
 import {methodOf} from './classes.mts';
 import {listValueOf, lowerLocal, lowerSource} from './expressions.mts';
@@ -102,39 +103,104 @@ function valueGiver(name: string): string {
     : `helper "${name}" is used as a value`;
 }
 
+/** A function a call names, and where it was written when that is not where it is called. */
+export interface CalledFunction {
+  name: string;
+  helper: FunctionNode;
+  /** A function the component was passed, or one written in a handler: its body reads the names around it there. */
+  home?: FunctionHome;
+}
+
+/** Where a function was written: its environment and state table. */
+export interface FunctionHome {
+  environment: Env;
+  state: StateTable;
+}
+
 /**
- * The helper a call names, if it is one: a plain function or a useCallback, and not a name a local or a state
- * hides.
+ * The function a name calls, if the compiler can follow it: one written in a handler, a function prop or context
+ * value, a plain function or a useCallback. A local or a state of that name hides it.
  *
- * @param node  The call.
+ * @param name  The name called.
  * @param environment  The expression environment.
  *
- * @returns The helper's name and function, or null.
+ * @returns The function, or null.
  */
-export function helperOf(
-  node: t.Node,
+export function calledFunctionOf(
+  name: string,
   environment: Env,
-): {name: string; helper: FunctionNode} | null {
-  if (node.type !== 'CallExpression' || node.callee.type !== 'Identifier') {
-    return null;
+): CalledFunction | null {
+  if (environment.locals.has(name) || environment.state.has(name)) return null;
+  const written = environment.functions?.get(name);
+  if (written) return {name, helper: written.node, home: written};
+
+  const passed = environment.functionProps?.get(name);
+  if (passed) {
+    if (!environment.outsideRender || environment.workedInRender) {
+      throw aotError(
+        `AOT: function "${name}" is called in render`,
+        'a function a component is passed, as a prop or through a context, can be called from a handler, an ' +
+          'effect or a timer. Work the value out in the component that passes the function, and pass the value.',
+      );
+    }
+    return {name, helper: passed.node, home: passed};
   }
 
-  const {name} = node.callee;
-  if (environment.locals.has(name) || environment.state.has(name)) return null;
   const helper =
     environment.helpers?.get(name) ?? environment.callbacks?.get(name);
   return helper ? {name, helper} : null;
 }
 
 /**
+ * The function a call names, if it is one the compiler can follow (see calledFunctionOf).
+ *
+ * @param node  The call.
+ * @param environment  The expression environment.
+ *
+ * @returns The function, or null.
+ */
+export function helperOf(
+  node: t.Node,
+  environment: Env,
+): CalledFunction | null {
+  if (node.type !== 'CallExpression' || node.callee.type !== 'Identifier') {
+    return null;
+  }
+  return calledFunctionOf(node.callee.name, environment);
+}
+
+/** Each function compiled where it is called, by its node, so a recursive one is found whatever name calls it. */
+const functionKeys = new WeakMap<FunctionNode, string>();
+let functionCount = 0;
+
+/**
+ * The name a function is known by while its body is inlined.
+ *
+ * @param helper  The function.
+ *
+ * @returns The key.
+ */
+function functionKey(helper: FunctionNode): string {
+  let key = functionKeys.get(helper);
+  if (!key) {
+    key = `function#${functionCount++}`;
+    functionKeys.set(helper, key);
+  }
+  return key;
+}
+
+/**
  * The environment a helper's body is inlined in: each parameter bound to what the call passes. A constant is
  * bound as a constant, so it folds; an object as the object; anything else as a local holding the value. A helper
- * already being inlined further up is recursive, and refused.
+ * already being inlined further up is recursive, and refused. A function written elsewhere runs in the
+ * environment it was written in, and the call's arguments are worked out where it is called.
  *
  * @param name  The helper's name.
  * @param helper  The helper.
  * @param callArguments  The call's arguments.
  * @param environment  The caller's environment.
+ * @param componentState  The caller's state table, for a function written in an argument.
+ * @param home  Where the function was written, when that is not where it is called.
  *
  * @returns The body's environment.
  */
@@ -144,8 +210,17 @@ export function helperEnvironment(
   callArguments: t.CallExpression['arguments'],
   environment: Env,
   componentState?: StateTable,
+  home?: FunctionHome,
 ): Env {
-  if (environment.inlining?.has(name)) {
+  const key = home ? functionKey(helper) : name;
+  if (environment.inlining?.has(key)) {
+    if (home) {
+      throw aotError(
+        `AOT: function "${name}" calls itself`,
+        'each call to a function is compiled in place, so one that calls itself (directly or through another ' +
+          'function) never ends. Write the steps out as a loop.',
+      );
+    }
     const method = methodOf(name);
     if (method) {
       throw aotError(
@@ -161,15 +236,26 @@ export function helperEnvironment(
     );
   }
 
-  const locals = new Map(environment.locals);
-  const state = new Map(environment.state);
-  const constants = {...environment.constants};
-  const functions = new Map(environment.functions);
+  // The body reads the names where it was written, and runs where it is called.
+  const base: Env = home
+    ? withAlertBase({
+        ...home.environment,
+        outsideRender: environment.outsideRender,
+        workedInRender: environment.workedInRender,
+        before: environment.before,
+        math64: environment.math64,
+      })
+    : environment;
+  const locals = new Map(base.locals);
+  const state = new Map(base.state);
+  const constants = {...base.constants};
+  const functions = new Map(base.functions);
+  const functionProps = new Map(base.functionProps);
   const scope = foldScope(environment, environment.constants ?? {});
   helper.params.forEach((parameter, index) => {
     if (parameter.type !== 'Identifier') {
       throw aotError(
-        `AOT: helper "${name}" must take simple (identifier) params to be inlined`,
+        `AOT: ${home ? 'function' : 'helper'} "${name}" must take simple (identifier) params to be inlined`,
         'a helper must use plain positional params (e.g. `(a, b) => …`) — destructuring or ' +
           'default params in the signature are not supported.',
       );
@@ -178,7 +264,7 @@ export function helperEnvironment(
     const argument = callArguments[index];
     if (!argument || argument.type === 'SpreadElement') {
       throw aotError(
-        `AOT: helper "${name}" must be passed each of its params`,
+        `AOT: ${home ? 'function' : 'helper'} "${name}" must be passed each of its params`,
         `pass a value for "${parameter.name}".`,
       );
     }
@@ -187,6 +273,7 @@ export function helperEnvironment(
     locals.delete(parameter.name);
     state.delete(parameter.name);
     functions.delete(parameter.name);
+    functionProps.delete(parameter.name);
     delete constants[parameter.name];
     // A function is passed on as itself, for the helper to store.
     const given = functionValueOf(argument, environment, componentState);
@@ -226,12 +313,13 @@ export function helperEnvironment(
   });
 
   return {
-    ...environment,
+    ...base,
     locals,
     state,
     constants,
     functions,
-    inlining: new Set([...(environment.inlining ?? []), name]),
+    functionProps,
+    inlining: new Set([...(environment.inlining ?? []), key]),
   };
 }
 
@@ -365,13 +453,14 @@ function valueOf(
 export function helperValueOf(node: t.Node, environment: Env): IrSource | null {
   const called = helperOf(node, environment);
   if (!called) return null;
-  const {name, helper} = called;
+  const {name, helper, home} = called;
   if (runsAsStatements(helper)) {
     return workedValueOf(
       node as t.CallExpression,
       name,
       helper as FunctionNode & {body: t.BlockStatement},
       environment,
+      home,
     );
   }
   return valueOf(
@@ -382,6 +471,8 @@ export function helperValueOf(node: t.Node, environment: Env): IrSource | null {
       helper,
       (node as t.CallExpression).arguments,
       environment,
+      undefined,
+      home,
     ),
     () => {
       throw aotError(
@@ -425,6 +516,8 @@ export function returnedExpression(
     called.helper,
     (node as t.CallExpression).arguments,
     environment,
+    undefined,
+    called.home,
   );
   for (const statement of statements.slice(0, -1)) {
     bodyEnvironment = bindConst(

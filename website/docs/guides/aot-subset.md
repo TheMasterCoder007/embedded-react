@@ -48,6 +48,12 @@ while the code that breaks it is still one line.
   `function Card({title})`. `function Card(props)` works only when every prop is a constant. Rest
   props (`...rest`) are not supported. A spread onto a component (`{...x}`) must be a
   compile-time-constant object.
+- A function prop is a function written in place, a `useCallback`, a plain function the caller writes, or a function
+  prop the caller was given. The component can pass it to an event, `onPress={onDone}`, or call it from a handler, an
+  effect or a timer, `onDone()`, `onPick(item.id)`, `onDone?.()`: the call compiles as the caller's function, reading
+  the caller's state, given the values the call passes. `if (onDone)` tests whether one was given. A function picked
+  while the app runs, `dark ? onA : onB`, is refused: pass one function that picks. A function prop can't be called in
+  render; work the value out in the caller and pass it.
 - Every element takes a fixed set of props, style keys, and children; anything else is an `AOT:`
   error at the prop. That covers a prop the element does not have, a style key the engine does not
   draw on it (`backgroundColor` on a `<Text>`, `borderWidth` on an `<Image>`; see
@@ -98,7 +104,8 @@ while the code that breaks it is still one line.
   `const {a, b} = useContext(C)`) at the top of a component or hook. Each read is worked out at compile time from the
   nearest provider above the component, or the default with none, and binds as a prop given that value would. A
   provider adds no node: where one element is wanted, like a component's root, it must wrap one. A value can hold
-  callbacks, but not a setter: pass a callback that calls it. `<C.Consumer>` is not supported.
+  functions, but not a setter: pass a function that calls it. A function is read by key,
+  `const {bump} = useContext(C)`, and called as a function prop is. `<C.Consumer>` is not supported.
 - An effect runs after the render, as React's does, and what it sets is drawn at once. One that keeps changing what
   it depends on stops the app after 50 passes, where React reports an update loop. The error names the line where
   the last effect changed a state; it may not be the only effect in the loop.
@@ -210,6 +217,13 @@ render, works out a value: it may declare locals, branch with `if` and `switch`,
 every path. It can't set state, call a helper as a statement, or write a local from outside it. Only a helper that
 returns on one path can build text with `+` or a template literal. A helper can be passed a list, which it reads or
 loops over as the list.
+
+A function written in a handler, `const twice = (v) => v * 2`, and a function prop or context value compile the same
+way where they are called. Each reads the names around it where it was written, and its parameters are worked out
+where it is called.
+
+A function in an effect's dependency list never changes in a package, so it is left out: `[value, onChange]` runs
+the effect when `value` changes.
 
 A memo or helper that loops (or declares a `let`) can't be one expression, so it runs as statements. Its `return`s
 must all give numbers, all booleans or all strings. In a handler, effect or timer it runs just before the statement
@@ -371,8 +385,7 @@ useEffect(() => {
 - An effect with no dependencies never runs its cleanup, since the app is never unmounted, so its `unsubscribe`
   is left out.
 
-Not supported: calling a stored callback in render, and calling a function where it is written,
-`const add = …; add(1)`. Write those steps in place.
+Not supported: calling a stored callback in render.
 
 ## Styles and colours
 

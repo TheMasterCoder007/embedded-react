@@ -108,6 +108,8 @@ export interface PropTables {
   locals: Map<string, Local>;
   functionProps: Map<string, FunctionProp>;
   lists: Map<string, ListState>;
+  /** What each name bound is, for errors. */
+  passed?: Map<string, string>;
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -186,6 +188,30 @@ function extractProps(
 }
 
 /**
+ * Whether an expression is a function or names one a component can be passed.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns Whether it does.
+ */
+function namesFunction(node: t.Node, environment: Env): boolean {
+  if (isFn(node)) return true;
+  if (
+    node.type !== 'Identifier' ||
+    environment.locals.has(node.name) ||
+    environment.state.has(node.name)
+  ) {
+    return false;
+  }
+  return Boolean(
+    environment.callbacks?.has(node.name) ||
+    environment.helpers?.has(node.name) ||
+    environment.functionProps?.has(node.name),
+  );
+}
+
+/**
  * A prop's descriptor (see extractProps): a callback, a list, a constant, or a runtime expression.
  *
  * @param propName  The prop's name.
@@ -206,8 +232,32 @@ export function propDescriptorOf(
     return {isCallback: true, node};
   }
 
+  // A function picked while the app runs can't be followed to one body.
+  if (
+    (node.type === 'ConditionalExpression' &&
+      (namesFunction(node.consequent, environment) ||
+        namesFunction(node.alternate, environment))) ||
+    (node.type === 'LogicalExpression' &&
+      namesFunction(node.right, environment))
+  ) {
+    throw aotError(
+      `AOT: prop "${propName}" is a function picked while the app runs`,
+      'pass one function that picks: `() => { if (dark) onA(); else onB(); }`.',
+    );
+  }
+
   if (node.type === 'Identifier' && environment.callbacks?.has(node.name)) {
     return {isCallback: true, node: environment.callbacks.get(node.name)!};
+  }
+
+  // A plain function the caller writes, `const done = () => …`, passes as a useCallback does.
+  if (
+    node.type === 'Identifier' &&
+    environment.helpers?.has(node.name) &&
+    !environment.locals.has(node.name) &&
+    !environment.state.has(node.name)
+  ) {
+    return {isCallback: true, node: environment.helpers.get(node.name)!};
   }
 
   // A forwarded callback prop keeps its original {node, env, state}.
@@ -503,19 +553,19 @@ function expandComponent(
   const moduleScope = environment.moduleConstants ?? scope;
   const childScope: Scope = {...moduleScope};
   const childLocals = new Map<string, Local>();
-  // Callback props resolve to the caller's function, env and state; inherit the caller's own so they forward.
-  const functionProps = new Map<string, FunctionProp>(
-    environment.functionProps,
-  );
+  // Callback props resolve to the caller's function, env and state. A forwarded one keeps its own (propDescriptorOf).
+  const functionProps = new Map<string, FunctionProp>();
 
   // Bind each prop: a callback to fnProps, a constant to the child's scope, a runtime value to its locals, and a
   // list state to its state.
   const listProps = new Map<string, ListState>();
+  const passed = new Map<string, string>();
   const tables: PropTables = {
     scope: childScope,
     locals: childLocals,
     functionProps,
     lists: listProps,
+    passed,
   };
   const boundNames: string[] = [];
   for (const [name, descriptor] of bindParams(
@@ -526,6 +576,7 @@ function expandComponent(
     // The children binding comes from the slot, not from a value prop.
     if (childrenRef?.kind === 'local' && name === childrenRef?.name) continue;
     bindProp(name, descriptor, tables, environment, state);
+    passed.set(name, `prop "${name}" of <${componentName}>`);
     boundNames.push(name);
   }
 
@@ -639,6 +690,7 @@ function expandComponent(
     locals: childLocals,
     children,
     functionProps,
+    passed,
     // A child without state of its own reads none of its caller's by name.
     state: new Map([
       ...(environment.fields?.byName ?? []),

@@ -539,6 +539,8 @@ export interface Env {
   workedInRender?: boolean;
   /** Callback props of the component being inlined. */
   functionProps?: Map<string, FunctionProp>;
+  /** The names the component being inlined was given, as props or from a context: what each is, for errors. */
+  passed?: Map<string, string>;
   /** Namespaces the handlers an inlined component instance emits. */
   callbackPrefix?: string;
   /** The handler's event parameter, whose touch fields read EREventData. */

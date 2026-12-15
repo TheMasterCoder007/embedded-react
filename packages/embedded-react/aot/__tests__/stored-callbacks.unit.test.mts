@@ -444,10 +444,7 @@ describe('a stored callback is refused', () => {
     ).toContain('AOT: callback "again" can end up calling itself');
   });
 
-  it('when it is called where it is written, or used as a value', () => {
-    expect(failure(appOf([`${SHOW} show(1);`]))).toContain(
-      'AOT: function "show" is called where it is written',
-    );
+  it('when it is used as a value', () => {
     expect(failure(appOf([`${SHOW} setShown(show);`]))).toContain(
       'AOT: function "show" is used as a value',
     );

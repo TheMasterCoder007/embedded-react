@@ -26,6 +26,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 import {traverse} from '@babel/core';
+import {isFn} from './collect.mts';
 import {aotError} from './diagnostics.mts';
 import {evalStatic} from './static-eval.mts';
 import {attrExpr} from './style-text.mts';
@@ -372,6 +373,42 @@ function valueOfKey(
 }
 
 /**
+ * The first key of a provider's object value that holds a function, if any.
+ *
+ * @param provider  The provider.
+ *
+ * @returns The key, or null.
+ */
+function functionKeyOf(provider: Provider): string | null {
+  const {value, environment} = provider;
+  if (value?.type !== 'ObjectExpression') return null;
+  for (const property of value.properties) {
+    if (property.type === 'SpreadElement' || property.computed) continue;
+    const key =
+      property.key.type === 'Identifier'
+        ? property.key.name
+        : property.key.type === 'StringLiteral'
+          ? property.key.value
+          : null;
+    if (!key) continue;
+    if (property.type === 'ObjectMethod') return key;
+    const held = property.value;
+    if (isFn(held)) return key;
+    if (
+      held.type === 'Identifier' &&
+      !environment.locals.has(held.name) &&
+      !environment.state.has(held.name) &&
+      (environment.callbacks?.has(held.name) ||
+        environment.helpers?.has(held.name) ||
+        environment.functionProps?.has(held.name))
+    ) {
+      return key;
+    }
+  }
+  return null;
+}
+
+/**
  * Binds the values a component body reads with `const x = useContext(C)` or `const {a, b} = useContext(C)`, each as
  * a prop of that value from the nearest provider would be. A `useContext` call anywhere else is refused.
  *
@@ -417,12 +454,21 @@ export function bindContextUses(
           provider.environment,
           provider.state,
         );
+        tables.passed?.set(name, `"${name}" from context "${context.name}"`);
         names.add(name);
       };
 
-      // `const value = useContext(C)`: the whole value.
+      // `const value = useContext(C)`: the whole value. One holding functions is read by key.
       const pattern = declarator.id;
       if (pattern.type === 'Identifier') {
+        const held = functionKeyOf(provider);
+        if (held) {
+          throw refusal(
+            `AOT: the value of context "${context.name}" holds the function "${held}", so it must be destructured`,
+            `name each key: const {${held}} = useContext(${context.name}), then call ${held}(…).`,
+            pattern,
+          );
+        }
         bind(pattern.name, describe(pattern.name, provider.value, provider));
         continue;
       }

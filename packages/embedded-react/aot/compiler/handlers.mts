@@ -52,7 +52,14 @@ import {
 } from './records.mts';
 import type {ObjectBinding, RecordLowering} from './records.mts';
 import {narrowOn, narrowed} from './tagged-records.mts';
-import {exits, helperEnvironment, statementsOf} from './helper-values.mts';
+import {
+  calledFunctionOf,
+  exits,
+  helperEnvironment,
+  helperOf,
+  statementsOf,
+} from './helper-values.mts';
+import type {CalledFunction} from './helper-values.mts';
 import {lowerFor, lowerForOf, visitLocal} from './loops.mts';
 import {rowItemOf} from './list-order.mts';
 import {
@@ -60,7 +67,6 @@ import {
   callbackListOf,
   callbackValue,
   callbacksOf,
-  functionValueOf,
   mapCallOf,
   storedCallOf,
 } from './stored-callbacks.mts';
@@ -2197,27 +2203,27 @@ function inlineReducer(
 }
 
 /**
- * Inlines a handler-statement call to a helper / useCallback: binds the call's args to the helper's params, then
- * lowers the helper body here in the current env/state/ctx. A `return` in it leaves the helper, which becomes a
- * block.
+ * Inlines a handler-statement call to a function: binds the call's args to its params, then lowers its body here,
+ * in the current context. A helper's body is lowered in the current env and state; a function written elsewhere
+ * (a prop, a context value, one written in a handler) in the env and state it was written in. A `return` in it
+ * leaves the function, which becomes a block.
  *
- * @param helperName  The helper's name.
- * @param helper  The helper.
+ * @param called  The function.
  * @param callArguments  The call's arguments.
  * @param environment  The expression environment.
  * @param state  The component's state table.
  * @param context  The statement compiler's context.
  *
- * @returns The helper's body as statements.
+ * @returns The function's body as statements.
  */
 function inlineHelperCall(
-  helperName: string,
-  helper: FunctionNode,
+  called: CalledFunction,
   callArguments: t.CallExpression['arguments'],
   environment: Env,
   state: StateTable,
   context: StatementContext,
 ): IrStmt[] {
+  const {name, helper, home} = called;
   // An expression body is a single statement.
   const body = helper.body;
   const statements: t.Statement[] =
@@ -2231,8 +2237,8 @@ function inlineHelperCall(
   try {
     const lowered = lowerStmts(
       statements,
-      helperEnvironment(helperName, helper, callArguments, environment, state),
-      state,
+      helperEnvironment(name, helper, callArguments, environment, state, home),
+      home?.state ?? state,
       context,
     );
     // Its parameters stand for the values it is called with, so they hold none of their own.
@@ -2248,6 +2254,113 @@ function inlineHelperCall(
     context.helperList = helperList;
     context.usedReturn = usedReturn;
   }
+}
+
+/**
+ * Whether a name holds no value: a prop or a context value given none, or a constant `undefined` or `null`.
+ *
+ * @param name  The name.
+ * @param environment  The expression environment.
+ *
+ * @returns Whether it does.
+ */
+function holdsNothing(name: string, environment: Env): boolean {
+  if (environment.locals.has(name) || environment.state.has(name)) {
+    return false;
+  }
+  const constants = environment.constants ?? {};
+  return name in constants && constants[name] == null;
+}
+
+/**
+ * The refusal for a call to a name that is no function the compiler can follow, saying what the name is.
+ *
+ * @param name  The name called.
+ * @param environment  The expression environment.
+ *
+ * @returns The error, for the caller to throw.
+ */
+function notCallable(name: string, environment: Env): AotError {
+  const passed = environment.passed?.get(name);
+  if (passed && holdsNothing(name, environment)) {
+    return aotError(
+      `AOT: ${passed} is called, but holds no function`,
+      'give it a function where it is passed, or call it as `' +
+        name +
+        '?.()` so that nothing happens when there is none.',
+    );
+  }
+  if (passed) {
+    return aotError(
+      `AOT: ${passed} is called, but holds no function the compiler can follow`,
+      'pass a function written in place, a useCallback, or a function the caller was given itself. A function ' +
+        "picked while the app runs (`dark ? onA : onB`) can't be followed: pass one function that picks, " +
+        '`() => { if (dark) onA(); else onB(); }`.',
+    );
+  }
+  return aotError(
+    `AOT: "${name}" is not a known state setter`,
+    `a handler can only call a setter from this component's own useState (e.g. setCount), ` +
+      `a ref write, updateVector(…), Animated…start(), or a function the compiler can follow. "${name}" isn't ` +
+      `one of those — arbitrary functions (fetch) can't be lowered.`,
+  );
+}
+
+/**
+ * Whether an expression names a function the compiler follows: a prop or context value, a useCallback, a helper,
+ * or one written in a handler.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns Whether it does.
+ */
+function namesFunction(node: t.Node, environment: Env): boolean {
+  if (
+    node.type !== 'Identifier' ||
+    environment.locals.has(node.name) ||
+    environment.state.has(node.name)
+  ) {
+    return false;
+  }
+  return Boolean(
+    environment.functions?.has(node.name) ||
+    environment.functionProps?.has(node.name) ||
+    environment.callbacks?.has(node.name) ||
+    environment.helpers?.has(node.name),
+  );
+}
+
+/**
+ * A test with each function it checks for, `if (onDone)`, read as true: the function is there.
+ *
+ * @param test  The test.
+ * @param environment  The expression environment.
+ *
+ * @returns The test.
+ */
+function functionsAsTrue(test: t.Expression, environment: Env): t.Expression {
+  if (namesFunction(test, environment)) {
+    return {
+      type: 'BooleanLiteral',
+      value: true,
+      loc: test.loc,
+    } as t.BooleanLiteral;
+  }
+  if (test.type === 'UnaryExpression' && test.operator === '!') {
+    return {...test, argument: functionsAsTrue(test.argument, environment)};
+  }
+  if (
+    test.type === 'LogicalExpression' &&
+    (test.operator === '&&' || test.operator === '||')
+  ) {
+    return {
+      ...test,
+      left: functionsAsTrue(test.left, environment),
+      right: functionsAsTrue(test.right, environment),
+    };
+  }
+  return test;
 }
 
 /** The console methods a package can call, as Flow A has them. */
@@ -2512,7 +2625,26 @@ function lowerHandlerExprImpl(
     lowerStoreMethod(expression, environment, state, context);
   if (stored) return stored;
 
-  // What is left must be a plain call: to a helper or a state setter.
+  // `onDone?.()`: the function it names, or nothing when the prop or context value holds none.
+  if (
+    expression.type === 'OptionalCallExpression' &&
+    expression.callee.type === 'Identifier'
+  ) {
+    const called = calledFunctionOf(expression.callee.name, environment);
+    if (called) {
+      return inlineHelperCall(
+        called,
+        expression.arguments,
+        environment,
+        state,
+        context,
+      );
+    }
+    if (holdsNothing(expression.callee.name, environment)) return [];
+    throw notCallable(expression.callee.name, environment);
+  }
+
+  // What is left must be a plain call: to a function or a state setter.
   if (
     expression.type !== 'CallExpression' ||
     expression.callee.type !== 'Identifier'
@@ -2525,22 +2657,12 @@ function lowerHandlerExprImpl(
     );
   }
 
-  if (functionValueOf(expression.callee, environment)) {
-    throw aotError(
-      `AOT: function "${expression.callee.name}" is called where it is written`,
-      'a function written in a handler, an effect or a timer is stored to be called later. Write the steps ' +
-        'in place, or move them to a helper outside the component.',
-    );
-  }
-
-  // A call to a helper / useCallback (e.g. `reset();`) → inline its body here so handlers can compose logic.
-  const helperFunction =
-    environment.helpers?.get(expression.callee.name) ??
-    environment.callbacks?.get(expression.callee.name);
-  if (helperFunction) {
+  // A call to a helper, a useCallback, a function prop or context value, or a function written in the handler:
+  // its body compiled here.
+  const called = helperOf(expression, environment);
+  if (called) {
     return inlineHelperCall(
-      expression.callee.name,
-      helperFunction,
+      called,
       expression.arguments,
       environment,
       state,
@@ -2552,14 +2674,7 @@ function lowerHandlerExprImpl(
   const targetState =
     state.bySetter.get(expression.callee.name) ??
     environment.fields?.bySetter.get(expression.callee.name);
-  if (!targetState) {
-    throw aotError(
-      `AOT: "${expression.callee.name}" is not a known state setter`,
-      `a handler can only call a setter from this component's own useState (e.g. setCount), ` +
-        `a ref write, updateVector(…), or Animated…start(). "${expression.callee.name}" isn't one ` +
-        `of those — arbitrary functions (fetch, helpers) can't be lowered.`,
-    );
-  }
+  if (!targetState) throw notCallable(expression.callee.name, environment);
 
   if (targetState.field) {
     if (environment.workedInRender) {
@@ -3642,7 +3757,10 @@ export function lowerStmts(
 
     // `if (…) { … } else { … }` lowers each branch in order: the test, then the consequent, then the alternate.
     if (statement.type === 'IfStatement') {
-      const test = lowerExprWide(statement.test, environment);
+      const test = lowerExprWide(
+        functionsAsTrue(statement.test, environment),
+        environment,
+      );
       // A test on a tagged object's tag narrows the fields each branch can read.
       const narrowing = narrowOn(statement.test, environment);
       const consequentStatements = statementsOf(statement.consequent);
@@ -3827,6 +3945,19 @@ export function lowerEffect(
     body.type === 'BlockStatement'
       ? body.body
       : [{type: 'ExpressionStatement', expression: body}];
+
+  // A function in the list never changes in a package, so it is left out.
+  if (effect.dependencies.type === 'ArrayExpression') {
+    effect = {
+      ...effect,
+      dependencies: {
+        ...effect.dependencies,
+        elements: effect.dependencies.elements.filter(
+          element => !element || !namesFunction(element, environment),
+        ),
+      },
+    };
+  }
 
   // A mount-once effect (`[]`) runs once, from the build.
   const isMount =

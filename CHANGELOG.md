@@ -10,6 +10,12 @@ ESP-IDF Component Registry, PlatformIO) — a single version drives every artifa
 See [Releasing](https://embedded-react.dev/internals/releasing) for the release process.
 
 ## [Unreleased]
+### Added
+
+- Flow B calls function props and context functions from a handler, an effect or a timer, with arguments, and
+  through several components.
+- Flow B calls a function written in a handler where it is written.
+- Flow B passes a plain function a component writes as a prop or a context value.
 
 ## [0.29.0] - 2026-12-15
 ### Added

@@ -1,0 +1,300 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {describe, it, expect} from 'vitest';
+import {compilePackage} from '../compile.mts';
+import {lowerApp} from '../compiler/lower.mts';
+import {resolveOptions} from '../compiler/options.mts';
+import type {IrStmt} from '../compiler/ir/statements.mts';
+
+// Functions a component is given as props or through a context, and ones written in a handler, called there.
+
+const SCREEN = {filename: 'App.tsx', screen: {width: 240, height: 320}};
+
+const HEAD =
+  "import {createContext, useCallback, useContext, useEffect, useState} from 'react';\n" +
+  "import {Pressable, Text, View} from 'embedded-react';\n";
+
+/** An app with `before` at module level, the states `done` and `dark`, and `jsx` in its View. */
+const appOf = (before: string, jsx: string, hooks = '') =>
+  `${HEAD}${before}\nexport function App() {\n` +
+  '  const [done, setDone] = useState(0);\n' +
+  `  const [dark, setDark] = useState(false);\n${hooks}\n` +
+  `  return <View>${jsx}<Text>{done}{dark ? 'd' : 'l'}</Text></View>;\n}\n`;
+
+/** A component that calls `onDone` with `call` from its press. */
+const caller = (call: string, name = 'C') =>
+  `function ${name}({onDone}: any) { return <Pressable onPress={() => { ${call} }}><Text>x</Text></Pressable>; }`;
+
+const lower = (source: string) => lowerApp(source, resolveOptions(SCREEN));
+
+/** Each handler's statements, with the states they set. */
+const handlersOf = (source: string): unknown[][] =>
+  lower(source).output.handlers.flatMap(handler =>
+    handler.kind === 'callback' ? [sets(handler.callback.body)] : [],
+  );
+
+const sets = (statements: IrStmt[]): unknown[] =>
+  statements.flatMap((statement): unknown[] => {
+    switch (statement.kind) {
+      case 'setState':
+        return [statement.state.name];
+      case 'if':
+        return [{if: sets(statement.consequent)}];
+      case 'loop':
+        return [{loop: sets(statement.body)}];
+      case 'block':
+        return sets(statement.body);
+      default:
+        return [];
+    }
+  });
+
+const failure = (source: string): string => {
+  try {
+    compilePackage(source, 'app', SCREEN);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error('the compile passed');
+};
+
+describe('a function prop called from a handler', () => {
+  it("compiles as the caller's function, after the component's own statements", () => {
+    const source = appOf(
+      'function C({onDone}: any) { const [open, setOpen] = useState(true); ' +
+        'return <Pressable onPress={() => { setOpen(!open); onDone(); }}><Text>{open}</Text></Pressable>; }',
+      '<C onDone={() => setDone(done + 1)} />',
+    );
+    expect(handlersOf(source)).toEqual([['open', 'done']]);
+  });
+
+  it('passes its arguments, worked out where it is called', () => {
+    const source = appOf(
+      caller('onDone(4);'),
+      '<C onDone={(n: number) => { if (n > 3) { setDone(n); return; } setDark(true); }} />',
+    );
+    expect(handlersOf(source)).toEqual([[{if: ['done']}, 'dark']]);
+  });
+
+  it('follows a function passed down through components', () => {
+    const source = appOf(
+      caller('onDone(3);', 'Inner') +
+        '\nfunction Mid({onDone}: any) { return <Inner onDone={onDone} />; }' +
+        '\nfunction Outer({onDone}: any) { return <Mid onDone={(n: number) => { setDark(true); onDone(n + 1); }} />; }',
+      '<Outer onDone={(n: number) => setDone(done + n)} />',
+    );
+    expect(handlersOf(source)).toEqual([['dark', 'done']]);
+  });
+
+  it('takes a plain function the caller writes', () => {
+    const source = appOf(
+      caller('onDone();'),
+      '<C onDone={finish} />',
+      '  const finish = () => setDone(1);',
+    );
+    expect(handlersOf(source)).toEqual([['done']]);
+  });
+
+  it('is called from a loop, a useCallback, a timer and an effect', () => {
+    expect(
+      handlersOf(
+        appOf(
+          caller('for (let i = 0; i < 3; i++) onDone(i);'),
+          '<C onDone={(i: number) => setDone(i)} />',
+        ),
+      ),
+    ).toEqual([[{loop: ['done']}]]);
+    expect(
+      handlersOf(
+        appOf(
+          'function C({onDone}: any) { const go = useCallback(() => { onDone(); }, [onDone]); ' +
+            'return <Pressable onPress={go}><Text>x</Text></Pressable>; }',
+          '<C onDone={() => setDone(7)} />',
+        ),
+      ),
+    ).toEqual([['done']]);
+    expect(() =>
+      lower(
+        appOf(
+          caller('setTimeout(() => onDone(), 100);'),
+          '<C onDone={() => setDone(1)} />',
+        ),
+      ),
+    ).not.toThrow();
+    const {output} = lower(
+      appOf(
+        'function E({value, onChange}: any) { useEffect(() => { onChange(value * 2); }, [value, onChange]); ' +
+          'return <Text>{value}</Text>; }',
+        '<E value={done} onChange={(v: number) => setDark(v > 4)} />',
+      ),
+    );
+    // The function in the dependency list is left out.
+    expect(output.dependencyEffects).toHaveLength(1);
+    expect(output.dependencyEffects[0].dependencies).toHaveLength(1);
+    expect(sets(output.dependencyEffects[0].body)).toEqual(['dark']);
+  });
+
+  it('is skipped by an optional call or a test when the component is given none', () => {
+    expect(
+      handlersOf(
+        appOf(caller('onDone?.();'), '<C onDone={() => setDone(1)} /><C />'),
+      ),
+    ).toEqual([['done'], []]);
+    expect(
+      handlersOf(
+        appOf(
+          caller('if (onDone) onDone();'),
+          '<C onDone={() => setDone(1)} />',
+        ),
+      ),
+    ).toEqual([[{if: ['done']}]]);
+  });
+
+  it('gives a value to an expression', () => {
+    const source = appOf(
+      'function C({format}: any) { const [v, setV] = useState(0); ' +
+        'return <Pressable onPress={() => setV(format(v))}><Text>{v}</Text></Pressable>; }',
+      '<C format={(n: number) => n + done} />',
+    );
+    expect(handlersOf(source)).toEqual([['v']]);
+  });
+});
+
+describe('a function from a context', () => {
+  const CONTEXT =
+    'const Counter = createContext<{count: number; bump?: (by: number) => void}>({count: 0});\n' +
+    'function B() { const {bump} = useContext(Counter); ' +
+    'return <Pressable onPress={() => bump(2)}><Text>+</Text></Pressable>; }';
+
+  it('compiles as the provider gives it, written in place or by name', () => {
+    expect(
+      handlersOf(
+        appOf(
+          CONTEXT,
+          '<Counter.Provider value={{count: done, bump: (by: number) => setDone(done + by)}}><B /></Counter.Provider>',
+        ),
+      ),
+    ).toEqual([['done']]);
+    expect(
+      handlersOf(
+        appOf(
+          CONTEXT,
+          '<Counter.Provider value={{count: done, bump}}><B /></Counter.Provider>',
+          '  const bump = (by: number) => setDone(done + by);',
+        ),
+      ),
+    ).toEqual([['done']]);
+  });
+
+  it('is refused by name when the provider gives none', () => {
+    expect(failure(appOf(CONTEXT, '<B />'))).toContain(
+      'AOT: "bump" from context "Counter" is called, but holds no function',
+    );
+  });
+
+  it('is refused when the whole value is read', () => {
+    expect(
+      failure(
+        appOf(
+          'const Counter = createContext({bump: () => {}});\n' +
+            'function B() { const counter = useContext(Counter); ' +
+            'return <Pressable onPress={() => counter.bump()}><Text>+</Text></Pressable>; }',
+          '<Counter.Provider value={{bump: () => setDone(1)}}><B /></Counter.Provider>',
+        ),
+      ),
+    ).toContain(
+      'AOT: the value of context "Counter" holds the function "bump", so it must be destructured',
+    );
+  });
+});
+
+describe('a function written in a handler', () => {
+  it('compiles as its body where it is called, as a statement or a value', () => {
+    expect(
+      handlersOf(
+        appOf(
+          '',
+          '<Pressable onPress={() => { const twice = (v: number) => v * 2; setDone(twice(done)); }}><Text>x</Text></Pressable>',
+        ),
+      ),
+    ).toEqual([['done']]);
+    expect(
+      handlersOf(
+        appOf(
+          '',
+          '<Pressable onPress={() => { const reset = () => { setDone(0); setDark(false); }; reset(); }}><Text>x</Text></Pressable>',
+        ),
+      ),
+    ).toEqual([['done', 'dark']]);
+  });
+
+  it('is refused when it calls itself', () => {
+    expect(
+      failure(
+        appOf(
+          '',
+          '<Pressable onPress={() => { const f = (n: number) => { if (n > 0) f(n - 1); }; f(2); }}><Text>x</Text></Pressable>',
+        ),
+      ),
+    ).toContain('AOT: function "f" calls itself');
+  });
+});
+
+describe('a function prop is refused', () => {
+  it('when the component is given none, or a value', () => {
+    expect(failure(appOf(caller('onDone();'), '<C />'))).toContain(
+      'AOT: prop "onDone" of <C> is called, but holds no function',
+    );
+    expect(failure(appOf(caller('onDone();'), '<C onDone={5} />'))).toContain(
+      'AOT: prop "onDone" of <C> is called, but holds no function the compiler can follow',
+    );
+  });
+
+  it('when it is picked while the app runs', () => {
+    expect(
+      failure(
+        appOf(
+          caller('onDone();'),
+          '<C onDone={dark ? () => setDone(1) : () => setDone(2)} />',
+        ),
+      ),
+    ).toContain('AOT: prop "onDone" is a function picked while the app runs');
+  });
+
+  it('when it is called in render', () => {
+    expect(
+      failure(
+        appOf(
+          'function C({label}: any) { return <Text>{label(3)}</Text>; }',
+          '<C label={(n: number) => n * 2} />',
+        ),
+      ),
+    ).toContain('AOT: function "label" is called in render');
+  });
+
+  it('when a component calls one it was not given', () => {
+    expect(
+      failure(
+        appOf(
+          'function Inner() { return <Pressable onPress={() => onDone()}><Text>x</Text></Pressable>; }\n' +
+            'function C({onDone}: any) { return <Inner />; }',
+          '<C onDone={() => setDone(1)} />',
+        ),
+      ),
+    ).toContain('AOT: "onDone" is not a known state setter');
+  });
+});
