@@ -692,8 +692,14 @@ export function bindRenderValues(
         );
       }
 
-      // An object that holds a function is kept as written for a provider, and its other fields bound.
-      const built = memo ?? (statement.kind === 'const' ? init : undefined);
+      // An object that holds a function is kept as written for a provider, and its other fields bound. One spread
+      // into another is written out there first, so the function isn't lost.
+      let built = memo ?? (statement.kind === 'const' ? init : undefined);
+      if (built?.type === 'ObjectExpression') {
+        built = withHeldSpreads(built, environment);
+        if (memo) memo = built;
+        else init = built;
+      }
       let held: t.ObjectExpression | undefined;
       const keepHeld = () => {
         if (!held || id.type !== 'Identifier') return;
@@ -739,6 +745,57 @@ export function bindRenderValues(
       }
     }
   }
+}
+
+/**
+ * The object built in render that holds a function, as written, that a name stands for where it is read: none where
+ * the name is bound to something else, such as a list row.
+ *
+ * @param name  The name.
+ * @param environment  The expression environment where it is read.
+ *
+ * @returns The object, or undefined.
+ */
+export function heldObjectNamed(
+  name: string,
+  environment: Env,
+): t.ObjectExpression | undefined {
+  const held = environment.heldObjects?.get(name);
+  if (
+    !held ||
+    environment.locals.has(name) ||
+    environment.state.has(name) ||
+    (environment.constants ?? {})[name] !== held.bound
+  ) {
+    return undefined;
+  }
+  return held.node;
+}
+
+/**
+ * An object with each spread of an object that holds a function written out in its place.
+ *
+ * @param object  The object.
+ * @param environment  The expression environment where it is written.
+ *
+ * @returns The object, or the same one when it spreads none.
+ */
+export function withHeldSpreads(
+  object: t.ObjectExpression,
+  environment: Env,
+): t.ObjectExpression {
+  let changed = false;
+  const properties = object.properties.flatMap(property => {
+    const held =
+      property.type === 'SpreadElement' &&
+      property.argument.type === 'Identifier'
+        ? heldObjectNamed(property.argument.name, environment)
+        : undefined;
+    if (!held) return [property];
+    changed = true;
+    return held.properties;
+  });
+  return changed ? {...object, properties} : object;
 }
 
 /**

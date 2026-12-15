@@ -28,6 +28,7 @@
 import {traverse} from '@babel/core';
 import {aotError} from './diagnostics.mts';
 import {holdsFunction} from './helper-values.mts';
+import {heldObjectNamed, withHeldSpreads} from './list-order.mts';
 import {evalStatic} from './static-eval.mts';
 import {attrExpr} from './style-text.mts';
 import {bindProp, propDescriptorOf} from './control-flow.mts';
@@ -274,15 +275,11 @@ export function providedEnvironment(
   // isn't bound to something else, such as a list row.
   const held =
     value?.type === 'Identifier'
-      ? environment.heldObjects?.get(value.name)
+      ? heldObjectNamed(value.name, environment)
       : undefined;
-  if (
-    held &&
-    !environment.locals.has((value as t.Identifier).name) &&
-    !environment.state.has((value as t.Identifier).name) &&
-    (environment.constants ?? {})[(value as t.Identifier).name] === held.bound
-  ) {
-    value = held.node;
+  if (held) value = held;
+  else if (value?.type === 'ObjectExpression') {
+    value = withHeldSpreads(value, environment);
   }
 
   const providers = new Map(environment.providers);

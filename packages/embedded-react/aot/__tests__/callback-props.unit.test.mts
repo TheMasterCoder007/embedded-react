@@ -363,6 +363,24 @@ describe('a function from a context', () => {
     }
   });
 
+  it('keeps the functions of that object when it is spread into another', () => {
+    for (const [build, value] of [
+      ['  const value = {...counter, extra: 1};', 'value'],
+      ['', '{...counter}'],
+    ]) {
+      expect(
+        handlersOf(
+          appOf(
+            CONTEXT,
+            `<Counter.Provider value={${value}}><B /></Counter.Provider>`,
+            '  const counter = {count: done, bump: (by: number) => setDone(done + by)};\n' +
+              build,
+          ),
+        ),
+      ).toEqual([['done']]);
+    }
+  });
+
   it('is refused from a useMemo that builds the object in a block', () => {
     expect(
       failure(
