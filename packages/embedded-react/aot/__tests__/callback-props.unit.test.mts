@@ -110,6 +110,25 @@ describe('a function prop called from a handler', () => {
     expect(handlersOf(source)).toEqual([['done']]);
   });
 
+  it("reads the module's names when written at module level", () => {
+    const valueSet = (jsx: string) => {
+      const source = appOf(
+        'const step = 2;\nconst stepped = () => setDone(step);\n' +
+          caller('onDone();'),
+        jsx,
+        '  const [step] = useState(9);',
+      );
+      const handler = lower(source).output.handlers[0];
+      return JSON.stringify(handler).includes('"name":"step"');
+    };
+    expect(valueSet('<C onDone={stepped} />')).toBe(false);
+    expect(
+      valueSet(
+        '<Pressable onPress={() => stepped()}><Text>x</Text></Pressable>',
+      ),
+    ).toBe(false);
+  });
+
   it('takes a function named like an Object.prototype member', () => {
     for (const name of ['toString', 'constructor', 'valueOf']) {
       expect(

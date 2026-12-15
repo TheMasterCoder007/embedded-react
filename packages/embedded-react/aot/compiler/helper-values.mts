@@ -21,7 +21,7 @@
 import {withAlertBase} from './alerts.mts';
 import {aotError} from './diagnostics.mts';
 import {methodOf} from './classes.mts';
-import {isFn} from './collect.mts';
+import {isFn, moduleFunctions} from './collect.mts';
 import {listValueOf, lowerLocal, lowerSource} from './expressions.mts';
 import {objectTreeOf} from './records.mts';
 import {evalStatic, foldScope, hasBinding} from './static-eval.mts';
@@ -31,7 +31,7 @@ import {narrowOn, narrowed} from './tagged-records.mts';
 import {runsAsStatements, workedValueOf} from './worked-values.mts';
 import type * as t from '@babel/types';
 import type {IrSource} from './ir/source.mts';
-import type {Env, FunctionNode, StateTable} from './types.mts';
+import type {Env, FunctionNode, Scope, StateTable} from './types.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
@@ -139,6 +139,42 @@ export function hidesFunction(name: string, environment: Env): boolean {
     Boolean(environment.passed?.has(name)) ||
     hasBinding(environment.constants ?? {}, name)
   );
+}
+
+/**
+ * The names a function written at module level reads: the module's own win over the caller's of the same name, and
+ * any other is the caller's.
+ *
+ * @param environment  The environment it is called in.
+ *
+ * @returns The environment.
+ */
+function moduleEnvironment(environment: Env): Env {
+  const module = environment.moduleConstants;
+  if (!module || module === environment.constants) return environment;
+  const locals = new Map(environment.locals);
+  const state = new Map(environment.state);
+  const functions = new Map(environment.functions);
+  const functionProps = new Map(environment.functionProps);
+  const passed = new Map(environment.passed);
+  const constants: Scope = {...environment.constants};
+  for (const name of Object.keys(module)) {
+    locals.delete(name);
+    state.delete(name);
+    functions.delete(name);
+    functionProps.delete(name);
+    passed.delete(name);
+    constants[name] = module[name];
+  }
+  return {
+    ...environment,
+    constants,
+    locals,
+    state,
+    functions,
+    functionProps,
+    passed,
+  };
 }
 
 /**
@@ -289,15 +325,17 @@ export function helperEnvironment(
   }
 
   // The body reads the names where it was written, and runs where it is called.
-  const base: Env = home
-    ? withAlertBase({
-        ...home.environment,
-        outsideRender: environment.outsideRender,
-        workedInRender: environment.workedInRender,
-        before: environment.before,
-        math64: environment.math64,
-      })
-    : environment;
+  const base: Env = moduleFunctions.has(helper)
+    ? moduleEnvironment(environment)
+    : home
+      ? withAlertBase({
+          ...home.environment,
+          outsideRender: environment.outsideRender,
+          workedInRender: environment.workedInRender,
+          before: environment.before,
+          math64: environment.math64,
+        })
+      : environment;
   const locals = new Map(base.locals);
   const state = new Map(base.state);
   const constants = {...base.constants};

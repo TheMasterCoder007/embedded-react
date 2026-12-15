@@ -244,7 +244,12 @@ export function propDescriptorOf(
   }
 
   // A forwarded callback prop keeps its original {node, env, state}, and hides a helper of the same name.
-  if (node.type === 'Identifier' && environment.functionProps?.has(node.name)) {
+  if (
+    node.type === 'Identifier' &&
+    environment.functionProps?.has(node.name) &&
+    !environment.locals.has(node.name) &&
+    !environment.state.has(node.name)
+  ) {
     return {isCallback: true, ...environment.functionProps.get(node.name)!};
   }
 

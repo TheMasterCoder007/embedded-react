@@ -1314,6 +1314,9 @@ export function collectComponents(
   return components;
 }
 
+/** The functions written at module level, which read the module's names wherever they are called. */
+export const moduleFunctions = new WeakSet<t.Node>();
+
 /**
  * Collects callable HELPER functions (non-component, non-hook) a handler can inline: module-level
  * `function f(){}` / `const f = () => {}` and the component's own local `const f = (args) => {…}` arrows.
@@ -1354,11 +1357,13 @@ export function collectHelpers(
     if (!declaration) continue;
     if (declaration.type === 'FunctionDeclaration' && declaration.id) {
       addHelper(declaration.id.name, declaration);
+      moduleFunctions.add(declaration);
     }
     if (declaration.type === 'VariableDeclaration') {
       for (const declarator of declaration.declarations) {
         if (declarator.id?.type === 'Identifier') {
           addHelper(declarator.id.name, declarator.init);
+          if (isFn(declarator.init)) moduleFunctions.add(declarator.init);
         }
       }
     }
