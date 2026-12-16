@@ -635,19 +635,6 @@ describe('a refused class form names its rule', () => {
     );
   });
 
-  it('an array from a constant that is set', () => {
-    expect(
-      failure(
-        appOf(
-          'const initial = [1, 2];\n' +
-            'class Log { items = initial; add() { this.items = [...this.items, 3]; } }\n' +
-            'const log = new Log();\n',
-          ['log.add();'],
-        ),
-      ),
-    ).toContain('AOT: field "log.items" holds an array and is set');
-  });
-
   it('a constructor that does more than set fields', () => {
     expect(
       failure(
@@ -684,16 +671,7 @@ describe('a refused class form names its rule', () => {
     );
   });
 
-  it('an array that is set, a generator method and a field set inside an expression', () => {
-    expect(
-      failure(
-        appOf(
-          'class Box { items = [1, 2]; add() { this.items = [...this.items, 3]; } }\n' +
-            'const box = new Box();\n',
-          ['box.add();'],
-        ),
-      ),
-    ).toContain('AOT: field "box.items" holds an array and is set');
+  it('a generator method and a field set inside an expression', () => {
     expect(
       failure(
         appOf(

@@ -35,6 +35,7 @@ import {aotError, locateError} from './diagnostics.mts';
 import {collectState, isFn} from './collect.mts';
 import {isContainer} from './boot.mts';
 import {evalStatic, hasBinding, InstanceValue} from './static-eval.mts';
+import {itemSamplesOf} from './list-field-items.mts';
 import type {NodePath} from '@babel/core';
 import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
@@ -46,6 +47,19 @@ import type {Caps, FunctionNode, Scope, StateTable} from './types.mts';
 
 /** Joins an instance and a field in the field's name, which no JS name or object path can be. */
 const FIELD_SEPARATOR = '::';
+
+/** The array methods that change the array they are called on. */
+export const LIST_CHANGES = new Set([
+  'push',
+  'pop',
+  'shift',
+  'unshift',
+  'splice',
+  'sort',
+  'reverse',
+  'fill',
+  'copyWithin',
+]);
 
 /** The hooks whose last argument lists what they depend on. */
 const DEPENDENCY_HOOKS = new Set([
@@ -160,6 +174,8 @@ export interface LoweredClasses {
   resolve: ResolveInstances;
   /** The fields that hold callbacks: an array of them, a Map of arrays, or one that starts as null. */
   stores: CallbackField[];
+  /** The fields that start as `[]`, which hold callbacks or values by what they are given. */
+  emptyLists: {key: string; node: t.Node}[];
 }
 
 /** A field that holds callbacks stored to be called later. */
@@ -439,6 +455,41 @@ const identifier = (name: string, from?: t.Node): t.Identifier =>
   ({type: 'Identifier', name, loc: from?.loc}) as t.Identifier;
 
 /**
+ * The `useState` a field that is set is kept in.
+ *
+ * @param key  The name the field is kept under.
+ * @param initial  What it starts as.
+ * @param node  Where it is declared.
+ *
+ * @returns `const [key, key=] = useState(initial)`.
+ */
+const slotDeclaration = (
+  key: string,
+  initial: t.Expression,
+  node: t.Node,
+): t.VariableDeclaration =>
+  ({
+    type: 'VariableDeclaration',
+    kind: 'const',
+    declarations: [
+      {
+        type: 'VariableDeclarator',
+        id: {
+          type: 'ArrayPattern',
+          elements: [identifier(key), identifier(`${key}=`)],
+        },
+        init: {
+          type: 'CallExpression',
+          callee: identifier('useState'),
+          arguments: [initial],
+          loc: node.loc,
+        },
+      },
+    ],
+    loc: node.loc,
+  }) as t.VariableDeclaration;
+
+/**
  * The name a member is declared or read by: a private one keeps its `#`.
  *
  * @param key  The key.
@@ -577,21 +628,6 @@ const nestedClass = (node: t.Node): AotError =>
   );
 
 /**
- * The refusal of a field that holds an array and is set.
- *
- * @param key  The name the field is kept under.
- * @param node  Where the field is declared.
- *
- * @returns The error.
- */
-const arrayIsSet = (key: string, node: t.Node | undefined): AotError =>
-  refusal(
-    `AOT: field "${displayOf(key)}" holds an array and is set`,
-    'a field that changes holds a number, a boolean, a string or an object of those. Keep a list in a useState.',
-    node,
-  );
-
-/**
  * What kind of callback store a field's starting value makes it, if any.
  *
  * @param initial  The starting value.
@@ -689,6 +725,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     instances: {},
     resolve: functionNode => functionNode,
     stores: [],
+    emptyLists: [],
   };
 
   const declarationOf = (statement: t.Statement): t.Node | null | undefined =>
@@ -696,6 +733,23 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     statement.type === 'ExportDefaultDeclaration'
       ? statement.declaration
       : statement;
+
+  /** What a field starts as, a module constant followed to its value. */
+  const startOf = (initial: t.Node, depth = 0): t.Node => {
+    const start = unwrapped(initial);
+    if (start.type !== 'Identifier' || depth > 8) return start;
+    for (const statement of program.body) {
+      const declaration = declarationOf(statement);
+      if (declaration?.type !== 'VariableDeclaration') continue;
+      if (declaration.kind !== 'const') continue;
+      for (const {id, init} of declaration.declarations) {
+        if (id.type === 'Identifier' && id.name === start.name && init) {
+          return startOf(init, depth + 1);
+        }
+      }
+    }
+    return start;
+  };
 
   // The classes, by name and by declaration.
   const classesByName = new Map<string, ClassRecord>();
@@ -807,12 +861,22 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       }
       return;
     }
+    const changed =
+      (astNode.type === 'CallExpression' ||
+        astNode.type === 'OptionalCallExpression') &&
+      (astNode.callee.type === 'MemberExpression' ||
+        astNode.callee.type === 'OptionalMemberExpression') &&
+      LIST_CHANGES.has(
+        nameOfKey(astNode.callee.property, astNode.callee.computed) ?? '',
+      )
+        ? astNode.callee.object
+        : null;
     const written =
       astNode.type === 'AssignmentExpression'
         ? astNode.left
         : astNode.type === 'UpdateExpression'
           ? astNode.argument
-          : null;
+          : changed;
     for (
       let reached = written && unwrapped(written);
       reached?.type === 'MemberExpression';
@@ -1801,14 +1865,22 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       const written =
         node.type === 'AssignmentExpression' ? node.left : node.argument;
 
-      // The field written, and the path into it when it holds an object.
+      // The field written, and the path into it when it holds an object. In a list, the path is into the item
+      // at an index: `this.todos[n].done`.
       let reached: t.Node = written;
       const objectPath: string[] = [];
+      let itemIndex: t.Expression | null = null;
       let target = targetOf(reached, path.scope);
       while (!target && reached.type === 'MemberExpression') {
         const name = nameOfKey(reached.property, reached.computed);
-        if (name === null) return;
-        objectPath.unshift(name);
+        if (name === null) {
+          if (itemIndex || reached.property.type === 'PrivateName') return;
+          itemIndex = reached.property as t.Expression;
+        } else if (itemIndex) {
+          return;
+        } else {
+          objectPath.unshift(name);
+        }
         reached = reached.object;
         target = targetOf(reached, path.scope);
       }
@@ -1846,12 +1918,28 @@ export function lowerClasses(ast: t.File): LoweredClasses {
           node,
         );
       }
+      if (itemIndex && field.kind !== 'slot') {
+        throw refusal(
+          `AOT: "${what}" is a getter, so an item of what it gives can't be set`,
+          'set the field the getter reads.',
+          node,
+        );
+      }
       // What the field holds now, down the path.
+      const itemOf = (list: t.Expression): t.Expression =>
+        ({
+          type: 'MemberExpression',
+          object: list,
+          property: types.cloneNode(itemIndex!, true),
+          computed: true,
+          loc: written.loc,
+        }) as t.MemberExpression;
       const readOf = (): t.Expression => {
-        const root: t.Expression =
+        const whole: t.Expression =
           field.kind === 'slot'
             ? identifier(fieldKey(field.holder, field.name), reached)
             : getterCall(field, reached);
+        const root = itemIndex ? itemOf(whole) : whole;
         return objectPath.reduce<t.Expression>(
           (object, name) =>
             ({
@@ -1952,6 +2040,60 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       }
 
       const key = fieldKey(field.holder, field.name);
+      const list = (): t.Expression => identifier(key, reached);
+      const call = (
+        method: string,
+        callArguments: t.Expression[],
+      ): t.CallExpression =>
+        ({
+          type: 'CallExpression',
+          callee: {
+            type: 'MemberExpression',
+            object: list(),
+            property: identifier(method),
+            computed: false,
+          },
+          arguments: callArguments,
+          loc: node.loc,
+        }) as t.CallExpression;
+      // A list takes its new value whole: the item at n replaced, or the list cut to its new length.
+      const starting = field.holder.fields.get(field.name);
+      const startsAs =
+        starting?.kind === 'slot' ? startOf(starting.initial) : null;
+      const isLength =
+        !itemIndex &&
+        objectPath.length === 1 &&
+        objectPath[0] === 'length' &&
+        startsAs !== null &&
+        startsAs.type !== 'ObjectExpression';
+      if (itemIndex && startsAs?.type !== 'ArrayExpression') {
+        throw refusal(
+          `AOT: field "${what}" doesn't hold a list, so it can't be set by a computed key`,
+          'set an item by index in a field that starts as an array, or a field of an object by its name.',
+          node,
+        );
+      }
+      if (isLength && startsAs?.type !== 'ArrayExpression') {
+        throw refusal(
+          `AOT: field "${what}" doesn't hold a list, so its length can't be set`,
+          'set the length of a field that starts as an array.',
+          node,
+        );
+      }
+      const newValue = (given: t.Expression): t.Expression => {
+        if (itemIndex) {
+          return call('with', [
+            types.cloneNode(itemIndex, true),
+            setAt(itemOf(list()), objectPath, given),
+          ]);
+        }
+        if (isLength) {
+          return given.type === 'NumericLiteral' && given.value === 0
+            ? ({type: 'ArrayExpression', elements: []} as t.ArrayExpression)
+            : call('slice', [{type: 'NumericLiteral', value: 0}, given]);
+        }
+        return setAt(rootRead(), objectPath, given);
+      };
       if (slotKeys && !slotKeys.has(key)) {
         throw refusal(
           `AOT: field "${what}" is set here, but nothing was seen to set it when the classes were compiled`,
@@ -1966,7 +2108,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
           ({
             type: 'CallExpression',
             callee: identifier(`${key}=`, node),
-            arguments: [setAt(rootRead(), objectPath, given)],
+            arguments: [newValue(given)],
             loc: node.loc,
             extra: {fieldWrite: true},
           }) as t.CallExpression,
@@ -1983,6 +2125,30 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       // Which instance a name holds never changes, so a hook doesn't depend on it: `useEffect(…, [service])`.
       CallExpression(path: NodePath<t.CallExpression>): void {
         const {callee} = path.node;
+        // `this.todos.push(todo)` sets the field.
+        if (
+          callee.type === 'MemberExpression' &&
+          LIST_CHANGES.has(nameOfKey(callee.property, callee.computed) ?? '')
+        ) {
+          const changed = targetOf(callee.object, path.scope);
+          if (changed?.kind === 'slot') {
+            const {parentPath} = path;
+            if (
+              !parentPath.isExpressionStatement() &&
+              !(parentPath.isArrowFunctionExpression() && path.key === 'body')
+            ) {
+              const what = `${changed.holder.display}.${changed.name}`;
+              throw refusal(
+                `AOT: ${what}.${nameOfKey(callee.property, callee.computed)}(…) changes the list, so it must be a ` +
+                  'statement of its own',
+                `call it on its own line, then read what you need: ${what}.length, say.`,
+                path.node,
+              );
+            }
+            writtenKeys.add(fieldKey(changed.holder, changed.name));
+            path.node.extra = {...path.node.extra, fieldWrite: true};
+          }
+        }
         const hook =
           callee.type === 'Identifier'
             ? callee.name
@@ -2273,6 +2439,11 @@ export function lowerClasses(ast: t.File): LoweredClasses {
           field.initial,
           isCalledField(instance.classRecord, name),
         );
+        if (stores === 'array') {
+          settled.add(key);
+          lowered.emptyLists.push({key, node: field.node});
+          return [];
+        }
         if (stores) {
           settled.add(key);
           lowered.stores.push({key, kind: stores, node: field.node});
@@ -2280,29 +2451,9 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         }
         if (writtenKeys.has(key) || mayBeSet(instance, name)) {
           settled.add(key);
-          if (field.initial.type === 'ArrayExpression') {
-            throw arrayIsSet(key, field.node);
-          }
-          lowered.states.body.push({
-            type: 'VariableDeclaration',
-            kind: 'const',
-            declarations: [
-              {
-                type: 'VariableDeclarator',
-                id: {
-                  type: 'ArrayPattern',
-                  elements: [identifier(key), identifier(`${key}=`)],
-                },
-                init: {
-                  type: 'CallExpression',
-                  callee: identifier('useState'),
-                  arguments: [field.initial],
-                  loc: field.node.loc,
-                },
-              },
-            ],
-            loc: field.node.loc,
-          } as t.VariableDeclaration);
+          lowered.states.body.push(
+            slotDeclaration(key, field.initial, field.node),
+          );
           return [];
         }
         lowered.constants.push({key, node: field.node});
@@ -2544,23 +2695,75 @@ export function collectFields(
     );
   }
 
-  // An array that came through a constant is only seen once it folds.
+  // A list that starts from a constant array starts from its items.
+  const starting = new Map<string, t.Expression>();
   for (const statement of lowered.states.body) {
-    if (statement.type !== 'VariableDeclaration') continue;
-    const {id, init} = statement.declarations[0];
+    const {id, init} = (statement as t.VariableDeclaration).declarations[0];
     if (id.type !== 'ArrayPattern' || id.elements[0]?.type !== 'Identifier') {
       continue;
     }
     if (init?.type !== 'CallExpression') continue;
-    let starting: unknown;
+    const initial = init.arguments[0] as t.Expression;
+    starting.set(id.elements[0].name, initial);
+    if (unwrapped(initial).type === 'ArrayExpression') continue;
+    let folded: unknown;
     try {
-      starting = evalStatic(init.arguments[0], scope);
+      folded = evalStatic(initial, scope);
     } catch {
       continue;
     }
-    if (Array.isArray(starting)) {
-      throw arrayIsSet(id.elements[0].name, statement);
+    if (Array.isArray(folded)) {
+      init.arguments[0] = {...types.valueToNode(folded), loc: initial.loc};
     }
+  }
+
+  // A field that starts as [] holds what it is given: callbacks, or values, whose kinds give its rows.
+  const startsEmpty = new Set<string>();
+  const samples = itemSamplesOf(
+    program,
+    new Set(lowered.emptyLists.map(({key}) => key)),
+    scope,
+    starting,
+    methodOf,
+    new Set(Object.keys(lowered.instances)),
+  );
+  for (const {key, node} of lowered.emptyLists) {
+    const given = samples.get(key) ?? [];
+    const callback = given.find(sample => sample.kind === 'function');
+    const values = given.flatMap(sample =>
+      sample.kind === 'value' ? [sample.value] : [],
+    );
+    if (callback && values.length) {
+      throw refusal(
+        `AOT: field "${displayOf(key)}" is given both callbacks and values`,
+        'a field that starts as [] holds callbacks or values, not both. Keep each in a field of its own.',
+        given.find(sample => sample.kind === 'value')!.node,
+      );
+    }
+    if (!values.length) {
+      lowered.stores.push({key, kind: 'array', node});
+      continue;
+    }
+    const unknown = given.find(sample => sample.kind === 'unknown');
+    if (unknown) {
+      throw refusal(
+        `AOT: can't tell what an item added to field "${displayOf(key)}" holds`,
+        'the items added to a list that starts as [] give it its fields. Add an object of literals, states, ' +
+          'constants and method arguments given those, or start the list with an item.',
+        unknown.node,
+      );
+    }
+    const distinct = [
+      ...new Map(values.map(value => [JSON.stringify(value), value])).values(),
+    ];
+    lowered.states.body.push(
+      slotDeclaration(
+        key,
+        {...types.valueToNode(distinct), loc: node.loc} as t.Expression,
+        node,
+      ),
+    );
+    startsEmpty.add(key);
   }
 
   let table: StateTable;
@@ -2579,6 +2782,11 @@ export function collectFields(
     throw error;
   }
 
+  // Its rows were worked out from what is added; it starts with none.
+  for (const key of startsEmpty) {
+    const record = table.byName.get(key);
+    if (record?.kind === 'list') record.items = [];
+  }
   for (const record of [...table.byName.values(), ...table.bySetter.values()]) {
     record.field = true;
     record.name = displayOf(record.name);

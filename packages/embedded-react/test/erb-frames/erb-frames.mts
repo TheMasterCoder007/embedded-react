@@ -778,6 +778,29 @@ const SCENARIOS: Scenario[] = [
     taps: '32,76 84,76 84,76 32,104 32,104',
     flowA: true,
   },
+  // A todo store in class fields: one todo to start, an empty history, and a listener that renders again.
+  {
+    name: 'list-fields',
+    file: fixture('list-fields'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // Two adds (tea, eggs), then tea done and milk done and undone: five history lines.
+  {
+    name: 'list-fields-add',
+    file: fixture('list-fields'),
+    screen: PORTRAIT,
+    taps: '32,20 32,20 32,76 32,48 32,48',
+    flowA: true,
+  },
+  // Two adds, milk done, a clear (tea and eggs left, history cleared), then tea removed.
+  {
+    name: 'list-fields-remove',
+    file: fixture('list-fields'),
+    screen: PORTRAIT,
+    taps: '32,20 32,20 32,48 84,20 84,48',
+    flowA: true,
+  },
   // Plain consts worked out from state, read in text, a style, an `&&`, a handler, an effect and a child.
   {
     name: 'render-constants',

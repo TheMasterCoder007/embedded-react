@@ -85,7 +85,8 @@ type LowerBody = (
 
 /** How a callback store is used, for the errors that refuse anything else. */
 const STORE_HINT =
-  'a field that starts as [] or new Map() holds callbacks to call later. Keep a list of values in a useState.';
+  'a field that starts as [] or new Map() holds callbacks to call later. A [] field holds values only when the ' +
+  'compiler can tell what each item added is: add a literal, a state or a constant, or start the field with an item.';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
