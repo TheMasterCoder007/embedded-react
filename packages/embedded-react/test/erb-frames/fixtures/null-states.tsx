@@ -15,8 +15,8 @@
  */
 
 // States that start as null: a picked id, an error message and a user, each set and cleared, read in text, tests,
-// comparisons, `??` and `?.`. A picked 0 is not null. A class field that starts as null is set the same way, and so
-// are a reducer's state and a state a child clears.
+// comparisons, `??`, `?.` and JSX branches. A picked 0 is not null. A class field that starts as null is set the same
+// way, and so are a reducer's state and a state a child clears.
 
 import {useReducer, useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'embedded-react';
@@ -122,6 +122,11 @@ export function App() {
       <Text style={styles.text}>{user?.name ?? 'nobody'}</Text>
       <Text style={styles.text}>age {`${user?.age}`}</Text>
       {!user && <Text style={styles.text}>logged out</Text>}
+      {user ? (
+        <Text style={styles.text}>signed in</Text>
+      ) : (
+        <Text style={styles.text}>signed out</Text>
+      )}
       <Text style={styles.text}>
         last {session.last ?? 'never'} hits {session.hits}
       </Text>

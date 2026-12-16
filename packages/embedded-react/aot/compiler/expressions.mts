@@ -1983,6 +1983,8 @@ interface NullableRead {
   latest: boolean;
   /** It reads a field with `?.`, which is undefined while the object is null. */
   chained: boolean;
+  /** It holds a number or a boolean, which null reads as 0 in arithmetic and ordering. */
+  isNumber: boolean;
 }
 
 /**
@@ -2008,6 +2010,7 @@ function nullableReadOf(node: t.Node, environment: Env): NullableRead | null {
             name: state.name,
             latest: !!source?.latest,
             chained: false,
+            isNumber: state.kind === 'scalar' && state.slotKind !== 'string',
           }
         : null;
     }
@@ -2019,6 +2022,7 @@ function nullableReadOf(node: t.Node, environment: Env): NullableRead | null {
             name: record.name,
             latest: false,
             chained: false,
+            isNumber: record.slotKind !== 'string',
           }
         : null;
     }
@@ -2033,6 +2037,7 @@ function nullableReadOf(node: t.Node, environment: Env): NullableRead | null {
           name: node.name,
           latest: false,
           chained: false,
+          isNumber: false,
         }
       : null;
   }
@@ -2052,7 +2057,7 @@ function nullableReadOf(node: t.Node, environment: Env): NullableRead | null {
       object = object.object;
     }
     const root = chained ? nullableReadOf(object, environment) : null;
-    return root ? {...root, chained: true} : null;
+    return root ? {...root, chained: true, isNumber: false} : null;
   }
   return null;
 }
@@ -2167,9 +2172,7 @@ function presenceTestOf(
   // A state that can hold null: a strict test names the one nullish value it holds.
   const read = nullableReadOf(value, environment);
   if (read) {
-    const nullish = read.chained
-      ? new Set(['undefined'])
-      : read.presence.nullish;
+    const nullish = nullishKindsOf(read);
     if (!loose && (nullish.size !== 1 || !nullish.has(kind))) {
       const other = kind === 'null' ? 'undefined' : 'null';
       throw aotError(
@@ -2188,6 +2191,66 @@ function presenceTestOf(
   if (kind === 'null' && !loose) return null;
   const present = presenceOf(value, environment);
   return present ? negated(present) : null;
+}
+
+/**
+ * The nullish values a read can give: a field read with `?.` gives undefined.
+ *
+ * @param read  The read.
+ *
+ * @returns The nullish values.
+ */
+function nullishKindsOf(read: NullableRead): Set<'null' | 'undefined'> {
+  return read.chained ? new Set(['undefined']) : read.presence.nullish;
+}
+
+/**
+ * Refuses arithmetic or ordering on a state that can be missing where JS wouldn't read it as 0: undefined becomes
+ * NaN, and null orders against a string as 0.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ */
+function refuseNullableMath(node: t.BinaryExpression, environment: Env): void {
+  if (
+    !['+', '-', '*', '/', '%', '**', '<', '>', '<=', '>='].includes(
+      node.operator,
+    )
+  )
+    return;
+  for (const side of [node.left, node.right]) {
+    const read = nullableReadOf(side, environment);
+    if (!read) continue;
+    const canBeUndefined = nullishKindsOf(read).has('undefined');
+    if (!canBeUndefined && read.isNumber) continue;
+    const name = read.chained ? chainText(side) : read.name;
+    throw aotError(
+      canBeUndefined
+        ? `AOT: "${name}" can be undefined, which "${node.operator}" doesn't read as 0`
+        : `AOT: "${name}" can be null, which "${node.operator}" doesn't read as a string`,
+      `give it a fallback first, such as (${name} ?? ${read.isNumber || canBeUndefined ? '0' : "''"}).`,
+    );
+  }
+}
+
+/**
+ * A member chain as written, for a message: `user?.age`.
+ *
+ * @param node  The chain.
+ *
+ * @returns Its text.
+ */
+function chainText(node: t.Node): string {
+  if (node.type === 'Identifier') return node.name;
+  if (
+    (node.type === 'MemberExpression' ||
+      node.type === 'OptionalMemberExpression') &&
+    node.property.type === 'Identifier' &&
+    !node.computed
+  ) {
+    return `${chainText(node.object)}${node.optional ? '?.' : '.'}${node.property.name}`;
+  }
+  return '…';
 }
 
 /**
@@ -2235,6 +2298,25 @@ function nullableEqualityOf(
   const left = statePresenceOf(node.left, environment);
   const right = statePresenceOf(node.right, environment);
   if (!left && !right) return null;
+
+  // Two missing values are strictly equal only when both are null or both undefined.
+  if (left && right && (operator === '===' || operator === '!==')) {
+    const leftRead = nullableReadOf(node.left, environment)!;
+    const rightRead = nullableReadOf(node.right, environment)!;
+    const leftKinds = nullishKindsOf(leftRead);
+    const rightKinds = nullishKindsOf(rightRead);
+    const [leftKind] = leftKinds;
+    if (
+      leftKinds.size !== 1 ||
+      rightKinds.size !== 1 ||
+      !rightKinds.has(leftKind!)
+    ) {
+      throw aotError(
+        `AOT: "${leftRead.name} ${operator} ${rightRead.name}" can't tell: one can be null while the other is undefined`,
+        `compare with ${operator === '===' ? '==' : '!='}, which treats null and undefined as equal.`,
+      );
+    }
+  }
 
   const fixed = (expression: IrExpr): IrSource => ({
     kind: 'fixed',
@@ -2734,6 +2816,7 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         location,
       );
       if (nullableEquality) return nullableEquality;
+      refuseNullableMath(node, environment);
 
       // Fold `+ - *` over two whole-number constants as JS would, so a product past int range stays exact.
       const leftConstant = CHECKED_HELPER[node.operator]

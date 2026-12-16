@@ -318,6 +318,73 @@ describe('a state that starts as null is refused', () => {
     ).not.toThrow();
   });
 
+  it('when two compared with === can hold different nullish values', () => {
+    const source = (second: string, test: string) =>
+      appOf(
+        `const [a, setA] = useState<number | null>(null);\n  const [b, setB] = useState<number | ${second}>(${second});`,
+        ['setA(1)', 'setB(1)'],
+        `<Text>{${test} ? 'a' : 'b'}</Text>`,
+      );
+    expect(failure(source('undefined', 'a === b'))).toContain(
+      'AOT: "a === b" can\'t tell: one can be null while the other is undefined',
+    );
+    expect(failure(source('undefined', 'a !== b'))).toContain(
+      'AOT: "a !== b" can\'t tell',
+    );
+    expect(() =>
+      compilePackage(source('undefined', 'a == b'), 'app', TSX),
+    ).not.toThrow();
+    expect(() =>
+      compilePackage(source('null', 'a === b'), 'app', TSX),
+    ).not.toThrow();
+  });
+
+  it.each([
+    [
+      'number | undefined',
+      'undefined',
+      'x + 1',
+      'AOT: "x" can be undefined, which "+" doesn\'t read as 0',
+    ],
+    [
+      'number | undefined',
+      'undefined',
+      'x < 1',
+      'AOT: "x" can be undefined, which "<" doesn\'t read as 0',
+    ],
+    [
+      '{age: number} | null',
+      'null',
+      'x?.age * 2',
+      'AOT: "x?.age" can be undefined, which "*" doesn\'t read as 0',
+    ],
+    [
+      'string | null',
+      'null',
+      "x < 'b'",
+      'AOT: "x" can be null, which "<" doesn\'t read as a string',
+    ],
+  ])(
+    'when a %s starting as %s is read in %s where JS would not read it as 0',
+    (type, start, shown, message) => {
+      const source = appOf(
+        `const [x, setX] = useState<${type}>(${start});`,
+        [],
+        `<Text>{${shown} ? 'a' : 'b'}</Text>`,
+      );
+      expect(failure(source)).toContain(message);
+    },
+  );
+
+  it('accepts arithmetic and ordering on a number that is only null', () => {
+    const source = appOf(
+      'const [x, setX] = useState<number | null>(null);\n  const [y, setY] = useState<number | undefined>(undefined);',
+      ['setX(1)', 'setY(1)'],
+      "<Text>{x + 1} {x < 1 ? 'a' : 'b'} {(y ?? 0) + 1}</Text>",
+    );
+    expect(() => compilePackage(source, 'app', TSX)).not.toThrow();
+  });
+
   it('accepts == null for either', () => {
     const source = appOf(
       'const [x, setX] = useState<number | null>(null);',
