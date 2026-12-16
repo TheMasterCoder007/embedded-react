@@ -695,12 +695,12 @@ import {View, Text, useAnimatedValue} from 'embedded-react';
     [
       'useState(undefined)',
       'const [n] = useState(undefined);',
-      /initial value of state "n" must be a compile-time constant/,
+      /state "n" is only ever undefined/,
     ],
     [
       'useState(null)',
       'const [n] = useState(null);',
-      /initial value of state "n" is null/,
+      /state "n" is only ever null/,
     ],
     [
       'useState(NaN)',

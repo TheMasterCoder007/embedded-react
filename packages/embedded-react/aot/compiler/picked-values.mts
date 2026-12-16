@@ -34,6 +34,7 @@ import {
   hasBinding,
   rethrowFoldLimit,
   setBinding,
+  testable,
 } from './static-eval.mts';
 import {foldRuntime, lowerLocal, memberKey} from './expressions.mts';
 import {narrowOn, narrowed, narrowedScope} from './tagged-records.mts';
@@ -319,7 +320,7 @@ function pickedValueOf(
 ): object | null {
   // A test known at build time leaves one side.
   try {
-    const test = evalStatic(node.test, scope, 'boot');
+    const test = testable(evalStatic(node.test, scope, 'boot'));
     if (!isBoot(test)) {
       return builtValueOf(
         test ? node.consequent : node.alternate,

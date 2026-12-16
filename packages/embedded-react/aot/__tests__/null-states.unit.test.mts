@@ -1,0 +1,329 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {describe, it, expect} from 'vitest';
+import {compilePackage} from '../compile.mts';
+import {lowerApp} from '../compiler/lower.mts';
+import {resolveOptions} from '../compiler/options.mts';
+import type {ScalarState} from '../compiler/types.mts';
+
+// States that start as null: the kind each takes, the slot saying whether it holds a value, and what is refused.
+// How they read is checked in both flows by the null-states and null-state-reads frames.
+
+const TSX = {filename: 'App.tsx', screen: {width: 240, height: 320}};
+const JSX = {filename: 'App.jsx', screen: {width: 240, height: 320}};
+
+const HEAD =
+  "import {useEffect, useState} from 'react';\n" +
+  "import {Pressable, Text, View} from 'embedded-react';\n";
+
+/**
+ * An app with one state declared as `declaration`, pressed into the values in `presses`, and shown by `shown`.
+ *
+ * @param declaration  The state's declaration.
+ * @param presses  What each button does.
+ * @param shown  What the app shows.
+ * @param before  What comes before the component.
+ *
+ * @returns The app.
+ */
+const appOf = (
+  declaration: string,
+  presses: string[],
+  shown = '<Text>x</Text>',
+  before = '',
+) =>
+  HEAD +
+  before +
+  'export function App() {\n' +
+  `  ${declaration}\n` +
+  '  return <View>' +
+  presses
+    .map(
+      press =>
+        `<Pressable onPress={() => { ${press} }}><Text>p</Text></Pressable>`,
+    )
+    .join('') +
+  `${shown}</View>;\n}\n`;
+
+/** The app's scalar slots, by name. */
+const slotsOf = (source: string, options = TSX) => {
+  const slots = new Map<string, ScalarState>();
+  for (const state of lowerApp(source, resolveOptions(options)).state) {
+    if (state.kind === 'scalar') slots.set(state.name, state);
+  }
+  return slots;
+};
+
+/** The message a compile fails with. */
+const failure = (source: string, options = TSX): string => {
+  try {
+    compilePackage(source, 'app', options);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error('the compile passed');
+};
+
+describe('a state that starts as null', () => {
+  it.each([
+    ['number', 'useState<number | null>(null)', 'setX(3)', 'int', false],
+    ['string', 'useState<string | null>(null)', "setX('a')", 'string', false],
+    ['boolean', 'useState<boolean | null>(null)', 'setX(true)', 'int', true],
+    [
+      'literal strings',
+      "useState<'a' | 'b' | null>(null)",
+      "setX('b')",
+      'string',
+      false,
+    ],
+    [
+      'undefined',
+      'useState<number | undefined>(undefined)',
+      'setX(3)',
+      'int',
+      false,
+    ],
+    [
+      'a fraction',
+      'useState<number | null>(null)',
+      'setX(0.5)',
+      'float',
+      false,
+    ],
+  ])(
+    'takes its kind from its type: %s',
+    (_name, call, press, slotKind, isBoolean) => {
+      const slots = slotsOf(
+        appOf(`const [x, setX] = ${call};`, [press, 'setX(null)']),
+      );
+      expect(slots.get('x')).toMatchObject({slotKind, isBoolean});
+      expect(slots.get('x?')).toMatchObject({isBoolean: true, initial: 0});
+    },
+  );
+
+  it('takes its kind from the constants it is set to, with no type', () => {
+    const slots = slotsOf(
+      appOf(
+        'const [x, setX] = useState(null);',
+        ['setX(2.5)', 'setX(null)'],
+        '<Text>{x}</Text>',
+      ),
+      JSX,
+    );
+    expect(slots.get('x')?.slotKind).toBe('float');
+    expect(slots.get('x?')?.initial).toBe(0);
+  });
+
+  it('takes the type of an object from an interface or a type alias', () => {
+    for (const before of [
+      'interface User { name: string; age: number; }\n',
+      'type User = {name: string; age: number};\n',
+    ]) {
+      const slots = slotsOf(
+        appOf(
+          'const [user, setUser] = useState<User | null>(null);',
+          ['setUser(null)'],
+          "<Text>{user?.name ?? 'none'}</Text>",
+          before,
+        ),
+      );
+      expect(slots.get('user.name')?.slotKind).toBe('string');
+      expect(slots.get('user.age')?.slotKind).toBe('int');
+      expect(slots.get('user?')?.initial).toBe(0);
+    }
+  });
+
+  it('holds a value from the start when it starts with one and is set to null', () => {
+    const slots = slotsOf(
+      appOf('const [x, setX] = useState(5);', ['setX(null)']),
+    );
+    expect(slots.get('x')?.initial).toBe(5);
+    expect(slots.get('x?')?.initial).toBe(1);
+  });
+
+  it('is a class field that starts as null and is given a value', () => {
+    const before =
+      'class Store {\n' +
+      '  last: string | null = null;\n' +
+      "  save() { this.last = this.last === null ? 'saved' : null; }\n" +
+      '}\n' +
+      'const store = new Store();\n';
+    const slots = slotsOf(
+      appOf(
+        '',
+        ['store.save()'],
+        "<Text>{store.last ?? 'never'}</Text>",
+        before,
+      ),
+    );
+    expect(slots.get('store.last')?.slotKind).toBe('string');
+    expect(slots.get('store.last?')?.initial).toBe(0);
+  });
+
+  it('is an effect dependency that changes when it gains or loses a value', () => {
+    const source = appOf(
+      'const [x, setX] = useState<number | null>(null);\n' +
+        '  const [seen, setSeen] = useState(0);\n' +
+        '  useEffect(() => { setSeen(seen + 1); }, [x]);',
+      ['setX(0)', 'setX(null)'],
+      '<Text>{seen}</Text>',
+    );
+    const {dependencyEffects} = lowerApp(source, resolveOptions(TSX)).output;
+    expect(dependencyEffects[0].dependencies).toHaveLength(2);
+  });
+});
+
+describe('a state whose type allows null', () => {
+  it('keeps the slot when only a child sets it to null', () => {
+    const source =
+      HEAD +
+      'function Picker({onPick}: {onPick: (id: number | null) => void}) {\n' +
+      '  return <Pressable onPress={() => onPick(null)}><Text>-</Text></Pressable>;\n' +
+      '}\n' +
+      'export function App() {\n' +
+      '  const [picked, setPicked] = useState<number | null>(5);\n' +
+      "  return <View><Picker onPick={id => setPicked(id)} /><Text>{picked ?? 'none'}</Text></View>;\n" +
+      '}\n';
+    const slots = slotsOf(source);
+    expect(slots.get('picked')?.initial).toBe(5);
+    expect(slots.get('picked?')?.initial).toBe(1);
+    // Without the type, the child's null is refused by name.
+    expect(failure(source.replace('<number | null>', ''))).toContain(
+      'AOT: state "picked" is set to null here, but its component never starts or sets it to null',
+    );
+  });
+
+  it('starts as undefined with no argument', () => {
+    const slots = slotsOf(
+      appOf('const [x, setX] = useState<number | undefined>();', ['setX(2)']),
+    );
+    expect(slots.get('x?')?.initial).toBe(0);
+  });
+
+  it("takes a reducer's state from the type it returns", () => {
+    const before =
+      "type Action = {type: 'pick'; id: number} | {type: 'clear'};\n" +
+      'function reduce(state: number | null, action: Action): number | null {\n' +
+      "  if (action.type === 'pick') return action.id;\n" +
+      '  return null;\n' +
+      '}\n';
+    const slots = slotsOf(
+      appOf(
+        'const [picked, dispatch] = useReducer(reduce, null);',
+        ["dispatch({type: 'pick', id: 4})", "dispatch({type: 'clear'})"],
+        "<Text>{picked ?? 'none'}</Text>",
+        before,
+      ).replace('{useEffect, useState}', '{useEffect, useReducer, useState}'),
+    );
+    expect(slots.get('picked')?.slotKind).toBe('int');
+    expect(slots.get('picked?')?.initial).toBe(0);
+  });
+});
+
+describe('a state that starts as null is refused', () => {
+  it.each([
+    [
+      'only ever null',
+      'const [x, setX] = useState(null);',
+      ['setX(null)'],
+      'AOT: state "x" is only ever null',
+    ],
+    [
+      'only ever undefined',
+      'const [x] = useState(undefined);',
+      [],
+      'AOT: state "x" is only ever undefined',
+    ],
+    [
+      'set to two kinds',
+      'const [x, setX] = useState(null);',
+      ['setX(1)', "setX('a')"],
+      'AOT: state "x" is set to a number in one place and a string in another',
+    ],
+    [
+      "set only to values the compile can't tell, with no type",
+      'const [x, setX] = useState(null);\n  const [n, setN] = useState(0);',
+      ['setX(n)'],
+      'AOT: can\'t tell what state "x" holds besides null',
+    ],
+    [
+      'a list',
+      'const [x, setX] = useState(null);',
+      ['setX([1, 2])'],
+      'AOT: list state "x" starts as null',
+    ],
+  ])('when %s', (_name, declaration, presses, message) => {
+    expect(failure(appOf(declaration, presses), JSX)).toContain(message);
+  });
+
+  it.each([
+    [
+      'null and undefined, tested strictly',
+      ['setX(1)', 'setX(undefined)'],
+      'x === null',
+      'AOT: "=== null" can\'t tell: "x" is set to both null and undefined',
+    ],
+    [
+      'null only, tested for undefined',
+      ['setX(1)'],
+      'x === undefined',
+      'AOT: "x" is never undefined, only null',
+    ],
+  ])('when it holds %s', (_name, presses, test, message) => {
+    const source = appOf(
+      'const [x, setX] = useState<number | null>(null);',
+      presses,
+      `<Text>{${test} ? 'a' : 'b'}</Text>`,
+    );
+    expect(failure(source)).toContain(message);
+  });
+
+  it('when a field reached with ?. is tested for null', () => {
+    const source = appOf(
+      'const [user, setUser] = useState<{age: number} | null>(null);',
+      ['setUser({age: 1})'],
+      "<Text>{user?.age === null ? 'a' : 'b'}</Text>",
+    );
+    expect(failure(source)).toContain(
+      'AOT: "user" with ?. is never null, only undefined',
+    );
+  });
+
+  it('when it is set to both and printed in a +', () => {
+    const source = (shown: string) =>
+      appOf(
+        'const [x, setX] = useState<number | null>(null);',
+        ['setX(1)', 'setX(undefined)'],
+        `<Text>{${shown}}</Text>`,
+      );
+    expect(failure(source("'x ' + x"))).toContain(
+      'AOT: "x" is set to both null and undefined, which print differently',
+    );
+    expect(() =>
+      compilePackage(source("'x ' + (x ?? '')"), 'app', TSX),
+    ).not.toThrow();
+  });
+
+  it('accepts == null for either', () => {
+    const source = appOf(
+      'const [x, setX] = useState<number | null>(null);',
+      ['setX(1)', 'setX(undefined)'],
+      "<Text>{x == null ? 'a' : 'b'}</Text>",
+    );
+    expect(() => compilePackage(source, 'app', TSX)).not.toThrow();
+  });
+});

@@ -24,6 +24,7 @@ import {
   holdLater,
   holdsUntyped,
   readLocalOf,
+  readStateOf,
   localShape,
   shapeOf,
   typedLater,
@@ -60,6 +61,8 @@ import {
   rethrowFoldLimit,
   slicePositionProblem,
   withUndefined,
+  testable,
+  nullableObjects,
 } from './static-eval.mts';
 import {lowerGestureField} from './pan-responder.mts';
 import {derivedListOf, rowItemOf} from './list-order.mts';
@@ -105,6 +108,7 @@ import type {
   ItemField,
   ListState,
   Local,
+  Presence,
   ScalarState,
   Scope,
   SlotValue,
@@ -1970,6 +1974,103 @@ export function listItemOf(node: t.Node, environment: Env): Local | null {
   return itemPath && !itemPath.item.struct!.plain ? itemPath.item : null;
 }
 
+/** A read of a state that can hold null, or of a field reached through one with `?.`. */
+interface NullableRead {
+  presence: Presence;
+  /** The state, as the app names it. */
+  name: string;
+  /** An updater's parameter, which reads what the state holds now. */
+  latest: boolean;
+  /** It reads a field with `?.`, which is undefined while the object is null. */
+  chained: boolean;
+}
+
+/**
+ * The state that can hold null an expression reads: the state, a name that stands for it, or a field of an object
+ * state reached through `?.`.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns The read, or null.
+ */
+function nullableReadOf(node: t.Node, environment: Env): NullableRead | null {
+  if (node.type === 'Identifier') {
+    const local = environment.locals.get(node.name);
+    if (local) {
+      const source = local.source?.kind === 'state' ? local.source : null;
+      const state =
+        source?.state ??
+        (local.expression ? readStateOf(local.expression) : null);
+      return state?.presence
+        ? {
+            presence: state.presence,
+            name: state.name,
+            latest: !!source?.latest,
+            chained: false,
+          }
+        : null;
+    }
+    const record = environment.state.get(node.name);
+    if (record) {
+      return record.kind === 'scalar' && record.presence
+        ? {
+            presence: record.presence,
+            name: record.name,
+            latest: false,
+            chained: false,
+          }
+        : null;
+    }
+    const bound = hasBinding(environment.constants ?? {}, node.name)
+      ? environment.constants[node.name]
+      : null;
+    const presence =
+      bound && typeof bound === 'object' ? nullableObjects.get(bound) : null;
+    return presence
+      ? {
+          presence,
+          name: node.name,
+          latest: false,
+          chained: false,
+        }
+      : null;
+  }
+
+  // `user?.name`: undefined while the object is null.
+  if (
+    node.type === 'OptionalMemberExpression' ||
+    node.type === 'MemberExpression'
+  ) {
+    let object: t.Node = node;
+    let chained = false;
+    while (
+      object.type === 'OptionalMemberExpression' ||
+      object.type === 'MemberExpression'
+    ) {
+      chained ||= !!object.optional;
+      object = object.object;
+    }
+    const root = chained ? nullableReadOf(object, environment) : null;
+    return root ? {...root, chained: true} : null;
+  }
+  return null;
+}
+
+/**
+ * Whether a state that can hold null holds a value, as an expression: the state, a name that stands for it, or a
+ * field reached through it with `?.`.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns A boolean expression, or null when it reads no such state.
+ */
+export function statePresenceOf(node: t.Node, environment: Env): IrExpr | null {
+  const read = nullableReadOf(node, environment);
+  return read ? stateRead(read.presence.state, read.latest) : null;
+}
+
 /**
  * Whether a value is there, where it can be missing: a list item's field, an object of fields or an item, or a
  * local that stands for a field read.
@@ -2007,7 +2108,7 @@ function presenceOf(node: t.Node, environment: Env): IrExpr | null {
       };
     }
   }
-  return null;
+  return statePresenceOf(node, environment);
 }
 
 /**
@@ -2046,22 +2147,131 @@ function presenceTestOf(
 ): IrExpr | null {
   const {operator} = node;
   if (!['==', '!=', '===', '!=='].includes(operator)) return null;
-  const isUndefined = (side: t.Node) =>
-    side.type === 'Identifier' && side.name === 'undefined';
-  const matches = (side: t.Node) =>
-    isUndefined(side) ||
-    ((operator === '==' || operator === '!=') && side.type === 'NullLiteral');
-  const value = matches(node.right)
-    ? node.left
-    : matches(node.left)
-      ? node.right
-      : null;
-  if (!value || value.type === 'PrivateName') return null;
+  const loose = operator === '==' || operator === '!=';
+  const nullishSide = (side: t.Node): 'null' | 'undefined' | null =>
+    side.type === 'NullLiteral'
+      ? 'null'
+      : side.type === 'Identifier' && side.name === 'undefined'
+        ? 'undefined'
+        : null;
+  const rightKind = nullishSide(node.right);
+  const leftKind = rightKind ? null : nullishSide(node.left);
+  const kind = rightKind ?? leftKind;
+  const value = rightKind ? node.left : leftKind ? node.right : null;
+  if (!value || !kind || value.type === 'PrivateName') return null;
+  const negated = (present: IrExpr): IrExpr =>
+    operator === '!=' || operator === '!=='
+      ? present
+      : {kind: 'unary', operator: '!', operand: present, type: BOOL};
+
+  // A state that can hold null: a strict test names the one nullish value it holds.
+  const read = nullableReadOf(value, environment);
+  if (read) {
+    const nullish = read.chained
+      ? new Set(['undefined'])
+      : read.presence.nullish;
+    if (!loose && (nullish.size !== 1 || !nullish.has(kind))) {
+      const other = kind === 'null' ? 'undefined' : 'null';
+      throw aotError(
+        nullish.size > 1
+          ? `AOT: "${operator} ${kind}" can't tell: "${read.name}" is set to both null and undefined`
+          : `AOT: "${read.name}"${read.chained ? ' with ?.' : ''} is never ${kind}, only ${other}`,
+        nullish.size > 1
+          ? `compare with ${operator === '===' ? '==' : '!='} null, which is true for either.`
+          : `compare with ${operator} ${other}, or with ${operator === '===' ? '==' : '!='} null.`,
+      );
+    }
+    return negated(stateRead(read.presence.state, read.latest));
+  }
+
+  // Otherwise a list item's field: missing reads as undefined.
+  if (kind === 'null' && !loose) return null;
   const present = presenceOf(value, environment);
-  if (!present) return null;
-  return operator === '!=' || operator === '!=='
-    ? present
-    : {kind: 'unary', operator: '!', operand: present, type: BOOL};
+  return present ? negated(present) : null;
+}
+
+/**
+ * A member chain with each `?.` written as `.`.
+ *
+ * @param node  The chain.
+ *
+ * @returns The chain.
+ */
+function withoutOptional(node: t.Node): t.Node {
+  if (
+    node.type !== 'OptionalMemberExpression' &&
+    node.type !== 'MemberExpression'
+  ) {
+    return node;
+  }
+  return {
+    ...node,
+    type: 'MemberExpression',
+    object: withoutOptional(node.object),
+    optional: false,
+  } as t.MemberExpression;
+}
+
+/**
+ * `a === b` where a side is a state that can hold null: equal when both hold no value, or both hold equal values.
+ * While a state holds null its slots hold 0, '' or false, so the values alone can't tell.
+ *
+ * @param node  The comparison.
+ * @param environment  The expression environment.
+ * @param operand  Lowers an operand.
+ * @param location  Where it is.
+ *
+ * @returns The source, or null when no side can hold null.
+ */
+function nullableEqualityOf(
+  node: t.BinaryExpression,
+  environment: Env,
+  operand: (operandNode: t.Node) => IrSource,
+  location: SourcePosition | undefined,
+): IrSource | null {
+  const {operator} = node;
+  if (!['==', '!=', '===', '!=='].includes(operator)) return null;
+  if (node.left.type === 'PrivateName') return null;
+  const left = statePresenceOf(node.left, environment);
+  const right = statePresenceOf(node.right, environment);
+  if (!left && !right) return null;
+
+  const fixed = (expression: IrExpr): IrSource => ({
+    kind: 'fixed',
+    expression,
+    location,
+  });
+  const not = (source: IrSource): IrSource => ({
+    kind: 'unary',
+    operator: '!',
+    operand: source,
+    location,
+  });
+  const values = binarySource(
+    node,
+    operand(node.left),
+    operand(node.right),
+    environment,
+  );
+  const same: IrSource =
+    left && right
+      ? {
+          kind: 'conditional',
+          test: fixed(left),
+          consequent: fixed(right),
+          alternate: not(fixed(right)),
+          location,
+        }
+      : fixed((left ?? right)!);
+  return operator === '==' || operator === '==='
+    ? {kind: 'logical', operator: '&&', left: same, right: values, location}
+    : {
+        kind: 'logical',
+        operator: '||',
+        left: not(same),
+        right: values,
+        location,
+      };
 }
 
 /**
@@ -2091,7 +2301,7 @@ function runtimeLeafOf(
  */
 export function knownTest(test: t.Expression, scope: Scope): boolean | null {
   try {
-    return Boolean(evalStatic(test, withUndefined(scope), 'strict'));
+    return Boolean(testable(evalStatic(test, withUndefined(scope), 'strict')));
   } catch (error) {
     rethrowFoldLimit(error);
     return null;
@@ -2451,6 +2661,13 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
           return {kind: 'boolean', value: constantValue, location};
         }
 
+        // An object state that can hold null reads, on its own, as whether it holds one.
+        const presence = isObjectTree(constantValue)
+          ? nullableObjects.get(constantValue)
+          : undefined;
+        if (presence) {
+          return {kind: 'state', state: presence.state, location};
+        }
         if (isObjectTree(constantValue)) {
           throw aotError(
             `AOT: "${node.name}" is an object, which can't be used as a value here`,
@@ -2508,6 +2725,15 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       if (presenceTest) {
         return {kind: 'fixed', expression: presenceTest, location};
       }
+
+      // `picked === id`: a state that holds null equals nothing but null.
+      const nullableEquality = nullableEqualityOf(
+        node,
+        environment,
+        operand,
+        location,
+      );
+      if (nullableEquality) return nullableEquality;
 
       // Fold `+ - *` over two whole-number constants as JS would, so a product past int range stays exact.
       const leftConstant = CHECKED_HELPER[node.operator]
@@ -2777,6 +3003,12 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       const itemPath = itemPathOf(node, environment);
       if (itemPath) {
         return itemSource(itemPath, location);
+      }
+
+      // `user?.name`: the field of an object state that can hold null, which holds '' or 0 while it does. A test of
+      // it, a comparison, `??` and text read whether the object is there.
+      if (nullableReadOf(node, environment)) {
+        return sourceOf(withoutOptional(node), environment);
       }
       throw aotError(
         'AOT: `?.` is only lowered on a list item',
@@ -3871,6 +4103,12 @@ function lowerTextParts(
     return lowerToUpperCase(node as t.CallExpression, environment, scope);
   }
 
+  // `picked ?? 'none'`: the value while the state holds one, else the fallback, each printed as JS prints it.
+  if (node.type === 'LogicalExpression' && node.operator === '??') {
+    const fallback = nullableFallback(node, environment, scope, isOperand);
+    if (fallback) return fallback;
+  }
+
   // A branch or operand that builds text needs its own format; refuse before lowerExpr's misleading error.
   const concatenates = (subExpression: t.Node) =>
     (subExpression.type === 'BinaryExpression' &&
@@ -3952,10 +4190,27 @@ function lowerTextParts(
     );
   }
 
-  // A list item's field that isn't there prints as undefined does.
-  const missing = itemReadOf(value)
-    ? {missing: isOperand ? 'undefined' : ''}
-    : {};
+  // A list item's field that isn't there prints as undefined does, and a state that holds null as null does.
+  const nullable = nullableReadOf(node, environment);
+  if (isOperand && nullable && nullable.presence.nullish.size > 1) {
+    throw textShapeError(
+      node,
+      `AOT: "${nullable.name}" is set to both null and undefined, which print differently`,
+      `print a value for both, ${nullable.name} ?? '', or test it with == null first.`,
+    );
+  }
+  const missing = nullable
+    ? {
+        missing: !isOperand
+          ? ''
+          : nullable.chained || !nullable.presence.nullish.has('null')
+            ? 'undefined'
+            : 'null',
+        present: stateRead(nullable.presence.state, nullable.latest),
+      }
+    : itemReadOf(value)
+      ? {missing: isOperand ? 'undefined' : ''}
+      : {};
 
   // A boolean prints nothing as a child, "true"/"false" as an operand; isString stays false so `on + n` adds.
   if (shapeOf(value) === 'bool') {
@@ -3967,6 +4222,50 @@ function lowerTextParts(
   return {
     isString: shapeOf(value) === 'string',
     parts: [{kind: 'value', value, ...missing}],
+  };
+}
+
+/**
+ * `x ?? fallback` in text, where x is a state that can hold null and the fallback is a constant: x's part, printing
+ * the fallback while x holds no value, so the two may be of different kinds.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ * @param scope  The constants a fold may read.
+ * @param isOperand  It is an operand of `+`.
+ *
+ * @returns The parts, or null when it is no such expression.
+ */
+function nullableFallback(
+  node: t.LogicalExpression,
+  environment: Env,
+  scope: Scope,
+  isOperand: boolean,
+): TextParts | null {
+  if (!nullableReadOf(node.left, environment)) return null;
+  let fallback: unknown;
+  try {
+    fallback = evalStatic(node.right, scope, 'strict');
+  } catch (error) {
+    rethrowFoldLimit(error);
+    return null;
+  }
+  if (!['string', 'number', 'boolean'].includes(typeof fallback)) return null;
+  // Its missing text is the fallback's, so it is lowered as a child, which prints nothing for null.
+  const left = lowerTextParts(node.left, environment, scope);
+  const [part] = left.parts;
+  if (left.parts.length !== 1 || part.kind === 'literal' || !part.present) {
+    return null;
+  }
+  // A string only when both sides are, so a `+` joins it only beside another string.
+  return {
+    isString: left.isString && typeof fallback === 'string',
+    parts: [
+      {
+        ...part,
+        missing: isOperand ? String(fallback) : jsxChildText(fallback),
+      },
+    ],
   };
 }
 

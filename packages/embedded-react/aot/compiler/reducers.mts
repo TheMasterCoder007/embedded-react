@@ -33,6 +33,7 @@ import {
   foldScope,
   rethrowFoldLimit,
   withoutNames,
+  testable,
 } from './static-eval.mts';
 import {switchAsIf} from './switch-cases.mts';
 import {declaredIn} from './updaters.mts';
@@ -54,7 +55,7 @@ import type {Env, Local, Scope} from './types.mts';
  */
 function folded(node: t.Node, scope: Scope): {value: unknown} | undefined {
   try {
-    return {value: evalStatic(node, scope, 'strict')};
+    return {value: testable(evalStatic(node, scope, 'strict'))};
   } catch (error) {
     rethrowFoldLimit(error);
     return undefined;
