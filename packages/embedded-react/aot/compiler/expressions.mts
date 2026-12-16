@@ -137,6 +137,7 @@ import type {
 } from './ir/text.mts';
 import {TEXT_END} from './ir/text.mts';
 import {splitFallback} from './nullable-states.mts';
+import {isConstantObject, stringLookupOf} from './string-lookups.mts';
 import {
   BOOL,
   FLOAT,
@@ -1873,6 +1874,72 @@ export function listValueOf(
 }
 
 /**
+ * `LABELS[mode]`, a constant object read by a string, as a choice between the object's values (see stringLookupOf),
+ * and `STYLES[mode].color`, a field of each.
+ *
+ * @param node  The read.
+ * @param environment  The expression environment.
+ *
+ * @returns The choice, or null when the read is no such lookup.
+ */
+export function stringLookupIn(
+  node: t.Node,
+  environment: Env,
+): t.Expression | null {
+  if (
+    node.type !== 'MemberExpression' &&
+    node.type !== 'OptionalMemberExpression'
+  ) {
+    return null;
+  }
+  let object: unknown;
+  try {
+    object = evalStatic(
+      node.object,
+      foldScope(environment, environment.constants ?? {}),
+      'strict',
+    );
+  } catch (error) {
+    rethrowFoldLimit(error);
+    object = null;
+  }
+  if (
+    node.computed &&
+    isConstantObject(object) &&
+    !foldsStatically(
+      node.property,
+      foldScope(environment, environment.constants ?? {}),
+    )
+  ) {
+    // A prop or a const is read as what it was given, which can be the state.
+    let written: WrittenValue = {
+      node: node.property as t.Expression,
+      environment,
+    };
+    for (let next = writtenOf(written.node, written.environment); next;) {
+      written = next;
+      next = writtenOf(written.node, written.environment);
+    }
+    const key = lowerExpr(written.node, written.environment);
+    if (shapeOf(key) !== 'string') return null;
+    return stringLookupOf(node, object, readStateOf(key));
+  }
+
+  // `STYLES[mode].color`: the field of each value.
+  const inner = stringLookupIn(node.object, environment);
+  if (!inner) return null;
+  const each = (choice: t.Expression): t.Expression =>
+    choice.type === 'ConditionalExpression'
+      ? {
+          ...choice,
+          consequent: each(choice.consequent),
+          alternate: each(choice.alternate),
+        }
+      : ({...node, object: choice} as t.Expression);
+  return each(inner);
+}
+
+/**
  * What a member chain reads in a list item: a row's item (`item.pos.x`), a row by index (`items[i].title`), or a
  * plain value by index (`values[i]`). `?.` after an index reads undefined past the list's end.
  *
@@ -3078,6 +3145,9 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       });
       const available = nativeAvailableOf(node, environment);
       if (available) return fixed(available);
+      // `LABELS[mode]`: a constant object read by a string state, as a choice between its values.
+      const lookup = stringLookupIn(node, environment);
+      if (lookup) return operand(lookup);
       // `<list>.length` → the runtime count, of a filtered or sorted list too.
       if (prop === 'length') {
         const list =

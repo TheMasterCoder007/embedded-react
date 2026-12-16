@@ -75,6 +75,9 @@ const STATIC_MATH: Record<string, (...values: any[]) => number> = {
   abs: Math.abs,
 };
 
+/** Operators that fold over constants only. */
+const BITWISE = new Set(['<<', '>>', '>>>', '&', '|', '^']);
+
 /** What a fold sees for a global the code shadows with a runtime value: bound, so not the global, and not constant. */
 const RUNTIME_BINDING = Symbol('runtime binding');
 
@@ -695,6 +698,7 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
         if (node.operator === '-') return -value;
         if (node.operator === '+') return +value;
         if (node.operator === '!') return !value;
+        if (node.operator === '~' && !isBoot(operand)) return ~value;
         throw new Error(
           'AOT: unsupported expression "UnaryExpression" in static context',
         );
@@ -717,6 +721,12 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
     case 'BinaryExpression': {
       const left: any = testable(evaluate(node.left, scope, fold));
       const right: any = testable(evaluate(node.right, scope, fold));
+      // Bitwise operators fold over constants, as enum members use them, but not over the panel size.
+      if ((isBoot(left) || isBoot(right)) && BITWISE.has(node.operator)) {
+        throw new Error(
+          'AOT: unsupported expression "BinaryExpression" in static context',
+        );
+      }
       const result = binary(
         node.operator,
         buildValueOf(left),
@@ -978,6 +988,18 @@ function binary(operator: string, left: any, right: any): unknown {
       return left != right;
     case '!==':
       return left !== right;
+    case '<<':
+      return left << right;
+    case '>>':
+      return left >> right;
+    case '>>>':
+      return left >>> right;
+    case '&':
+      return left & right;
+    case '|':
+      return left | right;
+    case '^':
+      return left ^ right;
   }
 
   throw new Error(

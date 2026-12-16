@@ -71,6 +71,7 @@ import {
   lowerExpr,
   lowerText,
   knownTest,
+  stringLookupIn,
 } from './expressions.mts';
 import {
   ANIMATED_COLOR_KEYS,
@@ -268,6 +269,10 @@ export function lowerColorValue(node: t.Node, environment: Env): IrPropValue {
   } catch {
     /* not static — fall through to the error below */
   }
+
+  // `COLORS[mode]`: a color for each string the state holds.
+  const lookup = stringLookupIn(node, environment);
+  if (lookup) return lowerColorValue(lookup, environment);
 
   throw new Error(
     'AOT: a dynamic color must be a color string literal or a ternary of them',
@@ -1470,6 +1475,12 @@ export function collectStyleAssigns(
       resolved = evalStatic(expression, withUndefined(scope), 'boot');
     } catch (error) {
       rethrowFoldLimit(error);
+      // `STYLES[mode]`: a style for each string the state holds.
+      const lookup = stringLookupIn(expression, environment);
+      if (lookup) {
+        applyStyle(lookup);
+        return;
+      }
       if (expression.type === 'ConditionalExpression') {
         const {test, consequent, alternate} = expression;
         const known = knownTest(test, scope);

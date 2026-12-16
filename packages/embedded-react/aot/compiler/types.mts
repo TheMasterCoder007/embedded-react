@@ -161,6 +161,8 @@ export interface ScalarState extends StateSlot {
   callbacks?: CallbackSet;
   /** It can hold null: whether it holds a value now. */
   presence?: Presence;
+  /** A string state that only ever holds these constants, which a constant object can be read by. */
+  heldStrings?: string[];
 }
 
 /**

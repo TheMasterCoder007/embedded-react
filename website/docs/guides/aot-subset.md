@@ -111,6 +111,14 @@ while the code that breaks it is still one line.
   fallback first: `(count ?? 0) + 1`. An object that can be null is compared only with null; compare its fields with
   `?.`. A state whose type allows null can be cleared from a child; without a type, a child's `null` is refused. A
   list starts as `[]`, not null.
+- A TypeScript `enum` (or `const enum`) is the constant object TypeScript makes of it, so a member is a constant
+  wherever one is accepted, a state's or a class field's starting value included, and an enum is exported and
+  imported like any other constant. A member is worked out from numbers, strings and the members and enums before it,
+  `Both = Light | Sound`; one that can't be, such as a function call, is refused by name.
+- A constant object can be read by a string state, `LABELS[mode]`, when the state only ever holds the object's keys:
+  it starts as one, it is set only to constants (an updater or a reducer may also keep it as it is), and its setter
+  isn't passed on. A class field works the same when it is only set to constants. The read can be text, a number, a
+  colour, a style or a field of one, `STYLES[mode].color`. A string the compiler can't narrow to the keys is refused.
 - A custom hook, a `use…` function of the app, is inlined where it is called, so each call (and each instance
   of a component that calls it) has state of its own. Call it at the top of a component or another hook, as React
   requires. It returns once, at its end, and can't call itself. Its result can be destructured,

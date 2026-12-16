@@ -23,6 +23,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   the other array methods and rendered with `map`.
 - Flow B keeps a state or a class field that starts as `null`, such as a picked id, an error message or a user, set
   and cleared and read with tests, comparisons, `??` and `?.`.
+- Flow B compiles TypeScript enums, in the app's own files or imported, as constants a state or a class field can
+  start from.
+- Flow B reads a constant object by a string state that only holds its keys, such as `LABELS[mode]`.
 
 ### Fixed
 
