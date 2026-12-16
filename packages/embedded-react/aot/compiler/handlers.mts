@@ -3149,36 +3149,104 @@ function lowerNullableSet(
     return [holds(false), ...fields.map(cleared)];
   }
 
-  if (
+  // A value that can be missing, here or down one of its branches.
+  const canBeMissing = (node: t.Node): boolean =>
+    isNullish(node) ||
+    statePresenceOf(node, environment) !== null ||
+    (node.type === 'ConditionalExpression' &&
+      (canBeMissing(node.consequent) || canBeMissing(node.alternate))) ||
+    (node.type === 'LogicalExpression' &&
+      (canBeMissing(node.left) || canBeMissing(node.right)));
+
+  // A choice between values, one of which can be missing, sets the one it picks.
+  const choice =
     valueNode.type === 'ConditionalExpression' &&
-    valueLeaves(valueNode).some(isNullish)
-  ) {
+    (canBeMissing(valueNode.consequent) || canBeMissing(valueNode.alternate))
+      ? {
+          test: valueNode.test,
+          whenTrue: valueNode.consequent,
+          whenFalse: valueNode.alternate,
+        }
+      : valueNode.type === 'LogicalExpression' &&
+          valueNode.operator !== '??' &&
+          (canBeMissing(valueNode.left) || canBeMissing(valueNode.right))
+        ? {
+            test: valueNode.left,
+            whenTrue:
+              valueNode.operator === '&&' ? valueNode.right : valueNode.left,
+            whenFalse:
+              valueNode.operator === '&&' ? valueNode.left : valueNode.right,
+          }
+        : null;
+  if (choice) {
     // A test that folds sets the side it picks.
-    const known = knownTest(valueNode.test, scope);
+    const known = knownTest(choice.test, scope);
     if (known !== null) {
       return lowerNullableSet(
         target,
-        known ? valueNode.consequent : valueNode.alternate,
+        known ? choice.whenTrue : choice.whenFalse,
         environment,
       );
     }
-    const narrowing = narrowOn(valueNode.test, environment);
+    const narrowing = narrowOn(choice.test, environment);
     return [
       {
         kind: 'if',
-        test: lowerExprWide(valueNode.test, environment),
+        test: lowerExprWide(choice.test, environment),
         consequent: lowerNullableSet(
           target,
-          valueNode.consequent,
+          choice.whenTrue,
           narrowed(environment, narrowing.whenTrue),
         ),
         alternate: lowerNullableSet(
           target,
-          valueNode.alternate,
+          choice.whenFalse,
           narrowed(environment, narrowing.whenFalse),
         ),
       },
     ];
+  }
+
+  // `source ?? fallback`, where the fallback can be missing too: the source while it holds a value.
+  if (
+    valueNode.type === 'LogicalExpression' &&
+    valueNode.operator === '??' &&
+    canBeMissing(valueNode.right)
+  ) {
+    const {left, right} = valueNode;
+    const sourcePresent = statePresenceOf(left, environment);
+    if (sourcePresent) {
+      return [
+        {
+          kind: 'if',
+          test: sourcePresent,
+          consequent: lowerNullableSet(target, left, environment),
+          alternate: lowerNullableSet(target, right, environment),
+        },
+      ];
+    }
+    if (isNullish(left)) return lowerNullableSet(target, right, environment);
+    if (!canBeMissing(left)) return lowerNullableSet(target, left, environment);
+    if (left.type === 'ConditionalExpression') {
+      // `(test ? a : b) ?? fallback` sets `a ?? fallback` or `b ?? fallback`.
+      const orFallback = (side: t.Expression): t.LogicalExpression => ({
+        ...valueNode,
+        left: side,
+      });
+      return lowerNullableSet(
+        target,
+        {
+          ...left,
+          consequent: orFallback(left.consequent),
+          alternate: orFallback(left.alternate),
+        },
+        environment,
+      );
+    }
+    throw aotError(
+      `AOT: state "${target.name}" is set to a ?? that can't tell when its left side is null`,
+      'write it as a ternary: x !== null ? x : fallback.',
+    );
   }
 
   const present = statePresenceOf(valueNode, environment);

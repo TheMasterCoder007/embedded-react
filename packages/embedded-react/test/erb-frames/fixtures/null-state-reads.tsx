@@ -15,8 +15,9 @@
  */
 
 // A number and an object that start as null, read every way from every place they reach: the state, a const, a
-// prop, a child's own state, a class field and an effect, plus names that hide them. Each row prints one letter per
-// use, so a frame that differs from Flow A's names the place and the use.
+// prop, a child's own state, a class field and an effect, plus names that hide them, and copied into other states
+// through a ternary, `&&`, `||` and `??`. Each row prints one letter per use, so a frame that differs from Flow A's
+// names the place and the use.
 
 import {useEffect, useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'embedded-react';
@@ -74,6 +75,10 @@ export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [line, setLine] = useState('');
   const [hidden, setHidden] = useState('');
+  const [copyA, setCopyA] = useState<number | null>(5);
+  const [copyB, setCopyB] = useState<number | null>(5);
+  const [copyC, setCopyC] = useState<number | null>(5);
+  const [copyD, setCopyD] = useState<number | null>(5);
   const alias = picked;
 
   useEffect(() => {
@@ -87,6 +92,10 @@ export function App() {
         ' ' +
         p,
     );
+    setCopyA(picked === 2 ? 9 : picked);
+    setCopyB(picked && 1);
+    setCopyC(picked || null);
+    setCopyD((picked === 2 ? 4 : null) ?? picked);
     {
       const picked: number = 4;
       setHidden(
@@ -135,6 +144,9 @@ export function App() {
       </Text>
       <Text style={styles.text}>effect {line}</Text>
       <Text style={styles.text}>hidden {hidden}</Text>
+      <Text style={styles.text}>
+        copy {copyA ?? 'n'} {copyB ?? 'n'} {copyC ?? 'n'} {copyD ?? 'n'}
+      </Text>
       {[5].map(picked => (
         <Text key={picked} style={styles.text}>
           map {picked === null ? 'N' : 'v'}

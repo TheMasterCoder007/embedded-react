@@ -500,6 +500,26 @@ describe('a state that starts as null is refused', () => {
     expect(() => compilePackage(source, 'app', TSX)).not.toThrow();
   });
 
+  it("when it is set to a ?? that can't tell when its left side is null", () => {
+    const source = (value: string) =>
+      appOf(
+        'const [p, setP] = useState<number | null>(null);\n  const [q, setQ] = useState<number | null>(null);\n  const [x, setX] = useState<number | null>(null);',
+        ['setP(1)', 'setQ(2)', `setX(${value})`],
+        "<Text>{x ?? 'n'}</Text>",
+      );
+    expect(failure(source('(p && 1) ?? q'))).toContain(
+      'AOT: state "x" is set to a ?? that can\'t tell when its left side is null',
+    );
+    for (const value of [
+      'p ?? q',
+      '(p === 1 ? null : 3) ?? q',
+      'p || q',
+      'p && q',
+    ]) {
+      expect(() => compilePackage(source(value), 'app', TSX)).not.toThrow();
+    }
+  });
+
   it('accepts == null for either', () => {
     const source = appOf(
       'const [x, setX] = useState<number | null>(null);',
