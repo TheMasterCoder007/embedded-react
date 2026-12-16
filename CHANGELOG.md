@@ -21,6 +21,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   without `useMemo`.
 - Flow B keeps a list of values in a class field, such as a todo store's todos, changed with `push`, `splice` and
   the other array methods and rendered with `map`.
+- Flow B keeps a state or a class field that starts as `null`, such as a picked id, an error message or a user, set
+  and cleared and read with tests, comparisons, `??` and `?.`.
 
 ### Fixed
 

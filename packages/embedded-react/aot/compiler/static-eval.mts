@@ -30,7 +30,14 @@ import {
 import {ENGINE_STRING_MAX, aotError} from './diagnostics.mts';
 import type {AotError} from './diagnostics.mts';
 import type * as t from '@babel/types';
-import type {Env, Local, ScalarState, Scope, WrittenValue} from './types.mts';
+import type {
+  Env,
+  Local,
+  Presence,
+  ScalarState,
+  Scope,
+  WrittenValue,
+} from './types.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Interfaces
@@ -170,6 +177,30 @@ export class InstanceValue {
   constructor(display: string) {
     this.display = display;
   }
+}
+
+/**
+ * The object states that can hold null, by the value their reads fold to: each one's slot saying whether it holds an
+ * object. Its fields fold as any object state's do; a test of the object itself is worked out at run time.
+ */
+export const nullableObjects = new WeakMap<object, Presence>();
+
+/**
+ * Refuses to fold a test of an object state that can hold null, which only the app knows.
+ *
+ * @param value  A folded operand.
+ *
+ * @returns The value.
+ */
+export function testable<Value>(value: Value): Value {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    nullableObjects.has(value)
+  ) {
+    throw new Error('AOT: an object that can be null is tested at run time');
+  }
+  return value;
 }
 
 /**
@@ -659,7 +690,7 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
     case 'NullLiteral':
       return null;
     case 'UnaryExpression': {
-      const operand: any = evaluate(node.argument, scope, fold);
+      const operand: any = testable(evaluate(node.argument, scope, fold));
       const apply = (value: any): unknown => {
         if (node.operator === '-') return -value;
         if (node.operator === '+') return +value;
@@ -684,8 +715,8 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
       return apply(operand);
     }
     case 'BinaryExpression': {
-      const left: any = evaluate(node.left, scope, fold);
-      const right: any = evaluate(node.right, scope, fold);
+      const left: any = testable(evaluate(node.left, scope, fold));
+      const right: any = testable(evaluate(node.right, scope, fold));
       const result = binary(
         node.operator,
         buildValueOf(left),
@@ -696,7 +727,7 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
         : result;
     }
     case 'LogicalExpression': {
-      const left = evaluate(node.left, scope, fold);
+      const left = testable(evaluate(node.left, scope, fold));
       if (node.operator !== '&&' && node.operator !== '||') break;
       if (!isBoot(left)) {
         const takesRight = node.operator === '&&' ? left : !left;
@@ -715,7 +746,7 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
       }
     }
     case 'ConditionalExpression': {
-      const test = evaluate(node.test, scope, fold);
+      const test = testable(evaluate(node.test, scope, fold));
       if (isBoot(test)) return bootConditional(node, test, fold);
       return test
         ? evaluate(node.consequent, scope, fold)

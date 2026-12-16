@@ -801,6 +801,87 @@ const SCENARIOS: Scenario[] = [
     taps: '32,20 32,20 32,48 84,20 84,48',
     flowA: true,
   },
+  // A picked id, an error, a user and a class field that start as null, read every way while null.
+  {
+    name: 'null-states',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // Each set: picked 2, an error, Ann logged in and a year older, and the field stored once.
+  {
+    name: 'null-states-set',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    taps: '84,20 188,20 32,48 84,48 188,48',
+    flowA: true,
+  },
+  // Picked 0, which is not null; the error set and cleared, a login and a logout, and the field stored twice.
+  {
+    name: 'null-states-zero',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    taps: '32,20 188,20 188,20 32,48 136,48 188,48 188,48',
+    flowA: true,
+  },
+  // Each cleared again: 2 unpicked, 0 picked and picked again, and Ann logged in, older and logged out.
+  {
+    name: 'null-states-cleared',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20 32,20 32,20 32,48 84,48 136,48',
+    sameAs: 'null-states',
+    flowA: true,
+  },
+  // A reducer's state set to 4 and a picked 5 set by a child.
+  {
+    name: 'null-states-more',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    taps: '32,76 136,76',
+    flowA: true,
+  },
+  // Then both cleared, by a dispatch and by the child.
+  {
+    name: 'null-states-more-cleared',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    taps: '32,76 136,76 84,76 188,76',
+    sameAs: 'null-states',
+    flowA: true,
+  },
+  // A number and an object that start as null, read each way from each place they reach, while null.
+  {
+    name: 'null-state-reads',
+    file: fixture('null-state-reads'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // Then set to 0 (and an object whose age is 0), which is not null.
+  {
+    name: 'null-state-reads-zero',
+    file: fixture('null-state-reads'),
+    screen: PORTRAIT,
+    taps: '84,20',
+    flowA: true,
+  },
+  // Then to 2.
+  {
+    name: 'null-state-reads-two',
+    file: fixture('null-state-reads'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20',
+    flowA: true,
+  },
+  // Then back to null.
+  {
+    name: 'null-state-reads-cleared',
+    file: fixture('null-state-reads'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20 32,20',
+    sameAs: 'null-state-reads',
+    flowA: true,
+  },
   // Plain consts worked out from state, read in text, a style, an `&&`, a handler, an effect and a child.
   {
     name: 'render-constants',

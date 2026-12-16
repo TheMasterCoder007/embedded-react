@@ -487,7 +487,8 @@ export function stringCaps(
     }
     bound = (part.edits ?? []).reduce(editedBound, bound);
     const read = itemReadOf(part.value);
-    return part.missing && (read?.field.optional || read?.item.guarded)
+    return part.missing &&
+      (part.present || read?.field.optional || read?.item.guarded)
       ? widest([bound, literalBound(part.missing)])
       : bound;
   };

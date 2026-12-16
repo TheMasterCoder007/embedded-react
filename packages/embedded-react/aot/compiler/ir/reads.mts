@@ -383,6 +383,7 @@ function readText(text: IrText, found: ReadsFound): void {
   for (const part of text.parts) {
     if (part.kind !== 'literal') {
       readExpr(part.value, found);
+      if (part.present) readExpr(part.present, found);
       for (const edit of part.edits ?? []) {
         if (edit.kind === 'slice') {
           readExpr(edit.start, found);

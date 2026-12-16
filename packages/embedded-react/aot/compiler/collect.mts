@@ -38,6 +38,14 @@ import type {RecordShapes, WrittenObject} from './record-shapes.mts';
 import type {TaggedRecord} from './tagged-records.mts';
 import {splitCallOf} from './list-split.mts';
 import {
+  declaredTypeOf,
+  nullableStartOf,
+  nullishOf,
+  valueLeaves,
+  writtenLeaves,
+} from './nullable-states.mts';
+import type {NullableStart} from './nullable-states.mts';
+import {
   bootCheckpoint,
   bootSlotOf,
   buildValueOf,
@@ -57,6 +65,8 @@ import {
   rethrowFoldLimit,
   HiddenField,
   RuntimeLeaf,
+  testable,
+  nullableObjects,
 } from './static-eval.mts';
 import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
@@ -68,6 +78,7 @@ import type {
   EffectRecord,
   FunctionNode,
   ItemStruct,
+  Presence,
   RecordState,
   Reducer,
   ScalarState,
@@ -843,6 +854,46 @@ function reducerOf(
 }
 
 /**
+ * The hidden slot saying whether a state that can hold null holds a value.
+ *
+ * @param name  The state's name.
+ * @param prefix  The storage prefix.
+ * @param start  How it starts.
+ * @param initialNode  What its initial value was written as.
+ *
+ * @returns The presence.
+ */
+function presenceOf(
+  name: string,
+  prefix: string,
+  start: NullableStart,
+  initialNode: t.Node | undefined,
+): Presence {
+  const state = scalarStateOf(
+    `${name}?`,
+    `${prefix}${name}?`,
+    undefined,
+    start.present,
+    undefined,
+    false,
+    null,
+  );
+  state.initialAt = initialNode?.loc?.start;
+  return {state, nullish: start.nullish};
+}
+
+/**
+ * Makes a whole-number slot hold fractions, as a value it is set to needs.
+ *
+ * @param state  The slot.
+ */
+function holdFractions(state: ScalarState | undefined): void {
+  if (state?.slotKind === 'int' && !state.isBoolean) {
+    state.slotKind = 'float';
+  }
+}
+
+/**
  * Collects a component's useState and useReducer declarations → state descriptors keyed by JS name (reads) and setter
  * name (writes): a useReducer's dispatch is its setter, and the state keeps its reducer. `prefix` namespaces the STORAGE so each inlined child instance gets its own slots: the
  * lookup keys stay the bare JS names (`count`), but the field / array / count derive from `slotName`
@@ -854,6 +905,7 @@ function reducerOf(
  * @param caps  The compile's caps.
  * @param prefix  The storage prefix: none for the App, `c<n>_` for an inlined instance.
  * @param program  The module, where a reducer may be declared.
+ * @param writes  Where the setters are called: by default the component's body.
  *
  * @returns The component's state table.
  */
@@ -863,6 +915,7 @@ export function collectState(
   caps: Caps,
   prefix = '',
   program?: t.Program,
+  writes: t.Node = functionBody,
 ): StateTable {
   // Index each state by its JS name and, when it has one, by its setter's name.
   const byName = new Map<string, StateRecord>();
@@ -976,22 +1029,49 @@ export function collectState(
         const initialValue = bootValue
           ? buildValueOf(bootValue)
           : initialArgument
-            ? evalStaticOrThrow(
-                initialArgument,
-                scope,
-                `AOT: the initial value of state "${name}" must be a compile-time constant`,
-                'useState(x) initial must be a literal or a constant expression (number, string, ' +
-                  'bool, or arithmetic over consts) — not a runtime value or function call.',
-              )
-            : 0;
+            ? nullishOf(initialArgument, scope) === 'undefined'
+              ? undefined
+              : evalStaticOrThrow(
+                  initialArgument,
+                  scope,
+                  `AOT: the initial value of state "${name}" must be a compile-time constant`,
+                  'useState(x) initial must be a literal or a constant expression (number, string, ' +
+                    'bool, or arithmetic over consts) — not a runtime value or function call.',
+                )
+            : // No argument is undefined where the type lets it be missing, and 0 otherwise.
+              declaredTypeOf(initializer)?.nullish.length
+              ? undefined
+              : 0;
+
+        // A state that starts as null, or is set to null, keeps whether it holds a value in a slot of its own.
+        const nullable = isHost
+          ? null
+          : nullableStartOf(
+              name,
+              initialValue,
+              declaredTypeOf(initializer) ??
+                (reducer ? declaredTypeOf(reducer.functionNode) : undefined),
+              initializer,
+              reducer
+                ? valueLeaves(reducer.functionNode)
+                : setter
+                  ? writtenLeaves(writes, setter)
+                  : [],
+              scope,
+            );
+        const startValue = nullable ? nullable.value : initialValue;
+        const presence = nullable
+          ? presenceOf(name, prefix, nullable, initialArgument)
+          : undefined;
+        if (presence) byName.set(`${name}?`, presence.state);
 
         // Object state → a record, a scalar slot per field, which reads of its name fold through.
-        if (!isHost && isObjectTree(initialValue)) {
+        if (!isHost && isObjectTree(startValue)) {
           let recordState: RecordState = recordStateOf(
             name,
             prefix,
             setter,
-            initialValue,
+            startValue,
             initialArgument,
           );
           // Objects written with other fields make it a tagged record of several shapes. A reducer writes the
@@ -1005,7 +1085,7 @@ export function collectState(
             ? recordShapesOf(
                 name,
                 setter,
-                flattenTree(initialValue),
+                flattenTree(startValue),
                 written,
                 reducer ? object => `return ${object}` : undefined,
               )
@@ -1021,6 +1101,13 @@ export function collectState(
             byName.set(`${name}.${shapes.key}`, recordState.tag!.state);
           }
           if (reducer) recordState.reducer = reducer;
+          if (presence) {
+            for (const key of nullable!.fractions) {
+              holdFractions(recordState.fields.get(key));
+            }
+            recordState.presence = presence;
+            nullableObjects.set(recordState.value, presence);
+          }
           for (const [key, field] of recordState.fields) {
             byName.set(`${name}.${key}`, field);
           }
@@ -1043,8 +1130,8 @@ export function collectState(
 
         // Refuse undefined, null and non-finite initials here; they would fold into nonsense with no location.
         if (
-          initialValue === undefined ||
-          initialValue === null ||
+          (!nullable && initialValue === undefined) ||
+          (!nullable && initialValue === null) ||
           (typeof initialValue === 'number' && !Number.isFinite(initialValue))
         ) {
           const error = aotError(
@@ -1057,15 +1144,20 @@ export function collectState(
           throw error;
         }
 
-        record = scalarStateOf(
+        const scalar = scalarStateOf(
           name,
           slotName,
           setter,
-          initialValue,
+          startValue,
           initialArgument,
           isHost,
           bootValue,
         );
+        if (presence) {
+          if (nullable!.fractions.has('')) holdFractions(scalar);
+          scalar.presence = presence;
+        }
+        record = scalar;
       }
 
       // Register the state for reads by name and for writes through its setter.
@@ -1104,7 +1196,7 @@ export function findReturnJSX(
       if (statement.type === 'IfStatement') {
         let testValue;
         try {
-          testValue = evalStatic(statement.test, scope, 'boot');
+          testValue = testable(evalStatic(statement.test, scope, 'boot'));
         } catch {
           throw new Error(
             'AOT: a top-level `if` in the component must have a compile-time-constant test (e.g. ' +
@@ -1149,7 +1241,7 @@ export function findReturnJSX(
 
     let testValue;
     try {
-      testValue = evalStatic(argument.test, scope, 'boot');
+      testValue = testable(evalStatic(argument.test, scope, 'boot'));
     } catch {
       throw new Error(
         'AOT: a ternary the component returns must have a compile-time-constant test (e.g. on the `screen` ' +

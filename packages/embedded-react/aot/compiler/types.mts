@@ -159,6 +159,19 @@ export interface ScalarState extends StateSlot {
   worked?: WorkedValue;
   /** A field that holds a stored callback, or none: the callbacks it can name. Its slot kind is 'int'. */
   callbacks?: CallbackSet;
+  /** It can hold null: whether it holds a value now. */
+  presence?: Presence;
+}
+
+/**
+ * Whether a state that can hold null holds a value. While it doesn't, its slots hold 0, '' or false, so a test of
+ * it, or a comparison, reads as JS does.
+ */
+export interface Presence {
+  /** The hidden slot: 1 while it holds a value. */
+  state: ScalarState;
+  /** The nullish values it is started or set with, which a strict comparison tells apart. */
+  nullish: Set<'null' | 'undefined'>;
 }
 
 /** How the update works out a value a memo or a helper loops for in render. */
@@ -235,6 +248,8 @@ export interface RecordState {
   reducer?: Reducer;
   /** A field of a class instance (see StateSlot). */
   field?: boolean;
+  /** It can hold null: whether it holds an object now. */
+  presence?: Presence;
 }
 
 /** A tagged record's shapes, told apart by a hidden slot holding the shape's index. */

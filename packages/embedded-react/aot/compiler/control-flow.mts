@@ -27,7 +27,12 @@ import {
 import {foldBoot, isBoot} from './boot.mts';
 import {hidesFunction} from './helper-values.mts';
 import {mergeBranchElements} from './branch-merge.mts';
-import {evalStatic, setBinding, withUndefined} from './static-eval.mts';
+import {
+  evalStatic,
+  setBinding,
+  testable,
+  withUndefined,
+} from './static-eval.mts';
 import {holdSame, shapeOf} from './typing.mts';
 import {
   foldRuntime,
@@ -1142,7 +1147,7 @@ function lowerBranch(
     // A test that folds picks its branch at build time; `&&` with a false test renders nothing.
     let folded: {value: unknown} | null;
     try {
-      folded = {value: evalStatic(testNode, scope, 'boot')};
+      folded = {value: testable(evalStatic(testNode, scope, 'boot'))};
     } catch {
       folded = null;
     }

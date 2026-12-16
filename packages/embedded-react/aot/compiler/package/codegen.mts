@@ -1452,23 +1452,24 @@ export class Codegen {
       if (
         part.kind !== 'literal' &&
         part.missing !== undefined &&
-        read &&
-        (read.field.optional || read.item.guarded)
+        (part.present || (read && (read.field.optional || read.item.guarded)))
       ) {
-        // A field that isn't there prints as JS prints undefined.
+        // A field that isn't there, or a state that holds null, prints as JS prints it.
         const otherwise = builder.label();
         const end = builder.label();
         builder.branch(
           'JF',
           otherwise,
-          this.itemPresent({
-            kind: 'itemPresent',
-            item: read.item,
-            fields: [read.field],
-            type: BOOL,
-          }),
+          part.present
+            ? this.condition(part.present)
+            : this.itemPresent({
+                kind: 'itemPresent',
+                item: read!.item,
+                fields: [read!.field],
+                type: BOOL,
+              }),
         );
-        this.text([{...part, missing: undefined}]);
+        this.text([{...part, missing: undefined, present: undefined}]);
         builder.branch('JMP', end);
         builder.place(otherwise);
         if (part.missing) {

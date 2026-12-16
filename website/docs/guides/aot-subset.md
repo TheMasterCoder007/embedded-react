@@ -101,6 +101,16 @@ while the code that breaks it is still one line.
   type no dispatch sends is dropped. A type picked at run time, `{type: up ? 'inc' : 'dec'}`, dispatches each action
   in a branch of its own. A `throw` a dispatch can reach is refused, as is an init function (the third argument).
   `dispatch` can't be passed to a component yet; pass a callback that calls it.
+- A state can start as `null` or `undefined`, be set to a number, a string, a boolean or an object of those, and be
+  cleared again: `useState<number | null>(null)`. Its kind comes from its TypeScript type (a reducer's from the type
+  it returns), or else from the constants it is set to; one that is only ever null is refused. It reads as JS reads
+  it in a test, `error && <Text>{error}</Text>` or `user ? user.name : 'none'`, a comparison, `picked === id` or
+  `picked === null`, with `??`, with `?.` on an object, `user?.name ?? 'none'`, in text and as an effect's
+  dependency. A strict test names the one nullish value it holds, so test one set to both with `== null`.
+  Arithmetic and `<` read a null number as 0, as JS does; one that can be undefined, or a null string, needs a
+  fallback first: `(count ?? 0) + 1`. An object that can be null is compared only with null; compare its fields with
+  `?.`. A state whose type allows null can be cleared from a child; without a type, a child's `null` is refused. A
+  list starts as `[]`, not null.
 - A custom hook, a `use…` function of the app, is inlined where it is called, so each call (and each instance
   of a component that calls it) has state of its own. Call it at the top of a component or another hook, as React
   requires. It returns once, at its end, and can't call itself. Its result can be destructured,
@@ -307,8 +317,9 @@ const counter = new Counter(2);
   `bus = new Bus()`.
 - Each field that is set gets a slot, typed from its starting value as a state is: a number, a boolean, a string,
   an object of those, or a list of them. It keeps that kind, and needs a starting value where it is declared or in
-  the constructor. A field nothing sets is a constant, which folds wherever a constant can go, a `StyleSheet`
-  included, and can hold an array.
+  the constructor. A field typed to allow null can start as one, `last: string | null = null`, and works as a state
+  that starts as null does. A field nothing sets is a constant, which folds wherever a constant can go, a
+  `StyleSheet` included, and can hold an array.
 - A field that holds an array of numbers, strings, booleans or flat objects is a list, with the list cap
   (`ER_AOT_LIST_CAP`) and rows that are fixed when it starts, as a list state's are. It takes `push(item)`, `pop()`,
   `shift()`, `splice(n, 1)`, `sort(…)`, `items[n] = item`, `items[n].done = true`, `length = n`, and being set to

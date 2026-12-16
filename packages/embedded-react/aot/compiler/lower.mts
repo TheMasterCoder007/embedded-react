@@ -65,6 +65,7 @@ import {lowerKeyboardConfig} from './keyboard.mts';
 import {itemValueAt} from './list-items.mts';
 import {normalizeUndefined, parseApp} from './parse.mts';
 import {collectNativeModules, optionalModulesOf} from './native-modules.mts';
+import {readValueTypes} from './nullable-states.mts';
 import type {NativeModule} from './native-modules.mts';
 import {inlineCustomHooks} from './custom-hooks.mts';
 import {lowerAsync} from './async.mts';
@@ -323,6 +324,7 @@ function lowerProgram(
   let nativeModules = new Map<string, NativeModule>();
   const {ast, layout} = parseApp(source, options, typed => {
     nativeModules = collectNativeModules(typed.program, options.nativeFiles);
+    readValueTypes(typed.program);
   });
   // A node's offsets count through every file, the entry first.
   setBootSource(layout.files.map(file => file.source).join(''));
