@@ -207,6 +207,27 @@ describe('a state whose type allows null', () => {
     );
   });
 
+  it.each([
+    'type Maybe = number | null;',
+    'type Maybe = (number | null);',
+    'type Id = number;\ntype Maybe = Id | null;',
+    'type Missing = null;\ntype Maybe = number | Missing;',
+  ])('keeps the slot when a type alias allows null: %s', alias => {
+    const source =
+      HEAD +
+      `${alias}\n` +
+      'function Picker({onPick}: {onPick: (id: Maybe) => void}) {\n' +
+      '  return <Pressable onPress={() => onPick(null)}><Text>-</Text></Pressable>;\n' +
+      '}\n' +
+      'export function App() {\n' +
+      '  const [picked, setPicked] = useState<Maybe>(5);\n' +
+      "  return <View><Picker onPick={id => setPicked(id)} /><Text>{picked ?? 'none'}</Text></View>;\n" +
+      '}\n';
+    const slots = slotsOf(source);
+    expect(slots.get('picked')?.initial).toBe(5);
+    expect(slots.get('picked?')?.initial).toBe(1);
+  });
+
   it('starts as undefined with no argument', () => {
     const slots = slotsOf(
       appOf('const [x, setX] = useState<number | undefined>();', ['setX(2)']),

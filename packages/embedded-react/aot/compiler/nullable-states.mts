@@ -158,7 +158,17 @@ function valueTypeOf(
           declarations,
           seen,
         );
-        if (key === null || type === null || nullableType(member)) return null;
+        if (
+          key === null ||
+          type === null ||
+          nullishOfType(
+            member.typeAnnotation?.typeAnnotation,
+            declarations,
+            seen,
+          ).size
+        ) {
+          return null;
+        }
         fields[key] = type;
       }
       return Object.keys(fields).length ? fields : null;
@@ -190,21 +200,47 @@ function valueTypeOf(
 }
 
 /**
- * Whether a property's type lets it hold null or undefined.
+ * The nullish values a type lets a value hold, through unions, parentheses and the program's type aliases.
  *
- * @param member  The property.
+ * @param node  The type.
+ * @param declarations  The program's interfaces and type aliases, by name.
+ * @param seen  The names being looked up, so a type that names itself stops.
  *
- * @returns Whether it does.
+ * @returns The nullish values.
  */
-function nullableType(member: t.TSPropertySignature): boolean {
-  const type = member.typeAnnotation?.typeAnnotation;
-  return (
-    type?.type === 'TSUnionType' &&
-    type.types.some(
-      each =>
-        each.type === 'TSNullKeyword' || each.type === 'TSUndefinedKeyword',
-    )
-  );
+function nullishOfType(
+  node: t.Node | null | undefined,
+  declarations: Map<string, t.Node>,
+  seen: Set<string> = new Set(),
+): Set<Nullish> {
+  const nullish = new Set<Nullish>();
+  const visit = (type: t.Node | null | undefined): void => {
+    if (!type) return;
+    if (type.type === 'TSNullKeyword') nullish.add('null');
+    else if (type.type === 'TSUndefinedKeyword') nullish.add('undefined');
+    else if (type.type === 'TSUnionType') type.types.forEach(visit);
+    else if (type.type === 'TSParenthesizedType') visit(type.typeAnnotation);
+    else if (
+      type.type === 'TSTypeReference' &&
+      type.typeName.type === 'Identifier' &&
+      !type.typeParameters
+    ) {
+      const name = type.typeName.name;
+      const declaration = declarations.get(name);
+      if (
+        declaration?.type !== 'TSTypeAliasDeclaration' ||
+        declaration.typeParameters ||
+        seen.has(name)
+      ) {
+        return;
+      }
+      seen.add(name);
+      visit(declaration.typeAnnotation);
+      seen.delete(name);
+    }
+  };
+  visit(node);
+  return nullish;
 }
 
 /**
@@ -217,17 +253,9 @@ export function readValueTypes(program: t.Program): void {
   const declarations = new Map<string, t.Node>();
   const note = (node: t.Node, type: t.Node | null | undefined) => {
     if (!type) return;
-    const members = type.type === 'TSUnionType' ? type.types : [type];
     const declared: DeclaredType = {
       type: valueTypeOf(type, declarations),
-      nullish: [
-        ...(members.some(member => member.type === 'TSNullKeyword')
-          ? ['null' as const]
-          : []),
-        ...(members.some(member => member.type === 'TSUndefinedKeyword')
-          ? ['undefined' as const]
-          : []),
-      ],
+      nullish: [...nullishOfType(type, declarations)].sort(),
     };
     node.extra = {...node.extra, valueType: declared};
   };
