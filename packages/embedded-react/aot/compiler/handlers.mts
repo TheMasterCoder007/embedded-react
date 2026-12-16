@@ -116,7 +116,7 @@ import {
   knownTest,
   statePresenceOf,
 } from './expressions.mts';
-import {nullishOf, valueLeaves} from './nullable-states.mts';
+import {nullishOf, splitFallback} from './nullable-states.mts';
 import {isFn} from './collect.mts';
 import {keepingStates, readingLatest} from './kept-states.mts';
 import {
@@ -3156,7 +3156,8 @@ function lowerNullableSet(
     (node.type === 'ConditionalExpression' &&
       (canBeMissing(node.consequent) || canBeMissing(node.alternate))) ||
     (node.type === 'LogicalExpression' &&
-      (canBeMissing(node.left) || canBeMissing(node.right)));
+      ((node.operator !== '??' && canBeMissing(node.left)) ||
+        canBeMissing(node.right)));
 
   // A choice between values, one of which can be missing, sets the one it picks.
   const choice =
@@ -3207,46 +3208,34 @@ function lowerNullableSet(
     ];
   }
 
-  // `source ?? fallback`, where the fallback can be missing too: the source while it holds a value.
-  if (
-    valueNode.type === 'LogicalExpression' &&
-    valueNode.operator === '??' &&
-    canBeMissing(valueNode.right)
-  ) {
+  if (valueNode.type === 'LogicalExpression' && valueNode.operator === '??') {
+    // `(a && b) ?? fallback` and the like set the fallback down each branch.
+    const split = splitFallback(valueNode, canBeMissing);
+    if (split) return lowerNullableSet(target, split, environment);
+
+    // `source ?? fallback`, where the fallback can be missing too: the source while it holds a value.
     const {left, right} = valueNode;
-    const sourcePresent = statePresenceOf(left, environment);
-    if (sourcePresent) {
-      return [
-        {
-          kind: 'if',
-          test: sourcePresent,
-          consequent: lowerNullableSet(target, left, environment),
-          alternate: lowerNullableSet(target, right, environment),
-        },
-      ];
-    }
-    if (isNullish(left)) return lowerNullableSet(target, right, environment);
-    if (!canBeMissing(left)) return lowerNullableSet(target, left, environment);
-    if (left.type === 'ConditionalExpression') {
-      // `(test ? a : b) ?? fallback` sets `a ?? fallback` or `b ?? fallback`.
-      const orFallback = (side: t.Expression): t.LogicalExpression => ({
-        ...valueNode,
-        left: side,
-      });
-      return lowerNullableSet(
-        target,
-        {
-          ...left,
-          consequent: orFallback(left.consequent),
-          alternate: orFallback(left.alternate),
-        },
-        environment,
+    if (canBeMissing(right)) {
+      const sourcePresent = statePresenceOf(left, environment);
+      if (sourcePresent) {
+        return [
+          {
+            kind: 'if',
+            test: sourcePresent,
+            consequent: lowerNullableSet(target, left, environment),
+            alternate: lowerNullableSet(target, right, environment),
+          },
+        ];
+      }
+      if (isNullish(left)) return lowerNullableSet(target, right, environment);
+      if (!canBeMissing(left)) {
+        return lowerNullableSet(target, left, environment);
+      }
+      throw aotError(
+        `AOT: state "${target.name}" is set to a ?? that can't tell when its left side is null`,
+        'write it as a ternary: x !== null ? x : fallback.',
       );
     }
-    throw aotError(
-      `AOT: state "${target.name}" is set to a ?? that can't tell when its left side is null`,
-      'write it as a ternary: x !== null ? x : fallback.',
-    );
   }
 
   const present = statePresenceOf(valueNode, environment);

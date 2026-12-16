@@ -136,6 +136,7 @@ import type {
   IrTextValue,
 } from './ir/text.mts';
 import {TEXT_END} from './ir/text.mts';
+import {splitFallback} from './nullable-states.mts';
 import {
   BOOL,
   FLOAT,
@@ -2124,6 +2125,32 @@ function presenceOf(node: t.Node, environment: Env): IrExpr | null {
 }
 
 /**
+ * Whether an expression can be null or undefined: a constant one, a state or field that can hold one, or a branch of
+ * a choice that can.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns Whether it can.
+ */
+function canBeMissing(node: t.Node, environment: Env): boolean {
+  if (isNullish(node, environment) || presenceOf(node, environment)) {
+    return true;
+  }
+  if (node.type === 'ConditionalExpression') {
+    return (
+      canBeMissing(node.consequent, environment) ||
+      canBeMissing(node.alternate, environment)
+    );
+  }
+  return (
+    node.type === 'LogicalExpression' &&
+    ((node.operator !== '??' && canBeMissing(node.left, environment)) ||
+      canBeMissing(node.right, environment))
+  );
+}
+
+/**
  * Whether an expression is null or undefined, as a constant.
  *
  * @param node  The expression.
@@ -2234,7 +2261,9 @@ function refuseNullableMath(node: t.BinaryExpression, environment: Env): void {
     throw aotError(
       canBeUndefined
         ? `AOT: "${name}" can be undefined, which "${node.operator}" doesn't read as 0`
-        : `AOT: "${name}" can be null, which "${node.operator}" doesn't read as a string`,
+        : node.operator === '+'
+          ? `AOT: "${name}" can be null, which "+" adds as a number instead of joining as text`
+          : `AOT: "${name}" can be null, which "${node.operator}" doesn't read as a string`,
       `give it a fallback first, such as (${name} ?? ${read.isNumber || canBeUndefined ? '0' : "''"}).`,
     );
   }
@@ -2869,6 +2898,11 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       if (picked) throw picked;
       // `a ?? b`: b where a is a list item's field that isn't there; a value that is always there is a.
       if (node.operator === '??') {
+        // `(a && b) ?? c` and the like: the fallback down each branch.
+        const split = splitFallback(node, value =>
+          canBeMissing(value, environment),
+        );
+        if (split) return operand(split);
         const present = presenceOf(node.left, environment);
         if (present) {
           return {
@@ -4210,6 +4244,10 @@ function lowerTextParts(
 
   // `picked ?? 'none'`: the value while the state holds one, else the fallback, each printed as JS prints it.
   if (node.type === 'LogicalExpression' && node.operator === '??') {
+    const split = splitFallback(node, value =>
+      canBeMissing(value, environment),
+    );
+    if (split) return lowerTextParts(split, environment, scope, isOperand);
     const fallback = nullableFallback(node, environment, scope, isOperand);
     if (fallback) return fallback;
   }
@@ -4324,8 +4362,9 @@ function lowerTextParts(
       : {isString: false, parts: [{kind: 'literal', text: ''}]};
   }
 
+  // A string that can be null isn't surely one, so `+` beside a number adds, as JS would, and is refused.
   return {
-    isString: shapeOf(value) === 'string',
+    isString: shapeOf(value) === 'string' && !nullable,
     parts: [{kind: 'value', value, ...missing}],
   };
 }
@@ -4356,19 +4395,62 @@ function nullableFallback(
     return null;
   }
   if (!['string', 'number', 'boolean'].includes(typeof fallback)) return null;
+  const missingText = isOperand ? String(fallback) : jsxChildText(fallback);
   // Its missing text is the fallback's, so it is lowered as a child, which prints nothing for null.
   const left = lowerTextParts(node.left, environment, scope);
   const [part] = left.parts;
+  if (part?.kind === 'literal' && left.parts.length === 1 && !part.text) {
+    // A boolean: nothing as a child, its word as an operand, and the fallback while it is missing.
+    const text = (value: string): t.StringLiteral => ({
+      type: 'StringLiteral',
+      value,
+      loc: node.loc,
+      start: node.start,
+      end: node.end,
+      leadingComments: null,
+      innerComments: null,
+      trailingComments: null,
+    });
+    const shown: t.Expression = isOperand
+      ? ({
+          ...node,
+          type: 'ConditionalExpression',
+          test: node.left,
+          consequent: text('true'),
+          alternate: text('false'),
+        } as unknown as t.ConditionalExpression)
+      : text('');
+    const choice = {
+      ...node,
+      type: 'ConditionalExpression',
+      test: {
+        ...node,
+        type: 'BinaryExpression',
+        operator: '!=',
+        left: node.left,
+        right: {...text(''), type: 'NullLiteral'},
+      },
+      consequent: shown,
+      alternate: text(missingText),
+    } as unknown as t.ConditionalExpression;
+    return {
+      ...lowerTextParts(choice, environment, scope, isOperand),
+      isString: false,
+    };
+  }
   if (left.parts.length !== 1 || part.kind === 'literal' || !part.present) {
     return null;
   }
   // A string only when both sides are, so a `+` joins it only beside another string.
   return {
-    isString: left.isString && typeof fallback === 'string',
+    isString:
+      part.kind === 'value' &&
+      shapeOf(part.value) === 'string' &&
+      typeof fallback === 'string',
     parts: [
       {
         ...part,
-        missing: isOperand ? String(fallback) : jsxChildText(fallback),
+        missing: missingText,
       },
     ],
   };

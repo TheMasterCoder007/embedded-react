@@ -491,6 +491,28 @@ describe('a state that starts as null is refused', () => {
     },
   );
 
+  it('when a string that can be null is added to anything but a string', () => {
+    const source = (shown: string) =>
+      appOf(
+        'const [x, setX] = useState<string | null>(null);',
+        ["setX('a')"],
+        `<Text>{${shown}}</Text>`,
+      );
+    for (const shown of ['x + 1', 'x + x', '1 + x']) {
+      expect(failure(source(shown))).toContain(
+        'AOT: "x" can be null, which "+" adds as a number instead of joining as text',
+      );
+    }
+    for (const shown of [
+      "'s ' + x",
+      "x + '!'",
+      "(x ?? '') + 1",
+      "'s ' + x + 1",
+    ]) {
+      expect(() => compilePackage(source(shown), 'app', TSX)).not.toThrow();
+    }
+  });
+
   it('accepts arithmetic and ordering on a number that is only null', () => {
     const source = appOf(
       'const [x, setX] = useState<number | null>(null);\n  const [y, setY] = useState<number | undefined>(undefined);',
@@ -500,19 +522,21 @@ describe('a state that starts as null is refused', () => {
     expect(() => compilePackage(source, 'app', TSX)).not.toThrow();
   });
 
-  it("when it is set to a ?? that can't tell when its left side is null", () => {
+  it('accepts a ?? whose left side is a choice that can be null', () => {
     const source = (value: string) =>
       appOf(
         'const [p, setP] = useState<number | null>(null);\n  const [q, setQ] = useState<number | null>(null);\n  const [x, setX] = useState<number | null>(null);',
         ['setP(1)', 'setQ(2)', `setX(${value})`],
-        "<Text>{x ?? 'n'}</Text>",
+        value.includes('??')
+          ? `<Text>{x ?? 'n'} {${value}}</Text>`
+          : "<Text>{x ?? 'n'}</Text>",
       );
-    expect(failure(source('(p && 1) ?? q'))).toContain(
-      'AOT: state "x" is set to a ?? that can\'t tell when its left side is null',
-    );
     for (const value of [
       'p ?? q',
+      '(p && 1) ?? q',
+      '(p || q) ?? 3',
       '(p === 1 ? null : 3) ?? q',
+      'p ?? q ?? 4',
       'p || q',
       'p && q',
     ]) {

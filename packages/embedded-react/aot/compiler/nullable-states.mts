@@ -407,6 +407,57 @@ export function writtenLeaves(root: t.Node, setter: string): t.Node[] {
 }
 
 /**
+ * `left ?? fallback`, where the left side is a choice that can be missing, as a choice of fallbacks: a ternary or
+ * `&&`/`||` becomes a ternary with the fallback on each side, and `(a ?? b) ?? fallback` becomes
+ * `a ?? (b ?? fallback)`.
+ *
+ * @param node  The `??`.
+ * @param canBeMissing  Whether a value can be null or undefined.
+ *
+ * @returns The rewritten expression, or null when the left side is no such choice.
+ */
+export function splitFallback(
+  node: t.LogicalExpression,
+  canBeMissing: (value: t.Node) => boolean,
+): t.Expression | null {
+  const {left} = node;
+  if (
+    (left.type !== 'ConditionalExpression' &&
+      left.type !== 'LogicalExpression') ||
+    !canBeMissing(left)
+  ) {
+    return null;
+  }
+  const orFallback = (side: t.Expression): t.LogicalExpression => ({
+    ...node,
+    left: side,
+  });
+  if (left.type === 'ConditionalExpression') {
+    return {
+      ...left,
+      consequent: orFallback(left.consequent),
+      alternate: orFallback(left.alternate),
+    };
+  }
+  if (left.operator === '??') return {...left, right: orFallback(left.right)};
+  // `&&` gives its left side when that is falsy, `||` when it is truthy.
+  const kept = orFallback(left.left);
+  const other = orFallback(left.right);
+  return {
+    type: 'ConditionalExpression',
+    test: left.left,
+    consequent: left.operator === '&&' ? other : kept,
+    alternate: left.operator === '&&' ? kept : other,
+    loc: left.loc,
+    start: left.start,
+    end: left.end,
+    leadingComments: null,
+    innerComments: null,
+    trailingComments: null,
+  } as t.ConditionalExpression;
+}
+
+/**
  * Whether a node binds a name of its own for everything inside it: a function's parameter, a declaration in a block,
  * a loop's variable or a caught error.
  *

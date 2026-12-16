@@ -16,8 +16,8 @@
 
 // A number and an object that start as null, read every way from every place they reach: the state, a const, a
 // prop, a child's own state, a class field and an effect, plus names that hide them, and copied into other states
-// through a ternary, `&&`, `||` and `??`. Each row prints one letter per use, so a frame that differs from Flow A's
-// names the place and the use.
+// through a ternary, `&&`, `||` and `??`; and a boolean that starts as null. Each row prints one letter per use, so
+// a frame that differs from Flow A's names the place and the use.
 
 import {useEffect, useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'embedded-react';
@@ -79,6 +79,8 @@ export function App() {
   const [copyB, setCopyB] = useState<number | null>(5);
   const [copyC, setCopyC] = useState<number | null>(5);
   const [copyD, setCopyD] = useState<number | null>(5);
+  const [copyE, setCopyE] = useState<number | null>(5);
+  const [flag, setFlag] = useState<boolean | null>(null);
   const alias = picked;
 
   useEffect(() => {
@@ -96,6 +98,7 @@ export function App() {
     setCopyB(picked && 1);
     setCopyC(picked || null);
     setCopyD((picked === 2 ? 4 : null) ?? picked);
+    setCopyE((picked && 1) ?? 2);
     {
       const picked: number = 4;
       setHidden(
@@ -106,6 +109,7 @@ export function App() {
 
   const pick = (value: number | null) => {
     setPicked(value);
+    setFlag(value === null ? null : value > 0);
     setUser(value === null ? null : {name: value ? 'Bo' : 'Al', age: value});
     store.keep(value, value === null ? null : {name: 'St', age: value});
   };
@@ -145,7 +149,12 @@ export function App() {
       <Text style={styles.text}>effect {line}</Text>
       <Text style={styles.text}>hidden {hidden}</Text>
       <Text style={styles.text}>
-        copy {copyA ?? 'n'} {copyB ?? 'n'} {copyC ?? 'n'} {copyD ?? 'n'}
+        copy {copyA ?? 'n'} {copyB ?? 'n'} {copyC ?? 'n'} {copyD ?? 'n'}{' '}
+        {copyE ?? 'n'}
+      </Text>
+      <Text style={styles.text}>
+        or {(picked && 1) ?? 2} {(picked || null) ?? 6} {picked ?? copyE ?? 3}{' '}
+        flag {flag ?? 0}.{flag ?? 'f'} {'w ' + (flag ?? 'n')}
       </Text>
       {[5].map(picked => (
         <Text key={picked} style={styles.text}>
