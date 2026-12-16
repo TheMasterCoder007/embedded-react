@@ -2908,7 +2908,11 @@ function lowerHandlerExprImpl(
     targetState.kind === 'record' &&
     (targetState.reducer || isFn(setterArgument))
   ) {
-    const slots = [...targetState.fields.values(), targetState.tag?.state];
+    const slots = [
+      ...targetState.fields.values(),
+      targetState.tag?.state,
+      targetState.presence?.state,
+    ];
     return readingLatest(
       lowerSetter(setterCall, targetState, environment, state, context),
       new Set(slots.filter(slot => slot !== undefined)),

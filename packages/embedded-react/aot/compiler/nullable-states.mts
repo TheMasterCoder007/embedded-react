@@ -61,22 +61,6 @@ export interface NullableStart {
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
- - Constants
- ---------------------------------------------------------------------------------------------------------------------*/
-
-// Keys that never hold child AST nodes.
-const SKIP_KEYS = new Set([
-  'loc',
-  'start',
-  'end',
-  'range',
-  'extra',
-  'leadingComments',
-  'trailingComments',
-  'innerComments',
-]);
-
-/*----------------------------------------------------------------------------------------------------------------------
  - Implementation
  ---------------------------------------------------------------------------------------------------------------------*/
 
@@ -251,56 +235,54 @@ function nullishOfType(
  * @param program  The program, still typed.
  */
 export function readValueTypes(program: t.Program): void {
+  // One walk finds the type declarations and the places a type is written; a type can be declared after its use,
+  // so the places are noted once the walk is done.
   const declarations = new Map<string, t.Node>();
-  const note = (node: t.Node, type: t.Node | null | undefined) => {
-    if (!type) return;
+  const written: [t.Node, t.Node][] = [];
+  const walk = (node: t.Node | null | undefined): void => {
+    if (!node) return;
+    if (
+      (node.type === 'TSInterfaceDeclaration' ||
+        node.type === 'TSTypeAliasDeclaration') &&
+      !declarations.has(node.id.name)
+    ) {
+      declarations.set(node.id.name, node);
+    } else if (
+      node.type === 'CallExpression' &&
+      node.typeParameters?.params.length === 1
+    ) {
+      written.push([node, node.typeParameters.params[0]]);
+    } else if (
+      (node.type === 'ClassProperty' || node.type === 'ClassPrivateProperty') &&
+      node.typeAnnotation?.type === 'TSTypeAnnotation'
+    ) {
+      written.push([node, node.typeAnnotation.typeAnnotation]);
+    } else if (
+      (node.type === 'FunctionDeclaration' ||
+        node.type === 'FunctionExpression' ||
+        node.type === 'ArrowFunctionExpression') &&
+      node.returnType?.type === 'TSTypeAnnotation'
+    ) {
+      // A reducer's state takes the type it returns.
+      written.push([node, node.returnType.typeAnnotation]);
+    }
+    for (const key of types.VISITOR_KEYS[node.type] ?? []) {
+      const child = (node as unknown as Record<string, unknown>)[key];
+      if (Array.isArray(child)) {
+        for (const each of child) walk(each as t.Node | null);
+      } else if (child && typeof child === 'object') {
+        walk(child as t.Node);
+      }
+    }
+  };
+  walk(program);
+  for (const [node, type] of written) {
     const declared: DeclaredType = {
       type: valueTypeOf(type, declarations),
       nullish: [...nullishOfType(type, declarations)].sort(),
     };
     node.extra = {...node.extra, valueType: declared};
-  };
-  const walk = (node: unknown, collect: boolean): void => {
-    if (Array.isArray(node)) {
-      node.forEach(each => walk(each, collect));
-      return;
-    }
-    if (typeof node !== 'object' || node === null) return;
-    const astNode = node as t.Node;
-    if (collect) {
-      if (
-        (astNode.type === 'TSInterfaceDeclaration' ||
-          astNode.type === 'TSTypeAliasDeclaration') &&
-        !declarations.has(astNode.id.name)
-      ) {
-        declarations.set(astNode.id.name, astNode);
-      }
-    } else if (
-      astNode.type === 'CallExpression' &&
-      astNode.typeParameters?.params.length === 1
-    ) {
-      note(astNode, astNode.typeParameters.params[0]);
-    } else if (
-      (astNode.type === 'ClassProperty' ||
-        astNode.type === 'ClassPrivateProperty') &&
-      astNode.typeAnnotation?.type === 'TSTypeAnnotation'
-    ) {
-      note(astNode, astNode.typeAnnotation.typeAnnotation);
-    } else if (
-      (astNode.type === 'FunctionDeclaration' ||
-        astNode.type === 'FunctionExpression' ||
-        astNode.type === 'ArrowFunctionExpression') &&
-      astNode.returnType?.type === 'TSTypeAnnotation'
-    ) {
-      // A reducer's state takes the type it returns.
-      note(astNode, astNode.returnType.typeAnnotation);
-    }
-    for (const [key, child] of Object.entries(astNode)) {
-      if (!SKIP_KEYS.has(key)) walk(child, collect);
-    }
-  };
-  walk(program, true);
-  walk(program, false);
+  }
 }
 
 /**
@@ -379,27 +361,27 @@ export function valueLeaves(node: t.Node): t.Node[] {
  */
 export function writtenLeaves(root: t.Node, setter: string): t.Node[] {
   const leaves: t.Node[] = [];
-  const walk = (node: unknown): void => {
-    if (Array.isArray(node)) {
-      node.forEach(walk);
-      return;
-    }
-    if (typeof node !== 'object' || node === null) return;
-    const astNode = node as t.Node;
+  const walk = (node: t.Node | null | undefined): void => {
+    if (!node) return;
     // A function, block or loop that names its own binding the setter's name calls that, not the setter.
-    if (astNode !== root && rebinds(astNode, setter)) return;
+    if (node !== root && rebinds(node, setter)) return;
     if (
-      astNode.type === 'CallExpression' &&
-      astNode.callee.type === 'Identifier' &&
-      astNode.callee.name === setter &&
-      astNode.arguments[0] &&
-      astNode.arguments[0].type !== 'SpreadElement' &&
-      astNode.arguments[0].type !== 'ArgumentPlaceholder'
+      node.type === 'CallExpression' &&
+      node.callee.type === 'Identifier' &&
+      node.callee.name === setter &&
+      node.arguments[0] &&
+      node.arguments[0].type !== 'SpreadElement' &&
+      node.arguments[0].type !== 'ArgumentPlaceholder'
     ) {
-      leaves.push(...valueLeaves(astNode.arguments[0]));
+      leaves.push(...valueLeaves(node.arguments[0]));
     }
-    for (const [key, child] of Object.entries(astNode)) {
-      if (!SKIP_KEYS.has(key)) walk(child);
+    for (const key of types.VISITOR_KEYS[node.type] ?? []) {
+      const child = (node as unknown as Record<string, unknown>)[key];
+      if (Array.isArray(child)) {
+        for (const each of child) walk(each as t.Node | null);
+      } else if (child && typeof child === 'object') {
+        walk(child as t.Node);
+      }
     }
   };
   walk(root);
