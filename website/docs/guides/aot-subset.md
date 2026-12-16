@@ -313,7 +313,8 @@ const counter = new Counter(2);
   (`ER_AOT_LIST_CAP`) and rows that are fixed when it starts, as a list state's are. It takes `push(item)`, `pop()`,
   `shift()`, `splice(n, 1)`, `sort(…)`, `items[n] = item`, `items[n].done = true`, `length = n`, and being set to
   anything a list state's setter takes: `this.todos = this.todos.filter(todo => !todo.done)`. Each change is a
-  statement of its own. A full list drops the item and logs the limit to raise.
+  statement of its own. A full list drops the item and logs the limit to raise. `items[n] = item` replaces an item
+  that is there: past the end it stops the app, as `with` does, where JS would grow the array.
 - Render reads a list field as it reads a list state: `map`, `filter`, a sort, `length` and `items[i]`.
 - A field that starts as `[]` holds values when values are added to it, and its rows are worked out from them, so
   the compiler must be able to tell each one's kind: a literal, a state, a constant, another field, a method's

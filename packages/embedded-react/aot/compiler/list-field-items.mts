@@ -349,7 +349,7 @@ function instancesOf(
 }
 
 /**
- * The items a list's new value adds: those after `...list` in `[...list, item]`.
+ * The items a list's new value adds: those after `...list` in `[...list, item]`, or the one `with(n, item)` puts in.
  *
  * @param value  The new value.
  * @param key  The list's name.
@@ -363,6 +363,19 @@ function newItemsOf(
   path: NodePath,
 ): Placed[] {
   const node = value && unwrapped(value);
+  // `store::todos.with(n, todo)`: an item replaced.
+  if (
+    node?.type === 'CallExpression' &&
+    node.callee.type === 'MemberExpression' &&
+    !node.callee.computed &&
+    node.callee.object.type === 'Identifier' &&
+    node.callee.object.name === key &&
+    node.callee.property.type === 'Identifier' &&
+    node.callee.property.name === 'with' &&
+    node.arguments[1]
+  ) {
+    return [{node: node.arguments[1], path}];
+  }
   if (node?.type !== 'ArrayExpression') return [];
   return node.elements.flatMap(element => {
     if (!element) return [];
@@ -454,10 +467,13 @@ function samplesOf(
       if (node.operator === '!') return value(false);
       if (node.operator === 'typeof') return value('');
       if (node.operator === '-' || node.operator === '+') {
+        // A number keeps its kind; anything else gives a number whose kind can't be told.
         const operand = valueOf(node.argument);
-        return operand && typeof operand.value === 'number'
-          ? value(-operand.value)
-          : value(0);
+        if (operand && typeof operand.value === 'number') {
+          return value(operand.value);
+        }
+        if (operand && typeof operand.value === 'boolean') return value(0);
+        return [...value(0), ...unknown];
       }
       return unknown;
     case 'BinaryExpression': {

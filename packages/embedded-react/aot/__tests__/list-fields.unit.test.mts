@@ -299,6 +299,46 @@ describe('a field that starts as []', () => {
     );
   });
 
+  it('reads an item set by index', () => {
+    expect(
+      listOf(
+        emptyFieldApp('store.add(1); store.add(2.5);', 'this.items[0] = item;'),
+        'store.items',
+      ).struct.fields[0].kind,
+    ).toBe('float');
+    expect(
+      failure(
+        emptyFieldApp(
+          'store.add(1); pick(null);',
+          'this.items.push(1); this.items[0] = item;',
+          '  const pick = (event) => store.add(event.x);\n',
+        ),
+      ),
+    ).toContain(
+      'AOT: can\'t tell what an item added to field "store.items" holds',
+    );
+  });
+
+  it('keeps the kind of a number a sign is put on', () => {
+    expect(
+      listOf(
+        emptyFieldApp('store.add(2.5);', 'this.items.push(-item);'),
+        'store.items',
+      ).struct.fields[0].kind,
+    ).toBe('float');
+    expect(
+      failure(
+        emptyFieldApp(
+          'store.add(1); pick(null);',
+          'this.items.push(-item);',
+          '  const pick = (event) => store.add(event.x);\n',
+        ),
+      ),
+    ).toContain(
+      'AOT: can\'t tell what an item added to field "store.items" holds',
+    );
+  });
+
   it("reads a prop's method calls from the instance the prop is given", () => {
     const source =
       HEAD +
