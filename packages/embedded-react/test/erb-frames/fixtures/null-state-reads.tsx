@@ -16,12 +16,14 @@
 
 // A number and an object that start as null, read every way from every place they reach: the state, a const, a
 // prop, a child's own state, a class field and an effect, plus names that hide them, and copied into other states
-// through a ternary, `&&`, `||` and `??`; a boolean that starts as null and a number with no initial value. An
-// updater reads the object as just set. Each row prints one letter per use, so a frame that differs from Flow A's
-// names the place and the use.
+// through a ternary, `&&`, `||` and `??`; a boolean that starts as null, a number with no initial value and one
+// that starts from the screen. An updater reads the object as just set. Each row prints one letter per use, so a
+// frame that differs from Flow A's names the place and the use.
 
 import {useEffect, useState} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'embedded-react';
+import {Dimensions, Pressable, StyleSheet, Text, View} from 'embedded-react';
+
+const screen = Dimensions.get('window');
 
 interface User {
   name: string;
@@ -83,6 +85,7 @@ export function App() {
   const [copyE, setCopyE] = useState<number | null>(5);
   const [flag, setFlag] = useState<boolean | null>(null);
   const [later, setLater] = useState<number | null>();
+  const [wide, setWide] = useState<number | null>(screen.width / 2);
   const alias = picked;
 
   useEffect(() => {
@@ -113,6 +116,7 @@ export function App() {
     setPicked(value);
     setFlag(value === null ? null : value > 0);
     setLater(value ?? undefined);
+    setWide(value === 2 ? null : screen.width / 2);
     setUser(value === null ? null : {name: value ? 'Bo' : 'Al', age: value});
     setUser(previous => previous && {...previous, age: previous.age + 1});
     store.keep(value, value === null ? null : {name: 'St', age: value});
@@ -163,7 +167,7 @@ export function App() {
       <Text style={styles.text}>
         both [{picked ?? copyC}] [{'q ' + (picked ?? copyC)}] [
         {flag ? picked : copyC}] later {later ?? 'u'}
-        {later == null ? 'E' : 'v'}
+        {later == null ? 'E' : 'v'} wide {wide ?? 'n'}
       </Text>
       {[5].map(picked => (
         <Text key={picked} style={styles.text}>

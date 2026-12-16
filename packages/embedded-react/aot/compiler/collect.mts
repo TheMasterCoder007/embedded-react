@@ -1044,22 +1044,21 @@ export function collectState(
               : 0;
 
         // A state that starts as null, or is set to null, keeps whether it holds a value in a slot of its own.
-        const nullable =
-          isHost || bootValue
-            ? null
-            : nullableStartOf(
-                name,
-                initialValue,
-                declaredTypeOf(initializer) ??
-                  (reducer ? declaredTypeOf(reducer.functionNode) : undefined),
-                initializer,
-                reducer
-                  ? valueLeaves(reducer.functionNode)
-                  : setter
-                    ? writtenLeaves(writes, setter)
-                    : [],
-                scope,
-              );
+        const nullable = isHost
+          ? null
+          : nullableStartOf(
+              name,
+              initialValue,
+              declaredTypeOf(initializer) ??
+                (reducer ? declaredTypeOf(reducer.functionNode) : undefined),
+              initializer,
+              reducer
+                ? valueLeaves(reducer.functionNode)
+                : setter
+                  ? writtenLeaves(writes, setter)
+                  : [],
+              scope,
+            );
         const startValue = nullable ? nullable.value : initialValue;
         const presence = nullable
           ? presenceOf(name, prefix, nullable, initialArgument)

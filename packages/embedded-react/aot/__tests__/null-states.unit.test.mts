@@ -526,6 +526,16 @@ describe('a state that starts as null is refused', () => {
     expect(() => compilePackage(source("x ?? 'u'"), 'app', TSX)).not.toThrow();
   });
 
+  it('keeps a null slot for a state that starts from the screen', () => {
+    const source = appOf(
+      'const [x, setX] = useState<number | null>(screen.width / 2);',
+      ['setX(null)', 'setX(5)'],
+      "<Text>{x ?? 'n'}</Text>",
+      "const screen = Dimensions.get('window');\n",
+    ).replace('{Pressable, Text, View}', '{Dimensions, Pressable, Text, View}');
+    expect(slotsOf(source).has('x?')).toBe(true);
+  });
+
   it('when an effect depends on a state set to both null and undefined', () => {
     const source = (type: string, value: string) =>
       appOf(
