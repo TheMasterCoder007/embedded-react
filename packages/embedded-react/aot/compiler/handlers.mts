@@ -114,6 +114,7 @@ import {
   lowerLogText,
   buildsText,
   knownTest,
+  eitherNullishOf,
   statePresenceOf,
 } from './expressions.mts';
 import {nullishOf, splitFallback} from './nullable-states.mts';
@@ -4449,6 +4450,13 @@ export function lowerEffect(
     }
 
     // A state that can hold null changes when it gains or loses a value, which its slots alone don't show.
+    const either = eitherNullishOf(dependencyNode, environment);
+    if (either) {
+      throw aotError(
+        `AOT: "${either}" is set to both null and undefined, which an effect can't tell apart`,
+        'set it to only one of them, or depend on a value that is always there.',
+      );
+    }
     const present = statePresenceOf(dependencyNode, environment);
     return present ? [dependencyExpression, present] : [dependencyExpression];
   });

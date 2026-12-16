@@ -16,8 +16,9 @@
 
 // A number and an object that start as null, read every way from every place they reach: the state, a const, a
 // prop, a child's own state, a class field and an effect, plus names that hide them, and copied into other states
-// through a ternary, `&&`, `||` and `??`; and a boolean that starts as null. An updater reads the object as just
-// set. Each row prints one letter per use, so a frame that differs from Flow A's names the place and the use.
+// through a ternary, `&&`, `||` and `??`; a boolean that starts as null and a number with no initial value. An
+// updater reads the object as just set. Each row prints one letter per use, so a frame that differs from Flow A's
+// names the place and the use.
 
 import {useEffect, useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'embedded-react';
@@ -81,6 +82,7 @@ export function App() {
   const [copyD, setCopyD] = useState<number | null>(5);
   const [copyE, setCopyE] = useState<number | null>(5);
   const [flag, setFlag] = useState<boolean | null>(null);
+  const [later, setLater] = useState<number | null>();
   const alias = picked;
 
   useEffect(() => {
@@ -110,6 +112,7 @@ export function App() {
   const pick = (value: number | null) => {
     setPicked(value);
     setFlag(value === null ? null : value > 0);
+    setLater(value ?? undefined);
     setUser(value === null ? null : {name: value ? 'Bo' : 'Al', age: value});
     setUser(previous => previous && {...previous, age: previous.age + 1});
     store.keep(value, value === null ? null : {name: 'St', age: value});
@@ -156,6 +159,11 @@ export function App() {
       <Text style={styles.text}>
         or {(picked && 1) ?? 2} {(picked || null) ?? 6} {picked ?? copyE ?? 3}{' '}
         flag {flag ?? 0}.{flag ?? 'f'} {'w ' + (flag ?? 'n')}
+      </Text>
+      <Text style={styles.text}>
+        both [{picked ?? copyC}] [{'q ' + (picked ?? copyC)}] [
+        {flag ? picked : copyC}] later {later ?? 'u'}
+        {later == null ? 'E' : 'v'}
       </Text>
       {[5].map(picked => (
         <Text key={picked} style={styles.text}>

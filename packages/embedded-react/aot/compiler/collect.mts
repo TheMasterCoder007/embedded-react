@@ -1038,8 +1038,8 @@ export function collectState(
                   'useState(x) initial must be a literal or a constant expression (number, string, ' +
                     'bool, or arithmetic over consts) — not a runtime value or function call.',
                 )
-            : // No argument is undefined where the type allows it, and 0 otherwise.
-              declaredTypeOf(initializer)?.nullish.includes('undefined')
+            : // No argument is undefined where the type lets it be missing, and 0 otherwise.
+              declaredTypeOf(initializer)?.nullish.length
               ? undefined
               : 0;
 

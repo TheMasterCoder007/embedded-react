@@ -2085,6 +2085,74 @@ export function statePresenceOf(node: t.Node, environment: Env): IrExpr | null {
 }
 
 /**
+ * Whether a ternary in text holds a value, where a branch is a state that can be null: printed as that branch prints.
+ *
+ * @param node  The ternary.
+ * @param environment  The expression environment.
+ * @param isOperand  Whether it is joined into a string, where missing prints as null or undefined.
+ *
+ * @returns Its missing text and presence, or null when both branches are always there.
+ */
+function nullableChoiceOf(
+  node: t.ConditionalExpression,
+  environment: Env,
+  isOperand: boolean,
+): {missing: string; present: IrExpr} | null {
+  const branches = [node.consequent, node.alternate];
+  const reads = branches.map(branch => nullableReadOf(branch, environment));
+  if (!reads.some(Boolean)) return null;
+  const kinds = new Set(
+    reads.flatMap(read => (read ? [...nullishKindsOf(read)] : [])),
+  );
+  if (isOperand && kinds.size > 1) {
+    throw textShapeError(
+      node,
+      'AOT: a ternary in text can be null or undefined, which print differently',
+      'give each branch a fallback, such as (x ?? 0), or test it with == null first.',
+    );
+  }
+  const there = (branch: t.Expression, index: number): t.Expression =>
+    reads[index]
+      ? ({
+          ...branch,
+          type: 'BinaryExpression',
+          operator: '!=',
+          left: branch,
+          right: {...branch, type: 'NullLiteral'},
+        } as unknown as t.BinaryExpression)
+      : ({
+          ...branch,
+          type: 'BooleanLiteral',
+          value: true,
+        } as unknown as t.BooleanLiteral);
+  const present = lowerExprWide(
+    {
+      ...node,
+      consequent: there(node.consequent, 0),
+      alternate: there(node.alternate, 1),
+    } as t.ConditionalExpression,
+    environment,
+  );
+  return {
+    missing: !isOperand ? '' : kinds.has('null') ? 'null' : 'undefined',
+    present,
+  };
+}
+
+/**
+ * The state's name when it can be both null and undefined, which share one slot.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns The name, or null when it can be only one of them, or neither.
+ */
+export function eitherNullishOf(node: t.Node, environment: Env): string | null {
+  const read = nullableReadOf(node, environment);
+  return read && nullishKindsOf(read).size > 1 ? read.name : null;
+}
+
+/**
  * Whether a value is there, where it can be missing: a list item's field, an object of fields or an item, or a
  * local that stands for a field read.
  *
@@ -4250,6 +4318,28 @@ function lowerTextParts(
     if (split) return lowerTextParts(split, environment, scope, isOperand);
     const fallback = nullableFallback(node, environment, scope, isOperand);
     if (fallback) return fallback;
+    // A fallback that can be missing too prints as it does, so the choice is written out.
+    if (canBeMissing(node.right, environment)) {
+      if (isNullish(node.left, environment)) {
+        return lowerTextParts(node.right, environment, scope, isOperand);
+      }
+      if (canBeMissing(node.left, environment)) {
+        const choice = {
+          ...node,
+          type: 'ConditionalExpression',
+          test: {
+            ...node,
+            type: 'BinaryExpression',
+            operator: '!=',
+            left: node.left,
+            right: {...node, type: 'NullLiteral'},
+          },
+          consequent: node.left,
+          alternate: node.right,
+        } as unknown as t.ConditionalExpression;
+        return lowerTextParts(choice, environment, scope, isOperand);
+      }
+    }
   }
 
   // A branch or operand that builds text needs its own format; refuse before lowerExpr's misleading error.
@@ -4353,7 +4443,9 @@ function lowerTextParts(
       }
     : itemReadOf(value)
       ? {missing: isOperand ? 'undefined' : ''}
-      : {};
+      : node.type === 'ConditionalExpression'
+        ? (nullableChoiceOf(node, environment, isOperand) ?? {})
+        : {};
 
   // A boolean prints nothing as a child, "true"/"false" as an operand; isString stays false so `on + n` adds.
   if (shapeOf(value) === 'bool') {

@@ -513,6 +513,36 @@ describe('a state that starts as null is refused', () => {
     }
   });
 
+  it('starts a state with no initial value as undefined where its type can be null', () => {
+    const source = (shown: string) =>
+      appOf(
+        'const [x, setX] = useState<number | null>();',
+        ['setX(3)', 'setX(null)'],
+        `<Text>{${shown}}</Text>`,
+      );
+    expect(failure(source("x === null ? 'a' : 'b'"))).toContain(
+      'AOT: "=== null" can\'t tell: "x" is set to both null and undefined',
+    );
+    expect(() => compilePackage(source("x ?? 'u'"), 'app', TSX)).not.toThrow();
+  });
+
+  it('when an effect depends on a state set to both null and undefined', () => {
+    const source = (type: string, value: string) =>
+      appOf(
+        `const [x, setX] = useState<${type}>(null);\n` +
+          '  const [seen, setSeen] = useState(0);\n' +
+          '  useEffect(() => { setSeen(seen + 1); }, [x]);',
+        [`setX(${value})`, 'setX(1)'],
+        '<Text>{seen}</Text>',
+      );
+    expect(failure(source('number | null | undefined', 'undefined'))).toContain(
+      'AOT: "x" is set to both null and undefined, which an effect can\'t tell apart',
+    );
+    expect(() =>
+      compilePackage(source('number | null', 'null'), 'app', TSX),
+    ).not.toThrow();
+  });
+
   it('accepts arithmetic and ordering on a number that is only null', () => {
     const source = appOf(
       'const [x, setX] = useState<number | null>(null);\n  const [y, setY] = useState<number | undefined>(undefined);',
