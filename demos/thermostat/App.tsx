@@ -1,27 +1,30 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import React from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-} from 'embedded-react';
+import {ThemeProvider} from "./src/providers/theme-provider";
+import {SettingsService} from "./src/domain/settings/settings.service";
+import EventBus from "./src/infrastructure/events/event-bus";
+import {AppLayout} from "./src/layouts/app-layout";
+
+const eventBus: EventBus = new EventBus();
+const settingsService: SettingsService = new SettingsService(eventBus);
 
 export function App(): React.JSX.Element {
   return (
-    <View style={styles.root}>
-     <Text style={styles.text}>Hello World!</Text>
-    </View>
+    <ThemeProvider eventBus={eventBus} settingsService={settingsService}><AppLayout /></ThemeProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#07111f',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 10,
-  },
-  text: {
-    fontSize: 32,
-  },
-});

@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "embedded-react dev",
     "dev:device": "embedded-react dev --device",
+    "dev:device:aot": "embedded-react dev --device --aot",
     "export": "embedded-react export --out sim-export",
     "build": "embedded-react build",
     "build:aot": "embedded-react build --aot",

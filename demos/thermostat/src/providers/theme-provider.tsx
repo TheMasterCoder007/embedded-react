@@ -1,0 +1,70 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {createContext, type ReactNode, useContext, useEffect, useState} from "react";
+import EventBus, {Events} from "../infrastructure/events/event-bus";
+import  {ThemeMode} from "../domain/settings/settings.types";
+import type {SettingsService} from "../domain/settings/settings.service";
+
+interface ThemeProviderProps {
+    eventBus: EventBus;
+    settingsService: SettingsService;
+    children: React.ReactNode;
+}
+
+const ThemeContext = createContext<ThemeMode | undefined>(undefined);
+
+
+/**
+ * App Theme Provider
+ *
+ * @param eventBus - Event bus for theme change events
+ * @param settingsService - Settings service for theme mode
+ * @param children - Child components
+ * @returns The ThemeProvider component
+ */
+export function ThemeProvider({ eventBus, settingsService, children }: ThemeProviderProps): ReactNode {
+    const [themeMode, setThemeMode] = useState<ThemeMode>(settingsService.getThemeMode());
+
+    useEffect(() => {
+        const onThemeUpdated = (newThemeMode: ThemeMode) => {
+            setThemeMode(newThemeMode);
+        }
+
+        eventBus.subscribe(Events.ThemeChanged, onThemeUpdated);
+
+        return () => {
+            eventBus.unsubscribe(Events.ThemeChanged, onThemeUpdated);
+        }
+    }, [eventBus]);
+
+    return (<ThemeContext.Provider value={themeMode}>
+        {children}
+    </ThemeContext.Provider>)
+}
+
+/**
+ * Hook to access the current theme mode
+ *
+ * @returns The current theme mode
+ */
+export function useTheme(): ThemeMode | undefined {
+    const context = useContext(ThemeContext);
+    if (!context) {
+        throw new Error('useTheme must be used within a ThemeProvider');
+    }
+    return context;
+}
