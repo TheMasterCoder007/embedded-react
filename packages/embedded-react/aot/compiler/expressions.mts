@@ -1985,6 +1985,8 @@ interface NullableRead {
   chained: boolean;
   /** It holds a number or a boolean, which null reads as 0 in arithmetic and ordering. */
   isNumber: boolean;
+  /** It reads the whole object, which has no identity to compare. */
+  isObject: boolean;
 }
 
 /**
@@ -2011,6 +2013,7 @@ function nullableReadOf(node: t.Node, environment: Env): NullableRead | null {
             latest: !!source?.latest,
             chained: false,
             isNumber: state.kind === 'scalar' && state.slotKind !== 'string',
+            isObject: state.kind !== 'scalar',
           }
         : null;
     }
@@ -2023,6 +2026,7 @@ function nullableReadOf(node: t.Node, environment: Env): NullableRead | null {
             latest: false,
             chained: false,
             isNumber: record.slotKind !== 'string',
+            isObject: false,
           }
         : null;
     }
@@ -2038,6 +2042,7 @@ function nullableReadOf(node: t.Node, environment: Env): NullableRead | null {
           latest: false,
           chained: false,
           isNumber: false,
+          isObject: true,
         }
       : null;
   }
@@ -2057,7 +2062,9 @@ function nullableReadOf(node: t.Node, environment: Env): NullableRead | null {
       object = object.object;
     }
     const root = chained ? nullableReadOf(object, environment) : null;
-    return root ? {...root, chained: true, isNumber: false} : null;
+    return root
+      ? {...root, chained: true, isNumber: false, isObject: false}
+      : null;
   }
   return null;
 }
@@ -2298,11 +2305,26 @@ function nullableEqualityOf(
   const left = statePresenceOf(node.left, environment);
   const right = statePresenceOf(node.right, environment);
   if (!left && !right) return null;
+  const leftRead = left ? nullableReadOf(node.left, environment)! : null;
+  const rightRead = right ? nullableReadOf(node.right, environment)! : null;
+  const nameOf = (side: t.Node, read: NullableRead) =>
+    read.chained ? chainText(side) : read.name;
+
+  // An object has no identity here, so only its presence can be compared.
+  const object = leftRead?.isObject
+    ? nameOf(node.left, leftRead)
+    : rightRead?.isObject
+      ? nameOf(node.right, rightRead)
+      : null;
+  if (object) {
+    throw aotError(
+      `AOT: "${object}" is an object that can be null, so "${operator}" can only compare it with null`,
+      `compare one of its fields with ?., or test it with ${operator === '==' || operator === '===' ? '==' : '!='} null.`,
+    );
+  }
 
   // Two missing values are strictly equal only when both are null or both undefined.
-  if (left && right && (operator === '===' || operator === '!==')) {
-    const leftRead = nullableReadOf(node.left, environment)!;
-    const rightRead = nullableReadOf(node.right, environment)!;
+  if (leftRead && rightRead && (operator === '===' || operator === '!==')) {
     const leftKinds = nullishKindsOf(leftRead);
     const rightKinds = nullishKindsOf(rightRead);
     const [leftKind] = leftKinds;
@@ -2312,7 +2334,7 @@ function nullableEqualityOf(
       !rightKinds.has(leftKind!)
     ) {
       throw aotError(
-        `AOT: "${leftRead.name} ${operator} ${rightRead.name}" can't tell: one can be null while the other is undefined`,
+        `AOT: "${nameOf(node.left, leftRead)} ${operator} ${nameOf(node.right, rightRead)}" can't tell: one can be null while the other is undefined`,
         `compare with ${operator === '===' ? '==' : '!='}, which treats null and undefined as equal.`,
       );
     }

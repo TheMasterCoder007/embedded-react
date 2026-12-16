@@ -339,6 +339,38 @@ describe('a state that starts as null is refused', () => {
     ).not.toThrow();
   });
 
+  it.each(['===', '!==', '==', '!='])(
+    'when an object is compared with %s to another',
+    operator => {
+      const source = appOf(
+        'const [a, setA] = useState<{x: number} | null>(null);\n  const [b, setB] = useState<{x: number} | null>(null);',
+        ['setA({x: 1})', 'setB({x: 2})'],
+        `<Text>{a ${operator} b ? 'a' : 'b'}</Text>`,
+      );
+      expect(failure(source)).toContain(
+        `AOT: "a" is an object that can be null, so "${operator}" can only compare it with null`,
+      );
+    },
+  );
+
+  it('names a field read with ?. when it compares it', () => {
+    const source = appOf(
+      'const [a, setA] = useState<{x: number} | null>(null);\n  const [n, setN] = useState<number | null>(null);',
+      ['setA({x: 1})', 'setN(1)'],
+      "<Text>{a?.x === n ? 'a' : 'b'}</Text>",
+    );
+    expect(failure(source)).toContain('AOT: "a?.x === n" can\'t tell');
+  });
+
+  it('accepts an object compared with null or a field compared', () => {
+    const source = appOf(
+      'const [a, setA] = useState<{x: number} | null>(null);\n  const [b, setB] = useState<{x: number} | null>(null);',
+      ['setA({x: 1})', 'setB({x: 2})'],
+      "<Text>{a === null ? 'a' : 'b'} {a != null ? 'a' : 'b'} {a?.x === b?.x ? 'a' : 'b'}</Text>",
+    );
+    expect(() => compilePackage(source, 'app', TSX)).not.toThrow();
+  });
+
   it.each([
     [
       'number | undefined',

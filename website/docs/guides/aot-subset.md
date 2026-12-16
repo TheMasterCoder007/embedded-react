@@ -108,8 +108,9 @@ while the code that breaks it is still one line.
   `picked === null`, with `??`, with `?.` on an object, `user?.name ?? 'none'`, in text and as an effect's
   dependency. A strict test names the one nullish value it holds, so test one set to both with `== null`.
   Arithmetic and `<` read a null number as 0, as JS does; one that can be undefined, or a null string, needs a
-  fallback first: `(count ?? 0) + 1`. A state whose type allows null can be cleared from a child; without a type, a
-  child's `null` is refused. A list starts as `[]`, not null.
+  fallback first: `(count ?? 0) + 1`. An object that can be null is compared only with null; compare its fields with
+  `?.`. A state whose type allows null can be cleared from a child; without a type, a child's `null` is refused. A
+  list starts as `[]`, not null.
 - A custom hook, a `use…` function of the app, is inlined where it is called, so each call (and each instance
   of a component that calls it) has state of its own. Call it at the top of a component or another hook, as React
   requires. It returns once, at its end, and can't call itself. Its result can be destructured,
