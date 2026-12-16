@@ -31,6 +31,16 @@ import type * as t from '@babel/types';
 import type {Scope} from './types.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
+ - Interfaces
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** The enums in reach where an enum is declared, and those declared in its own block. */
+interface EnumScope {
+  enums: Scope;
+  declared: Set<string>;
+}
+
+/*----------------------------------------------------------------------------------------------------------------------
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
 
@@ -43,6 +53,14 @@ const SKIPPED_KEYS = new Set([
   'leadingComments',
   'trailingComments',
   'innerComments',
+]);
+
+// Nodes whose enums are their own, as their `const`s are.
+const SCOPES = new Set([
+  'Program',
+  'BlockStatement',
+  'StaticBlock',
+  'SwitchStatement',
 ]);
 
 // A name a member can be read by without quotes.
@@ -258,31 +276,36 @@ function constantOf(
  * @param ast  The parsed file.
  */
 export function lowerEnums(ast: t.File): void {
-  const enums = Object.create(null) as Scope;
-  const declared = new Set<string>();
-
   // The constant for an enum, or null for one that is only declared.
   const lowered = (
     declaration: t.TSEnumDeclaration,
+    scope: EnumScope,
   ): t.VariableDeclaration | null => {
     if (declaration.declare) return null;
     const name = declaration.id.name;
-    if (declared.has(name)) {
+    if (scope.declared.has(name)) {
       throw errorAt(
         declaration,
         `AOT: enum ${name} is declared more than once`,
         'declare all its members in one enum.',
       );
     }
-    declared.add(name);
-    const values = membersOf(declaration, enums);
-    setBinding(enums, name, Object.fromEntries(values));
+    scope.declared.add(name);
+    const values = membersOf(declaration, scope.enums);
+    setBinding(scope.enums, name, Object.fromEntries(values));
     return constantOf(declaration, values);
   };
 
   // A walk over every key of every node, so a node here is a plain record of child values.
-  const visit = (node: any): void => {
+  const visit = (node: any, outer: EnumScope): void => {
     if (!node || typeof node.type !== 'string') return;
+    // A block's enums are its own, as a `const` is.
+    const scope = SCOPES.has(node.type)
+      ? {
+          enums: Object.create(outer.enums) as Scope,
+          declared: new Set<string>(),
+        }
+      : outer;
     for (const key of Object.keys(node)) {
       if (SKIPPED_KEYS.has(key)) continue;
       const value = node[key];
@@ -290,26 +313,26 @@ export function lowerEnums(ast: t.File): void {
         const kept = [];
         for (const item of value) {
           if (item?.type === 'TSEnumDeclaration') {
-            const constant = lowered(item);
+            const constant = lowered(item, scope);
             if (constant) kept.push(constant);
             continue;
           }
-          visit(item);
+          visit(item, scope);
           kept.push(item);
         }
         node[key] = kept;
       } else if (value?.type === 'TSEnumDeclaration') {
         // `export enum Mode {…}`.
-        const constant = lowered(value);
+        const constant = lowered(value, scope);
         if (constant) {
           node[key] = constant;
         } else {
           node.declaration = null;
         }
       } else if (value && typeof value.type === 'string') {
-        visit(value);
+        visit(value, scope);
       }
     }
   };
-  visit(ast);
+  visit(ast, {enums: Object.create(null) as Scope, declared: new Set()});
 }

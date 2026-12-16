@@ -136,6 +136,34 @@ describe('an enum', () => {
     ).toEqual({A: 'x', B: 'x!'});
   });
 
+  it('is scoped to the block it is declared in', () => {
+    expect(() =>
+      lowerEnums(
+        parse(
+          'enum E { A = 1 }\n' +
+            'function f() { enum E { B = 2 } }\n' +
+            'function g() { enum E { C = 3 } enum I { D = E.C + 1 } }\n' +
+            'function h() { enum I { D = E.A + 1 } }\n',
+          {sourceType: 'module', plugins: ['typescript']},
+        ),
+      ),
+    ).not.toThrow();
+    expect(
+      enumFailure('function f() { enum L { X = 5 } }\nenum T { Y = L.X }'),
+    ).toContain("enum member T.Y isn't a value the compiler can work out");
+  });
+
+  it('is declared again in another component', () => {
+    expect(() =>
+      programOf(
+        'enum E { A = 1 }\n' +
+          'function Child() { enum E { B = 2 } const [n, setN] = useState(E.B); return <Text>{n}</Text>; }\n' +
+          'function Other() { enum E { B = 3 } return <Text>{E.B}</Text>; }\n' +
+          'export function App() { const [m, setM] = useState(E.A); return <View><Text>{m}</Text><Child /><Other /></View>; }\n',
+      ),
+    ).not.toThrow();
+  });
+
   it('is dropped when only declared', () => {
     expect(
       enumsOf('declare enum E { A }\nexport declare enum F { B }'),
