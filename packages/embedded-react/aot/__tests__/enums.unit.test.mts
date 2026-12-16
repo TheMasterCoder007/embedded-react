@@ -164,10 +164,17 @@ describe('an enum', () => {
     ).not.toThrow();
   });
 
-  it('is dropped when only declared', () => {
-    expect(
-      enumsOf('declare enum E { A }\nexport declare enum F { B }'),
-    ).toEqual({});
+  it('is dropped when only declared, with its export', () => {
+    const ast = parse(
+      'declare enum E { A }\nexport declare enum F { B }\nexport const G = 1;',
+      {sourceType: 'module', plugins: ['typescript']},
+    );
+    lowerEnums(ast);
+    expect(ast.program.body).toHaveLength(1);
+    expect(ast.program.body[0]).toMatchObject({
+      type: 'ExportNamedDeclaration',
+      declaration: {type: 'VariableDeclaration'},
+    });
   });
 
   it.each([

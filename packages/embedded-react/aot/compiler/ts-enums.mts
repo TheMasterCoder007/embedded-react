@@ -317,18 +317,21 @@ export function lowerEnums(ast: t.File): void {
             if (constant) kept.push(constant);
             continue;
           }
+          // `export declare enum Mode {…}` goes with its export.
+          if (
+            item?.type === 'ExportNamedDeclaration' &&
+            item.declaration?.type === 'TSEnumDeclaration' &&
+            item.declaration.declare
+          ) {
+            continue;
+          }
           visit(item, scope);
           kept.push(item);
         }
         node[key] = kept;
       } else if (value?.type === 'TSEnumDeclaration') {
         // `export enum Mode {…}`.
-        const constant = lowered(value, scope);
-        if (constant) {
-          node[key] = constant;
-        } else {
-          node.declaration = null;
-        }
+        node[key] = lowered(value, scope);
       } else if (value && typeof value.type === 'string') {
         visit(value, scope);
       }
