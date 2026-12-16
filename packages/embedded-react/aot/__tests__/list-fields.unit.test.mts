@@ -279,6 +279,44 @@ describe('a field that starts as []', () => {
       'AOT: can\'t tell what an item added to field "store.items" holds',
     );
   });
+
+  it.each([
+    'this.items.push({value: item});',
+    'this.items.push(item && 1);',
+    'this.items.push(item ?? 0);',
+    'this.items.push(item * 2);',
+  ])('refuses %s when one call passes what it can not tell', method => {
+    expect(
+      failure(
+        emptyFieldApp(
+          'store.add(1); pick(null);',
+          method,
+          '  const pick = (event) => store.add(event.x);\n',
+        ),
+      ),
+    ).toContain(
+      'AOT: can\'t tell what an item added to field "store.items" holds',
+    );
+  });
+
+  it("reads a prop's method calls from the instance the prop is given", () => {
+    const source =
+      HEAD +
+      'class Store {\n  items = [];\n  add(item) { this.items.push(item); }\n}\n' +
+      'class Hub {\n  fns = [];\n  add(fn) { this.fns.push(fn); }\n  run() { this.fns.forEach(f => f()); }\n}\n' +
+      'const store = new Store();\nconst hub = new Hub();\n' +
+      'function Child({to}) {\n' +
+      '  return <Pressable onPress={() => { to.add(() => {}); }}><Text>c</Text></Pressable>;\n}\n' +
+      'export function App() {\n' +
+      "  const [name, setName] = useState('none');\n" +
+      '  return <View><Pressable onPress={() => { store.add(1); hub.run(); setName(String(store.items.length)); }}>' +
+      '<Text>+</Text></Pressable><Child to={hub} /><Text>{name}</Text></View>;\n}\n';
+    expect(listOf(source, 'store.items').struct).toEqual({
+      fields: [{key: '', path: [], kind: 'int'}],
+      plain: true,
+    });
+    expect(listOf(source, 'hub.fns').struct.fields[0].callbacks).toBeTruthy();
+  });
 });
 
 describe('a list field', () => {
@@ -327,6 +365,21 @@ describe('a list field', () => {
     expect(failure(appWith('store.todos.pop(1);'))).toContain(
       'AOT: store.todos.pop() takes no arguments',
     );
+  });
+
+  it("refuses a length set on a field that doesn't hold a list", () => {
+    const withText = (start: string) =>
+      HEAD +
+      "const START = 'abc';\n" +
+      `class Store {\n  text = ${start};\n  cut() { this.text.length = 1; }\n}\n` +
+      'const store = new Store();\n' +
+      'export function App() {\n' +
+      '  return <View><Pressable onPress={() => { store.cut(); }}><Text>{store.text}</Text></Pressable></View>;\n}\n';
+    for (const start of ["'abc'", 'START']) {
+      expect(failure(withText(start))).toContain(
+        'AOT: field "store.text" doesn\'t hold a list, so its length can\'t be set',
+      );
+    }
   });
 });
 

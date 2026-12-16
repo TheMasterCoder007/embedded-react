@@ -734,6 +734,23 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       ? statement.declaration
       : statement;
 
+  /** What a field starts as, a module constant followed to its value. */
+  const startOf = (initial: t.Node, depth = 0): t.Node => {
+    const start = unwrapped(initial);
+    if (start.type !== 'Identifier' || depth > 8) return start;
+    for (const statement of program.body) {
+      const declaration = declarationOf(statement);
+      if (declaration?.type !== 'VariableDeclaration') continue;
+      if (declaration.kind !== 'const') continue;
+      for (const {id, init} of declaration.declarations) {
+        if (id.type === 'Identifier' && id.name === start.name && init) {
+          return startOf(init, depth + 1);
+        }
+      }
+    }
+    return start;
+  };
+
   // The classes, by name and by declaration.
   const classesByName = new Map<string, ClassRecord>();
   const classesByNode = new Map<t.Node, ClassRecord>();
@@ -2041,12 +2058,21 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         }) as t.CallExpression;
       // A list takes its new value whole: the item at n replaced, or the list cut to its new length.
       const starting = field.holder.fields.get(field.name);
+      const startsAs =
+        starting?.kind === 'slot' ? startOf(starting.initial) : null;
       const isLength =
         !itemIndex &&
         objectPath.length === 1 &&
         objectPath[0] === 'length' &&
-        starting?.kind === 'slot' &&
-        unwrapped(starting.initial).type !== 'ObjectExpression';
+        startsAs !== null &&
+        startsAs.type !== 'ObjectExpression';
+      if (isLength && startsAs?.type !== 'ArrayExpression') {
+        throw refusal(
+          `AOT: field "${what}" doesn't hold a list, so its length can't be set`,
+          'set the length of a field that starts as an array.',
+          node,
+        );
+      }
       const newValue = (given: t.Expression): t.Expression => {
         if (itemIndex) {
           return call('with', [
@@ -2692,6 +2718,7 @@ export function collectFields(
     scope,
     starting,
     methodOf,
+    new Set(Object.keys(lowered.instances)),
   );
   for (const {key, node} of lowered.emptyLists) {
     const given = samples.get(key) ?? [];

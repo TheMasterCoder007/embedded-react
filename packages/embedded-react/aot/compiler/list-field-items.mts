@@ -73,8 +73,16 @@ interface Placed {
 interface Calls {
   /** Calls of a helper by its name: `store.add(title)`. */
   byHelper: Map<string, Placed[][]>;
-  /** Calls of a method by its own name, on an instance not yet known: `props.store.add(title)`. */
+  /** Calls of a method by its own name, on an instance that can't be followed: one from a context. */
   byMethod: Map<string, Placed[][]>;
+}
+
+/** A call of a method on something other than a module instance: `props.store.add(title)`. */
+interface MemberCall {
+  method: string;
+  receiver: t.Expression;
+  path: NodePath<t.CallExpression>;
+  row: Placed[];
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -119,6 +127,7 @@ const isFraction = (value: unknown): boolean =>
  * @param scope  The module's compile-time scope.
  * @param starting  Each field's starting value, by name, for an item that reads another field.
  * @param methodOf  The method a helper was made from: `store.add`.
+ * @param instanceNames  The module's instances that are named on their own, as a prop is given one.
  *
  * @returns Each field's samples.
  */
@@ -128,10 +137,13 @@ export function itemSamplesOf(
   scope: Scope,
   starting: Map<string, t.Expression>,
   methodOf: (helperName: string) => string | undefined,
+  instanceNames: Set<string>,
 ): Map<string, ItemSample[]> {
   const added = new Map<string, Placed[]>([...keys].map(key => [key, []]));
   const calls: Calls = {byHelper: new Map(), byMethod: new Map()};
   const helperNames = new Set<string>();
+  const memberCalls: MemberCall[] = [];
+  const elements = new Map<string, NodePath<t.JSXOpeningElement>[]>();
   for (const statement of program.body) {
     if (statement.type !== 'VariableDeclaration') continue;
     for (const declarator of statement.declarations) {
@@ -192,9 +204,32 @@ export function itemSamplesOf(
           );
         return;
       }
-      record(calls.byMethod, method, argumentsOf());
+      memberCalls.push({
+        method,
+        receiver: callee.object,
+        path,
+        row: argumentsOf(),
+      });
+    },
+    JSXOpeningElement(path) {
+      const {name} = path.node;
+      if (name.type !== 'JSXIdentifier') return;
+      if (!elements.has(name.name)) elements.set(name.name, []);
+      elements.get(name.name)!.push(path);
     },
   });
+
+  // A call on a component's prop is a call on each instance the component is given.
+  for (const {method, receiver, path, row} of memberCalls) {
+    const instances = instancesOf(receiver, path, instanceNames, elements, 0);
+    if (!instances) {
+      record(calls.byMethod, method, row);
+      continue;
+    }
+    for (const instance of instances) {
+      record(calls.byHelper, `${instance}.${method}`, row);
+    }
+  }
   traverse.cache.clear();
 
   const reader = {scope, starting, calls, methodOf};
@@ -204,6 +239,113 @@ export function itemSamplesOf(
       items.flatMap(item => samplesOf(item.node, item.path, reader, 0)),
     ]),
   );
+}
+
+/**
+ * The module instances a method's receiver could be: a module constant, or a component's prop followed to what each
+ * place the component is used passes.
+ *
+ * @param receiver  What the method is called on.
+ * @param path  Where it is.
+ * @param instanceNames  The module's instances that are named on their own.
+ * @param elements  The program's JSX elements, by name.
+ * @param depth  How many props have been followed to reach it.
+ *
+ * @returns The instances' names, none when it is not an instance, or null when it can't be followed.
+ */
+function instancesOf(
+  receiver: t.Node,
+  path: NodePath,
+  instanceNames: Set<string>,
+  elements: Map<string, NodePath<t.JSXOpeningElement>[]>,
+  depth: number,
+): Set<string> | null {
+  if (depth >= MAX_DEPTH) return null;
+  const node = unwrapped(receiver);
+  let propName: string | null = null;
+  let parameter: NodePath | null = null;
+  if (node.type === 'Identifier') {
+    const binding = path.scope.getBinding(node.name);
+    if (!binding) {
+      return new Set(instanceNames.has(node.name) ? [node.name] : []);
+    }
+    const declared = binding.path;
+    if (binding.kind === 'param') {
+      // `function Child({store})`.
+      if (!declared.isObjectPattern()) return null;
+      const property = declared.node.properties.find(
+        entry =>
+          entry.type === 'ObjectProperty' &&
+          entry.value.type === 'Identifier' &&
+          entry.value.name === node.name,
+      ) as t.ObjectProperty | undefined;
+      if (!property || property.computed) return null;
+      if (property.key.type !== 'Identifier') return null;
+      propName = property.key.name;
+      parameter = declared;
+    } else if (declared.isVariableDeclarator()) {
+      const {id, init} = declared.node;
+      if (!init || id.type !== 'Identifier') return null;
+      const value = unwrapped(init);
+      if (value.type === 'Identifier' || value.type === 'MemberExpression') {
+        return instancesOf(value, declared, instanceNames, elements, depth + 1);
+      }
+      return value.type === 'CallExpression' ? null : new Set();
+    } else {
+      return null;
+    }
+  } else if (
+    node.type === 'MemberExpression' &&
+    !node.computed &&
+    node.property.type === 'Identifier' &&
+    node.object.type === 'Identifier'
+  ) {
+    // `props.store`.
+    const binding = path.scope.getBinding(node.object.name);
+    if (binding?.kind !== 'param' || !binding.path.isIdentifier()) return null;
+    propName = node.property.name;
+    parameter = binding.path;
+  } else {
+    return null;
+  }
+
+  const component = parameter.parentPath;
+  if (!component?.isFunction()) return null;
+  if (component.node.params[0] !== parameter.node) return null;
+  const componentName = component.isFunctionDeclaration()
+    ? component.node.id?.name
+    : component.parentPath?.isVariableDeclarator() &&
+        component.parentPath.node.id.type === 'Identifier'
+      ? component.parentPath.node.id.name
+      : undefined;
+  const uses = componentName ? elements.get(componentName) : undefined;
+  if (!uses?.length) return null;
+  const instances = new Set<string>();
+  for (const use of uses) {
+    const attribute = use.node.attributes.find(
+      entry =>
+        entry.type === 'JSXSpreadAttribute' ||
+        (entry.name.type === 'JSXIdentifier' && entry.name.name === propName),
+    );
+    if (!attribute || attribute.type === 'JSXSpreadAttribute') return null;
+    const given = attribute.value;
+    if (
+      given?.type !== 'JSXExpressionContainer' ||
+      given.expression.type === 'JSXEmptyExpression'
+    ) {
+      continue;
+    }
+    const found = instancesOf(
+      given.expression,
+      use,
+      instanceNames,
+      elements,
+      depth + 1,
+    );
+    if (!found) return null;
+    for (const instance of found) instances.add(instance);
+  }
+  return instances;
 }
 
 /**
@@ -259,10 +401,12 @@ function samplesOf(
     {kind: 'value', value: sample, node},
   ];
   const each = (part: t.Node) => samplesOf(part, path, reader, depth);
-  /** The one value a part could be, or null. */
+  /** The value a part could be, or null when any of what it could be is not a value. */
   const valueOf = (part: t.Node): {value: unknown} | null => {
-    const samples = each(part).filter(sample => sample.kind === 'value');
-    return samples.length ? {value: samples[0].value} : null;
+    const samples = each(part);
+    if (!samples.length) return null;
+    if (samples.some(sample => sample.kind !== 'value')) return null;
+    return {value: (samples[0] as {value: unknown}).value};
   };
 
   switch (node.type) {
@@ -282,6 +426,8 @@ function samplesOf(
       return identifierSamples(node, path, reader, depth);
     case 'ObjectExpression': {
       const object: Record<string, unknown> = {};
+      // An object is a value, but one with a field that can't be told can't be held.
+      const unknownFields: ItemSample[] = [];
       for (const property of node.properties) {
         // An object spread from another item sets what it already has.
         if (property.type !== 'ObjectProperty' || property.computed) return [];
@@ -293,15 +439,16 @@ function samplesOf(
               : null;
         if (key === null) return [];
         const samples = each(property.value);
-        const known = samples.find(sample => sample.kind === 'value');
-        if (!known) {
-          return samples.length
-            ? [samples.find(sample => sample.kind !== 'value')!]
-            : [];
+        if (!samples.length) return [];
+        if (samples.some(sample => sample.kind === 'function')) {
+          return [samples.find(sample => sample.kind === 'function')!];
         }
-        object[key] = known.value;
+        const unknownField = samples.find(sample => sample.kind === 'unknown');
+        if (unknownField) unknownFields.push(unknownField);
+        const known = samples.find(sample => sample.kind === 'value');
+        object[key] = known ? known.value : null;
       }
-      return value(object);
+      return [...value(object), ...unknownFields];
     }
     case 'UnaryExpression':
       if (node.operator === '!') return value(false);
@@ -340,7 +487,8 @@ function samplesOf(
           return value('');
         }
       }
-      if (!left || !right) return unknown;
+      // Arithmetic gives a number, but one whose kind can't be told when an operand can't be.
+      if (!left || !right) return [...value(0), ...unknown];
       if (node.operator === '/') return value(0.5);
       return value(isFraction(left.value) || isFraction(right.value) ? 0.5 : 0);
     }
@@ -350,11 +498,12 @@ function samplesOf(
         node.type === 'LogicalExpression'
           ? [node.left, node.right]
           : [node.consequent, node.alternate];
+      // A null branch leaves the item out; any other branch is what the item could be.
       const samples = parts.flatMap(each);
-      const known = samples.filter(
-        sample => sample.kind === 'value' && sample.value !== null,
+      const kept = samples.filter(
+        sample => sample.kind !== 'value' || sample.value !== null,
       );
-      return known.length ? known : samples;
+      return kept.length ? kept : samples;
     }
     case 'MemberExpression': {
       if (!node.computed && node.property.type === 'Identifier') {
