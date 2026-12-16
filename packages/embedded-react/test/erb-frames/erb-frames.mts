@@ -882,6 +882,32 @@ const SCENARIOS: Scenario[] = [
     sameAs: 'null-state-reads',
     flowA: true,
   },
+  // Enums from a file of their own: heating, a fan at 1, the field cooling, and each lookup by the mode.
+  {name: 'enums', file: fixture('enums'), screen: PORTRAIT, flowA: true},
+  // The field's next, which renders nothing, then next mode: cooling, and the field off.
+  {
+    name: 'enums-next',
+    file: fixture('enums'),
+    screen: PORTRAIT,
+    taps: '188,20 32,20',
+    flowA: true,
+  },
+  // Off, the fan to 4 and the width saved: off, saved 40.
+  {
+    name: 'enums-off',
+    file: fixture('enums'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20 136,20 32,48',
+    flowA: true,
+  },
+  // Round the modes to heating again, saved 160, the fan back to 1 and the field off and back to cooling.
+  {
+    name: 'enums-round',
+    file: fixture('enums'),
+    screen: PORTRAIT,
+    taps: '32,20 32,20 32,20 32,48 136,20 136,20 136,20 188,20 188,20',
+    flowA: true,
+  },
   // Plain consts worked out from state, read in text, a style, an `&&`, a handler, an effect and a child.
   {
     name: 'render-constants',

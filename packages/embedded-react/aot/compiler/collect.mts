@@ -37,6 +37,7 @@ import {patternNames} from './updaters.mts';
 import type {RecordShapes, WrittenObject} from './record-shapes.mts';
 import type {TaggedRecord} from './tagged-records.mts';
 import {splitCallOf} from './list-split.mts';
+import {heldStringsOf} from './string-lookups.mts';
 import {
   declaredTypeOf,
   nullableStartOf,
@@ -1157,6 +1158,19 @@ export function collectState(
           if (nullable!.fractions.has('')) holdFractions(scalar);
           scalar.presence = presence;
         }
+        const heldStrings =
+          isHost || presence
+            ? null
+            : heldStringsOf(
+                name,
+                startValue,
+                writes,
+                setter,
+                (declarator.id as t.ArrayPattern).elements[1] ?? null,
+                scope,
+                reducer?.functionNode,
+              );
+        if (heldStrings) scalar.heldStrings = heldStrings;
         record = scalar;
       }
 

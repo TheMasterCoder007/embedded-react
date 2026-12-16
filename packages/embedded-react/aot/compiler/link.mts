@@ -29,6 +29,7 @@
 import {parse} from '@babel/parser';
 import {traverse, types} from '@babel/core';
 import {aotError, locateError} from './diagnostics.mts';
+import {lowerEnums} from './ts-enums.mts';
 import type {NodePath} from '@babel/core';
 import type {ParserPlugin} from '@babel/parser';
 import type * as t from '@babel/types';
@@ -487,6 +488,7 @@ class Linker {
       }
       throw error;
     }
+    lowerEnums(ast);
 
     const linked: LinkedModule = {
       file,
@@ -725,8 +727,7 @@ class Linker {
     for (const statement of linked.ast.program.body) {
       if (
         statement.type === 'TSInterfaceDeclaration' ||
-        statement.type === 'TSTypeAliasDeclaration' ||
-        statement.type === 'TSEnumDeclaration'
+        statement.type === 'TSTypeAliasDeclaration'
       ) {
         linked.typeNames.add(statement.id.name);
       } else if (statement.type === 'ExportAllDeclaration') {
@@ -776,8 +777,7 @@ class Linker {
     if (declaration) {
       if (
         declaration.type === 'TSInterfaceDeclaration' ||
-        declaration.type === 'TSTypeAliasDeclaration' ||
-        declaration.type === 'TSEnumDeclaration'
+        declaration.type === 'TSTypeAliasDeclaration'
       ) {
         linked.typeNames.add(declaration.id.name);
         return;
