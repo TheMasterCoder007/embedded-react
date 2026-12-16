@@ -2066,6 +2066,13 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         objectPath[0] === 'length' &&
         startsAs !== null &&
         startsAs.type !== 'ObjectExpression';
+      if (itemIndex && startsAs?.type !== 'ArrayExpression') {
+        throw refusal(
+          `AOT: field "${what}" doesn't hold a list, so it can't be set by a computed key`,
+          'set an item by index in a field that starts as an array, or a field of an object by its name.',
+          node,
+        );
+      }
       if (isLength && startsAs?.type !== 'ArrayExpression') {
         throw refusal(
           `AOT: field "${what}" doesn't hold a list, so its length can't be set`,

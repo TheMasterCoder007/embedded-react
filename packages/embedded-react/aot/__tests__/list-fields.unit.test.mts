@@ -407,6 +407,24 @@ describe('a list field', () => {
     );
   });
 
+  it("refuses an item set by index on a field that doesn't hold a list", () => {
+    const withSettings = (write: string) =>
+      HEAD +
+      'class Store {\n  settings = {sound: true, light: false};\n' +
+      `  flip(key: string) { ${write} }\n}\n` +
+      'const store = new Store();\n' +
+      'export function App() {\n' +
+      "  return <View><Pressable onPress={() => { store.flip('sound'); }}><Text>{String(store.settings.sound)}</Text></Pressable></View>;\n}\n";
+    for (const write of [
+      'this.settings[key] = false;',
+      'this.settings[key].on = false;',
+    ]) {
+      expect(failure(withSettings(write))).toContain(
+        'AOT: field "store.settings" doesn\'t hold a list, so it can\'t be set by a computed key',
+      );
+    }
+  });
+
   it("refuses a length set on a field that doesn't hold a list", () => {
     const withText = (start: string) =>
       HEAD +
