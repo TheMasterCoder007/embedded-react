@@ -20,6 +20,7 @@
  - Imports
  ---------------------------------------------------------------------------------------------------------------------*/
 
+import {types} from '@babel/core';
 import {aotError} from './diagnostics.mts';
 import {isObjectTree} from './records.mts';
 import {evalStatic, rethrowFoldLimit} from './static-eval.mts';
@@ -385,6 +386,8 @@ export function writtenLeaves(root: t.Node, setter: string): t.Node[] {
     }
     if (typeof node !== 'object' || node === null) return;
     const astNode = node as t.Node;
+    // A function, block or loop that names its own binding the setter's name calls that, not the setter.
+    if (astNode !== root && rebinds(astNode, setter)) return;
     if (
       astNode.type === 'CallExpression' &&
       astNode.callee.type === 'Identifier' &&
@@ -401,6 +404,43 @@ export function writtenLeaves(root: t.Node, setter: string): t.Node[] {
   };
   walk(root);
   return leaves;
+}
+
+/**
+ * Whether a node binds a name of its own for everything inside it: a function's parameter, a declaration in a block,
+ * a loop's variable or a caught error.
+ *
+ * @param node  The node.
+ * @param name  The name.
+ *
+ * @returns Whether it does.
+ */
+function rebinds(node: t.Node, name: string): boolean {
+  const binds = (binding: t.Node | null | undefined) =>
+    !!binding && name in types.getBindingIdentifiers(binding);
+  if (types.isFunction(node)) return node.params.some(binds);
+  if (node.type === 'CatchClause') return binds(node.param);
+  if (
+    node.type === 'ForStatement' ||
+    node.type === 'ForInStatement' ||
+    node.type === 'ForOfStatement'
+  ) {
+    const declaration = node.type === 'ForStatement' ? node.init : node.left;
+    return declaration?.type === 'VariableDeclaration' && binds(declaration);
+  }
+  if (node.type === 'BlockStatement' || node.type === 'Program') {
+    return node.body.some(
+      statement =>
+        ((statement.type === 'VariableDeclaration' ||
+          statement.type === 'FunctionDeclaration' ||
+          statement.type === 'ClassDeclaration') &&
+          binds(statement)) ||
+        ((statement.type === 'ExportNamedDeclaration' ||
+          statement.type === 'ExportDefaultDeclaration') &&
+          binds(statement.declaration)),
+    );
+  }
+  return false;
 }
 
 /**

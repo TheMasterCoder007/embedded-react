@@ -18,6 +18,8 @@ import {describe, it, expect} from 'vitest';
 import {compilePackage} from '../compile.mts';
 import {lowerApp} from '../compiler/lower.mts';
 import {resolveOptions} from '../compiler/options.mts';
+import {writtenLeaves} from '../compiler/nullable-states.mts';
+import {parse} from '@babel/parser';
 import type {ScalarState} from '../compiler/types.mts';
 
 // States that start as null: the kind each takes, the slot saying whether it holds a value, and what is refused.
@@ -252,6 +254,66 @@ describe('a state whose type allows null', () => {
     );
     expect(slots.get('picked')?.slotKind).toBe('int');
     expect(slots.get('picked?')?.initial).toBe(0);
+  });
+});
+
+describe('a write through a name that shadows the setter', () => {
+  /** The values a body's calls write through `setX`. */
+  const writes = (body: string) =>
+    writtenLeaves(parse(body).program, 'setX').map(
+      leaf => (leaf as {value?: unknown}).value,
+    );
+
+  it.each([
+    ['a const in a block', '{ const setX = f; setX(1); }'],
+    ['a let in a nested block', 'if (a) { let setX = f; setX(1); }'],
+    ['a function declared in a block', '{ function setX(v) {} setX(1); }'],
+    ['an arrow parameter', '(setX) => setX(1);'],
+    ['a function parameter', 'function g(setX) { setX(1); }'],
+    ['a destructured parameter', '({setX}) => setX(1);'],
+    ['a parameter with a default', '(setX = f) => setX(1);'],
+    ['a rest parameter', '(...[setX]) => setX(1);'],
+    ['a for...of variable', 'for (const setX of list) setX(1);'],
+    ['a for variable', 'for (let setX = f; ; ) setX(1);'],
+    ['a caught error', 'try {} catch (setX) { setX(1); }'],
+  ])('is not a write: %s', (_, body) => {
+    expect(writes(body)).toEqual([]);
+  });
+
+  it.each([
+    ['a call', 'setX(1);'],
+    ['a call in an arrow', '() => setX(1);'],
+    ['a call beside another parameter', '(setY) => setX(1);'],
+    [
+      'a call in a block that declares another name',
+      '{ const setY = f; setX(1); }',
+    ],
+    ['a call after a block that shadows it', '{ const setX = f; } setX(1);'],
+  ])('is a write: %s', (_, body) => {
+    expect(writes(body)).toEqual([1]);
+  });
+
+  it("doesn't change what a state holds", () => {
+    const shadowed = (declaration: string, written: string) =>
+      HEAD +
+      'export function App() {\n' +
+      `  ${declaration}\n` +
+      "  const [label, setLabel] = useState('a');\n" +
+      `  return <View><Pressable onPress={() => { const setX = v => setLabel(v ?? 'none'); setX(${written}); }}><Text>p</Text></Pressable>` +
+      '<Pressable onPress={() => setX(3)}><Text>p</Text></Pressable><Text>{label}</Text></View>;\n' +
+      '}\n';
+    // Started as null and set to a number: the shadow's string is not a second kind.
+    const nullStart = slotsOf(
+      shadowed('const [x, setX] = useState(null);', "'s'"),
+      JSX,
+    );
+    expect(nullStart.get('x')?.slotKind).toBe('int');
+    // Started as a number: the shadow's null gives it no hidden slot.
+    const valueStart = slotsOf(
+      shadowed('const [x, setX] = useState(0);', 'null'),
+      JSX,
+    );
+    expect(valueStart.has('x?')).toBe(false);
   });
 });
 
