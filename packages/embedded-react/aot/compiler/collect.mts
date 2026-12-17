@@ -37,6 +37,8 @@ import {patternNames} from './updaters.mts';
 import type {RecordShapes, WrittenObject} from './record-shapes.mts';
 import type {TaggedRecord} from './tagged-records.mts';
 import {splitCallOf} from './list-split.mts';
+import {START_HINT, StartingValue} from './starting-values.mts';
+import type {StartSource} from './starting-values.mts';
 import {heldStringsOf} from './string-lookups.mts';
 import {
   declaredTypeOf,
@@ -398,13 +400,20 @@ function checkInitialRows(
  *
  * @param initialArgument  The initial value.
  * @param scope  Compile-time constants it folds against.
+ * @param start  Works out what it starts as, when it may read class instances.
  *
  * @returns The boot value, or null.
  */
-function bootNumberOf(initialArgument: t.Node, scope: Scope): BootValue | null {
+function bootNumberOf(
+  initialArgument: t.Node,
+  scope: Scope,
+  start: StartingValue | null,
+): BootValue | null {
   let value: unknown;
   try {
-    value = evalStatic(initialArgument, scope, 'boot');
+    value = start
+      ? start.fold(initialArgument, 'boot')
+      : evalStatic(initialArgument, scope, 'boot');
   } catch {
     return null;
   }
@@ -412,6 +421,44 @@ function bootNumberOf(initialArgument: t.Node, scope: Scope): BootValue | null {
   if (!isBoot(value) || !value.lowerable) return null;
   const built = buildValueOf(value);
   return typeof built === 'number' || typeof built === 'boolean' ? value : null;
+}
+
+/**
+ * Folds a state's initial value, or refuses it by naming what it reads.
+ *
+ * @param initialArgument  The initial value.
+ * @param scope  Compile-time constants it folds against.
+ * @param start  Works out what it starts as, when it may read class instances.
+ * @param name  The state's name.
+ * @param isList  It is an array, or a split.
+ *
+ * @returns The value.
+ */
+function initialValueOf(
+  initialArgument: t.Node,
+  scope: Scope,
+  start: StartingValue | null,
+  name: string,
+  isList: boolean,
+): unknown {
+  const message = isList
+    ? `AOT: the initial value of list state "${name}" must be a compile-time constant array`
+    : `AOT: the initial value of state "${name}" must be a compile-time constant`;
+  if (!start) {
+    return evalStaticOrThrow(initialArgument, scope, message, START_HINT);
+  }
+  try {
+    return start.fold(initialArgument);
+  } catch (error) {
+    rethrowFoldLimit(error);
+    throw locatedAt(
+      start.refusalOf(
+        error,
+        isList ? `list state "${name}"` : `state "${name}"`,
+      ) ?? aotError(message, START_HINT),
+      initialArgument,
+    );
+  }
 }
 
 /**
@@ -853,6 +900,27 @@ function reducerOf(
 }
 
 /**
+ * The rows a state starts with when it starts from a list: a constant array, a class field, or one filtered or sorted
+ * from either.
+ *
+ * @param initialArgument  The initial value.
+ * @param start  Works out what it starts as.
+ *
+ * @returns The rows, or null when it starts from no list.
+ */
+function startingList(
+  initialArgument: t.Node,
+  start: StartingValue,
+): unknown[] | null {
+  try {
+    const value = start.fold(initialArgument, 'boot');
+    return Array.isArray(value) ? (foldBoot(value) as unknown[]) : null;
+  } catch {
+    return null; // refused where a scalar folds
+  }
+}
+
+/**
  * The hidden slot saying whether a state that can hold null holds a value.
  *
  * @param name  The state's name.
@@ -905,6 +973,7 @@ function holdFractions(state: ScalarState | undefined): void {
  * @param prefix  The storage prefix: none for the App, `c<n>_` for an inlined instance.
  * @param program  The module, where a reducer may be declared.
  * @param writes  Where the setters are called: by default the component's body.
+ * @param source  What the component's states can start from besides constants.
  *
  * @returns The component's state table.
  */
@@ -915,6 +984,7 @@ export function collectState(
   prefix = '',
   program?: t.Program,
   writes: t.Node = functionBody,
+  source?: StartSource,
 ): StateTable {
   // Index each state by its JS name and, when it has one, by its setter's name.
   const byName = new Map<string, StateRecord>();
@@ -983,24 +1053,33 @@ export function collectState(
         );
       }
       let record: StateRecord;
-      if (
-        !isHost &&
-        (initialArgument?.type === 'ArrayExpression' ||
-          splitCallOf(initialArgument))
-      ) {
+      const start =
+        source && !isHost && initialArgument
+          ? new StartingValue(source, scope)
+          : null;
+      const isWrittenList =
+        initialArgument?.type === 'ArrayExpression' ||
+        Boolean(splitCallOf(initialArgument));
+      const heldList =
+        start && !isWrittenList ? startingList(initialArgument, start) : null;
+      if (!isHost && (isWrittenList || heldList)) {
         // List state → a fixed-capacity pool of rows + a count.
-        const items = evalStaticOrThrow(
-          initialArgument,
-          scope,
-          `AOT: the initial value of list state "${name}" must be a compile-time constant array`,
-          'useState([...]) initial must be a literal array of objects, numbers, strings or booleans, or a split ' +
-            'of a constant string — no runtime values or other function calls in the initial.',
-        ) as unknown[];
+        const items =
+          heldList ??
+          (initialValueOf(
+            initialArgument,
+            scope,
+            start,
+            name,
+            true,
+          ) as unknown[]);
 
         // Infer the item struct, pinning any error to the initial value since this pass adds no location.
         let struct: ItemStruct;
         try {
-          struct = inferItemStruct(items, `list state "${name}"`);
+          struct =
+            (start?.isUsed && start.rowsOf(initialArgument)) ||
+            inferItemStruct(items, `list state "${name}"`);
         } catch (error) {
           if (initialArgument.loc && !(error as AotError).aotLoc) {
             (error as AotError).aotLoc = initialArgument.loc.start; // collectState isn't withLoc-wrapped
@@ -1023,33 +1102,31 @@ export function collectState(
         // from `screen` is worked out at boot (see settleBootInitials), so it doesn't take a layout per value.
         const bootValue =
           !isHost && initialArgument
-            ? bootNumberOf(initialArgument, scope)
+            ? bootNumberOf(initialArgument, scope, start)
             : null;
         const initialValue = bootValue
           ? buildValueOf(bootValue)
           : initialArgument
             ? nullishOf(initialArgument, scope) === 'undefined'
               ? undefined
-              : evalStaticOrThrow(
-                  initialArgument,
-                  scope,
-                  `AOT: the initial value of state "${name}" must be a compile-time constant`,
-                  'useState(x) initial must be a literal or a constant expression (number, string, ' +
-                    'bool, or arithmetic over consts) — not a runtime value or function call.',
-                )
+              : initialValueOf(initialArgument, scope, start, name, false)
             : // No argument is undefined where the type lets it be missing, and 0 otherwise.
               declaredTypeOf(initializer)?.nullish.length
               ? undefined
               : 0;
 
         // A state that starts as null, or is set to null, keeps whether it holds a value in a slot of its own.
+        const declared =
+          declaredTypeOf(initializer) ??
+          (reducer ? declaredTypeOf(reducer.functionNode) : undefined);
         const nullable = isHost
           ? null
           : nullableStartOf(
               name,
               initialValue,
-              declaredTypeOf(initializer) ??
-                (reducer ? declaredTypeOf(reducer.functionNode) : undefined),
+              start?.isUsed
+                ? start.typeOf(initialArgument, declared)
+                : declared,
               initializer,
               reducer
                 ? valueLeaves(reducer.functionNode)
@@ -1073,6 +1150,13 @@ export function collectState(
             startValue,
             initialArgument,
           );
+          if (start?.isUsed) {
+            for (const [key, field] of recordState.fields) {
+              if (start.holdsFraction(initialArgument, key)) {
+                holdFractions(field);
+              }
+            }
+          }
           // Objects written with other fields make it a tagged record of several shapes. A reducer writes the
           // objects it returns.
           const written = reducer
@@ -1152,6 +1236,13 @@ export function collectState(
           isHost,
           bootValue,
         );
+        if (
+          start?.isUsed &&
+          !bootValue &&
+          start.holdsFraction(initialArgument)
+        ) {
+          holdFractions(scalar);
+        }
         if (presence) {
           if (nullable!.fractions.has('')) holdFractions(scalar);
           scalar.presence = presence;

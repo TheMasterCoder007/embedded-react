@@ -34,8 +34,14 @@ import {traverse, types} from '@babel/core';
 import {aotError, locateError} from './diagnostics.mts';
 import {collectState, isFn} from './collect.mts';
 import {isContainer} from './boot.mts';
-import {evalStatic, hasBinding, InstanceValue} from './static-eval.mts';
+import {
+  evalStatic,
+  hasBinding,
+  InstanceValue,
+  withUndefined,
+} from './static-eval.mts';
 import {itemSamplesOf} from './list-field-items.mts';
+import {findModuleChange, MAP_CHANGES} from './module-changes.mts';
 import type {NodePath} from '@babel/core';
 import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
@@ -693,6 +699,60 @@ function namesCalledOnThis(node: unknown, names: Set<string>): Set<string> {
     if (key !== 'loc' && key !== 'extra') namesCalledOnThis(child, names);
   }
   return names;
+}
+
+/**
+ * Whether a member changes the instance it is called on, itself or through another member.
+ *
+ * @param name  The member's name.
+ * @param membersNamed  The functions any class has under a name.
+ * @param visited  The names looked at so far.
+ *
+ * @returns Whether one does.
+ */
+function changesThis(
+  name: string,
+  membersNamed: (name: string) => t.Node[],
+  visited = new Set<string>(),
+): boolean {
+  if (visited.has(name)) return false;
+  visited.add(name);
+  const isOnThis = (node: t.Node): boolean => {
+    const inner = unwrapped(node);
+    return inner.type === 'MemberExpression' ||
+      inner.type === 'OptionalMemberExpression'
+      ? isOnThis(inner.object)
+      : inner.type === 'ThisExpression';
+  };
+  let isChange = false;
+  for (const member of membersNamed(name)) {
+    types.traverseFast(member, node => {
+      if (node.type === 'AssignmentExpression') {
+        isChange ||= isOnThis(node.left);
+      } else if (node.type === 'UpdateExpression') {
+        isChange ||= isOnThis(node.argument);
+      } else if (
+        node.type === 'CallExpression' ||
+        node.type === 'OptionalCallExpression'
+      ) {
+        const callee = unwrapped(node.callee);
+        if (
+          (callee.type !== 'MemberExpression' &&
+            callee.type !== 'OptionalMemberExpression') ||
+          !isOnThis(callee)
+        ) {
+          return;
+        }
+        const called = nameOfKey(callee.property, callee.computed);
+        isChange ||=
+          called !== null &&
+          (LIST_CHANGES.has(called) ||
+            MAP_CHANGES.has(called) ||
+            changesThis(called, membersNamed, visited));
+      }
+    });
+  }
+  return isChange;
 }
 
 /**
@@ -2429,6 +2489,79 @@ export function lowerClasses(ast: t.File): LoweredClasses {
   };
   const made = madeHelpers();
 
+  // Module code the package never runs may not change a field.
+  const membersNamed = (name: string): t.Node[] =>
+    [...classesByName.values()]
+      .flatMap(record => [record.own, record.statics])
+      .flatMap(members => [
+        members.methods.get(name),
+        members.setters.get(name),
+        members.fields.find(field => field.name === name && isFn(field.value))
+          ?.value,
+      ])
+      .filter(member => member != null);
+  const change = findModuleChange({
+    program,
+    helpers: made,
+    instanceNames: new Set([
+      ...instancesByName.keys(),
+      ...classesByName.keys(),
+    ]),
+    separator: FIELD_SEPARATOR,
+    isSettable: name =>
+      instances.some(instance => instance.fields.has(name)) ||
+      [...classesByName.values()].some(
+        record =>
+          record.own.setters.has(name) || record.statics.setters.has(name),
+      ),
+    holdsInstance: name =>
+      instances.some(
+        instance => instance.fields.get(name)?.kind === 'instance',
+      ),
+    isChanging: name => changesThis(name, membersNamed),
+    membersNamed: (name, kind) =>
+      kind === 'get'
+        ? [...classesByName.values()].flatMap(record =>
+            [record.own, record.statics].flatMap(
+              members => members.getters.get(name) ?? [],
+            ),
+          )
+        : [
+            ...[...classesByName.values()].flatMap(record =>
+              [record.own, record.statics].flatMap(
+                members => members.methods.get(name) ?? [],
+              ),
+            ),
+            ...instances.flatMap(instance => {
+              const field = instance.fields.get(name);
+              return field?.kind === 'function' ? [field.functionNode] : [];
+            }),
+          ],
+  });
+  if (change) {
+    const isStore = instances.some(instance =>
+      [...instance.fields].some(
+        ([name, field]) =>
+          fieldKey(instance, name) === change.field &&
+          field.kind === 'slot' &&
+          callbackStoreOf(
+            field.initial,
+            isCalledField(instance.classRecord, name),
+          ) !== null,
+      ),
+    );
+    throw refusal(
+      change.isCall
+        ? `AOT: ${change.written} changes an instance at module level`
+        : `AOT: "${displayOf(change.written).replace(/\.$/, '')}" is changed at module level`,
+      "a package doesn't run module code when the app starts, so the change would be lost. " +
+        (isStore
+          ? 'Add the callback in an effect.'
+          : 'Give the field its value in the class or through its constructor, or set it in an effect.'),
+      change.node,
+    );
+  }
+
   // The classes and the instances are gone. A field nothing sets is a const where its instance was made.
   const settled = new Set<string>();
   const constantsOf = (made: Instance[]): t.Statement[] =>
@@ -2788,6 +2921,22 @@ export function collectFields(
   for (const key of startsEmpty) {
     const record = table.byName.get(key);
     if (record?.kind === 'list') record.items = [];
+  }
+  // A state can start from a field, so what each starts as is kept.
+  table.starting = new Map();
+  for (const statement of lowered.states.body) {
+    const {id, init} = (statement as t.VariableDeclaration).declarations[0];
+    const key = ((id as t.ArrayPattern).elements[0] as t.Identifier).name;
+    table.starting.set(
+      key,
+      startsEmpty.has(key)
+        ? []
+        : evalStatic(
+            (init as t.CallExpression).arguments[0],
+            withUndefined(scope),
+            'boot',
+          ),
+    );
   }
   for (const record of [...table.byName.values(), ...table.bySetter.values()]) {
     record.field = true;

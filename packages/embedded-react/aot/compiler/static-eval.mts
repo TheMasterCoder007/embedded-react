@@ -58,6 +58,17 @@ interface FoldLimitError extends AotError {
 interface Fold {
   scope: Scope;
   snapshot: Scope | null;
+  start?: StartReads;
+}
+
+/** How a state's starting value reads what isn't a constant (see starting-values.mts). Each one it can't read throws. */
+export interface StartReads {
+  /** What a name that isn't a constant starts as. */
+  name: (node: t.Identifier) => unknown;
+  /** What a name or a member that is bound gives, where it may be read at run time. */
+  held: (value: unknown, node: t.Node) => unknown;
+  /** What a call to one of the app's functions, or an array's method, gives. */
+  call: (node: t.CallExpression, scope: Scope) => unknown;
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -498,6 +509,7 @@ export function evalStaticOrThrow(
  * @param node  The expression.
  * @param scope  Compile-time constants in reach.
  * @param mode  How a value derived from the panel size folds.
+ * @param start  How a state's starting value reads what isn't a constant.
  *
  * @returns The value: a number, string, boolean, null, or an object or array of those.
  *
@@ -507,8 +519,9 @@ export function evalStatic(
   node: t.Node,
   scope: Scope,
   mode: BootMode = 'fold',
+  start?: StartReads,
 ): unknown {
-  const value = evaluate(node, scope, {scope, snapshot: null});
+  const value = evaluate(node, scope, {scope, snapshot: null, start});
   if (mode === 'boot') return value;
   if (mode === 'fold') return foldBoot(value);
   if (containsBoot(value)) {
@@ -738,6 +751,9 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
     }
     case 'LogicalExpression': {
       const left = testable(evaluate(node.left, scope, fold));
+      if (node.operator === '??' && fold.start && !isBoot(left)) {
+        return left ?? evaluate(node.right, scope, fold);
+      }
       if (node.operator !== '&&' && node.operator !== '||') break;
       if (!isBoot(left)) {
         const takesRight = node.operator === '&&' ? left : !left;
@@ -769,13 +785,20 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
         !(scope[node.name] instanceof RuntimeLeaf) &&
         !(scope[node.name] instanceof RefusedValue)
       ) {
-        return scope[node.name];
+        const value = scope[node.name];
+        return fold.start ? fold.start.held(value, node) : value;
       }
+      if (fold.start) return fold.start.name(node);
       throw new Error(
         `AOT: cannot statically resolve identifier "${node.name}"`,
       );
+    case 'OptionalMemberExpression':
     case 'MemberExpression': {
+      if (node.type === 'OptionalMemberExpression' && !fold.start) break;
       const object: any = evaluate(node.object, scope, fold);
+      if (node.type === 'OptionalMemberExpression' && object == null) {
+        return undefined;
+      }
       const key: any = node.computed
         ? evaluate(node.property, scope, fold)
         : (node.property as t.Identifier).name;
@@ -799,6 +822,7 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
       if (object instanceof InstanceValue) {
         throw new Error(`AOT: "${key}" of an instance is not a constant`);
       }
+      if (fold.start) return fold.start.held(object[key], node);
       if (
         object[key] instanceof RuntimeLeaf ||
         object[key] instanceof RefusedValue
@@ -844,9 +868,13 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
       return folded;
     }
     case 'ArrayExpression':
-      return node.elements.map(element =>
-        element ? evaluate(element, scope, fold) : null,
-      );
+      return node.elements.flatMap(element => {
+        if (element?.type === 'SpreadElement' && fold.start) {
+          const spread = evaluate(element.argument, scope, fold);
+          if (Array.isArray(spread)) return spread;
+        }
+        return [element ? evaluate(element, scope, fold) : null];
+      });
     case 'CallExpression': {
       // `StyleSheet.create({…})` folds to its argument; any other call is dynamic.
       const callee = node.callee;
@@ -908,6 +936,7 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
         });
         const built = values.map(buildValueOf);
         if (method && typeof built[0] !== method.receiver) {
+          if (fold.start) return fold.start.call(node, scope);
           throw new Error('AOT: a string helper on the wrong type');
         }
 
@@ -929,6 +958,7 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
         return values.some(isBoot) ? bootOf(node, result, fold) : result;
       }
 
+      if (fold.start) return fold.start.call(node, scope);
       throw new Error(`AOT: cannot statically evaluate call expression`);
     }
     case 'TemplateLiteral': {

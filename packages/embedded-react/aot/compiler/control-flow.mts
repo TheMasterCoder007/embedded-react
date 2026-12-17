@@ -679,6 +679,24 @@ function expandComponent(
       environment.caps,
       prefix,
       output.program,
+      functionNode.body,
+      {
+        environment: {
+          ...environment,
+          constants: childScope,
+          locals: childLocals,
+          functionProps,
+          passed,
+          state: new Map([...(environment.fields?.byName ?? []), ...listProps]),
+          animations: new Map(),
+          refs: new Map(),
+          pans: new Map(),
+          callbacks: new Map(),
+          heldObjects: new Map(),
+        },
+        body: functionNode.body as t.BlockStatement,
+        program: output.program,
+      },
     );
     settleBootInitials(childState.byName.values());
     output.childStateRecords.push(...childState.byName.values());

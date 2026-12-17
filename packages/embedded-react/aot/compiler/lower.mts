@@ -487,6 +487,18 @@ function lowerProgram(
     options.caps,
     '',
     ast.program,
+    component.body,
+    {
+      environment: {
+        ...moduleEnvironment,
+        constants: scope,
+        locals: appLocals,
+        functionProps: appFunctionProps,
+        passed: appPassed,
+      },
+      body: component.body as BlockStatement,
+      program: ast.program,
+    },
   );
   for (const name of state.byName.keys()) {
     delete scope[name];
