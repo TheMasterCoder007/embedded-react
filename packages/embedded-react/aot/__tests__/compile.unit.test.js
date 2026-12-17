@@ -108,11 +108,11 @@ describe('AOT animation completeness', () => {
 });
 
 describe('AOT responsive layout', () => {
-  it('throws on a top-level if whose test is not compile-time constant', () => {
+  it('refuses a top-level if picked by state that returns nothing', () => {
     const source = `${PREAMBLE}
       export function App() {
         const [n, setN] = useState(0);
-        if (n > 5) return (<View><Text>a</Text></View>);
+        if (n > 5) {}
         return (<View><Text>b</Text></View>);
       }`;
     expect(() => compilePackage(source, 'test')).toThrow(

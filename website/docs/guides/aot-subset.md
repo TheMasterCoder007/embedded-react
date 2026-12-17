@@ -27,15 +27,25 @@ while the code that breaks it is still one line.
 
 ## Components and props
 
-- The entry is `export function App() {...}` and a component body must return a JSX element. A
-  component that branches at the top level with `if` may only test a compile-time constant, such as
-  the `screen` global; runtime layout branching is expressed inside JSX with `&&` or a ternary.
-  The left of a state-driven `&&` must be a condition, not a number: React draws a `0` as text, so
+- The entry is `export function App() {...}`. A component returns a JSX element, `null`, or a ternary or `&&`
+  between them, and can pick what it returns by state or a prop:
+  - an early return, `if (loading) return <Spinner />;`, or several in a row,
+  - a `switch` that returns from its cases,
+  - a constant table of components, `const Page = SCREENS[page];` then `<Page />`, where
+    `const SCREENS = {home: Home, about: About}` or an array names each one. A key the table doesn't have shows
+    nothing, or the component after `??`. A computed key, `[Route.Home]`, must be a constant. `Page` can only be
+    used as an element.
+
+  Each compiles as the state-driven ternary it stands for, described below. A picked branch holds only `if`,
+  `switch` and `return`, so a `const` goes above it, and a hook goes above the first early return, as React has it.
+  A list row must be one element: wrap a component that picks in a `<View>` there.
+- The left of a state-driven `&&` must be a condition, not a number: React draws a `0` as text, so
   write `count > 0 && <El/>`.
 - A state-driven `&&` or ternary builds the branch it picks and destroys it when another is picked,
   so the package needs nodes for the largest set shown at once. To keep a small branch that flips
   often built, write `<El visible={cond}/>` instead. In a list row, every branch is built with the
-  row and toggled. The state of a component in a branch is kept while the branch is gone.
+  row and toggled. The state of a component in a branch is kept while the branch is gone,
+  where React starts it again, and its mount effects run once, when the app starts.
   `updateVector` can't draw on a node in a branch, and `scrollTo` can't scroll one.
 - An app can be split across files. The compiler follows `App`'s relative imports of `.ts`, `.tsx`, `.js` and
   `.jsx` files, and theirs: components, custom hooks, helpers and constants compile as if they were written in

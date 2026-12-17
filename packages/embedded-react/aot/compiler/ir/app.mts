@@ -45,8 +45,10 @@ export interface IrApp {
   animations: AnimRecord[];
   /** The on-screen keyboard's config, or null to keep the engine's own. */
   keyboard: IrKeyboard | null;
-  /** The root element, which the build appends to the screen-sized root. */
+  /** The root element, which the build appends to the screen-sized root, or that root itself (startsAtScreen). */
   root: IrElement;
+  /** Whether the tree starts with the screen-sized root: an App that picks what it returns has no other. */
+  startsAtScreen: boolean;
   /** The image imports the app reaches, which the CLI bakes. */
   images: AssetImport[];
   /** The fonts the app's text is drawn in and the sizes of each, which the CLI bakes the imported ones at. */
