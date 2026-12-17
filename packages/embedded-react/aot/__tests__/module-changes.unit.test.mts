@@ -1,0 +1,238 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {describe, it, expect} from 'vitest';
+import {compilePackage} from '../compile.mts';
+import type {AotError} from '../compiler/diagnostics.mts';
+
+// Module code that changes a class instance as the app loads. A package doesn't run it, so each way to write one is
+// refused, and module code that changes nothing compiles to the same program as the app without it.
+
+const OPTIONS = {filename: 'App.tsx', screen: {width: 240, height: 320}};
+
+const HEAD = `import {createContext, memo, useEffect, useState} from 'react';
+import {AppRegistry, Keyboard, Pressable, screen, StyleSheet, Text, View} from 'embedded-react';
+`;
+
+const SERVICE = `
+class Bus {
+  handlers: (() => void)[] = [];
+  named = new Map<string, () => void>();
+  subscribe(handler: () => void) { this.handlers.push(handler); }
+  name(handler: () => void) { this.named.set('a', handler); }
+  publish() { this.handlers.forEach(handler => handler()); this.named.get('a')?.(); }
+}
+class Service {
+  static made = 0;
+  bus = new Bus();
+  mode = 'light';
+  count = 1;
+  pos = {x: 1, y: 2};
+  items = [1, 2];
+  fixed = 4;
+  set(mode: string) { this.mode = mode; }
+  deep() { this.set('dark'); }
+  next() { this.count += 1; return this.count; }
+  getMode() { return this.mode; }
+  log() { console.log('here'); }
+  get half() { return this.count / 2; }
+  set level(level: number) { this.count = level; }
+  later() { setTimeout(() => this.set('dark'), 10); }
+  touch() { this.pos = {x: 2, y: 3}; this.items.push(4); Service.made = 2; }
+}
+export const service = new Service();
+`;
+
+const APP = `
+export function App() {
+  const [mode, setMode] = useState(service.getMode());
+  return (
+    <View>
+      <Pressable onPress={() => { service.set('dark'); service.next(); service.touch(); setMode(service.mode); }}>
+        <Text>go</Text>
+      </Pressable>
+      <Text>{mode}{service.count}{service.fixed}{service.pos.x}{service.items.length}</Text>
+    </View>
+  );
+}
+`;
+
+const sourceWith = (code: string): string => `${HEAD}${SERVICE}${code}${APP}`;
+
+const programOf = (code: string): string =>
+  Buffer.from(
+    compilePackage(sourceWith(code), 'app', OPTIONS).program,
+  ).toString('hex');
+
+const errorOf = (compile: () => unknown): AotError => {
+  try {
+    compile();
+  } catch (error) {
+    return error as AotError;
+  }
+  throw new Error('it compiled');
+};
+
+const refusalOf = (code: string): AotError =>
+  errorOf(() => compilePackage(sourceWith(code), 'app', OPTIONS));
+
+const changed = (field: string): string =>
+  `"${field}" is changed at module level`;
+const called = (call: string): string =>
+  `${call}(…) changes an instance at module level`;
+
+describe('module code that changes an instance', () => {
+  it.each([
+    // The change itself.
+    ["service.mode = 'dark';", changed('service.mode')],
+    ["service['mode'] = 'dark';", changed('service.mode')],
+    ["(service as any).mode = 'dark';", changed('service.mode')],
+    ["[service.mode] = ['dark'];", changed('service.mode')],
+    ['service.count++;', changed('service.count')],
+    ['service.count += 2;', changed('service.count')],
+    ['service.level = 4;', changed('service.count')],
+    ['service.fixed = 5;', changed('service.fixed')],
+    ['Service.made = 3;', changed('Service.made')],
+    ['service.pos.x = 4;', changed('service.pos')],
+    ['service.items.push(3);', changed('service.items')],
+    ['service.items.reverse();', changed('service.items')],
+    ['service.items[0] = 3;', changed('service.items')],
+    ['service.items.length = 0;', changed('service.items')],
+    ['delete service.mode;', changed('service.mode')],
+    ["Object.assign(service, {mode: 'dark'});", changed('service')],
+    ['Object.assign(service.pos, {x: 4});', changed('service.pos')],
+    // A method that makes it.
+    ["service.set('dark');", changed('service.mode')],
+    ["service?.set('dark');", called('service.set')],
+    ["void service.set('dark');", changed('service.mode')],
+    ['service.deep();', changed('service.mode')],
+    ['service.later();', changed('service.mode')],
+    ['service.bus.subscribe(() => {});', changed('service.bus.handlers')],
+    ['service.bus.name(() => {});', changed('service.bus.named')],
+    // Where it is written.
+    ["if (screen.width > 100) service.set('dark');", changed('service.mode')],
+    ["screen.width > 100 && service.set('dark');", changed('service.mode')],
+    ["for (const mode of ['a']) service.set(mode);", changed('service.mode')],
+    ["try { service.set('dark'); } catch {}", changed('service.mode')],
+    ['const first = service.next();', changed('service.count')],
+    ['export const first = service.next();', changed('service.count')],
+    ['const label = `${service.next()}`;', changed('service.count')],
+    ['console.log(service.next());', changed('service.count')],
+    // A function the module calls.
+    [
+      "function setUp() { service.set('dark'); } setUp();",
+      changed('service.mode'),
+    ],
+    [
+      "const setUp = () => { service.set('dark'); }; const start = () => setUp(); start();",
+      changed('service.mode'),
+    ],
+    ["(() => { service.set('dark'); })();", changed('service.mode')],
+    [
+      "async function setUp() { service.set('dark'); } void setUp();",
+      changed('service.mode'),
+    ],
+    [
+      "const actions = {start() { service.set('dark'); }}; actions.start();",
+      changed('service.mode'),
+    ],
+    ["setTimeout(() => service.set('dark'), 0);", changed('service.mode')],
+    [
+      "function setUp() { service.set('dark'); } setTimeout(setUp, 0);",
+      changed('service.mode'),
+    ],
+    ["['a'].forEach(mode => service.set(mode));", changed('service.mode')],
+    [
+      "Keyboard.addListener('keyboardDidShow', () => service.set('dark'));",
+      changed('service.mode'),
+    ],
+    // Another name for the instance.
+    ["const same = service; same.set('dark');", changed('service.mode')],
+    [
+      "const held = {service}; held.service.mode = 'a';",
+      changed('service.mode'),
+    ],
+    ["let same = service; same.set('dark');", called('same.set')],
+    ["for (const each of [service]) each.set('dark');", called('each.set')],
+    ["for (const each of [service]) each.mode = 'a';", changed('each.mode')],
+    ["[service].forEach(each => each.set('dark'));", called('each.set')],
+    [
+      'function setUp(given: Service) { given.deep(); } setUp(service);',
+      called('given.deep'),
+    ],
+  ])('%s', (code, message) => {
+    expect(refusalOf(code).message).toContain(`AOT: ${message}`);
+  });
+
+  it('points at the module code, not the method it calls', () => {
+    const error = refusalOf('function setUp() { service.deep(); }\nsetUp();\n');
+    const line = sourceWith('').split('\n').indexOf('export function App() {');
+    expect(error.message).toContain(`at App.tsx:${line + 1}:1`);
+    expect(error.message).toContain('setUp();');
+  });
+
+  it('says where a value and a callback go instead', () => {
+    expect(refusalOf("service.set('dark');").aotHint).toContain(
+      'Give the field its value in the class or through its constructor',
+    );
+    expect(refusalOf('service.bus.subscribe(() => {});').aotHint).toContain(
+      'Add the callback in an effect.',
+    );
+  });
+
+  it('refuses it in an imported file, where it is written', () => {
+    const error = errorOf(() =>
+      compilePackage(
+        `${HEAD}import {service} from './service';\n${APP}`,
+        'app',
+        {
+          ...OPTIONS,
+          sourceFiles: {'service.ts': `${SERVICE}service.set('dark');\n`},
+        },
+      ),
+    );
+    expect(error.message).toContain(changed('service.mode'));
+    expect(error.message).toContain('service.ts');
+  });
+});
+
+describe('module code that changes no instance', () => {
+  const plain = programOf('');
+
+  it.each([
+    'service.getMode();',
+    'service.log();',
+    'service.mode;',
+    'service.bus.publish();',
+    'const mode = service.getMode();',
+    'console.log(service.half, service.getMode());',
+    'setTimeout(() => console.log(service.getMode()), 5);',
+    'for (const each of [service]) console.log(each.getMode());',
+    "AppRegistry.registerComponent('app', () => App);",
+    // A function nothing calls as the app loads.
+    "const change = () => service.set('dark');",
+    "const actions = {start() { service.set('dark'); }};",
+    "const Context = createContext({start: () => service.set('dark')});",
+    "const Card = memo(() => { useEffect(() => { service.set('a'); }, []); return <View />; });",
+    "const button = <Pressable onPress={() => service.set('dark')} />;",
+    // Something else with a member of the same name.
+    "const cache = new Map<string, number>(); cache.set('a', service.count);",
+    'const sizes = {mode: 1}; sizes.mode = 2;',
+    "function set() { service.set('a'); } function run(set: () => void) { set(); } run(() => {});",
+  ])('%s', code => {
+    expect(programOf(code)).toBe(plain);
+  });
+});
