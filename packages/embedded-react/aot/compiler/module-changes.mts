@@ -52,8 +52,14 @@ export interface ModuleChange {
   node: t.Node;
 }
 
-/** The functions a block's names hold, null for any other value. */
-type LocalNames = ReadonlyMap<string, FunctionNode | null>;
+/** A function, and the names its body reads where it is declared. */
+interface Declared {
+  functionNode: t.Function;
+  locals: LocalNames;
+}
+
+/** What the names of the blocks and functions around a place hold: a function, or null for any other value. */
+interface LocalNames extends ReadonlyMap<string, Declared | null> {}
 
 /** Where a walk is. */
 interface Place {
@@ -160,7 +166,7 @@ function declaredIn(
  */
 export function findModuleChange(code: ModuleCode): ModuleChange | null {
   const {separator, instanceNames} = code;
-  const moduleNames: LocalNames = new Map([
+  const moduleNames = new Map([
     ...declaredIn(code.program.body),
     ...declaredIn(code.helpers),
   ]);
@@ -202,33 +208,51 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
     }
   }
 
-  // Each function is followed once.
-  const followed = new Set<t.Function>();
+  /** The names a block adds to those around it. */
+  const withNames = (
+    around: LocalNames,
+    statements: t.Statement[],
+  ): LocalNames => {
+    const locals = new Map(around);
+    for (const [name, functionNode] of declaredIn(statements)) {
+      locals.set(name, functionNode && {functionNode, locals});
+    }
+    return locals;
+  };
+
+  // Each function followed, and whether an instance was named nearby: only then may its parameters hold one.
+  const followed = new Map<t.Function, boolean>();
 
   const follow = (
-    functionNode: t.Function,
+    {functionNode, locals}: Declared,
     place: Place,
     from: t.Node,
   ): ModuleChange | null => {
-    if (followed.has(functionNode)) return null;
-    followed.add(functionNode);
+    const isNamed = place.namesInstance || namesInstance(functionNode.body);
+    const seen = followed.get(functionNode);
+    if (seen !== undefined && (seen || !isNamed)) return null;
+    followed.set(functionNode, isNamed);
     const parameters = functionNode.params.flatMap(parameter =>
       Object.keys(types.getBindingIdentifiers(parameter)),
     );
     const inside: Place = {
       locals: new Map([
-        ...place.locals,
+        ...locals,
         ...parameters.map((name): [string, null] => [name, null]),
       ]),
-      namesInstance: place.namesInstance || namesInstance(functionNode.body),
+      namesInstance: isNamed,
       calledFrom: from,
     };
     return changeIn(functionNode.body, inside);
   };
 
   /** The function a name holds where it is read. */
-  const functionNamed = (node: t.Node, {locals}: Place): t.Function | null => {
-    if (isFn(node)) return node;
+  const functionNamed = (node: t.Node, {locals}: Place): Declared | null => {
+    const inModule = (functionNode: t.Function): Declared => ({
+      functionNode,
+      locals: new Map(),
+    });
+    if (isFn(node)) return {functionNode: node, locals};
     // `actions.start()`, of an object written out in a const.
     if (
       isMember(node) &&
@@ -245,18 +269,16 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
             each.key.type === 'Identifier' &&
             each.key.name === name,
         );
-      if (property?.type === 'ObjectMethod') return property;
+      if (property?.type === 'ObjectMethod') return inModule(property);
       return property?.type === 'ObjectProperty' && isFn(property.value)
-        ? property.value
+        ? inModule(property.value)
         : null;
     }
 
     if (node.type !== 'Identifier') return null;
-    return (
-      (locals.has(node.name)
-        ? locals.get(node.name)
-        : moduleNames.get(node.name)) ?? null
-    );
+    if (locals.has(node.name)) return locals.get(node.name) ?? null;
+    const functionNode = moduleNames.get(node.name);
+    return functionNode ? inModule(functionNode) : null;
   };
 
   /** Whether an expression may be an instance reached by a name that isn't its own. */
@@ -388,7 +410,7 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
     if (node.type === 'BlockStatement') {
       place = {
         ...outer,
-        locals: new Map([...outer.locals, ...declaredIn(node.body)]),
+        locals: withNames(outer.locals, node.body),
       };
     } else if (
       node.type === 'ForOfStatement' ||
@@ -397,7 +419,7 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       if (node.left.type === 'VariableDeclaration') {
         place = {
           ...outer,
-          locals: new Map([...outer.locals, ...declaredIn([node.left])]),
+          locals: withNames(outer.locals, [node.left]),
         };
       } else {
         const change = writeTo(node.left, node, place);

@@ -173,6 +173,24 @@ describe('module code that changes an instance', () => {
       'function setUp(given: Service) { given.deep(); } setUp(service);',
       called('given.deep'),
     ],
+    // A function called more than once, or that shares a name with its caller's.
+    [
+      'function setUp(given: any) { given.deep(); } setUp({deep() {}}); setUp(service);',
+      called('given.deep'),
+    ],
+    [
+      'function start() { setUp(); } function setUp() { service.deep(); } { const setUp = () => {}; start(); }',
+      changed('service.mode'),
+    ],
+    [
+      'function start() { setUp(); } function setUp() { service.deep(); } ' +
+        'function run(setUp: () => void) { start(); } run(() => {});',
+      changed('service.mode'),
+    ],
+    [
+      'function start() { const inner = () => last(); const last = () => service.deep(); inner(); } start();',
+      changed('service.mode'),
+    ],
   ])('%s', (code, message) => {
     expect(refusalOf(code).message).toContain(`AOT: ${message}`);
   });
@@ -232,6 +250,10 @@ describe('module code that changes no instance', () => {
     "const cache = new Map<string, number>(); cache.set('a', service.count);",
     'const sizes = {mode: 1}; sizes.mode = 2;',
     "function set() { service.set('a'); } function run(set: () => void) { set(); } run(() => {});",
+    // A function called more than once, with nothing that holds an instance.
+    'function setUp(given: any) { given.deep(); } setUp({deep() {}}); setUp(new Map());',
+    'function setUp(n: number) { if (n > 0) setUp(n - 1); } setUp(1); setUp(2);',
+    'function start() { const setUp = () => {}; setUp(); } function setUp() { service.deep(); } start();',
   ])('%s', code => {
     expect(programOf(code)).toBe(plain);
   });
