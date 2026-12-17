@@ -113,7 +113,11 @@ import {
   lowerText,
   lowerLogText,
   buildsText,
+  knownTest,
+  eitherNullishOf,
+  statePresenceOf,
 } from './expressions.mts';
+import {nullishOf, splitFallback} from './nullable-states.mts';
 import {isFn} from './collect.mts';
 import {keepingStates, readingLatest} from './kept-states.mts';
 import {
@@ -2905,7 +2909,11 @@ function lowerHandlerExprImpl(
     targetState.kind === 'record' &&
     (targetState.reducer || isFn(setterArgument))
   ) {
-    const slots = [...targetState.fields.values(), targetState.tag?.state];
+    const slots = [
+      ...targetState.fields.values(),
+      targetState.tag?.state,
+      targetState.presence?.state,
+    ];
     return readingLatest(
       lowerSetter(setterCall, targetState, environment, state, context),
       new Set(slots.filter(slot => slot !== undefined)),
@@ -3017,6 +3025,33 @@ function lowerSetter(
     ];
   }
 
+  // A state that can hold null: whether it holds a value, then the value.
+  const given = isFn(setterArgument)
+    ? (setterArgument.body as t.Node)
+    : setterArgument;
+  if (
+    targetState.kind !== 'list' &&
+    !targetState.presence &&
+    given &&
+    nullishOf(given, foldScope(environment, environment.constants ?? {}))
+  ) {
+    throw aotError(
+      `AOT: state "${targetState.name}" is set to null here, but its component never starts or sets it to null`,
+      'a state keeps a slot for null when its own component starts it as null or sets it to null, or when its ' +
+        'type allows it: useState<number | null>(…).',
+    );
+  }
+  if (targetState.kind !== 'list' && targetState.presence) {
+    const updater = isFn(setterArgument) ? setterArgument : null;
+    return lowerNullableSet(
+      targetState,
+      updater ? (updater.body as t.Expression) : setterArgument,
+      updater
+        ? updaterEnvironment(targetState, updater, environment)
+        : environment,
+    );
+  }
+
   if (targetState.kind === 'list') {
     // setItems(prev => …): the parameter names the list.
     if (isFn(setterArgument)) {
@@ -3075,6 +3110,153 @@ function lowerSetter(
   }
 
   return [lowerScalarSet(targetState, setterArgument, environment)];
+}
+
+/**
+ * Lowers a write to a state that can hold null. Null or undefined clears it: no value, and its slots back to 0, ''
+ * or false. A ternary with a null side sets the side its test picks. Anything else is the value, and it holds one,
+ * or holds one when the value read does.
+ *
+ * @param target  The state.
+ * @param valueNode  The new value.
+ * @param environment  The expression environment.
+ *
+ * @returns The writes.
+ */
+function lowerNullableSet(
+  target: ScalarState | RecordState,
+  valueNode: t.Node | undefined,
+  environment: Env,
+): IrStmt[] {
+  const presence = target.presence!;
+  const scope = foldScope(environment, environment.constants ?? {});
+  const holds = (value: boolean): IrStmt =>
+    lowerScalarSet(
+      presence.state,
+      {type: 'BooleanLiteral', value} as t.BooleanLiteral,
+      environment,
+    );
+  const isNullish = (node: t.Node) => nullishOf(node, scope) !== null;
+
+  if (!valueNode || isNullish(valueNode)) {
+    const cleared = (field: ScalarState): IrStmt =>
+      lowerScalarSet(
+        field,
+        (field.slotKind === 'string'
+          ? {type: 'StringLiteral', value: ''}
+          : field.isBoolean
+            ? {type: 'BooleanLiteral', value: false}
+            : {type: 'NumericLiteral', value: 0}) as t.Expression,
+        environment,
+      );
+    const fields =
+      target.kind === 'record' ? [...target.fields.values()] : [target];
+    return [holds(false), ...fields.map(cleared)];
+  }
+
+  // A value that can be missing, here or down one of its branches.
+  const canBeMissing = (node: t.Node): boolean =>
+    isNullish(node) ||
+    statePresenceOf(node, environment) !== null ||
+    (node.type === 'ConditionalExpression' &&
+      (canBeMissing(node.consequent) || canBeMissing(node.alternate))) ||
+    (node.type === 'LogicalExpression' &&
+      ((node.operator !== '??' && canBeMissing(node.left)) ||
+        canBeMissing(node.right)));
+
+  // A choice between values, one of which can be missing, sets the one it picks.
+  const choice =
+    valueNode.type === 'ConditionalExpression' &&
+    (canBeMissing(valueNode.consequent) || canBeMissing(valueNode.alternate))
+      ? {
+          test: valueNode.test,
+          whenTrue: valueNode.consequent,
+          whenFalse: valueNode.alternate,
+        }
+      : valueNode.type === 'LogicalExpression' &&
+          valueNode.operator !== '??' &&
+          (canBeMissing(valueNode.left) || canBeMissing(valueNode.right))
+        ? {
+            test: valueNode.left,
+            whenTrue:
+              valueNode.operator === '&&' ? valueNode.right : valueNode.left,
+            whenFalse:
+              valueNode.operator === '&&' ? valueNode.left : valueNode.right,
+          }
+        : null;
+  if (choice) {
+    // A test that folds sets the side it picks.
+    const known = knownTest(choice.test, scope);
+    if (known !== null) {
+      return lowerNullableSet(
+        target,
+        known ? choice.whenTrue : choice.whenFalse,
+        environment,
+      );
+    }
+    const narrowing = narrowOn(choice.test, environment);
+    return [
+      {
+        kind: 'if',
+        test: lowerExprWide(choice.test, environment),
+        consequent: lowerNullableSet(
+          target,
+          choice.whenTrue,
+          narrowed(environment, narrowing.whenTrue),
+        ),
+        alternate: lowerNullableSet(
+          target,
+          choice.whenFalse,
+          narrowed(environment, narrowing.whenFalse),
+        ),
+      },
+    ];
+  }
+
+  if (valueNode.type === 'LogicalExpression' && valueNode.operator === '??') {
+    // `(a && b) ?? fallback` and the like set the fallback down each branch.
+    const split = splitFallback(valueNode, canBeMissing);
+    if (split) return lowerNullableSet(target, split, environment);
+
+    // `source ?? fallback`, where the fallback can be missing too: the source while it holds a value.
+    const {left, right} = valueNode;
+    if (canBeMissing(right)) {
+      const sourcePresent = statePresenceOf(left, environment);
+      if (sourcePresent) {
+        return [
+          {
+            kind: 'if',
+            test: sourcePresent,
+            consequent: lowerNullableSet(target, left, environment),
+            alternate: lowerNullableSet(target, right, environment),
+          },
+        ];
+      }
+      if (isNullish(left)) return lowerNullableSet(target, right, environment);
+      if (!canBeMissing(left)) {
+        return lowerNullableSet(target, left, environment);
+      }
+      throw aotError(
+        `AOT: state "${target.name}" is set to a ?? that can't tell when its left side is null`,
+        'write it as a ternary: x !== null ? x : fallback.',
+      );
+    }
+  }
+
+  const present = statePresenceOf(valueNode, environment);
+  const writes =
+    target.kind === 'record'
+      ? lowerRecordSet(target, valueNode, environment, RECORD_LOWERING)
+      : [lowerScalarSet(target, valueNode, environment)];
+  if (!present) return [...writes, holds(true)];
+  return [
+    {
+      kind: 'setState',
+      state: presence.state,
+      value: storeValue(present, () => presence.state.slotKind),
+    },
+    ...writes,
+  ];
 }
 
 /**
@@ -4244,31 +4426,40 @@ export function lowerEffect(
     );
   }
   const effectId = output.effectCount++;
-  const dependencies = (effect.dependencies as t.ArrayExpression).elements.map(
-    dependencyNode => {
-      if (!dependencyNode) {
-        throw aotError('AOT: a useEffect dependency must be an expression');
-      }
+  const dependencies = (
+    effect.dependencies as t.ArrayExpression
+  ).elements.flatMap(dependencyNode => {
+    if (!dependencyNode) {
+      throw aotError('AOT: a useEffect dependency must be an expression');
+    }
 
-      if (objectTreeOf(dependencyNode, environment)) {
-        throw aotError(
-          'AOT: a useEffect dependency on a whole object',
-          'depend on the fields the effect reads: [p.x, p.y].',
-        );
-      }
+    if (objectTreeOf(dependencyNode, environment)) {
+      throw aotError(
+        'AOT: a useEffect dependency on a whole object',
+        'depend on the fields the effect reads: [p.x, p.y].',
+      );
+    }
 
-      const dependencyExpression = lowerExprWide(dependencyNode, environment);
-      const dependencyShape = shapeOf(dependencyExpression);
-      if (dependencyShape === 'struct' || dependencyShape === 'node') {
-        throw aotError(
-          'AOT: useEffect dependencies must be scalar (number / bool / string)',
-          'depend on scalar state values; object/array dependencies are not yet supported.',
-        );
-      }
+    const dependencyExpression = lowerExprWide(dependencyNode, environment);
+    const dependencyShape = shapeOf(dependencyExpression);
+    if (dependencyShape === 'struct' || dependencyShape === 'node') {
+      throw aotError(
+        'AOT: useEffect dependencies must be scalar (number / bool / string)',
+        'depend on scalar state values; object/array dependencies are not yet supported.',
+      );
+    }
 
-      return dependencyExpression;
-    },
-  );
+    // A state that can hold null changes when it gains or loses a value, which its slots alone don't show.
+    const either = eitherNullishOf(dependencyNode, environment);
+    if (either) {
+      throw aotError(
+        `AOT: "${either}" is set to both null and undefined, which an effect can't tell apart`,
+        'set it to only one of them, or depend on a value that is always there.',
+      );
+    }
+    const present = statePresenceOf(dependencyNode, environment);
+    return present ? [dependencyExpression, present] : [dependencyExpression];
+  });
 
   // React runs the previous cleanup before a re-run; an `armed` flag records whether the last run reached it.
   const lastStatement = statements[statements.length - 1];

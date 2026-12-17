@@ -219,10 +219,16 @@ describe('a callback stored in a class field', () => {
       '  set(value: number) { this.watcher = value; }\n' +
       '}\n' +
       'const other = new Other();\n';
-    // Bus calls its own `watcher`; Other's is a plain field, refused for its null as any is.
-    expect(
-      failure(appOf(['other.set(3); bus.publish(1);'], '', '', other)),
-    ).toContain('AOT: the starting value of field "other.watcher" is null');
+    // Bus calls its own `watcher`; Other's is a number that starts as null.
+    const states = statesOf(
+      appOf(['other.set(3); bus.publish(1);'], '', '', other),
+    );
+    expect(states.find(state => state.name === 'other.watcher')?.type).toBe(
+      'int',
+    );
+    expect(states.find(state => state.name === 'other.watcher?')?.type).toBe(
+      'bool',
+    );
   });
 
   it('is a callback of its own for each argument a helper gives it to read', () => {

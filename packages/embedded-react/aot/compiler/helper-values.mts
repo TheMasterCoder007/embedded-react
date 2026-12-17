@@ -23,12 +23,13 @@ import {aotError} from './diagnostics.mts';
 import {methodOf} from './classes.mts';
 import {isFn, moduleFunctions} from './collect.mts';
 import {listValueOf, lowerLocal, lowerSource} from './expressions.mts';
-import {objectTreeOf} from './records.mts';
+import {isObjectTree, objectTreeOf} from './records.mts';
 import {evalStatic, foldScope, hasBinding} from './static-eval.mts';
 import {functionValueOf} from './stored-callbacks.mts';
 import {switchAsIf} from './switch-cases.mts';
 import {narrowOn, narrowed} from './tagged-records.mts';
 import {runsAsStatements, workedValueOf} from './worked-values.mts';
+import {nullishOf} from './nullable-states.mts';
 import type * as t from '@babel/types';
 import type {IrSource} from './ir/source.mts';
 import type {Env, FunctionNode, Scope, StateTable} from './types.mts';
@@ -396,8 +397,16 @@ export function helperEnvironment(
       constants[parameter.name] = folded;
       return;
     }
+    // Null or undefined, for a state that can hold it.
+    const nullish = nullishOf(argument, scope);
+    if (nullish) {
+      constants[parameter.name] = nullish === 'null' ? null : undefined;
+      return;
+    }
 
-    const object = objectTreeOf(argument, environment);
+    const object = isObjectTree(folded)
+      ? folded
+      : objectTreeOf(argument, environment);
     if (object) {
       constants[parameter.name] = object;
       return;

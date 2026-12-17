@@ -71,6 +71,8 @@ export interface IrTextValue {
   edits?: IrTextEdit[];
   /** What prints when the value is a list item's field that isn't there: '' as a child, 'undefined' in a `+`. */
   missing?: string;
+  /** Whether the value is there, when it is a state that can hold null. */
+  present?: IrExpr;
 }
 
 /** A boolean operand of a string `+`, printed as "true" or "false". */
@@ -81,6 +83,8 @@ export interface IrTextBoolean {
   edits?: IrTextEdit[];
   /** What prints when the value is a list item's field that isn't there. */
   missing?: string;
+  /** Whether the value is there, when it is a state that can hold null. */
+  present?: IrExpr;
 }
 
 /** One piece of a text. */

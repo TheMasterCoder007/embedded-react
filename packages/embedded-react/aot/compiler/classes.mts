@@ -483,6 +483,8 @@ const slotDeclaration = (
           callee: identifier('useState'),
           arguments: [initial],
           loc: node.loc,
+          // The type the field is declared with, which a field that starts as null takes its kind from.
+          extra: node.extra,
         },
       },
     ],
@@ -2768,7 +2770,7 @@ export function collectFields(
 
   let table: StateTable;
   try {
-    table = collectState(lowered.states, scope, caps, '', program);
+    table = collectState(lowered.states, scope, caps, '', program, program);
   } catch (error) {
     // collectState words its errors for a useState.
     const aot = error as AotError;

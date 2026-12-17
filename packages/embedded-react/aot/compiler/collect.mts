@@ -24,7 +24,7 @@ import {readFileSync, existsSync} from 'node:fs';
 import {posix, resolve} from 'node:path';
 import {aotError, locateError} from './diagnostics.mts';
 import {IMAGE_PREFIX} from '../../src/embedded-react/svg-ops.mts';
-import {mergeBranchElements} from './branch-merge.mts';
+import {isComponent} from './component-returns.mts';
 import {inferItemStruct} from './list-items.mts';
 import {flattenTree, isObjectTree} from './records.mts';
 import {
@@ -37,8 +37,16 @@ import {patternNames} from './updaters.mts';
 import type {RecordShapes, WrittenObject} from './record-shapes.mts';
 import type {TaggedRecord} from './tagged-records.mts';
 import {splitCallOf} from './list-split.mts';
+import {heldStringsOf} from './string-lookups.mts';
 import {
-  bootCheckpoint,
+  declaredTypeOf,
+  nullableStartOf,
+  nullishOf,
+  valueLeaves,
+  writtenLeaves,
+} from './nullable-states.mts';
+import type {NullableStart} from './nullable-states.mts';
+import {
   bootSlotOf,
   buildValueOf,
   foldBoot,
@@ -57,6 +65,7 @@ import {
   rethrowFoldLimit,
   HiddenField,
   RuntimeLeaf,
+  nullableObjects,
 } from './static-eval.mts';
 import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
@@ -68,6 +77,7 @@ import type {
   EffectRecord,
   FunctionNode,
   ItemStruct,
+  Presence,
   RecordState,
   Reducer,
   ScalarState,
@@ -843,6 +853,46 @@ function reducerOf(
 }
 
 /**
+ * The hidden slot saying whether a state that can hold null holds a value.
+ *
+ * @param name  The state's name.
+ * @param prefix  The storage prefix.
+ * @param start  How it starts.
+ * @param initialNode  What its initial value was written as.
+ *
+ * @returns The presence.
+ */
+function presenceOf(
+  name: string,
+  prefix: string,
+  start: NullableStart,
+  initialNode: t.Node | undefined,
+): Presence {
+  const state = scalarStateOf(
+    `${name}?`,
+    `${prefix}${name}?`,
+    undefined,
+    start.present,
+    undefined,
+    false,
+    null,
+  );
+  state.initialAt = initialNode?.loc?.start;
+  return {state, nullish: start.nullish};
+}
+
+/**
+ * Makes a whole-number slot hold fractions, as a value it is set to needs.
+ *
+ * @param state  The slot.
+ */
+function holdFractions(state: ScalarState | undefined): void {
+  if (state?.slotKind === 'int' && !state.isBoolean) {
+    state.slotKind = 'float';
+  }
+}
+
+/**
  * Collects a component's useState and useReducer declarations → state descriptors keyed by JS name (reads) and setter
  * name (writes): a useReducer's dispatch is its setter, and the state keeps its reducer. `prefix` namespaces the STORAGE so each inlined child instance gets its own slots: the
  * lookup keys stay the bare JS names (`count`), but the field / array / count derive from `slotName`
@@ -854,6 +904,7 @@ function reducerOf(
  * @param caps  The compile's caps.
  * @param prefix  The storage prefix: none for the App, `c<n>_` for an inlined instance.
  * @param program  The module, where a reducer may be declared.
+ * @param writes  Where the setters are called: by default the component's body.
  *
  * @returns The component's state table.
  */
@@ -863,6 +914,7 @@ export function collectState(
   caps: Caps,
   prefix = '',
   program?: t.Program,
+  writes: t.Node = functionBody,
 ): StateTable {
   // Index each state by its JS name and, when it has one, by its setter's name.
   const byName = new Map<string, StateRecord>();
@@ -976,22 +1028,49 @@ export function collectState(
         const initialValue = bootValue
           ? buildValueOf(bootValue)
           : initialArgument
-            ? evalStaticOrThrow(
-                initialArgument,
-                scope,
-                `AOT: the initial value of state "${name}" must be a compile-time constant`,
-                'useState(x) initial must be a literal or a constant expression (number, string, ' +
-                  'bool, or arithmetic over consts) — not a runtime value or function call.',
-              )
-            : 0;
+            ? nullishOf(initialArgument, scope) === 'undefined'
+              ? undefined
+              : evalStaticOrThrow(
+                  initialArgument,
+                  scope,
+                  `AOT: the initial value of state "${name}" must be a compile-time constant`,
+                  'useState(x) initial must be a literal or a constant expression (number, string, ' +
+                    'bool, or arithmetic over consts) — not a runtime value or function call.',
+                )
+            : // No argument is undefined where the type lets it be missing, and 0 otherwise.
+              declaredTypeOf(initializer)?.nullish.length
+              ? undefined
+              : 0;
+
+        // A state that starts as null, or is set to null, keeps whether it holds a value in a slot of its own.
+        const nullable = isHost
+          ? null
+          : nullableStartOf(
+              name,
+              initialValue,
+              declaredTypeOf(initializer) ??
+                (reducer ? declaredTypeOf(reducer.functionNode) : undefined),
+              initializer,
+              reducer
+                ? valueLeaves(reducer.functionNode)
+                : setter
+                  ? writtenLeaves(writes, setter)
+                  : [],
+              scope,
+            );
+        const startValue = nullable ? nullable.value : initialValue;
+        const presence = nullable
+          ? presenceOf(name, prefix, nullable, initialArgument)
+          : undefined;
+        if (presence) byName.set(`${name}?`, presence.state);
 
         // Object state → a record, a scalar slot per field, which reads of its name fold through.
-        if (!isHost && isObjectTree(initialValue)) {
+        if (!isHost && isObjectTree(startValue)) {
           let recordState: RecordState = recordStateOf(
             name,
             prefix,
             setter,
-            initialValue,
+            startValue,
             initialArgument,
           );
           // Objects written with other fields make it a tagged record of several shapes. A reducer writes the
@@ -1005,7 +1084,7 @@ export function collectState(
             ? recordShapesOf(
                 name,
                 setter,
-                flattenTree(initialValue),
+                flattenTree(startValue),
                 written,
                 reducer ? object => `return ${object}` : undefined,
               )
@@ -1021,6 +1100,13 @@ export function collectState(
             byName.set(`${name}.${shapes.key}`, recordState.tag!.state);
           }
           if (reducer) recordState.reducer = reducer;
+          if (presence) {
+            for (const key of nullable!.fractions) {
+              holdFractions(recordState.fields.get(key));
+            }
+            recordState.presence = presence;
+            nullableObjects.set(recordState.value, presence);
+          }
           for (const [key, field] of recordState.fields) {
             byName.set(`${name}.${key}`, field);
           }
@@ -1043,8 +1129,8 @@ export function collectState(
 
         // Refuse undefined, null and non-finite initials here; they would fold into nonsense with no location.
         if (
-          initialValue === undefined ||
-          initialValue === null ||
+          (!nullable && initialValue === undefined) ||
+          (!nullable && initialValue === null) ||
           (typeof initialValue === 'number' && !Number.isFinite(initialValue))
         ) {
           const error = aotError(
@@ -1057,15 +1143,33 @@ export function collectState(
           throw error;
         }
 
-        record = scalarStateOf(
+        const scalar = scalarStateOf(
           name,
           slotName,
           setter,
-          initialValue,
+          startValue,
           initialArgument,
           isHost,
           bootValue,
         );
+        if (presence) {
+          if (nullable!.fractions.has('')) holdFractions(scalar);
+          scalar.presence = presence;
+        }
+        const heldStrings =
+          isHost || presence
+            ? null
+            : heldStringsOf(
+                name,
+                startValue,
+                writes,
+                setter,
+                (declarator.id as t.ArrayPattern).elements[1] ?? null,
+                scope,
+                reducer?.functionNode,
+              );
+        if (heldStrings) scalar.heldStrings = heldStrings;
+        record = scalar;
       }
 
       // Register the state for reads by name and for writes through its setter.
@@ -1079,169 +1183,6 @@ export function collectState(
 
   return {byName, bySetter};
 }
-
-/**
- * The JSX a component body returns. A top-level `if` whose test folds is decided at compile time, so a
- * responsive layout returns the branch for this build's screen. When the test depends on the panel and both
- * outcomes return elements of one shape, they merge into one element whose values boot picks.
- *
- * @param functionBody  The component's body.
- * @param scope  Compile-time constants the `if` tests fold against.
- *
- * @returns The returned element.
- */
-export function findReturnJSX(
-  functionBody: t.BlockStatement,
-  scope: Scope = {},
-): t.JSXElement {
-  const statementsOf = (branch: t.Statement): t.Statement[] =>
-    branch.type === 'BlockStatement' ? branch.body : [branch];
-
-  // Fold top-level `if (staticCond) return …` at compile time — responsive layouts switch on `screen`.
-  const scan = (statements: t.Statement[]): t.JSXElement | null => {
-    for (const [index, statement] of statements.entries()) {
-      // A top-level `if` must fold; only the branch it takes is scanned.
-      if (statement.type === 'IfStatement') {
-        let testValue;
-        try {
-          testValue = evalStatic(statement.test, scope, 'boot');
-        } catch {
-          throw new Error(
-            'AOT: a top-level `if` in the component must have a compile-time-constant test (e.g. ' +
-              'on the `screen` global) — runtime layout branching is not supported',
-          );
-        }
-
-        // A test that depends on the panel needs no variant when both outcomes have one shape.
-        if (isBoot(testValue)) {
-          const merged = mergeOutcomes(statement, statements.slice(index + 1));
-          if (merged) return merged;
-          testValue = foldBoot(testValue);
-        }
-
-        // Follow only the statically selected branch and keep scanning it until a JSX return is found.
-        const branch = testValue ? statement.consequent : statement.alternate;
-        if (branch) {
-          const branchJSX = scan(statementsOf(branch));
-          if (branchJSX) return branchJSX;
-        }
-
-        continue;
-      }
-
-      // A `return` with a value ends the scan and must return a single JSX element.
-      if (statement.type === 'ReturnStatement' && statement.argument) {
-        return returned(statement.argument);
-      }
-    }
-
-    return null;
-  };
-
-  // The element a `return` gives: a ternary on the panel is decided as a top-level `if` is.
-  const returned = (argument: t.Expression): t.JSXElement => {
-    if (argument.type === 'JSXElement') return argument;
-    if (argument.type !== 'ConditionalExpression') {
-      throw new Error(
-        `AOT: the component must return a single JSX element (got ${argument.type})`,
-      );
-    }
-
-    let testValue;
-    try {
-      testValue = evalStatic(argument.test, scope, 'boot');
-    } catch {
-      throw new Error(
-        'AOT: a ternary the component returns must have a compile-time-constant test (e.g. on the `screen` ' +
-          'global) — runtime layout branching is not supported',
-      );
-    }
-
-    if (isBoot(testValue)) {
-      const restore = bootCheckpoint();
-      try {
-        const merged = mergeBranchElements(
-          argument.test,
-          returned(argument.consequent),
-          returned(argument.alternate),
-        );
-        if (merged) return merged;
-      } catch {
-        /* an outcome that does not compile here is left to the fold, which reports it if it is taken */
-      }
-      restore();
-      testValue = foldBoot(testValue);
-    }
-
-    return returned(testValue ? argument.consequent : argument.alternate);
-  };
-
-  // What each outcome of an `if` returns (a branch that does not return falls through), merged when it can be.
-  const mergeOutcomes = (
-    statement: t.IfStatement,
-    rest: t.Statement[],
-  ): t.JSXElement | null => {
-    const restore = bootCheckpoint();
-    try {
-      const whenTrue = scan(statementsOf(statement.consequent)) ?? scan(rest);
-      const whenFalse =
-        (statement.alternate && scan(statementsOf(statement.alternate))) ??
-        scan(rest);
-      const merged =
-        whenTrue && whenFalse
-          ? mergeBranchElements(statement.test, whenTrue, whenFalse)
-          : null;
-      if (merged) return merged;
-    } catch {
-      /* an outcome that does not compile here is left to the fold, which reports it if it is taken */
-    }
-
-    restore();
-    return null;
-  };
-
-  // Scan the body; a component that never returns is an error.
-  const returnJSX = scan(functionBody.body);
-  if (!returnJSX) {
-    throw new Error('AOT: component has no return statement');
-  }
-
-  return returnJSX;
-}
-
-/**
- * Returns the JSX a function component returns (arrow expression body or a block's return).
- *
- * @param functionNode  The component.
- * @param scope  Compile-time constants its top-level `if` tests fold against.
- *
- * @returns The returned element.
- */
-export function componentReturnJSX(
-  functionNode: FunctionNode,
-  scope: Scope = {},
-): t.JSXElement {
-  if (functionNode.body.type === 'JSXElement') return functionNode.body;
-  if (functionNode.body.type === 'BlockStatement')
-    return findReturnJSX(functionNode.body, scope);
-  throw new Error('AOT: component body must return a JSX element');
-}
-
-/**
- * Whether a function returns JSX (a component) rather than a value (a helper).
- *
- * @param functionNode  The function.
- *
- * @returns Whether its body is JSX or has a top-level `return <…/>`.
- */
-const fnReturnsJSX = (functionNode: FunctionNode): boolean =>
-  functionNode.body.type === 'JSXElement' ||
-  (functionNode.body.type === 'BlockStatement' &&
-    functionNode.body.body.some(
-      statement =>
-        statement.type === 'ReturnStatement' &&
-        statement.argument?.type === 'JSXElement',
-    ));
 
 /**
  * Resolves a component definition expression to its function node, unwrapping memo(fn) / React.memo(fn).
@@ -1290,7 +1231,7 @@ export function collectComponents(
       declaration.type === 'FunctionDeclaration' &&
       declaration.id &&
       declaration.id.name !== 'App' &&
-      fnReturnsJSX(declaration)
+      isComponent(declaration.id.name, declaration)
     ) {
       components.set(declaration.id.name, declaration);
     }
@@ -1304,7 +1245,7 @@ export function collectComponents(
         )
           continue;
         const functionNode = asComponentFn(declarator.init); // unwrap memo(...)
-        if (functionNode && fnReturnsJSX(functionNode)) {
+        if (functionNode && isComponent(declarator.id.name, functionNode)) {
           components.set(declarator.id.name, functionNode);
         }
       }
@@ -1345,7 +1286,7 @@ export function collectHelpers(
       name &&
       name !== 'App' &&
       isFn(functionNode) &&
-      !fnReturnsJSX(functionNode)
+      !isComponent(name, functionNode)
     ) {
       helpers.set(name, functionNode);
     }

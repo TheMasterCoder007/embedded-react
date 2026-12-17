@@ -18,6 +18,7 @@
  - Imports
  ---------------------------------------------------------------------------------------------------------------------*/
 
+import {types} from '@babel/core';
 import {checkNumber, lowerWithChecks, runChecks, whenTyped} from './check.mts';
 import {
   evalStatic,
@@ -44,7 +45,6 @@ import {
   moduleScope,
   collectState,
   settleBootInitials,
-  findReturnJSX,
   collectComponents,
   collectHelpers,
   collectFontImports,
@@ -59,12 +59,16 @@ import {
 import {collectAnims, collectRefs} from './animations.mts';
 import {lowerBody, lowerEffect, lowerNativeEvent} from './handlers.mts';
 import {collectPanResponders} from './pan-responder.mts';
+import {expandComponentTables} from './component-tables.mts';
+import {findReturned, markHooksAfterReturns} from './component-returns.mts';
+import {emitReturned} from './control-flow.mts';
 import {emitNode} from './nodes.mts';
 import {fontUses, recordKeyboardFontUse} from './fonts.mts';
 import {lowerKeyboardConfig} from './keyboard.mts';
 import {itemValueAt} from './list-items.mts';
 import {normalizeUndefined, parseApp} from './parse.mts';
 import {collectNativeModules, optionalModulesOf} from './native-modules.mts';
+import {readValueTypes} from './nullable-states.mts';
 import type {NativeModule} from './native-modules.mts';
 import {inlineCustomHooks} from './custom-hooks.mts';
 import {lowerAsync} from './async.mts';
@@ -323,10 +327,13 @@ function lowerProgram(
   let nativeModules = new Map<string, NativeModule>();
   const {ast, layout} = parseApp(source, options, typed => {
     nativeModules = collectNativeModules(typed.program, options.nativeFiles);
+    readValueTypes(typed.program);
   });
   // A node's offsets count through every file, the entry first.
   setBootSource(layout.files.map(file => file.source).join(''));
   normalizeUndefined(ast);
+  expandComponentTables(ast);
+  markHooksAfterReturns(ast.program);
   lowerAsync(ast);
   const classes = lowerClasses(ast);
   rewriteWindowDimensions(ast);
@@ -495,7 +502,7 @@ function lowerProgram(
   }
 
   // Collect the component's other hooks, plus the file's helpers and child components.
-  const rootJSX = findReturnJSX(component.body as BlockStatement, scope);
+  const returned = findReturned(component.body as BlockStatement, scope);
   const animations = collectAnims(component.body, scope);
   const refs = collectRefs(component.body, scope);
   for (const name of [...animations.keys(), ...refs.keys()]) {
@@ -557,7 +564,24 @@ function lowerProgram(
     recordKeyboardFontUse(keyboard, output);
   }
   output.keyboardLayouts = keyboard?.layouts.map(layout => layout.name) ?? [];
-  const root = emitNode(rootJSX, scope, output, environment, state);
+  const picked = emitReturned(returned, scope, output, environment, state);
+  let root: IrElement;
+  let startsAtScreen = false;
+  if (picked && picked.kind !== 'conditional') {
+    root = picked;
+  } else {
+    startsAtScreen = true;
+    // An App that picks what it returns has nothing that is always built, so the tree starts at the screen's own
+    // node, which holds what it picks.
+    const view = types.jsxIdentifier('View');
+    const container = types.jsxElement(
+      types.jsxOpeningElement(view, [], true),
+      null,
+      [],
+    );
+    root = emitNode(container, scope, output, environment, state);
+    if (picked) nodesOf(root)[0].children.push(picked);
+  }
 
   // Emit registered only the images it reached; a dynamic source can't be enumerated, so bake every import.
   if (output.bakeAllImages) {
@@ -624,6 +648,7 @@ function lowerProgram(
     animations: [...animations.values(), ...output.childAnimations],
     keyboard,
     root,
+    startsAtScreen,
     images: [...output.images.entries()].map(([name, importPath]) => ({
       name,
       importPath,

@@ -19,7 +19,8 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 import {aotError} from '../diagnostics.mts';
-import {componentReturnJSX, isFn} from '../collect.mts';
+import {isFn} from '../collect.mts';
+import {componentReturned} from '../component-returns.mts';
 import {emitChildren, rowEnv} from '../control-flow.mts';
 import {foldRuntime} from '../expressions.mts';
 import {emitNode} from '../nodes.mts';
@@ -357,7 +358,10 @@ function destructured(
  */
 function bodyChild(callback: FunctionNode): t.JSXElement['children'][number] {
   if (callback.body.type === 'BlockStatement') {
-    return componentReturnJSX(callback);
+    const returned = componentReturned(callback);
+    return returned.type === 'JSXElement'
+      ? returned
+      : expressionChild(returned);
   }
 
   return callback.body.type === 'JSXElement'

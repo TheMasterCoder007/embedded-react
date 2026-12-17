@@ -801,6 +801,208 @@ const SCENARIOS: Scenario[] = [
     taps: '32,20 32,20 32,48 84,20 84,48',
     flowA: true,
   },
+  // A picked id, an error, a user and a class field that start as null, read every way while null.
+  {
+    name: 'null-states',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // Each set: picked 2, an error, Ann logged in and a year older, and the field stored once.
+  {
+    name: 'null-states-set',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    taps: '84,20 188,20 32,48 84,48 188,48',
+    flowA: true,
+  },
+  // Picked 0, which is not null; the error set and cleared, a login and a logout, and the field stored twice.
+  {
+    name: 'null-states-zero',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    taps: '32,20 188,20 188,20 32,48 136,48 188,48 188,48',
+    flowA: true,
+  },
+  // Each cleared again: 2 unpicked, 0 picked and picked again, and Ann logged in, older and logged out.
+  {
+    name: 'null-states-cleared',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20 32,20 32,20 32,48 84,48 136,48',
+    sameAs: 'null-states',
+    flowA: true,
+  },
+  // A reducer's state set to 4 and a picked 5 set by a child.
+  {
+    name: 'null-states-more',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    taps: '32,76 136,76',
+    flowA: true,
+  },
+  // Then both cleared, by a dispatch and by the child.
+  {
+    name: 'null-states-more-cleared',
+    file: fixture('null-states'),
+    screen: PORTRAIT,
+    taps: '32,76 136,76 84,76 188,76',
+    sameAs: 'null-states',
+    flowA: true,
+  },
+  // A number and an object that start as null, read each way from each place they reach, while null.
+  {
+    name: 'null-state-reads',
+    file: fixture('null-state-reads'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // Then set to 0 (and an object whose age is 0), which is not null.
+  {
+    name: 'null-state-reads-zero',
+    file: fixture('null-state-reads'),
+    screen: PORTRAIT,
+    taps: '84,20',
+    flowA: true,
+  },
+  // Then to 2.
+  {
+    name: 'null-state-reads-two',
+    file: fixture('null-state-reads'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20',
+    flowA: true,
+  },
+  // Then back to null.
+  {
+    name: 'null-state-reads-cleared',
+    file: fixture('null-state-reads'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20 32,20',
+    sameAs: 'null-state-reads',
+    flowA: true,
+  },
+  // Enums from a file of their own: heating, a fan at 1, the field cooling, and each lookup by the mode.
+  {name: 'enums', file: fixture('enums'), screen: PORTRAIT, flowA: true},
+  // The field's next, which renders nothing, then next mode: cooling, and the field off.
+  {
+    name: 'enums-next',
+    file: fixture('enums'),
+    screen: PORTRAIT,
+    taps: '188,20 32,20',
+    flowA: true,
+  },
+  // Off, the fan to 4 and the width saved: off, saved 40.
+  {
+    name: 'enums-off',
+    file: fixture('enums'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20 136,20 32,48',
+    flowA: true,
+  },
+  // Round the modes to heating again, saved 160, the fan back to 1 and the field off and back to cooling.
+  {
+    name: 'enums-round',
+    file: fixture('enums'),
+    screen: PORTRAIT,
+    taps: '32,20 32,20 32,20 32,48 136,20 136,20 136,20 188,20 188,20',
+    flowA: true,
+  },
+  // Three screens picked by early returns, a `switch` and a table: home with its notice loud, the counter at 2,
+  // settings, and home again after all three.
+  {
+    name: 'screens-return',
+    file: fixture('screens-return'),
+    screen: PORTRAIT,
+    taps: '32,48 32,48',
+    flowA: true,
+  },
+  {
+    name: 'screens-return-counter',
+    file: fixture('screens-return'),
+    screen: PORTRAIT,
+    taps: '84,20 32,48 32,48',
+    flowA: true,
+  },
+  {
+    name: 'screens-return-settings',
+    file: fixture('screens-return'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20',
+    flowA: true,
+  },
+  {
+    name: 'screens-return-home',
+    file: fixture('screens-return'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20 32,20',
+    flowA: true,
+  },
+  {
+    name: 'screens-switch',
+    file: fixture('screens-switch'),
+    screen: PORTRAIT,
+    taps: '32,48 32,48',
+    flowA: true,
+  },
+  {
+    name: 'screens-switch-counter',
+    file: fixture('screens-switch'),
+    screen: PORTRAIT,
+    taps: '84,20 32,48 32,48',
+    sameAs: 'screens-return-counter',
+    flowA: true,
+  },
+  {
+    name: 'screens-switch-settings',
+    file: fixture('screens-switch'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20',
+    sameAs: 'screens-return-settings',
+    flowA: true,
+  },
+  {
+    name: 'screens-switch-home',
+    file: fixture('screens-switch'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20 32,20',
+    flowA: true,
+  },
+  {
+    name: 'screens-table',
+    file: fixture('screens-table'),
+    screen: PORTRAIT,
+    taps: '32,48 32,48',
+    flowA: true,
+  },
+  {
+    name: 'screens-table-counter',
+    file: fixture('screens-table'),
+    screen: PORTRAIT,
+    taps: '84,20 32,48 32,48',
+    flowA: true,
+  },
+  {
+    name: 'screens-table-settings',
+    file: fixture('screens-table'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20',
+    flowA: true,
+  },
+  {
+    name: 'screens-table-home',
+    file: fixture('screens-table'),
+    screen: PORTRAIT,
+    taps: '84,20 136,20 32,20',
+    flowA: true,
+  },
+  // Back to a counter left at 1: Flow B keeps the state of a screen that is gone, where React starts it again.
+  {
+    name: 'screens-return-kept',
+    file: fixture('screens-return'),
+    screen: PORTRAIT,
+    taps: '84,20 32,48 136,20 84,20',
+  },
   // Plain consts worked out from state, read in text, a style, an `&&`, a handler, an effect and a child.
   {
     name: 'render-constants',

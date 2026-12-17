@@ -22,6 +22,7 @@ import {parse} from '@babel/parser';
 import {aotError} from './diagnostics.mts';
 import {isUndeclaredAttribute} from './elements/props.mts';
 import {linkApp} from './link.mts';
+import {lowerEnums} from './ts-enums.mts';
 import type {ParserPlugin} from '@babel/parser';
 import type * as t from '@babel/types';
 import type {SourceLayout} from './link.mts';
@@ -342,6 +343,7 @@ export function parseApp(
     sourceType: 'module',
     plugins: parserPlugins(isTypeScript),
   });
+  lowerEnums(ast);
   const entryPath = (options.filename || 'App.jsx').split(/[\\/]/).pop()!;
   const layout = linkApp(ast, source, entryPath, options);
   readTypes?.(ast);

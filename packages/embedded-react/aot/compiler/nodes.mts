@@ -49,7 +49,12 @@ import {
 } from './elements/props.mts';
 import {lowerHandler} from './handlers.mts';
 import {emitPanResponder, panSpreadTarget} from './pan-responder.mts';
-import {emitComponent, emitChildren, emitProvider} from './control-flow.mts';
+import {
+  describeElement,
+  emitComponent,
+  emitChildren,
+  emitProvider,
+} from './control-flow.mts';
 import {providedContextOf} from './contexts.mts';
 import {emitSvg} from './svg.mts';
 import {emitDial} from './elements/dial.mts';
@@ -66,7 +71,7 @@ import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
 import type {Out} from './out.mts';
 import type {AnimBind} from './style-text.mts';
-import type {IrElement, IrNode, IrShow, IrWire} from './ir/nodes.mts';
+import type {IrBranch, IrElement, IrNode, IrShow, IrWire} from './ir/nodes.mts';
 import type {IrPressFade} from './ir/functions.mts';
 import type {
   DynAssign,
@@ -672,7 +677,7 @@ export function lowerEventHandler(
 }
 
 /**
- * Lowers one JSX element to its engine node (see emitNode, the located entry point): dispatches the typed
+ * Lowers one JSX element (see emitBranch and emitNode, the located entry points): dispatches the typed
  * elements (Svg, Switch, Dial, TextInput, ActivityIndicator, Modal), the wrappers (FlatList, SectionList,
  * Button, ImageBackground) and function components to their emitters, and builds a generic host node (View / Text / Pressable / TouchableOpacity / Image /
  * ScrollView) itself: style, text, events, refs, and children.
@@ -684,16 +689,16 @@ export function lowerEventHandler(
  * @param state  The component's state table.
  * @param options  How the element is placed.
  *
- * @returns What the element lowered to.
+ * @returns What the element lowered to: its node, or what a component picks as the app runs.
  */
-function emitNodeImpl(
+function emitBranchImpl(
   element: t.JSXElement,
   scope: Scope,
   output: Out,
   environment: Env,
   state: StateTable,
   options: EmitOptions = {},
-): IrElement {
+): IrBranch {
   // A context's provider stands for the one element it wraps.
   const context = providedContextOf(element, environment);
   if (context) {
@@ -1137,5 +1142,43 @@ export function checkInterpolations(node: IrNode): void {
   }
 }
 
+/**
+ * Lowers one JSX element where one is wanted: a component that picks what it returns by state is refused.
+ *
+ * @param element  The element.
+ * @param scope  Compile-time constants in reach.
+ * @param output  Everything emitted so far.
+ * @param environment  The expression environment.
+ * @param state  The component's state table.
+ * @param options  How the element is placed.
+ *
+ * @returns What the element lowered to.
+ */
+function emitNodeImpl(
+  element: t.JSXElement,
+  scope: Scope,
+  output: Out,
+  environment: Env,
+  state: StateTable,
+  options: EmitOptions = {},
+): IrElement {
+  const branch = emitBranchImpl(
+    element,
+    scope,
+    output,
+    environment,
+    state,
+    options,
+  );
+  if (branch && branch.kind !== 'conditional') return branch;
+  throw aotError(
+    `AOT: ${describeElement(element)} picks what it returns as the app runs, where one element is wanted`,
+    'a list row must be one element: wrap it in a <View>.',
+  );
+}
+
 /** Lowers one JSX element to its engine node; an AOT error it throws is pinned to the element. */
 export const emitNode = withLoc(emitNodeImpl);
+
+/** Lowers one JSX element where a conditional may stand too, as a component that picks what it returns gives. */
+export const emitBranch = withLoc(emitBranchImpl);
