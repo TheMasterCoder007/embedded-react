@@ -19,8 +19,15 @@
 
 import {types} from '@babel/core';
 import {isFn} from './collect.mts';
+import {
+  bare,
+  childrenOf,
+  HeldFunctions,
+  isMember,
+  memberName,
+} from './held-functions.mts';
 import type * as t from '@babel/types';
-import type {FunctionNode} from './types.mts';
+import type {HeldFunction, HeldValue, LocalNames} from './held-functions.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Types
@@ -52,15 +59,6 @@ export interface ModuleChange {
   node: t.Node;
 }
 
-/** A function, and the names its body reads where it is declared. */
-interface Declared {
-  functionNode: t.Function;
-  locals: LocalNames;
-}
-
-/** What the names of the blocks and functions around a place hold: a function, or null for any other value. */
-interface LocalNames extends ReadonlyMap<string, Declared | null> {}
-
 /** Where a walk is. */
 interface Place {
   locals: LocalNames;
@@ -77,42 +75,18 @@ interface Place {
 /** The methods that change a Map. */
 export const MAP_CHANGES = new Set(['set', 'delete', 'clear']);
 
+/** The timers and array methods that call what they are given. */
+const CALLING_NAMES = new Set([
+  'setTimeout',
+  'setInterval',
+  'requestAnimationFrame',
+  'forEach',
+  'map',
+]);
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions
  ---------------------------------------------------------------------------------------------------------------------*/
-
-/** The nodes directly inside a node. */
-function childrenOf(node: t.Node): t.Node[] {
-  return (types.VISITOR_KEYS[node.type] ?? [])
-    .flatMap(key => (node as unknown as Record<string, unknown>)[key])
-    .filter((child): child is t.Node => Boolean(child));
-}
-
-/** An expression without the parentheses, casts and `!` around it. */
-function bare(node: t.Node): t.Node {
-  return node.type === 'ParenthesizedExpression' ||
-    node.type === 'TSAsExpression' ||
-    node.type === 'TSSatisfiesExpression' ||
-    node.type === 'TSNonNullExpression' ||
-    node.type === 'TSTypeAssertion'
-    ? bare(node.expression)
-    : node;
-}
-
-const isMember = (
-  node: t.Node,
-): node is t.MemberExpression | t.OptionalMemberExpression =>
-  node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression';
-
-/** The name a member is read by, or null for one worked out as the app runs. */
-function memberName(
-  node: t.MemberExpression | t.OptionalMemberExpression,
-): string | null {
-  if (node.property.type === 'StringLiteral') return node.property.value;
-  return !node.computed && node.property.type === 'Identifier'
-    ? node.property.name
-    : null;
-}
 
 /** The name an expression starts at: `service` in `service.pos.x`. */
 function rootName(node: t.Node): string | null {
@@ -126,34 +100,10 @@ function writtenAs(node: t.Node): string {
   const inner = bare(node);
   if (isMember(inner)) {
     const name = memberName(inner);
-    return `${writtenAs(inner.object)}${name === null ? '[…]' : `.${name}`}`;
+    const isNamed = name !== null && inner.property.type !== 'NumericLiteral';
+    return `${writtenAs(inner.object)}${isNamed ? `.${name}` : '[…]'}`;
   }
   return inner.type === 'Identifier' ? inner.name : '(…)';
-}
-
-/** Each name a list of statements declares, with the function it holds. */
-function declaredIn(
-  statements: t.Statement[],
-): [string, FunctionNode | null][] {
-  return statements.flatMap((statement): [string, FunctionNode | null][] => {
-    const declaration =
-      statement.type === 'ExportNamedDeclaration' ||
-      statement.type === 'ExportDefaultDeclaration'
-        ? statement.declaration
-        : statement;
-    if (declaration?.type === 'FunctionDeclaration') {
-      return declaration.id ? [[declaration.id.name, declaration]] : [];
-    }
-    if (declaration?.type !== 'VariableDeclaration') return [];
-    return declaration.declarations.flatMap(({id, init}) =>
-      Object.keys(types.getBindingIdentifiers(id)).map(
-        (name): [string, FunctionNode | null] => {
-          const value = init && bare(init);
-          return [name, id.type === 'Identifier' && isFn(value) ? value : null];
-        },
-      ),
-    );
-  });
 }
 
 /**
@@ -166,10 +116,7 @@ function declaredIn(
  */
 export function findModuleChange(code: ModuleCode): ModuleChange | null {
   const {separator, instanceNames} = code;
-  const moduleNames = new Map([
-    ...declaredIn(code.program.body),
-    ...declaredIn(code.helpers),
-  ]);
+  const functions = new HeldFunctions([...code.program.body, ...code.helpers]);
   // React calls the functions it is given as the app renders, and AppRegistry starts the app.
   const renderNames = new Set(['AppRegistry']);
   for (const statement of code.program.body) {
@@ -184,7 +131,7 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
 
   // The module names that hold an instance in some way, as `const services = [service]` does.
   const holding = new Set(instanceNames);
-  const objects = new Map<string, t.ObjectExpression>();
+
   const namesInstance = (node: t.Node): boolean =>
     (node.type === 'Identifier' &&
       (holding.has(node.name) || node.name.endsWith(separator))) ||
@@ -197,88 +144,56 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
     if (declaration?.type !== 'VariableDeclaration') continue;
     for (const {id, init} of declaration.declarations) {
       if (!init) continue;
-      const value = bare(init);
-      if (id.type === 'Identifier' && value.type === 'ObjectExpression') {
-        objects.set(id.name, value);
-      }
-      if (isFn(value) || !namesInstance(value)) continue;
+      if (isFn(bare(init)) || !namesInstance(init)) continue;
       for (const name of Object.keys(types.getBindingIdentifiers(id))) {
         holding.add(name);
       }
     }
   }
 
-  /** The names a block adds to those around it. */
-  const withNames = (
-    around: LocalNames,
-    statements: t.Statement[],
-  ): LocalNames => {
-    const locals = new Map(around);
-    for (const [name, functionNode] of declaredIn(statements)) {
-      locals.set(name, functionNode && {functionNode, locals});
-    }
-    return locals;
-  };
-
-  // Each function followed, and whether an instance was named nearby: only then may its parameters hold one.
-  const followed = new Map<t.Function, boolean>();
+  // Each function followed, with whether an instance was named nearby and what parameters held by then: either can
+  // show more when it is called again.
+  const followed = new Map<t.Function, {isNamed: boolean; given: number}>();
 
   const follow = (
-    {functionNode, locals}: Declared,
+    held: HeldFunction,
     place: Place,
     from: t.Node,
   ): ModuleChange | null => {
+    const {functionNode} = held;
     const isNamed = place.namesInstance || namesInstance(functionNode.body);
     const seen = followed.get(functionNode);
-    if (seen !== undefined && (seen || !isNamed)) return null;
-    followed.set(functionNode, isNamed);
-    const parameters = functionNode.params.flatMap(parameter =>
-      Object.keys(types.getBindingIdentifiers(parameter)),
-    );
+    if (
+      seen &&
+      (seen.isNamed || !isNamed) &&
+      seen.given === functions.givenCount
+    ) {
+      return null;
+    }
+    followed.set(functionNode, {isNamed, given: functions.givenCount});
     const inside: Place = {
-      locals: new Map([
-        ...locals,
-        ...parameters.map((name): [string, null] => [name, null]),
-      ]),
+      locals: functions.namesInFunction(held),
       namesInstance: isNamed,
       calledFrom: from,
     };
-    return changeIn(functionNode.body, inside);
+    for (const child of [...functionNode.params, functionNode.body]) {
+      const change = changeIn(child, inside);
+      if (change) return change;
+    }
+    return null;
   };
 
-  /** The function a name holds where it is read. */
-  const functionNamed = (node: t.Node, {locals}: Place): Declared | null => {
-    const inModule = (functionNode: t.Function): Declared => ({
-      functionNode,
-      locals: new Map(),
-    });
-    if (isFn(node)) return {functionNode: node, locals};
-    // `actions.start()`, of an object written out in a const.
-    if (
-      isMember(node) &&
-      node.object.type === 'Identifier' &&
-      !locals.has(node.object.name)
-    ) {
-      const name = memberName(node);
-      const property = objects
-        .get(node.object.name)
-        ?.properties.find(
-          each =>
-            each.type !== 'SpreadElement' &&
-            !each.computed &&
-            each.key.type === 'Identifier' &&
-            each.key.name === name,
-        );
-      if (property?.type === 'ObjectMethod') return inModule(property);
-      return property?.type === 'ObjectProperty' && isFn(property.value)
-        ? inModule(property.value)
-        : null;
+  /** The first change any of some functions makes. */
+  const followAll = (
+    held: HeldFunction[],
+    place: Place,
+    from: t.Node,
+  ): ModuleChange | null => {
+    for (const each of held) {
+      const change = follow(each, place, from);
+      if (change) return change;
     }
-
-    if (node.type !== 'Identifier') return null;
-    if (locals.has(node.name)) return locals.get(node.name) ?? null;
-    const functionNode = moduleNames.get(node.name);
-    return functionNode ? inModule(functionNode) : null;
+    return null;
   };
 
   /** Whether an expression may be an instance reached by a name that isn't its own. */
@@ -386,17 +301,68 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       }
     }
 
-    const root = rootName(callee);
+    const {locals} = place;
     const from = place.calledFrom ?? node;
-    const called = functionNamed(callee, place);
-    if (called) {
-      const change = follow(called, place, from);
-      if (change) return change;
+    const root = rootName(callee);
+    const isRender = root !== null && renderNames.has(root);
+    const valuesAt =
+      (given: t.Node[]) =>
+      (index: number, isRest: boolean): {node: t.Node; value: HeldValue}[] => {
+        // Past a spread, an argument's place isn't known.
+        const spread = given.findIndex(each => each.type === 'SpreadElement');
+        const nodes =
+          spread >= 0 && index >= spread
+            ? given.slice(spread)
+            : given.slice(index, isRest ? undefined : index + 1);
+        return nodes.map(each => ({
+          node: each,
+          value:
+            each.type === 'SpreadElement'
+              ? {
+                  kind: 'member',
+                  of: {kind: 'written', node: each.argument, locals},
+                  name: null,
+                }
+              : {kind: 'written', node: each, locals},
+        }));
+      };
+
+    // `setUp()`, or `setUp.call(null)`.
+    const called = functions.functionsOf(callee, locals, true);
+    if (called.length) {
+      for (const held of called) functions.give(held, valuesAt(node.arguments));
+      return followAll(called, place, from);
     }
-    if (root !== null && renderNames.has(root)) return null;
+    const method = isMember(callee) ? memberName(callee) : null;
+    if (isMember(callee) && (method === 'call' || method === 'apply')) {
+      const given: t.Node[] = node.arguments.slice(1);
+      const passed =
+        method === 'call' || !given.length
+          ? given
+          : [types.spreadElement(given[0] as t.Expression)];
+      const held = functions.functionsOf(callee.object, locals, true);
+      for (const each of held) functions.give(each, valuesAt(passed));
+      if (held.length) return followAll(held, place, from);
+    }
+    if (isRender) return null;
+
+    // Any other call may run the functions it is given, with the items of what it is called on.
+    const isCalling = CALLING_NAMES.has(
+      method ?? (callee.type === 'Identifier' ? callee.name : ''),
+    );
     for (const argument of node.arguments) {
-      const given = functionNamed(bare(argument), place);
-      const change = given && follow(given, place, from);
+      const held = functions.functionsOf(argument, locals, isCalling);
+      if (isMember(callee)) {
+        const items: HeldValue = {
+          kind: 'member',
+          of: {kind: 'written', node: callee.object, locals},
+          name: null,
+        };
+        for (const each of held) {
+          functions.give(each, () => [{node: callee.object, value: items}]);
+        }
+      }
+      const change = followAll(held, place, from);
       if (change) return change;
     }
     return null;
@@ -410,7 +376,7 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
     if (node.type === 'BlockStatement') {
       place = {
         ...outer,
-        locals: withNames(outer.locals, node.body),
+        locals: functions.namesInside(node, outer.locals),
       };
     } else if (
       node.type === 'ForOfStatement' ||
@@ -419,7 +385,7 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       if (node.left.type === 'VariableDeclaration') {
         place = {
           ...outer,
-          locals: withNames(outer.locals, [node.left]),
+          locals: functions.namesInside(node, outer.locals),
         };
       } else {
         const change = writeTo(node.left, node, place);
@@ -431,8 +397,39 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       const change = changeIn(child, place);
       if (change) return change;
     }
+    const from = place.calledFrom ?? node;
     switch (node.type) {
+      case 'MemberExpression':
+      case 'OptionalMemberExpression':
+        return followAll(
+          functions.accessorsOf(node, place.locals, 'get'),
+          place,
+          from,
+        );
+      case 'TaggedTemplateExpression':
+        return followAll(
+          functions.functionsOf(node.tag, place.locals, true),
+          place,
+          from,
+        );
       case 'AssignmentExpression':
+        if (isMember(node.left)) {
+          const setters = functions.accessorsOf(node.left, place.locals, 'set');
+          for (const setter of setters) {
+            functions.give(setter, () => [
+              {
+                node: node.right,
+                value: {
+                  kind: 'written',
+                  node: node.right,
+                  locals: place.locals,
+                },
+              },
+            ]);
+          }
+          const change = followAll(setters, place, from);
+          if (change) return change;
+        }
         return writeTo(node.left, node, place);
       case 'UpdateExpression':
         return writeTo(node.argument, node, place);

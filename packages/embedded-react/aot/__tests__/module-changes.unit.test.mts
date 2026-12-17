@@ -227,6 +227,93 @@ describe('module code that changes an instance', () => {
   });
 });
 
+const FUNCTIONS =
+  'function change() { service.deep(); } function log() { service.log(); } ';
+
+// Ways to hold a function. FUNCTION stands for the one held, and the second part reads it back.
+const HOLDS: [string, string][] = [
+  ['', 'FUNCTION'],
+  ['const run = FUNCTION;', 'run'],
+  ['const first = FUNCTION; const run = first;', 'run'],
+  ['let run: any; run = FUNCTION;', 'run'],
+  ['const run = FUNCTION as () => void;', 'run'],
+  ['const {run} = {run: FUNCTION};', 'run'],
+  ['const actions = {run: FUNCTION, other: log};', 'actions.run'],
+  ["const actions = {'run': FUNCTION};", "actions['run']"],
+  ['const actions = {run: FUNCTION}; const {run: go} = actions;', 'go'],
+  ['const actions = {run: FUNCTION}; const same = actions;', 'same.run'],
+  ['const actions = {deep: {run: FUNCTION}};', 'actions.deep.run'],
+  ['const actions = {...{run: FUNCTION}};', 'actions.run'],
+  ['const actions: any = {}; actions.run = FUNCTION;', 'actions.run'],
+  ['const actions = {get run() { return FUNCTION; }};', 'actions.run'],
+  ['const all = [log, FUNCTION];', 'all[1]'],
+  ['const [run] = [FUNCTION];', 'run'],
+  ['const all: any[] = []; all.push(FUNCTION);', 'all[0]'],
+  ['', '(screen.width > 1 ? FUNCTION : log)'],
+  ['const run = null ?? FUNCTION;', 'run'],
+  ['const run = FUNCTION.bind(null);', 'run'],
+  ['const run = () => FUNCTION();', 'run'],
+  ['function make() { return FUNCTION; }', 'make()'],
+  ['const make = (given: any) => () => given();', 'make(FUNCTION)'],
+  ["const byName = new Map([['run', FUNCTION]]);", "byName.get('run')!"],
+];
+
+// Ways to run one as the app loads. HELD stands for how it is read.
+const RUNS = [
+  'HELD();',
+  'HELD?.();',
+  'HELD.call(null);',
+  'setTimeout(HELD, 0);',
+  '[1].forEach(HELD);',
+  '[HELD].forEach(each => each());',
+  'for (const each of [HELD]) each();',
+  'function start(given: any) { given(); } start(HELD);',
+  'function start(given: any) { const inner = () => given(); inner(); } start(log); start(HELD);',
+  'function start({run}: any) { run(); } start({run: HELD});',
+  'function start(given: any = HELD) { given(); } start();',
+  'function start(...given: any[]) { given[0](); } start(HELD);',
+  'function start() { const inner = HELD; inner(); } start();',
+];
+
+describe('a function held some other way', () => {
+  const cases = HOLDS.flatMap(([hold, held]) =>
+    RUNS.map((run): [string, string] => [hold, run.replace('HELD', held)]),
+  );
+  const codeOf = ([hold, run]: [string, string], name: string): string =>
+    `${FUNCTIONS}${hold} ${run}`.replaceAll('FUNCTION', name);
+
+  it.each(cases)(
+    'is refused when it changes an instance: %s %s',
+    (hold, run) => {
+      expect(refusalOf(codeOf([hold, run], 'change')).message).toContain(
+        changed('service.mode'),
+      );
+    },
+  );
+
+  const plain = programOf('');
+  it.each(cases)('compiles when it changes none: %s %s', (hold, run) => {
+    expect(programOf(codeOf([hold, run], 'log'))).toBe(plain);
+  });
+
+  it.each([
+    'const actions = {run: change, stop: log}; actions.stop();',
+    'const actions = {run: change, stop: log}; const {stop} = actions; stop();',
+    'const all = [change, log]; all[1]();',
+    'console.log([change].length, {change});',
+    'const run = change; { const run = log; run(); }',
+    'function start(change: any) { change(); } start(log);',
+    'const run = change; const Card = memo(() => { useEffect(run, []); return <View />; });',
+    'const on = {press: change}; const button = <Pressable onPress={on.press} />;',
+    // Names that read themselves.
+    'const first: any = () => second(); const second: any = () => first(); first();',
+    'function grow(given: any) { grow([given]); } grow(log);',
+    'function start(given: any) { start(() => given()); } start(log);',
+  ])('compiles when the one run is another: %s', code => {
+    expect(programOf(FUNCTIONS + code)).toBe(plain);
+  });
+});
+
 describe('module code that changes no instance', () => {
   const plain = programOf('');
 
