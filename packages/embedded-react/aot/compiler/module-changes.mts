@@ -46,6 +46,8 @@ export interface ModuleCode {
   isSettable: (name: string) => boolean;
   /** Whether a class has a method of a name that changes its instance. */
   isChanging: (name: string) => boolean;
+  /** The methods, or the getters, any class has under a name, its instances' functions included. */
+  membersNamed: (name: string, kind: 'method' | 'get') => t.Function[];
 }
 
 /** A change found in code that runs as the app loads. */
@@ -183,6 +185,20 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
     return null;
   };
 
+  /** The methods or getters a member may be, of an instance reached by a name that isn't its own. */
+  const membersHeld = (
+    node: t.MemberExpression | t.OptionalMemberExpression,
+    place: Place,
+    kind: 'method' | 'get',
+  ): HeldFunction[] => {
+    const name = memberName(node);
+    return name !== null && mayHoldInstance(node.object, place)
+      ? code
+          .membersNamed(name, kind)
+          .map(functionNode => ({functionNode, locals: new Map()}))
+      : [];
+  };
+
   /** The first change any of some functions makes. */
   const followAll = (
     held: HeldFunction[],
@@ -273,6 +289,32 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       );
     }
 
+    const {locals} = place;
+    const from = place.calledFrom ?? node;
+    const root = rootName(callee);
+    const isRender = root !== null && renderNames.has(root);
+    const valuesAt =
+      (given: t.Node[]) =>
+      (index: number, isRest: boolean): {node: t.Node; value: HeldValue}[] => {
+        // Past a spread, an argument's place isn't known.
+        const spread = given.findIndex(each => each.type === 'SpreadElement');
+        const nodes =
+          spread >= 0 && index >= spread
+            ? given.slice(spread)
+            : given.slice(index, isRest ? undefined : index + 1);
+        return nodes.map(each => ({
+          node: each,
+          value:
+            each.type === 'SpreadElement'
+              ? {
+                  kind: 'member',
+                  of: {kind: 'written', node: each.argument, locals},
+                  name: null,
+                }
+              : {kind: 'written', node: each, locals},
+        }));
+      };
+
     if (isMember(callee)) {
       const name = memberName(callee);
       const root = rootName(callee.object);
@@ -299,33 +341,15 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       ) {
         return changeOf(callee, node, place, true);
       }
+      // It may still change another instance.
+      const members = membersHeld(callee, place, 'method');
+      if (members.length) {
+        for (const held of members) {
+          functions.give(held, valuesAt(node.arguments));
+        }
+        return followAll(members, {...place, namesInstance: true}, from);
+      }
     }
-
-    const {locals} = place;
-    const from = place.calledFrom ?? node;
-    const root = rootName(callee);
-    const isRender = root !== null && renderNames.has(root);
-    const valuesAt =
-      (given: t.Node[]) =>
-      (index: number, isRest: boolean): {node: t.Node; value: HeldValue}[] => {
-        // Past a spread, an argument's place isn't known.
-        const spread = given.findIndex(each => each.type === 'SpreadElement');
-        const nodes =
-          spread >= 0 && index >= spread
-            ? given.slice(spread)
-            : given.slice(index, isRest ? undefined : index + 1);
-        return nodes.map(each => ({
-          node: each,
-          value:
-            each.type === 'SpreadElement'
-              ? {
-                  kind: 'member',
-                  of: {kind: 'written', node: each.argument, locals},
-                  name: null,
-                }
-              : {kind: 'written', node: each, locals},
-        }));
-      };
 
     // `setUp()`, or `setUp.call(null)`.
     const called = functions.functionsOf(callee, locals, true);
@@ -401,10 +425,17 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
     switch (node.type) {
       case 'MemberExpression':
       case 'OptionalMemberExpression':
-        return followAll(
-          functions.accessorsOf(node, place.locals, 'get'),
-          place,
-          from,
+        return (
+          followAll(
+            functions.accessorsOf(node, place.locals, 'get'),
+            place,
+            from,
+          ) ??
+          followAll(
+            membersHeld(node, place, 'get'),
+            {...place, namesInstance: true},
+            from,
+          )
         );
       case 'TaggedTemplateExpression':
         return followAll(

@@ -379,7 +379,7 @@ describe('a state that starts from a class instance', () => {
       `AOT: state "s" can't start from ${named}\n`,
     );
     expect(error.aotHint).toContain(
-      "worked out from constants and class instances' fields",
+      "worked out from constants, the app's own functions and class instances' fields",
     );
     expect(error.aotLoc).toBeTruthy();
   });

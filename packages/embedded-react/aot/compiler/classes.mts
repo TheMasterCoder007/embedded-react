@@ -2515,6 +2515,24 @@ export function lowerClasses(ast: t.File): LoweredClasses {
           record.own.setters.has(name) || record.statics.setters.has(name),
       ),
     isChanging: name => changesThis(name, membersNamed),
+    membersNamed: (name, kind) =>
+      kind === 'get'
+        ? [...classesByName.values()].flatMap(record =>
+            [record.own, record.statics].flatMap(
+              members => members.getters.get(name) ?? [],
+            ),
+          )
+        : [
+            ...[...classesByName.values()].flatMap(record =>
+              [record.own, record.statics].flatMap(
+                members => members.methods.get(name) ?? [],
+              ),
+            ),
+            ...instances.flatMap(instance => {
+              const field = instance.fields.get(name);
+              return field?.kind === 'function' ? [field.functionNode] : [];
+            }),
+          ],
   });
   if (change) {
     const isStore = instances.some(instance =>

@@ -78,8 +78,8 @@ const ARRAY_METHODS = new Set(['filter', 'slice', 'toSorted']);
 
 /** How to write a starting value the compiler can work out. */
 export const START_HINT =
-  'start a state from a number, a string, a boolean, or an object or a list of those, worked out from constants ' +
-  "and class instances' fields. Set it from anything else in an effect.";
+  'start a state from a number, a string, a boolean, or an object or a list of those, worked out from constants, ' +
+  "the app's own functions and class instances' fields. Set it from anything else in an effect.";
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Interfaces

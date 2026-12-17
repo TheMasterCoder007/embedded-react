@@ -314,6 +314,90 @@ describe('a function held some other way', () => {
   });
 });
 
+// Methods that change another instance than their own. The panel is an instance of each class.
+const PANELS: [string, string][] = [
+  ['class Panel { run() { change(); } }', ''],
+  ["class Panel { run() { service.set('dark'); } }", ''],
+  [
+    "class Panel { run() { const inner = () => { service.mode = 'a'; }; inner(); } }",
+    '',
+  ],
+  ['class Panel { run() { this.next(); } next() { change(); } }', ''],
+  ["class Panel { run = () => service.set('dark'); }", ''],
+  [
+    'class Panel { constructor(readonly inner: Service) {} run() { this.inner.deep(); } }',
+    'service',
+  ],
+  [
+    'class Panel { constructor(readonly done: () => void) {} run() { this.done(); } }',
+    '() => service.deep()',
+  ],
+  ['class Base { run() { change(); } } class Panel extends Base {}', ''],
+];
+
+describe('a method that changes another instance', () => {
+  const codeOf = (panel: string, given: string, run: string): string =>
+    `${FUNCTIONS}${panel} const panel = new Panel(${given}); ${run}`;
+
+  it.each(
+    PANELS.flatMap(([panel, given]) =>
+      [
+        'panel.run();',
+        'panel?.run();',
+        'let same = panel; same.run();',
+        'for (const each of [panel]) each.run();',
+      ].map((run): [string, string, string] => [panel, given, run]),
+    ),
+  )('is refused however it is reached: %s (%s) %s', (panel, given, run) => {
+    expect(refusalOf(codeOf(panel, given, run)).message).toContain(
+      'at module level',
+    );
+  });
+
+  it('is refused in a getter', () => {
+    const panel = 'class Panel { get size() { change(); return 1; } }';
+    expect(
+      refusalOf(codeOf(panel, '', 'console.log(panel?.size);')).message,
+    ).toContain(changed('service.mode'));
+  });
+
+  it.each([
+    // A stored callback is empty as the app loads, since adding one there is refused.
+    [
+      'class Panel { done: (() => void) | null = null; on(done: () => void) { this.done = done; } run() { this.done?.(); } }',
+      '',
+    ],
+    [
+      'class Panel { all: (() => void)[] = []; on(done: () => void) { this.all.push(done); } run() { this.all.forEach(done => done()); } }',
+      '',
+    ],
+    ['class Panel { run() { log(); return service.mode; } }', ''],
+    [
+      'class Panel { constructor(readonly inner: Service) {} run() { return this.inner.mode; } }',
+      'service',
+    ],
+    [
+      "class Panel { constructor(readonly done: () => void) {} run() { return 'a'; } }",
+      '() => service.deep()',
+    ],
+    [
+      'class Panel { count = 1; run(): number { return this.other(); } other(): number { return this.count; } }',
+      '',
+    ],
+  ])('compiles when it changes none: %s (%s)', (panel, given) => {
+    const runs = [
+      'panel.run();',
+      'panel?.run();',
+      'for (const each of [panel]) each.run();',
+    ];
+    for (const run of runs) {
+      expect(() =>
+        compilePackage(sourceWith(codeOf(panel, given, run)), 'app', OPTIONS),
+      ).not.toThrow();
+    }
+  });
+});
+
 describe('module code that changes no instance', () => {
   const plain = programOf('');
 
