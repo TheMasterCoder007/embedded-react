@@ -132,11 +132,16 @@ const readsSame = (node: t.Expression): boolean =>
  * default is the last `else`. A discriminant that is not a plain read is worked out once, into a `const`.
  *
  * @param statement  The switch.
+ * @param worksOutOnce  Whether the discriminant needs the `const`. A component's body works out nothing that changes
+ *   between two reads, so its chain repeats it.
  *
  * @returns The chain.
  */
-export function switchAsIf(statement: t.SwitchStatement): t.Statement {
-  if (!readsSame(statement.discriminant)) {
+export function switchAsIf(
+  statement: t.SwitchStatement,
+  worksOutOnce = true,
+): t.Statement {
+  if (worksOutOnce && !readsSame(statement.discriminant)) {
     const name: t.Identifier = {
       type: 'Identifier',
       // `@` keeps it from naming anything the app declares.

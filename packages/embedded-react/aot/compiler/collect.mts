@@ -24,7 +24,7 @@ import {readFileSync, existsSync} from 'node:fs';
 import {posix, resolve} from 'node:path';
 import {aotError, locateError} from './diagnostics.mts';
 import {IMAGE_PREFIX} from '../../src/embedded-react/svg-ops.mts';
-import {mergeBranchElements} from './branch-merge.mts';
+import {returnsElements} from './component-returns.mts';
 import {inferItemStruct} from './list-items.mts';
 import {flattenTree, isObjectTree} from './records.mts';
 import {
@@ -47,7 +47,6 @@ import {
 } from './nullable-states.mts';
 import type {NullableStart} from './nullable-states.mts';
 import {
-  bootCheckpoint,
   bootSlotOf,
   buildValueOf,
   foldBoot,
@@ -66,7 +65,6 @@ import {
   rethrowFoldLimit,
   HiddenField,
   RuntimeLeaf,
-  testable,
   nullableObjects,
 } from './static-eval.mts';
 import type * as t from '@babel/types';
@@ -1187,169 +1185,6 @@ export function collectState(
 }
 
 /**
- * The JSX a component body returns. A top-level `if` whose test folds is decided at compile time, so a
- * responsive layout returns the branch for this build's screen. When the test depends on the panel and both
- * outcomes return elements of one shape, they merge into one element whose values boot picks.
- *
- * @param functionBody  The component's body.
- * @param scope  Compile-time constants the `if` tests fold against.
- *
- * @returns The returned element.
- */
-export function findReturnJSX(
-  functionBody: t.BlockStatement,
-  scope: Scope = {},
-): t.JSXElement {
-  const statementsOf = (branch: t.Statement): t.Statement[] =>
-    branch.type === 'BlockStatement' ? branch.body : [branch];
-
-  // Fold top-level `if (staticCond) return …` at compile time — responsive layouts switch on `screen`.
-  const scan = (statements: t.Statement[]): t.JSXElement | null => {
-    for (const [index, statement] of statements.entries()) {
-      // A top-level `if` must fold; only the branch it takes is scanned.
-      if (statement.type === 'IfStatement') {
-        let testValue;
-        try {
-          testValue = testable(evalStatic(statement.test, scope, 'boot'));
-        } catch {
-          throw new Error(
-            'AOT: a top-level `if` in the component must have a compile-time-constant test (e.g. ' +
-              'on the `screen` global) — runtime layout branching is not supported',
-          );
-        }
-
-        // A test that depends on the panel needs no variant when both outcomes have one shape.
-        if (isBoot(testValue)) {
-          const merged = mergeOutcomes(statement, statements.slice(index + 1));
-          if (merged) return merged;
-          testValue = foldBoot(testValue);
-        }
-
-        // Follow only the statically selected branch and keep scanning it until a JSX return is found.
-        const branch = testValue ? statement.consequent : statement.alternate;
-        if (branch) {
-          const branchJSX = scan(statementsOf(branch));
-          if (branchJSX) return branchJSX;
-        }
-
-        continue;
-      }
-
-      // A `return` with a value ends the scan and must return a single JSX element.
-      if (statement.type === 'ReturnStatement' && statement.argument) {
-        return returned(statement.argument);
-      }
-    }
-
-    return null;
-  };
-
-  // The element a `return` gives: a ternary on the panel is decided as a top-level `if` is.
-  const returned = (argument: t.Expression): t.JSXElement => {
-    if (argument.type === 'JSXElement') return argument;
-    if (argument.type !== 'ConditionalExpression') {
-      throw new Error(
-        `AOT: the component must return a single JSX element (got ${argument.type})`,
-      );
-    }
-
-    let testValue;
-    try {
-      testValue = testable(evalStatic(argument.test, scope, 'boot'));
-    } catch {
-      throw new Error(
-        'AOT: a ternary the component returns must have a compile-time-constant test (e.g. on the `screen` ' +
-          'global) — runtime layout branching is not supported',
-      );
-    }
-
-    if (isBoot(testValue)) {
-      const restore = bootCheckpoint();
-      try {
-        const merged = mergeBranchElements(
-          argument.test,
-          returned(argument.consequent),
-          returned(argument.alternate),
-        );
-        if (merged) return merged;
-      } catch {
-        /* an outcome that does not compile here is left to the fold, which reports it if it is taken */
-      }
-      restore();
-      testValue = foldBoot(testValue);
-    }
-
-    return returned(testValue ? argument.consequent : argument.alternate);
-  };
-
-  // What each outcome of an `if` returns (a branch that does not return falls through), merged when it can be.
-  const mergeOutcomes = (
-    statement: t.IfStatement,
-    rest: t.Statement[],
-  ): t.JSXElement | null => {
-    const restore = bootCheckpoint();
-    try {
-      const whenTrue = scan(statementsOf(statement.consequent)) ?? scan(rest);
-      const whenFalse =
-        (statement.alternate && scan(statementsOf(statement.alternate))) ??
-        scan(rest);
-      const merged =
-        whenTrue && whenFalse
-          ? mergeBranchElements(statement.test, whenTrue, whenFalse)
-          : null;
-      if (merged) return merged;
-    } catch {
-      /* an outcome that does not compile here is left to the fold, which reports it if it is taken */
-    }
-
-    restore();
-    return null;
-  };
-
-  // Scan the body; a component that never returns is an error.
-  const returnJSX = scan(functionBody.body);
-  if (!returnJSX) {
-    throw new Error('AOT: component has no return statement');
-  }
-
-  return returnJSX;
-}
-
-/**
- * Returns the JSX a function component returns (arrow expression body or a block's return).
- *
- * @param functionNode  The component.
- * @param scope  Compile-time constants its top-level `if` tests fold against.
- *
- * @returns The returned element.
- */
-export function componentReturnJSX(
-  functionNode: FunctionNode,
-  scope: Scope = {},
-): t.JSXElement {
-  if (functionNode.body.type === 'JSXElement') return functionNode.body;
-  if (functionNode.body.type === 'BlockStatement')
-    return findReturnJSX(functionNode.body, scope);
-  throw new Error('AOT: component body must return a JSX element');
-}
-
-/**
- * Whether a function returns JSX (a component) rather than a value (a helper).
- *
- * @param functionNode  The function.
- *
- * @returns Whether its body is JSX or has a top-level `return <…/>`.
- */
-const fnReturnsJSX = (functionNode: FunctionNode): boolean =>
-  functionNode.body.type === 'JSXElement' ||
-  (functionNode.body.type === 'BlockStatement' &&
-    functionNode.body.body.some(
-      statement =>
-        statement.type === 'ReturnStatement' &&
-        statement.argument?.type === 'JSXElement',
-    ));
-
-/**
  * Resolves a component definition expression to its function node, unwrapping memo(fn) / React.memo(fn).
  *
  * @param node  The definition's initializer.
@@ -1396,7 +1231,7 @@ export function collectComponents(
       declaration.type === 'FunctionDeclaration' &&
       declaration.id &&
       declaration.id.name !== 'App' &&
-      fnReturnsJSX(declaration)
+      returnsElements(declaration)
     ) {
       components.set(declaration.id.name, declaration);
     }
@@ -1410,7 +1245,7 @@ export function collectComponents(
         )
           continue;
         const functionNode = asComponentFn(declarator.init); // unwrap memo(...)
-        if (functionNode && fnReturnsJSX(functionNode)) {
+        if (functionNode && returnsElements(functionNode)) {
           components.set(declarator.id.name, functionNode);
         }
       }
@@ -1451,7 +1286,7 @@ export function collectHelpers(
       name &&
       name !== 'App' &&
       isFn(functionNode) &&
-      !fnReturnsJSX(functionNode)
+      !returnsElements(functionNode)
     ) {
       helpers.set(name, functionNode);
     }

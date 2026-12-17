@@ -3208,24 +3208,26 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
     lowering.slots.timerFunctions.set(timer.name, index),
   );
 
-  // A root the app's tree fills. The runtime sizes it to the real panel.
-  const nodes: ProgramTemplateNode[] = [
-    {
-      type: ENGINE_VALUES.get('ER_NODE_VIEW')!,
-      children: 1,
-      props: tables.propSet([]),
-      handle: NONE,
-      bindings: 0,
-      bindingCount: 0,
-    },
-  ];
+  // A root the app's tree fills, unless the tree starts with one. The runtime sizes it to the real panel.
+  const nodes: ProgramTemplateNode[] = app.startsAtScreen
+    ? []
+    : [
+        {
+          type: ENGINE_VALUES.get('ER_NODE_VIEW')!,
+          children: 1,
+          props: tables.propSet([]),
+          handle: NONE,
+          bindings: 0,
+          bindingCount: 0,
+        },
+      ];
   templateNodes(app.root, lowering, nodes);
   branchTemplates(lowering);
   rowTemplates(lowering);
 
   // Every row is built, whether the list holds it or not, and the largest branch of each conditional; the root
   // template's own node too.
-  const nodeCount = 1 + mostBuilt(app.root, () => 1);
+  const nodeCount = (app.startsAtScreen ? 0 : 1) + mostBuilt(app.root, () => 1);
   const vectorNodes = mostBuilt(app.root, node =>
     node.type === 'ER_NODE_VECTOR' ? 1 : 0,
   );

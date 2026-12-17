@@ -46,7 +46,6 @@ import {
   bindFoldedPattern,
   declaredNames,
   collectState,
-  componentReturnJSX,
   collectHelpers,
   collectCallbacks,
   collectMemos,
@@ -63,7 +62,8 @@ import {lowerEffect, lowerNativeEvent} from './handlers.mts';
 import {derivedListOf, bindRenderValues, rowItemOf} from './list-order.mts';
 import {collectPanResponders, panSpreadTarget} from './pan-responder.mts';
 import {builtValueOf, keepWritten, unknownPick} from './picked-values.mts';
-import {emitNode} from './nodes.mts';
+import {componentReturned, rowReturnJSX} from './component-returns.mts';
+import {emitBranch, emitNode} from './nodes.mts';
 import {
   bindContextUses,
   providedContextOf,
@@ -482,7 +482,8 @@ function isChildrenRef(expression: t.Node, environment: Env): boolean {
  * @param state  The caller's state table.
  * @param options  How the instance is placed.
  *
- * @returns The instance, wrapping the element the component's JSX lowered to.
+ * @returns The instance, wrapping the element its JSX lowered to, or the conditional it returns, which joins the
+ *   children around it.
  */
 export function emitComponent(
   element: t.JSXElement,
@@ -491,7 +492,7 @@ export function emitComponent(
   environment: Env,
   state: StateTable,
   options?: EmitOptions,
-): IrElement {
+): IrBranch {
   const callerUses = currentUses();
   return withComponentUse(element.loc?.start, () =>
     expandComponent(
@@ -527,7 +528,7 @@ function expandComponent(
   state: StateTable,
   callerUses: SourcePosition[],
   options?: EmitOptions,
-): IrElement {
+): IrBranch {
   // Look up the component and keep the call-site children that render something.
   const componentName = (element.openingElement.name as t.JSXIdentifier).name;
   const declared = output.components.get(componentName)!;
@@ -726,16 +727,18 @@ function expandComponent(
     lowerNativeEvent(call, childEnvironment, childState, output);
   }
 
-  // Emit the JSX the component returns, in the child's own scope.
-  const root = emitNode(
-    componentReturnJSX(functionNode, childScope),
+  // Emit what the component returns, in the child's own scope.
+  const root = emitReturned(
+    componentReturned(functionNode, childScope),
     childScope,
     output,
     childEnvironment,
     childState,
     options,
   );
-  return {kind: 'component', id: root.id, name: componentName, prefix, root};
+  return root && root.kind !== 'conditional'
+    ? {kind: 'component', id: root.id, name: componentName, prefix, root}
+    : root;
 }
 
 /**
@@ -760,7 +763,7 @@ export function emitProvider(
   environment: Env,
   state: StateTable,
   options?: EmitOptions,
-): IrElement {
+): IrBranch {
   const provided = providedEnvironment(
     element,
     context,
@@ -779,7 +782,7 @@ export function emitProvider(
     );
   const children = rendered(element.children);
   if (children.length === 1 && children[0].type === 'JSXElement') {
-    return emitNode(children[0], scope, output, provided, state, options);
+    return emitBranch(children[0], scope, output, provided, state, options);
   }
 
   // `{children}`, when they are one element: emitted in the caller's scope, reading this provider.
@@ -793,7 +796,7 @@ export function emitProvider(
     const [only] = nodes;
     if (nodes.length === 1 && only.type === 'JSXElement') {
       return withUses(slot.uses, () =>
-        emitNode(
+        emitBranch(
           only,
           slot.scope,
           output,
@@ -810,6 +813,49 @@ export function emitProvider(
     "a provider adds no node of its own, so where one element is wanted (a component's root, a branch) it must " +
       'wrap exactly one: put its children in a <View>.',
   );
+}
+
+/**
+ * Emits what a component returns: an element, null, or the conditional an early return or a `switch` makes.
+ *
+ * @param returned  What it returns (see componentReturned).
+ * @param scope  Compile-time constants in reach.
+ * @param output  Everything emitted so far.
+ * @param environment  The component's expression environment.
+ * @param state  The component's state table.
+ * @param options  How the component is placed.
+ *
+ * @returns The element, the conditional, or null.
+ */
+export const emitReturned = (
+  returned: t.Expression,
+  scope: Scope,
+  output: Out,
+  environment: Env,
+  state: StateTable,
+  options?: EmitOptions,
+): IrBranch =>
+  returned.type === 'JSXElement'
+    ? emitBranch(returned, scope, output, environment, state, options)
+    : lowerBranch(
+        returned,
+        scope,
+        output,
+        environment,
+        state,
+        options?.show ?? null,
+      );
+
+/**
+ * An element as an error names it, such as `<Card>`.
+ *
+ * @param element  The element.
+ *
+ * @returns Its name.
+ */
+export function describeElement(element: t.JSXElement): string {
+  const {name} = element.openingElement;
+  return name.type === 'JSXIdentifier' ? `<${name.name}>` : 'this component';
 }
 
 /**
@@ -831,12 +877,12 @@ function emitElementInto(
   environment: Env,
   state: StateTable,
   options?: EmitOptions,
-): IrElement {
+): IrBranch {
   if (node.type !== 'JSXElement') {
     throw new Error(`AOT: expected a JSX element here, got ${node.type}`);
   }
 
-  return emitNode(node, scope, output, environment, state, options);
+  return emitBranch(node, scope, output, environment, state, options);
 }
 
 /**
@@ -856,7 +902,7 @@ function emitMap(
   output: Out,
   environment: Env,
   state: StateTable,
-): IrElement[] {
+): IrBranch[] {
   // The array must fold at compile time, its values worked out at run time aside, and the callback must be inline.
   const target = (call.callee as t.MemberExpression).object;
   let items;
@@ -883,7 +929,7 @@ function emitMap(
 
   const itemName = (mapFunction.params[0] as t.Identifier | undefined)?.name;
   const indexName = (mapFunction.params[1] as t.Identifier | undefined)?.name;
-  const rowJSX = componentReturnJSX(mapFunction);
+  const rowJSX = rowReturnJSX(mapFunction);
 
   // Emit one row per element, with its item and index bound as compile-time constants.
   return items.map((item, index) => {
@@ -987,7 +1033,7 @@ function emitDynamicMap(
 
   const itemName = (mapFunction.params[0] as t.Identifier | undefined)?.name;
   const indexName = (mapFunction.params[1] as t.Identifier | undefined)?.name;
-  const rowJSX = componentReturnJSX(mapFunction);
+  const rowJSX = rowReturnJSX(mapFunction);
 
   // Build every row of the pool; each row's display is tied to the list's current count.
   const rows: IrElement[] = [];
@@ -1016,7 +1062,7 @@ function emitDynamicMap(
     }
 
     rows.push(
-      emitElementInto(
+      emitNode(
         rowJSX,
         rowScope,
         output,
@@ -1269,8 +1315,13 @@ export function emitChildren(
   state: StateTable,
 ): IrChild[] {
   const lowered: IrChild[] = [];
-  const element = (built: IrElement) =>
-    lowered.push({kind: 'element', element: built});
+  const add = (built: IrBranch) => {
+    if (built?.kind === 'conditional') {
+      lowered.push(built);
+    } else if (built) {
+      lowered.push({kind: 'element', element: built});
+    }
+  };
   for (const child of inlineFragments(children)) {
     // A context's provider is no node of its own: its children are emitted in its place, reading its value.
     if (child.type === 'JSXElement') {
@@ -1291,7 +1342,7 @@ export function emitChildren(
 
     // An element child is emitted as it is; an {expression} child is lowered by its shape below.
     if (child.type === 'JSXElement') {
-      element(emitElementInto(child, scope, output, environment, state));
+      add(emitElementInto(child, scope, output, environment, state));
       continue;
     }
 
@@ -1360,26 +1411,14 @@ export function emitChildren(
           ),
         );
       } else {
-        emitMap(expression, scope, output, environment, state).forEach(element);
+        emitMap(expression, scope, output, environment, state).forEach(add);
       }
 
       continue;
     }
 
     // An element, `cond && <X/>`, a ternary of them (nested too), or a constant that renders nothing.
-    const branch = lowerBranch(
-      expression,
-      scope,
-      output,
-      environment,
-      state,
-      null,
-    );
-    if (branch?.kind === 'conditional') {
-      lowered.push(branch);
-    } else if (branch) {
-      element(branch);
-    }
+    add(lowerBranch(expression, scope, output, environment, state, null));
   }
 
   return lowered;

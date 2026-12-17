@@ -26,6 +26,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B compiles TypeScript enums, in the app's own files or imported, as constants a state or a class field can
   start from.
 - Flow B reads a constant object by a string state that only holds its keys, such as `LABELS[mode]`.
+- Flow B picks a screen by state with an early return, a `switch` or a constant table of components, such as
+  `SCREENS[page]`.
 
 ### Fixed
 
