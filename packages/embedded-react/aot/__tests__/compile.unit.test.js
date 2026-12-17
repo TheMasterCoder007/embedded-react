@@ -743,7 +743,7 @@ import {View, Text, Svg, Circle} from 'embedded-react';
     expect(gen(child(`return (<Text>{'k=' + k}</Text>);`))).toBeTruthy();
     expect(() =>
       gen(child(`const [v] = useState(k); return (<Text>{v}</Text>);`)),
-    ).toThrow(/initial value of state "v" must be a compile-time constant/);
+    ).toThrow(/state "v" can't start from "k", which reads state "n"/);
   });
 });
 
