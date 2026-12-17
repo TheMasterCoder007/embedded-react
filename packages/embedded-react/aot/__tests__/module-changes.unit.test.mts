@@ -314,6 +314,91 @@ describe('a function held some other way', () => {
   });
 });
 
+// Ways to hold an instance, and how it is read back.
+const INSTANCE_HOLDS: [string, string][] = [
+  ['', 'service'],
+  ['let held: any; held = service;', 'held'],
+  ['let held: any = null; held ??= service;', 'held'],
+  ['const all: any[] = []; all.push(service);', 'all[0]'],
+  ['const all: any[] = []; all[0] = service;', 'all[0]'],
+  ['const all: any[] = []; all.unshift(service); const [held] = all;', 'held'],
+  ['const all: any[] = []; const same = all; same.push(service);', 'all[0]'],
+  [
+    'const all: any[] = []; function add(each: any) { all.push(each); } add(service);',
+    'all[0]',
+  ],
+  [
+    'const all: any[] = []; function add(list: any) { list.push(service); } add(all);',
+    'all[0]',
+  ],
+  ['const actions: any = {}; actions.held = service;', 'actions.held'],
+  [
+    'const actions: any = {deep: {}}; actions.deep.held = service;',
+    'actions.deep.held',
+  ],
+  [
+    'const actions: any = {}; Object.assign(actions, {held: service});',
+    'actions.held',
+  ],
+  ['const {deep: {held}} = {deep: {held: service}};', 'held'],
+  [
+    "const byName = new Map<string, any>(); byName.set('a', service);",
+    "byName.get('a')",
+  ],
+  ['function find() { return service; }', 'find()'],
+  ['const all = [1].map(() => service);', 'all[0]'],
+  ['const held: any = screen.width > 1 ? service : null;', 'held'],
+];
+
+const INSTANCE_CHANGES = [
+  "HELD.set('dark');",
+  "HELD?.set('dark');",
+  "HELD.mode = 'dark';",
+  'HELD.pos.x = 4;',
+  'HELD.items.push(3);',
+  "[HELD].forEach((each: any) => each.set('dark'));",
+  "setTimeout(() => HELD.set('dark'), 0);",
+];
+
+describe('an instance held some other way', () => {
+  const casesOf = (runs: string[]): [string, string][] =>
+    INSTANCE_HOLDS.flatMap(([hold, held]) =>
+      runs.map((run): [string, string] => [hold, run.replace('HELD', held)]),
+    );
+
+  it.each(casesOf(INSTANCE_CHANGES))('is not changed: %s %s', (hold, run) => {
+    expect(refusalOf(`${hold} ${run}`).message).toContain('at module level');
+  });
+
+  it.each(
+    casesOf(['console.log(HELD.getMode());', 'console.log(HELD.count);']),
+  )('is read: %s %s', (hold, run) => {
+    expect(() =>
+      compilePackage(sourceWith(`${hold} ${run}`), 'app', OPTIONS),
+    ).not.toThrow();
+  });
+
+  it('is found by a timer that runs after it is stored', () => {
+    const code =
+      "let held: any; setTimeout(() => held.set('dark'), 0); held = service;";
+    expect(refusalOf(code).message).toContain('at module level');
+  });
+
+  it.each([
+    "const cache = new Map<string, any>(); cache.set('a', service); cache.set('b', 1);",
+    'const held: any = {service, mode: 1}; held.mode = 2;',
+    'const held: any = {service}; held.service = null;',
+    'const all: any[] = []; all.push(service); all.length = 0;',
+    'const ring: any = {service}; ring.self = ring; console.log(ring.self.self.service.getMode());',
+    "const copies = [service].map(each => ({mode: each.mode})); copies[0].mode = 'dark';",
+    "const held = {mode: 'a', go() { this.mode = 'b'; }}; console.log(service.mode); held.go();",
+  ])('leaves what holds it alone: %s', code => {
+    expect(() =>
+      compilePackage(sourceWith(code), 'app', OPTIONS),
+    ).not.toThrow();
+  });
+});
+
 // Methods that change another instance than their own. The panel is an instance of each class.
 const PANELS: [string, string][] = [
   ['class Panel { run() { change(); } }', ''],

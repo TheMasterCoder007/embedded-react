@@ -19,6 +19,7 @@ import {compilePackage} from '../compile.mts';
 import {lowerApp} from '../compiler/lower.mts';
 import {resolveOptions} from '../compiler/options.mts';
 import type {AotError} from '../compiler/diagnostics.mts';
+import type {ScalarState} from '../compiler/types.mts';
 
 // A state that starts from a class instance: each way a component reaches the instance, with each thing a start can
 // read of it. Each compiles as the state started from the value itself, written in its place.
@@ -270,6 +271,48 @@ describe('a state that starts from a class instance', () => {
       ['name', 'string'],
     ]);
   });
+
+  it.each([
+    'screen.width > 400 ? "wide" : "narrow"',
+    'panel.pick()',
+    'panel.pickByIf()',
+    'panel.pickBySwitch()',
+    'pickByIf()',
+  ])(
+    'starts as each panel has it when a branch reads the screen: %s',
+    value => {
+      const source = `import {useState} from 'react';
+import {screen, Text, View} from 'embedded-react';
+class Panel {
+  width = screen.width;
+  pick() { return this.width > 400 ? 'wide' : 'narrow'; }
+  pickByIf() { if (this.width > 400) return 'wide'; return 'narrow'; }
+  pickBySwitch() { switch (this.width > 400) { case true: return 'wide'; default: return 'narrow'; } }
+}
+const panel = new Panel();
+function pickByIf() { if (screen.width > 400) return 'wide'; return 'narrow'; }
+export function App() {
+  const [size, setSize] = useState(${value});
+  return <View><Text onPress={() => setSize('none')}>{size}</Text></View>;
+}`;
+      const small = {width: 240, height: 320};
+      const large = {width: 800, height: 480};
+      const startOn = (screen: typeof small): unknown => {
+        const app = lowerApp(source, resolveOptions({...SCREEN, screen}));
+        return (app.state[0] as ScalarState).initial;
+      };
+      expect(startOn(small)).toBe('narrow');
+      expect(startOn(large)).toBe('wide');
+
+      // The package has a layout for each, picked by a check on the panel's width.
+      const {panels} = compilePackage(source, 'app', {
+        filename: 'App.tsx',
+        screens: [small, large],
+      });
+      expect(panels.map(panel => panel.width)).toEqual([240, 800]);
+      expect(panels.every(panel => panel.check.reads.width)).toBe(true);
+    },
+  );
 
   it('starts from a field worked out from the screen at boot', () => {
     expect(statesOf(start('service.width')).get('c0_s')).toMatchObject({

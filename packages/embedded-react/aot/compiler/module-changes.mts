@@ -18,16 +18,18 @@
 // each field as it is constructed and runs no module code, so such a change is refused, not dropped.
 
 import {types} from '@babel/core';
-import {isFn} from './collect.mts';
+import {LIST_CHANGES} from './classes.mts';
 import {
   bare,
   childrenOf,
-  HeldFunctions,
+  HeldValues,
+  INSTANCE,
   isMember,
   memberName,
-} from './held-functions.mts';
+  withThis,
+} from './held-values.mts';
 import type * as t from '@babel/types';
-import type {HeldFunction, HeldValue, LocalNames} from './held-functions.mts';
+import type {HeldFunction, HeldValue, LocalNames} from './held-values.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Types
@@ -44,6 +46,8 @@ export interface ModuleCode {
   separator: string;
   /** Whether a class has a field or a setter of a name. */
   isSettable: (name: string) => boolean;
+  /** Whether an instance has a field of a name that holds another instance. */
+  holdsInstance: (name: string) => boolean;
   /** Whether a class has a method of a name that changes its instance. */
   isChanging: (name: string) => boolean;
   /** The methods, or the getters, any class has under a name, its instances' functions included. */
@@ -64,8 +68,6 @@ export interface ModuleChange {
 /** Where a walk is. */
 interface Place {
   locals: LocalNames;
-  /** Whether an instance is named nearby, so a local name may hold it. */
-  namesInstance: boolean;
   /** The module code a function followed was called from. */
   calledFrom: t.Node | null;
 }
@@ -118,7 +120,11 @@ function writtenAs(node: t.Node): string {
  */
 export function findModuleChange(code: ModuleCode): ModuleChange | null {
   const {separator, instanceNames} = code;
-  const functions = new HeldFunctions([...code.program.body, ...code.helpers]);
+  const values = new HeldValues(
+    [...code.program.body, ...code.helpers],
+    name => instanceNames.has(name) || name.endsWith(separator),
+    code.holdsInstance,
+  );
   // React calls the functions it is given as the app renders, and AppRegistry starts the app.
   const renderNames = new Set(['AppRegistry']);
   for (const statement of code.program.body) {
@@ -131,51 +137,15 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
     for (const {local} of statement.specifiers) renderNames.add(local.name);
   }
 
-  // The module names that hold an instance in some way, as `const services = [service]` does.
-  const holding = new Set(instanceNames);
+  // Each function followed, with how much was known of what names hold by then.
+  const followed = new Map<t.Function, number>();
 
-  const namesInstance = (node: t.Node): boolean =>
-    (node.type === 'Identifier' &&
-      (holding.has(node.name) || node.name.endsWith(separator))) ||
-    childrenOf(node).some(namesInstance);
-  for (const statement of code.program.body) {
-    const declaration =
-      statement.type === 'ExportNamedDeclaration'
-        ? statement.declaration
-        : statement;
-    if (declaration?.type !== 'VariableDeclaration') continue;
-    for (const {id, init} of declaration.declarations) {
-      if (!init) continue;
-      if (isFn(bare(init)) || !namesInstance(init)) continue;
-      for (const name of Object.keys(types.getBindingIdentifiers(id))) {
-        holding.add(name);
-      }
-    }
-  }
-
-  // Each function followed, with whether an instance was named nearby and what parameters held by then: either can
-  // show more when it is called again.
-  const followed = new Map<t.Function, {isNamed: boolean; given: number}>();
-
-  const follow = (
-    held: HeldFunction,
-    place: Place,
-    from: t.Node,
-  ): ModuleChange | null => {
+  const follow = (held: HeldFunction, from: t.Node): ModuleChange | null => {
     const {functionNode} = held;
-    const isNamed = place.namesInstance || namesInstance(functionNode.body);
-    const seen = followed.get(functionNode);
-    if (
-      seen &&
-      (seen.isNamed || !isNamed) &&
-      seen.given === functions.givenCount
-    ) {
-      return null;
-    }
-    followed.set(functionNode, {isNamed, given: functions.givenCount});
+    if (followed.get(functionNode) === values.learned) return null;
+    followed.set(functionNode, values.learned);
     const inside: Place = {
-      locals: functions.namesInFunction(held),
-      namesInstance: isNamed,
+      locals: values.namesInFunction(held),
       calledFrom: from,
     };
     for (const child of [...functionNode.params, functionNode.body]) {
@@ -192,32 +162,24 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
     kind: 'method' | 'get',
   ): HeldFunction[] => {
     const name = memberName(node);
-    return name !== null && mayHoldInstance(node.object, place)
-      ? code
-          .membersNamed(name, kind)
-          .map(functionNode => ({functionNode, locals: new Map()}))
+    return name !== null && values.mayBeInstance(node.object, place.locals)
+      ? code.membersNamed(name, kind).map(functionNode => ({
+          functionNode,
+          locals: withThis(values.moduleNames, INSTANCE),
+        }))
       : [];
   };
 
   /** The first change any of some functions makes. */
   const followAll = (
     held: HeldFunction[],
-    place: Place,
     from: t.Node,
   ): ModuleChange | null => {
     for (const each of held) {
-      const change = follow(each, place, from);
+      const change = follow(each, from);
       if (change) return change;
     }
     return null;
-  };
-
-  /** Whether an expression may be an instance reached by a name that isn't its own. */
-  const mayHoldInstance = (node: t.Node, place: Place): boolean => {
-    const root = rootName(node);
-    if (root === null) return place.namesInstance;
-    if (place.locals.has(root)) return place.namesInstance;
-    return holding.has(root) || root.endsWith(separator);
   };
 
   const changeOf = (
@@ -255,6 +217,10 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
     if (written.type === 'RestElement') {
       return writeTo(written.argument, node, place);
     }
+    // `held.service = null` replaces what an object holds, not the instance.
+    if (written.type === 'Identifier' && written.name.endsWith(separator)) {
+      return null;
+    }
     const isField = rootName(written)?.includes(separator);
     if (isField) return changeOf(written, node, place);
     for (let reached: t.Node = written; isMember(reached);) {
@@ -262,7 +228,7 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       if (
         name !== null &&
         code.isSettable(name) &&
-        mayHoldInstance(reached.object, place)
+        values.mayBeInstance(reached.object, place.locals)
       ) {
         return changeOf(written, node, place);
       }
@@ -291,6 +257,7 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
 
     const {locals} = place;
     const from = place.calledFrom ?? node;
+    values.putByCall(node, locals);
     const root = rootName(callee);
     const isRender = root !== null && renderNames.has(root);
     const valuesAt =
@@ -330,14 +297,25 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       const [first] = node.arguments;
       if (name === 'assign' && root === 'Object' && first) {
         return rootName(first)?.includes(separator) ||
-          mayHoldInstance(first, place)
+          values.mayBeInstance(first, place.locals)
           ? changeOf(first, node, place)
           : null;
+      }
+      // `service?.items.push(3)`.
+      const object = bare(callee.object);
+      if (
+        name !== null &&
+        (LIST_CHANGES.has(name) || MAP_CHANGES.has(name)) &&
+        isMember(object) &&
+        code.isSettable(memberName(object) ?? '') &&
+        values.mayBeInstance(object.object, locals)
+      ) {
+        return changeOf(object, node, place);
       }
       if (
         name !== null &&
         code.isChanging(name) &&
-        mayHoldInstance(callee.object, place)
+        values.mayBeInstance(callee.object, place.locals)
       ) {
         return changeOf(callee, node, place, true);
       }
@@ -345,17 +323,17 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       const members = membersHeld(callee, place, 'method');
       if (members.length) {
         for (const held of members) {
-          functions.give(held, valuesAt(node.arguments));
+          values.give(held, valuesAt(node.arguments));
         }
-        return followAll(members, {...place, namesInstance: true}, from);
+        return followAll(members, from);
       }
     }
 
     // `setUp()`, or `setUp.call(null)`.
-    const called = functions.functionsOf(callee, locals, true);
+    const called = values.functionsOf(callee, locals, true);
     if (called.length) {
-      for (const held of called) functions.give(held, valuesAt(node.arguments));
-      return followAll(called, place, from);
+      for (const held of called) values.give(held, valuesAt(node.arguments));
+      return followAll(called, from);
     }
     const method = isMember(callee) ? memberName(callee) : null;
     if (isMember(callee) && (method === 'call' || method === 'apply')) {
@@ -364,9 +342,9 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
         method === 'call' || !given.length
           ? given
           : [types.spreadElement(given[0] as t.Expression)];
-      const held = functions.functionsOf(callee.object, locals, true);
-      for (const each of held) functions.give(each, valuesAt(passed));
-      if (held.length) return followAll(held, place, from);
+      const held = values.functionsOf(callee.object, locals, true);
+      for (const each of held) values.give(each, valuesAt(passed));
+      if (held.length) return followAll(held, from);
     }
     if (isRender) return null;
 
@@ -375,7 +353,7 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       method ?? (callee.type === 'Identifier' ? callee.name : ''),
     );
     for (const argument of node.arguments) {
-      const held = functions.functionsOf(argument, locals, isCalling);
+      const held = values.functionsOf(argument, locals, isCalling);
       if (isMember(callee)) {
         const items: HeldValue = {
           kind: 'member',
@@ -383,10 +361,10 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
           name: null,
         };
         for (const each of held) {
-          functions.give(each, () => [{node: callee.object, value: items}]);
+          values.give(each, () => [{node: callee.object, value: items}]);
         }
       }
-      const change = followAll(held, place, from);
+      const change = followAll(held, from);
       if (change) return change;
     }
     return null;
@@ -400,7 +378,7 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
     if (node.type === 'BlockStatement') {
       place = {
         ...outer,
-        locals: functions.namesInside(node, outer.locals),
+        locals: values.namesInside(node, outer.locals),
       };
     } else if (
       node.type === 'ForOfStatement' ||
@@ -409,9 +387,19 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       if (node.left.type === 'VariableDeclaration') {
         place = {
           ...outer,
-          locals: functions.namesInside(node, outer.locals),
+          locals: values.namesInside(node, outer.locals),
         };
       } else {
+        values.assign(
+          node.left,
+          {
+            kind: 'member',
+            of: {kind: 'written', node: node.right, locals: place.locals},
+            name: node.type === 'ForOfStatement' ? null : '',
+          },
+          node,
+          place.locals,
+        );
         const change = writeTo(node.left, node, place);
         if (change) return change;
       }
@@ -426,28 +414,25 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
       case 'MemberExpression':
       case 'OptionalMemberExpression':
         return (
-          followAll(
-            functions.accessorsOf(node, place.locals, 'get'),
-            place,
-            from,
-          ) ??
-          followAll(
-            membersHeld(node, place, 'get'),
-            {...place, namesInstance: true},
-            from,
-          )
+          followAll(values.accessorsOf(node, place.locals, 'get'), from) ??
+          followAll(membersHeld(node, place, 'get'), from)
         );
       case 'TaggedTemplateExpression':
         return followAll(
-          functions.functionsOf(node.tag, place.locals, true),
-          place,
+          values.functionsOf(node.tag, place.locals, true),
           from,
         );
       case 'AssignmentExpression':
+        values.assign(
+          node.left,
+          {kind: 'written', node: node.right, locals: place.locals},
+          node,
+          place.locals,
+        );
         if (isMember(node.left)) {
-          const setters = functions.accessorsOf(node.left, place.locals, 'set');
+          const setters = values.accessorsOf(node.left, place.locals, 'set');
           for (const setter of setters) {
-            functions.give(setter, () => [
+            values.give(setter, () => [
               {
                 node: node.right,
                 value: {
@@ -458,7 +443,7 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
               },
             ]);
           }
-          const change = followAll(setters, place, from);
+          const change = followAll(setters, from);
           if (change) return change;
         }
         return writeTo(node.left, node, place);
@@ -476,13 +461,16 @@ export function findModuleChange(code: ModuleCode): ModuleChange | null {
     }
   };
 
-  for (const statement of code.program.body) {
-    const change = changeIn(statement, {
-      locals: new Map(),
-      namesInstance: namesInstance(statement),
-      calledFrom: null,
-    });
-    if (change) return change;
+  // A timer may run once everything below it has, so the module is read again while there is more to learn.
+  for (let learned = -1; learned !== values.learned;) {
+    learned = values.learned;
+    for (const statement of code.program.body) {
+      const change = changeIn(statement, {
+        locals: values.moduleNames,
+        calledFrom: null,
+      });
+      if (change) return change;
+    }
   }
   return null;
 }

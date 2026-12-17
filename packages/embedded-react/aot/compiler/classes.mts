@@ -2514,6 +2514,10 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         record =>
           record.own.setters.has(name) || record.statics.setters.has(name),
       ),
+    holdsInstance: name =>
+      instances.some(
+        instance => instance.fields.get(name)?.kind === 'instance',
+      ),
     isChanging: name => changesThis(name, membersNamed),
     membersNamed: (name, kind) =>
       kind === 'get'

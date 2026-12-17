@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-// Which functions an expression may hold, worked out from how the app is written. An object or array written out gives
-// the member read from it; where that can't be told, every function it could be counts.
+// Which functions and class instances an expression may hold, worked out from how the app is written. An object or array
+// written out gives the member read from it; where that can't be told, everything it could be counts.
 
 import {types} from '@babel/core';
 import {isFn} from './collect.mts';
@@ -45,10 +45,23 @@ interface MemberValue {
   name: string | null;
 }
 
-/** A value only known to be made from others, such as what `Object.values(actions)` gives. */
+/** A value only known to be one of some others, or made from them, as what `Object.values(actions)` gives is. */
 interface MixedValue {
   kind: 'mixed';
   from: HeldValue[];
+}
+
+/** Something that holds values no name is known for: a `Map`, or what is pushed to a list. */
+interface HoldingValue {
+  kind: 'holding';
+  from: HeldValue[];
+}
+
+/** An object's member, set after the object is made. */
+interface SetMemberValue {
+  kind: 'set';
+  name: string;
+  value: HeldValue;
 }
 
 /** What the calls followed so far gave a parameter. */
@@ -57,9 +70,21 @@ interface GivenValue {
   parameter: t.Node;
 }
 
-export type HeldValue = WrittenValue | MemberValue | MixedValue | GivenValue;
+/** A class instance. */
+interface InstanceValue {
+  kind: 'instance';
+}
 
-/** What each name of the blocks and functions around a place may hold. A name that holds anything else has none. */
+export type HeldValue =
+  | WrittenValue
+  | MemberValue
+  | MixedValue
+  | HoldingValue
+  | SetMemberValue
+  | GivenValue
+  | InstanceValue;
+
+/** What each name of the blocks and functions around a place may hold, `this` included where it is known. */
 export type LocalNames = ReadonlyMap<string, HeldValue[]>;
 
 /** What a value comes down to. */
@@ -70,7 +95,10 @@ type Resolved =
       node: t.ObjectExpression | t.ArrayExpression;
       locals: LocalNames;
     }
-  | MixedValue;
+  | MixedValue
+  | HoldingValue
+  | SetMemberValue
+  | InstanceValue;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Constants
@@ -118,11 +146,18 @@ export const memberName = (
   node: t.MemberExpression | t.OptionalMemberExpression,
 ): string | null => keyName(node.property, node.computed);
 
+/** The value `this` has in a class's methods. */
+export const INSTANCE: InstanceValue = {kind: 'instance'};
+
 const written = (node: t.Node, locals: LocalNames): WrittenValue => ({
   kind: 'written',
   node,
   locals,
 });
+
+/** The names around a method, with what its `this` is. */
+export const withThis = (locals: LocalNames, value: HeldValue): LocalNames =>
+  new Map([...locals, ['this', [value]]]);
 
 /** Each name a pattern binds, with what it takes from the values given to it. */
 function boundBy(
@@ -171,24 +206,40 @@ function boundBy(
   }
 }
 
-/** Follows the functions an app's names and expressions hold. */
-export class HeldFunctions {
-  readonly #moduleNames: LocalNames;
+/** Follows the functions and instances an app's names and expressions hold. */
+export class HeldValues {
+  /** What the module's own names hold. */
+  readonly moduleNames: LocalNames;
+  readonly #isInstance: (name: string) => boolean;
+  readonly #holdsInstance: (field: string) => boolean;
   /** The names of each block, loop and function already read. */
   readonly #namesIn = new Map<t.Node, LocalNames>();
   /** What each parameter was given, over every call followed so far. */
   readonly #given = new Map<t.Node, Map<t.Node, HeldValue>>();
+  /** Where each name was given more to hold, by the code that did. */
+  readonly #stored = new Map<HeldValue[], Set<t.Node>>();
   /** The expressions being worked out, so one that reads itself ends. */
   readonly #resolving = new Set<t.Node>();
-  #givenCount = 0;
+  #learned = 0;
 
-  constructor(moduleStatements: t.Statement[]) {
-    this.#moduleNames = this.#namesOf(moduleStatements, new Map());
+  /**
+   * @param moduleStatements  The module's statements.
+   * @param isInstance  Whether a module-level name is an instance's own.
+   * @param holdsInstance  Whether a class has a field of a name that holds another instance.
+   */
+  constructor(
+    moduleStatements: t.Statement[],
+    isInstance: (name: string) => boolean,
+    holdsInstance: (field: string) => boolean,
+  ) {
+    this.#holdsInstance = holdsInstance;
+    this.#isInstance = isInstance;
+    this.moduleNames = this.#namesOf(moduleStatements, new Map());
   }
 
-  /** How many values the parameters were given so far. A function may do more once this grows. */
-  get givenCount(): number {
-    return this.#givenCount;
+  /** How much was learned so far of what names and parameters hold. Code followed may do more once this grows. */
+  get learned(): number {
+    return this.#learned;
   }
 
   /**
@@ -242,7 +293,7 @@ export class HeldFunctions {
           ? {kind: 'mixed', from: [given]}
           : given;
       for (const [name, values] of boundBy(parameter, [value], names)) {
-        names.set(name, values);
+        names.set(name, [...values]);
       }
     }
     return names;
@@ -270,7 +321,7 @@ export class HeldFunctions {
       )) {
         if (known.has(node)) continue;
         known.set(node, value);
-        this.#givenCount += 1;
+        this.#learned += 1;
       }
     });
   }
@@ -294,11 +345,142 @@ export class HeldFunctions {
       if (each.kind === 'function')
         found.set(each.held.functionNode, each.held);
       if (each.kind !== 'mixed' || !isCalled) continue;
-      for (const held of each.from.flatMap(from => this.#functionsIn(from))) {
-        found.set(held.functionNode, held);
+      for (const inner of each.from.flatMap(from => this.#within(from))) {
+        if (inner.kind === 'function') {
+          found.set(inner.held.functionNode, inner.held);
+        }
       }
     }
     return [...found.values()];
+  }
+
+  /**
+   * Whether an expression is, or may be, a class instance.
+   *
+   * @param node  The expression.
+   * @param locals  The names around it.
+   *
+   * @returns Whether it may be.
+   */
+  mayBeInstance(node: t.Node, locals: LocalNames): boolean {
+    return this.#resolved(written(node, locals)).some(
+      each =>
+        each.kind === 'instance' ||
+        (each.kind === 'mixed' &&
+          each.from.some(from =>
+            this.#within(from).some(inner => inner.kind === 'instance'),
+          )),
+    );
+  }
+
+  /**
+   * Records what an assignment puts in a name, or in a member of what one holds.
+   *
+   * @param target  What is assigned to.
+   * @param value  The value.
+   * @param at  The assignment.
+   * @param locals  The names around it.
+   */
+  assign(
+    target: t.Node,
+    value: HeldValue,
+    at: t.Node,
+    locals: LocalNames,
+  ): void {
+    const inner = bare(target);
+    if (isMember(inner)) {
+      const name = memberName(inner);
+      this.#put(
+        inner.object,
+        name === null
+          ? {kind: 'holding', from: [value]}
+          : {kind: 'set', name, value},
+        at,
+        locals,
+      );
+      return;
+    }
+    for (const [name, held] of boundBy(inner, [value], locals)) {
+      const names = locals.get(name);
+      if (names) this.#store(names, held, at);
+    }
+  }
+
+  /**
+   * Records what a call puts in the object it is made on, `all.push(service)`, or in its first argument,
+   * `Object.assign(held, {service})`.
+   *
+   * @param node  The call.
+   * @param locals  The names around it.
+   */
+  putByCall(
+    node: t.CallExpression | t.OptionalCallExpression,
+    locals: LocalNames,
+  ): void {
+    const callee = bare(node.callee);
+    if (!isMember(callee)) return;
+    const name = memberName(callee) ?? '';
+    const object = bare(callee.object);
+    if (
+      name === 'assign' &&
+      object.type === 'Identifier' &&
+      object.name === 'Object'
+    ) {
+      const [target, ...sources] = node.arguments;
+      for (const source of sources) {
+        this.#put(target, written(source, locals), source, locals);
+      }
+    } else if (ADDING_METHODS.has(name) && node.arguments.length) {
+      const from = node.arguments.map((argument): HeldValue =>
+        argument.type === 'SpreadElement'
+          ? {kind: 'mixed', from: [written(argument.argument, locals)]}
+          : written(argument, locals),
+      );
+      this.#put(object, {kind: 'holding', from}, node, locals);
+    }
+  }
+
+  #store(names: HeldValue[], values: HeldValue[], at: t.Node): boolean {
+    const stored = this.#stored.get(names) ?? new Set();
+    this.#stored.set(names, stored);
+    if (stored.has(at)) return false;
+    stored.add(at);
+    names.push(...values);
+    this.#learned += 1;
+    return true;
+  }
+
+  /** Puts a value in the object an expression gives, under each name the object is known by. */
+  #put(target: t.Node, value: HeldValue, at: t.Node, locals: LocalNames): void {
+    const object = bare(target);
+    if (isMember(object)) {
+      const name = memberName(object);
+      this.#put(
+        object.object,
+        name === null
+          ? {kind: 'holding', from: [value]}
+          : {kind: 'set', name, value},
+        at,
+        locals,
+      );
+      return;
+    }
+    const names =
+      object.type === 'Identifier' ? locals.get(object.name) : undefined;
+    if (!names) return;
+    const held = [...names];
+    if (!this.#store(names, [value], at)) return;
+    for (const each of held) {
+      const known =
+        each.kind === 'given'
+          ? [...(this.#given.get(each.parameter)?.values() ?? [])]
+          : [each];
+      for (const other of known) {
+        if (other.kind === 'written') {
+          this.#put(other.node, value, at, other.locals);
+        }
+      }
+    }
   }
 
   /**
@@ -322,7 +504,15 @@ export class HeldFunctions {
             property.type === 'ObjectMethod' &&
             property.kind === kind &&
             (name === null || keyName(property.key, property.computed) === name)
-              ? [{functionNode: property, locals: object.locals}]
+              ? [
+                  {
+                    functionNode: property,
+                    locals: withThis(
+                      object.locals,
+                      written(object.node, object.locals),
+                    ),
+                  },
+                ]
               : [],
           )
         : [],
@@ -332,11 +522,6 @@ export class HeldFunctions {
   /** The names a list of statements declares, with those around them. */
   #namesOf(statements: t.Statement[], around: LocalNames): LocalNames {
     const names = new Map(around);
-    const own = new Map<string, HeldValue[]>();
-    const declare = (name: string, values: HeldValue[]): void => {
-      own.set(name, [...values]);
-      names.set(name, own.get(name)!);
-    };
     for (const statement of statements) {
       const declaration =
         statement.type === 'ExportNamedDeclaration' ||
@@ -344,73 +529,30 @@ export class HeldFunctions {
           ? statement.declaration
           : statement;
       if (declaration?.type === 'FunctionDeclaration' && declaration.id) {
-        declare(declaration.id.name, [written(declaration, names)]);
+        names.set(declaration.id.name, [written(declaration, names)]);
       } else if (declaration?.type === 'VariableDeclaration') {
         for (const {id, init} of declaration.declarations) {
           const values = init ? [written(init, names)] : [];
           for (const [name, held] of boundBy(id, values, names)) {
-            declare(name, held);
+            names.set(name, [...held]);
           }
         }
       }
     }
 
-    // What is put in a name after it is declared, or in a member of what it holds.
-    const add = (target: t.Node, values: HeldValue[]): void => {
-      const inner = bare(target);
-      if (isMember(inner)) {
-        const object = bare(inner.object);
-        if (object.type !== 'Identifier') return;
-        const from = values.filter(value => value.kind === 'written');
-        const name = memberName(inner);
-        own
-          .get(object.name)
-          ?.push(
-            ...(name === null
-              ? [{kind: 'mixed' as const, from}]
-              : from.map(value =>
-                  written(
-                    types.objectExpression([
-                      types.objectProperty(
-                        types.stringLiteral(name),
-                        value.node as t.Expression,
-                      ),
-                    ]),
-                    value.locals,
-                  ),
-                )),
-          );
-        return;
-      }
-      for (const [name, held] of boundBy(inner, values, names)) {
-        own.get(name)?.push(...held);
-      }
-    };
-    if (!own.size) return names;
-    for (const statement of statements) {
-      types.traverseFast(statement, node => {
-        if (node.type === 'AssignmentExpression') {
-          add(node.left, [written(node.right, names)]);
-        } else if (
-          node.type === 'CallExpression' &&
-          isMember(node.callee) &&
-          ADDING_METHODS.has(memberName(node.callee) ?? '')
-        ) {
-          const object = bare(node.callee.object);
-          if (object.type !== 'Identifier') return;
-          own.get(object.name)?.push({
-            kind: 'mixed',
-            from: node.arguments.map(argument => written(argument, names)),
-          });
-        }
-      });
-    }
     return names;
   }
 
   /** What a value comes down to, every way it may go. */
   #resolved(value: HeldValue): Resolved[] {
-    if (value.kind === 'mixed') return [value];
+    if (
+      value.kind === 'mixed' ||
+      value.kind === 'holding' ||
+      value.kind === 'set' ||
+      value.kind === 'instance'
+    ) {
+      return [value];
+    }
     if (value.kind === 'given') {
       return [...(this.#given.get(value.parameter)?.values() ?? [])].flatMap(
         each => this.#resolved(each),
@@ -434,7 +576,7 @@ export class HeldFunctions {
   #resolvedNode(node: t.Node, locals: LocalNames): Resolved[] {
     const follow = (inner: t.Node): Resolved[] =>
       this.#resolved(written(inner, locals));
-    if (isFn(node)) {
+    if (isFn(node) || node.type === 'ObjectMethod') {
       return [{kind: 'function', held: {functionNode: node, locals}}];
     }
     if (isMember(node)) {
@@ -446,11 +588,19 @@ export class HeldFunctions {
     }
     switch (node.type) {
       case 'Identifier':
-        return (
-          locals.get(node.name) ??
-          this.#moduleNames.get(node.name) ??
-          []
-        ).flatMap(each => this.#resolved(each));
+        // The module's own name for an instance, unless a local hides it.
+        if (
+          this.#isInstance(node.name) &&
+          locals.get(node.name) === this.moduleNames.get(node.name)
+        ) {
+          return [INSTANCE];
+        }
+        return (locals.get(node.name) ?? []).flatMap(each =>
+          this.#resolved(each),
+        );
+      case 'ThisExpression':
+      case 'Super':
+        return (locals.get('this') ?? []).flatMap(each => this.#resolved(each));
       case 'ObjectExpression':
       case 'ArrayExpression':
         return [{kind: 'container', node, locals}];
@@ -467,7 +617,7 @@ export class HeldFunctions {
       case 'NewExpression':
         return [
           {
-            kind: 'mixed',
+            kind: 'holding',
             from: node.arguments.map(argument => written(argument, locals)),
           },
         ];
@@ -495,13 +645,28 @@ export class HeldFunctions {
         this.#returnedBy(held).flatMap(each => this.#resolved(each)),
       );
     }
+    // `map` gives what its function returns, and nothing it is called on.
+    const [first] = node.arguments;
+    if (isMember(callee) && memberName(callee) === 'map' && first) {
+      const mapped = this.functionsOf(first, locals, false);
+      if (mapped.length) {
+        const from = mapped.flatMap(held => this.#returnedBy(held));
+        return [{kind: 'holding', from}];
+      }
+    }
     return [
       {
         kind: 'mixed',
         from: [
           ...(isMember(callee) ? [callee.object] : []),
           ...node.arguments,
-        ].map(each => written(each, locals)),
+        ].flatMap((each): HeldValue[] => [
+          written(each, locals),
+          // An array method may keep what the function it is given returns.
+          ...this.functionsOf(each, locals, false).flatMap(held =>
+            this.#returnedBy(held),
+          ),
+        ]),
       },
     ];
   }
@@ -534,7 +699,16 @@ export class HeldFunctions {
   /** A member of a value, or every one where the name isn't known. */
   #memberOf(object: Resolved, name: string | null): Resolved[] {
     if (object.kind === 'mixed') return [object];
+    if (object.kind === 'instance') {
+      return name === null || this.#holdsInstance(name) ? [object] : [];
+    }
     if (object.kind === 'function') return [];
+    if (object.kind === 'holding') return [{kind: 'mixed', from: object.from}];
+    if (object.kind === 'set') {
+      return name === null || name === object.name
+        ? this.#resolved(object.value)
+        : [];
+    }
     const {node, locals} = object;
     const follow = (inner: t.Node): Resolved[] =>
       this.#resolved(written(inner, locals));
@@ -572,12 +746,19 @@ export class HeldFunctions {
       if (property.type === 'ObjectProperty') {
         found.push(...follow(property.value));
       } else if (property.kind === 'method') {
-        found.push({kind: 'function', held: {functionNode: property, locals}});
+        found.push({
+          kind: 'function',
+          held: {
+            functionNode: property,
+            locals: withThis(locals, written(node, locals)),
+          },
+        });
       } else if (property.kind === 'get') {
         found.push(
-          ...this.#returnedBy({functionNode: property, locals}).flatMap(each =>
-            this.#resolved(each),
-          ),
+          ...this.#returnedBy({
+            functionNode: property,
+            locals: withThis(locals, written(node, locals)),
+          }).flatMap(each => this.#resolved(each)),
         );
       }
       if (name !== null && key === name) break;
@@ -585,19 +766,31 @@ export class HeldFunctions {
     return found;
   }
 
-  /** Every function a value is, or holds at any depth. */
-  #functionsIn(value: HeldValue): HeldFunction[] {
-    return this.#resolved(value).flatMap(each => {
-      if (each.kind === 'function') return [each.held];
-      if (each.kind === 'mixed') {
-        return each.from.flatMap(from => this.#functionsIn(from));
+  /** Every function and instance a value is, or holds at any depth. */
+  #within(value: HeldValue, visited = new Set<unknown>()): Resolved[] {
+    return this.#resolved(value).flatMap((each): Resolved[] => {
+      if (each.kind === 'function' || each.kind === 'instance') return [each];
+      const key = each.kind === 'container' ? each.node : each;
+      if (visited.has(key)) return [];
+      visited.add(key);
+      if (each.kind === 'set') return this.#within(each.value, visited);
+      if (each.kind !== 'container') {
+        return each.from.flatMap(from => this.#within(from, visited));
       }
-      return this.#memberOf(each, null).flatMap(member =>
-        member.kind === 'function'
-          ? [member.held]
-          : member.kind === 'mixed'
-            ? member.from.flatMap(from => this.#functionsIn(from))
-            : this.#functionsIn(written(member.node, member.locals)),
+      const parts: t.Node[] =
+        each.node.type === 'ArrayExpression'
+          ? each.node.elements.filter(element => element !== null)
+          : each.node.properties.map(property =>
+              property.type === 'ObjectProperty' ? property.value : property,
+            );
+      return parts.flatMap(part =>
+        this.#within(
+          written(
+            part.type === 'SpreadElement' ? part.argument : part,
+            each.locals,
+          ),
+          visited,
+        ),
       );
     });
   }
