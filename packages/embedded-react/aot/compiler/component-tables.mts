@@ -26,9 +26,16 @@
 
 import {traverse, types} from '@babel/core';
 import {aotError} from './diagnostics.mts';
+import {
+  evalStatic,
+  rethrowFoldLimit,
+  setBinding,
+  withUndefined,
+} from './static-eval.mts';
 import type {NodePath} from '@babel/core';
 import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
+import type {Scope} from './types.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Interfaces
@@ -90,13 +97,91 @@ function componentIn(
 }
 
 /**
+ * The names a node reads, those of a member's fields aside.
+ *
+ * @param read  The node.
+ *
+ * @returns The names.
+ */
+function namesIn(read: t.Node): string[] {
+  const names: string[] = [];
+  const fields = new Set<t.Node>();
+  types.traverseFast(read, node => {
+    if (node.type === 'MemberExpression' && !node.computed) {
+      fields.add(node.property);
+    }
+    if (node.type === 'Identifier' && !fields.has(node)) names.push(node.name);
+  });
+  return names;
+}
+
+/**
+ * The value of an expression made only of constants, which the passes after this one have yet to collect.
+ *
+ * @param node  The expression.
+ * @param from  Where it is, whose names it reads.
+ * @param within  The constants being worked out around it.
+ *
+ * @returns The value. It throws when there is none at build time.
+ */
+function constantOf(
+  node: t.Node,
+  from: NodePath,
+  within: ReadonlySet<t.Node> = new Set(),
+): unknown {
+  const scope: Scope = {};
+  for (const name of namesIn(node)) {
+    const binding = from.scope.getBinding(name);
+    if (!binding?.constant || !binding.path.isVariableDeclarator()) continue;
+    const {id, init} = binding.path.node;
+    if (id.type !== 'Identifier' || !init || within.has(init)) continue;
+    setBinding(
+      scope,
+      name,
+      constantOf(init, binding.path, new Set([...within, init])),
+    );
+  }
+  return evalStatic(node, withUndefined(scope), 'strict');
+}
+
+/**
+ * A computed key, as JavaScript works it out: once, when the table is made.
+ *
+ * @param key  The key.
+ * @param from  Where the table is.
+ *
+ * @returns Its value.
+ */
+function constantKey(key: t.Node, from: NodePath): t.Expression {
+  let value: unknown;
+  try {
+    value = constantOf(key, from);
+  } catch (error) {
+    rethrowFoldLimit(error);
+  }
+  if (typeof value === 'string') return types.stringLiteral(value);
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    return types.numericLiteral(value);
+  }
+  throw refusal(
+    key,
+    'AOT: a key of a table of components must be a constant string or number',
+    'write the key, or name a constant or an enum member.',
+  );
+}
+
+/**
  * A table's components, with the key each is read by.
  *
  * @param table  The object or array.
+ * @param from  Where it is.
  *
  * @returns The entries. A key written twice keeps its last.
  */
-function entriesOf(table: t.ObjectExpression | t.ArrayExpression): Entry[] {
+function entriesOf(
+  table: t.ObjectExpression | t.ArrayExpression,
+  from: NodePath,
+): Entry[] {
   if (table.type === 'ArrayExpression') {
     return table.elements.map((element, index) => ({
       key: types.numericLiteral(index),
@@ -116,7 +201,7 @@ function entriesOf(table: t.ObjectExpression | t.ArrayExpression): Entry[] {
     const key =
       property.key.type === 'Identifier' && !property.computed
         ? types.stringLiteral(property.key.name)
-        : (property.key as t.Expression);
+        : constantKey(property.key, from);
     const entry = {key, component: componentIn(property.value, table)};
     const written = entries.findIndex(each =>
       types.isNodesEquivalent(each.key, key),
@@ -160,7 +245,7 @@ function lookupOf(init: NodePath): Lookup | null {
   return table?.type === 'ObjectExpression' || table?.type === 'ArrayExpression'
     ? {
         key: node.property as t.Expression,
-        entries: entriesOf(table),
+        entries: entriesOf(table, binding.path),
         fallback: null,
         table: binding.path,
       }
@@ -181,15 +266,7 @@ function checkSameNames(
   element: NodePath,
   removed: object,
 ): void {
-  const names: string[] = [];
-  const fields = new Set<t.Node>();
-  types.traverseFast(read, node => {
-    if (node.type === 'MemberExpression' && !node.computed) {
-      fields.add(node.property);
-    }
-    if (node.type === 'Identifier' && !fields.has(node)) names.push(node.name);
-  });
-  for (const name of names) {
+  for (const name of namesIn(read)) {
     let here = element.scope.getBinding(name);
     if (here === removed) here = here!.scope.parent.getBinding(name);
     if (here === from.scope.getBinding(name)) continue;
@@ -216,6 +293,18 @@ const depthOf = (path: NodePath): number => path.getAncestry().length;
  * @param ast  The app.
  */
 export function expandComponentTables(ast: t.File): void {
+  // Working out every scope takes time a big app would notice, so only when something is read as a table is.
+  let mayHave = false;
+  types.traverseFast(ast, node => {
+    mayHave ||=
+      node.type === 'VariableDeclarator' &&
+      node.id.type === 'Identifier' &&
+      /^[A-Z]/.test(node.id.name) &&
+      (node.init?.type === 'LogicalExpression' ||
+        (node.init?.type === 'MemberExpression' && node.init.computed));
+  });
+  if (!mayHave) return;
+
   traverse.cache.clear();
   traverse(ast, {
     VariableDeclarator(path) {
@@ -257,8 +346,7 @@ export function expandComponentTables(ast: t.File): void {
         if (lookup.fallback) {
           checkSameNames(lookup.fallback, path, use, binding);
         }
-        for (const {key, component} of lookup.entries) {
-          checkSameNames(key, lookup.table, use, binding);
+        for (const {component} of lookup.entries) {
           checkSameNames(component, lookup.table, use, binding);
         }
 

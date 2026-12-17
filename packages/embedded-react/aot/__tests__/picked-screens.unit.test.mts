@@ -15,7 +15,10 @@
  */
 
 import {describe, it, expect} from 'vitest';
+import {parseExpression} from '@babel/parser';
 import {compilePackage} from '../compile.mts';
+import {isComponent} from '../compiler/component-returns.mts';
+import type {FunctionNode} from '../compiler/types.mts';
 
 // Screens picked by an early return, a `switch` and a constant table. Each compiles to the program the conditional it
 // stands for does. What the forms show is checked in both flows by the screens frames.
@@ -253,6 +256,67 @@ describe('what a component returns', () => {
     ).toBeNull();
   });
 
+  it.each([
+    ['in a block', `{ if (page === 'home') return ${HOME}; }`],
+    [
+      'in a test that folds',
+      `if (2 > 1) { if (page === 'home') return ${HOME}; }`,
+    ],
+    [
+      'in the else of a test that folds',
+      `if (1 > 2) {} else if (page === 'home') return ${HOME};`,
+    ],
+    [
+      'in a case of a switch that folds',
+      `switch (2) { case 2: if (page === 'home') return ${HOME}; }`,
+    ],
+    [
+      'in a later case of a switch',
+      `switch (page) { case 'x': break; case 'home': return ${HOME}; }`,
+    ],
+  ])('refuses a hook after an early return %s', (_, early) => {
+    const message = /a hook cannot be called after an early return/;
+    expect(
+      body(`${early} useEffect(() => { setPage('x'); }, []); return ${ABOUT};`),
+    ).toMatch(message);
+    expect(
+      body(`${early} const [late] = useState(0); return ${ABOUT};`),
+    ).toMatch(message);
+  });
+
+  it.each([
+    ['a function', 'function Empty() { return null; }', ''],
+    ['an arrow', 'const Empty = () => null;', ''],
+    ['one of undefined', 'function Empty() { return undefined; }', ''],
+    [
+      'one with two returns',
+      'function Empty({on}: any) { if (on) return null; return null; }',
+      "{page === 'home' ? null : null}",
+    ],
+  ])(
+    'shows nothing for a component that only returns null, as %s',
+    (_, empty, shown) => {
+      const app = (child: string) =>
+        "export function App() { const [page, setPage] = useState('home'); " +
+        `const go = () => setPage('about'); return <View>${child}${HOME}</View>; }`;
+      expect(
+        program(`${empty}\n${app("<Empty on={page === 'home'} />")}`),
+      ).toBe(program(app(shown)));
+    },
+  );
+
+  it.each([
+    ['Empty', '() => null', true],
+    ['Empty', '() => { if (a) return null; }', false],
+    ['Empty', '() => { a(); }', false],
+    ['Empty', '() => 3', false],
+    ['empty', '() => null', false],
+    ['empty', '() => <View />', true],
+  ])('reads %s, %s, as a component: %s', (name, source, expected) => {
+    const parsed = parseExpression(source, {plugins: ['jsx']});
+    expect(isComponent(name, parsed as FunctionNode)).toBe(expected);
+  });
+
   it('refuses what a picked branch cannot run', () => {
     expect(
       body(
@@ -398,6 +462,44 @@ describe('a component read from a table', () => {
     expect(
       inApp('const Home = 3; return <View><Page go={go} /></View>;'),
     ).toMatch(/"Home" names something else here/);
+  });
+
+  it.each([
+    ['a constant', "const FIRST = 'home';\n", 'FIRST'],
+    [
+      'a constant made of another',
+      "const A = 'ho';\nconst B = A + 'me';\n",
+      'B',
+    ],
+    ['a field of a constant', "const KEYS = {first: 'home'};\n", 'KEYS.first'],
+    ['a template', "const A = 'ho';\n", '`${A}me`'],
+  ])('works out a key that is %s', (_, before, key) => {
+    const app = (first: string) =>
+      `${before}const SCREENS = {${first}: Home, about: About};\n` +
+      "export function App() { const [page, setPage] = useState('home'); const go = () => setPage('about');\n" +
+      'const Page = SCREENS[page]; return <Page go={go} />; }';
+    expect(program(app(`[${key}]`))).toBe(program(app('home')));
+  });
+
+  it.each([
+    [
+      'a class field',
+      "class Model { key = 'home'; }\nconst model = new Model();\n",
+      'model.key',
+    ],
+    ['a call', "const first = () => 'home';\n", 'first()'],
+    ['the time', '', 'Date.now()'],
+    ['a constant of itself', 'const LOOP: any = LOOP;\n', 'LOOP'],
+  ])('refuses a key that is %s', (_, before, key) => {
+    expect(
+      failure(
+        `${before}const SCREENS: any = {[${key}]: Home, about: About};\n` +
+          "export function App() { const [page, setPage] = useState('home');\n" +
+          "const Page = SCREENS[page]; return <Page go={() => setPage('about')} />; }",
+      ),
+    ).toMatch(
+      /a key of a table of components must be a constant string or number/,
+    );
   });
 
   it('refuses the constant used as a value', () => {

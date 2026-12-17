@@ -121,16 +121,39 @@ const givesElement = (value: t.Expression): boolean =>
   (value.type === 'LogicalExpression' && givesElement(value.right));
 
 /**
- * Whether a function returns JSX (a component) rather than a value (a helper).
+ * Whether a returned value is always `null` or `undefined`, which a component renders as nothing.
  *
+ * @param value  The value.
+ *
+ * @returns Whether it is.
+ */
+const givesNothing = (value: t.Expression): boolean =>
+  value.type === 'NullLiteral' ||
+  (value.type === 'Identifier' && value.name === 'undefined') ||
+  (value.type === 'ConditionalExpression' &&
+    givesNothing(value.consequent) &&
+    givesNothing(value.alternate));
+
+/**
+ * Whether a function is a component rather than a helper: it returns JSX, or is named as a component and only ever
+ * returns nothing to render.
+ *
+ * @param name  The function's name.
  * @param functionNode  The function.
  *
- * @returns Whether its body is JSX, or any of its returns gives some.
+ * @returns Whether it is.
  */
-export const returnsElements = (functionNode: FunctionNode): boolean =>
-  functionNode.body.type === 'BlockStatement'
-    ? returnsIn(functionNode.body.body).some(givesElement)
-    : givesElement(functionNode.body);
+export function isComponent(name: string, functionNode: FunctionNode): boolean {
+  const {body} = functionNode;
+  const isBlock = body.type === 'BlockStatement';
+  const values = isBlock ? returnsIn(body.body) : [body];
+  return (
+    values.some(givesElement) ||
+    (/^[A-Z]/.test(name) &&
+      values.every(givesNothing) &&
+      (!isBlock || alwaysReturns(body.body)))
+  );
+}
 
 /**
  * The first hook a statement calls, outside any function in it.
@@ -170,9 +193,19 @@ function hookCallIn(statement: t.Node): t.CallExpression | null {
  * @param program  The module.
  */
 export function markHooksAfterReturns(program: t.Program): void {
-  const mark = (body: t.Statement[]): void => {
-    let hook: t.CallExpression | null = null;
+  // The last first, so each return knows the hook after it, in its own block or the ones around that.
+  const mark = (body: t.Statement[], after: t.Node | null): void => {
+    let hook = after;
     for (const statement of body.toReversed()) {
+      if (alwaysReturns([statement])) hook = null; // nothing after it is reached
+      if (statement.type === 'BlockStatement') {
+        mark(statement.body, hook);
+      } else if (statement.type === 'IfStatement') {
+        mark([statement.consequent], hook);
+        if (statement.alternate) mark([statement.alternate], hook);
+      } else if (statement.type === 'SwitchStatement') {
+        statement.cases.forEach(each => mark(each.consequent, hook));
+      }
       if (
         hook &&
         (statement.type === 'IfStatement' ||
@@ -198,7 +231,7 @@ export function markHooksAfterReturns(program: t.Program): void {
         : [declaration];
     for (const each of functions) {
       if (types.isFunction(each) && each.body.type === 'BlockStatement') {
-        mark(each.body.body);
+        mark(each.body.body, null);
       }
     }
   }
@@ -236,9 +269,17 @@ const flattened = (statements: t.Statement[]): t.Statement[] =>
     if (statement.type !== 'SwitchStatement') return [statement];
     if (!returnsIn([statement]).length) return [statement];
     const skipped = statement.extra?.[SKIPPED_HOOK];
-    return flattened([switchAsIf(statement, false)]).map(chain =>
-      skipped ? {...chain, extra: {[SKIPPED_HOOK]: skipped}} : chain,
-    );
+    const chain = switchAsIf(statement, false);
+    if (skipped) {
+      for (
+        let each: t.Statement | null | undefined = chain;
+        each?.type === 'IfStatement';
+        each = each.alternate
+      ) {
+        each.extra = {[SKIPPED_HOOK]: skipped};
+      }
+    }
+    return flattened([chain]);
   });
 
 /**

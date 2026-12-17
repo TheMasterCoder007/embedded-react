@@ -33,7 +33,8 @@ while the code that breaks it is still one line.
   - a `switch` that returns from its cases,
   - a constant table of components, `const Page = SCREENS[page];` then `<Page />`, where
     `const SCREENS = {home: Home, about: About}` or an array names each one. A key the table doesn't have shows
-    nothing, or the component after `??`. `Page` can only be used as an element.
+    nothing, or the component after `??`. A computed key, `[Route.Home]`, must be a constant. `Page` can only be
+    used as an element.
 
   Each compiles as the state-driven ternary it stands for, described below. A picked branch holds only `if`,
   `switch` and `return`, so a `const` goes above it, and a hook goes above the first early return, as React has it.

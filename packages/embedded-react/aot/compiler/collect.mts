@@ -24,7 +24,7 @@ import {readFileSync, existsSync} from 'node:fs';
 import {posix, resolve} from 'node:path';
 import {aotError, locateError} from './diagnostics.mts';
 import {IMAGE_PREFIX} from '../../src/embedded-react/svg-ops.mts';
-import {returnsElements} from './component-returns.mts';
+import {isComponent} from './component-returns.mts';
 import {inferItemStruct} from './list-items.mts';
 import {flattenTree, isObjectTree} from './records.mts';
 import {
@@ -1231,7 +1231,7 @@ export function collectComponents(
       declaration.type === 'FunctionDeclaration' &&
       declaration.id &&
       declaration.id.name !== 'App' &&
-      returnsElements(declaration)
+      isComponent(declaration.id.name, declaration)
     ) {
       components.set(declaration.id.name, declaration);
     }
@@ -1245,7 +1245,7 @@ export function collectComponents(
         )
           continue;
         const functionNode = asComponentFn(declarator.init); // unwrap memo(...)
-        if (functionNode && returnsElements(functionNode)) {
+        if (functionNode && isComponent(declarator.id.name, functionNode)) {
           components.set(declarator.id.name, functionNode);
         }
       }
@@ -1286,7 +1286,7 @@ export function collectHelpers(
       name &&
       name !== 'App' &&
       isFn(functionNode) &&
-      !returnsElements(functionNode)
+      !isComponent(name, functionNode)
     ) {
       helpers.set(name, functionNode);
     }
