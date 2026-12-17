@@ -502,6 +502,64 @@ describe('a component read from a table', () => {
     );
   });
 
+  // JavaScript holds every key as text, so `1` and `'1'` read the same entry.
+  /** Each way to write the keys of Home and About, and the text of each. */
+  const KEYS: Record<string, [string, string, string]> = {
+    numbers: ['{1: Home, 2: About}', '1', '2'],
+    'quoted numbers': ["{'1': Home, '2': About}", '1', '2'],
+    'computed numbers': ['{[ONE]: Home, [ONE + 1]: About}', '1', '2'],
+    'an array': ['[Home, About]', '0', '1'],
+    'negative numbers': ['{[-1]: Home, [-2]: About}', '-1', '-2'],
+    'quoted negative numbers': ["{'-1': Home, '-2': About}", '-1', '-2'],
+    fractions: ['{1.5: Home, 2.5: About}', '1.5', '2.5'],
+    'a number written twice': ["{1: Help, '1': Home, 2: About}", '1', '2'],
+    'a number and a word': ['{1: Home, about: About}', '1', 'about'],
+    'numbers no number is written as': [
+      "{'01': Home, '1e0': About}",
+      '01',
+      '1e0',
+    ],
+  };
+
+  /** Each state a table is read by: its type, its start, and whether it holds text. */
+  const STATES: Record<string, [string, string | null, boolean]> = {
+    'a number': ['', null, false],
+    'a string': ['', null, true],
+    'a number or null': ['<number | null>', 'null', false],
+    'a string or null': ['<string | null>', 'null', true],
+    'a number or undefined': ['<number | undefined>', 'undefined', false],
+  };
+
+  for (const [keysName, [table, first, second]] of Object.entries(KEYS)) {
+    for (const [stateName, [type, start, isText]] of Object.entries(STATES)) {
+      it(`reads ${keysName} by ${stateName}`, () => {
+        // A number only matches a key that is how JavaScript writes it, and never equals other text.
+        const isNumber = (key: string) => String(Number(key)) === key;
+        const written = (key: string) =>
+          isText || !isNumber(key) ? `'${key}'` : key;
+        const held = (key: string) =>
+          isText || isNumber(key) ? written(key) : '1';
+        const app = (before: string, body: string) =>
+          `const ONE = 1;\n${before}export function App() {\n` +
+          `const [page, setPage] = useState${type}(${start ?? held(first)});\n` +
+          `const go = () => setPage(${held(second)});\n${body} }`;
+        const choice =
+          `page === ${written(first)} ? <Home go={go} /> : ` +
+          `page === ${written(second)} ? <About go={go} /> : null`;
+        const foot =
+          '<Pressable onPress={() => go()}><Text>foot</Text></Pressable>';
+        expect(
+          program(
+            app(
+              `const SCREENS: any = ${table};\n`,
+              `const Page = SCREENS[page]; return <View><Page go={go} />${foot}</View>;`,
+            ),
+          ),
+        ).toBe(program(app('', `return <View>{${choice}}${foot}</View>;`)));
+      });
+    }
+  }
+
   it('refuses the constant used as a value', () => {
     expect(
       inApp('return <View>{Page ? <Page go={go} /> : null}</View>;'),

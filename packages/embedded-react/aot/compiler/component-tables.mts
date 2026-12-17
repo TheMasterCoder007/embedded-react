@@ -53,7 +53,8 @@ interface Lookup {
 
 /** One component of a table, and the key it is under. */
 interface Entry {
-  key: t.Expression;
+  /** The key as text, as JavaScript holds it. */
+  key: string;
   component: t.Identifier;
 }
 
@@ -150,24 +151,46 @@ function constantOf(
  * @param key  The key.
  * @param from  Where the table is.
  *
- * @returns Its value.
+ * @returns Its text.
  */
-function constantKey(key: t.Node, from: NodePath): t.Expression {
+function constantKey(key: t.Node, from: NodePath): string {
   let value: unknown;
   try {
     value = constantOf(key, from);
   } catch (error) {
     rethrowFoldLimit(error);
   }
-  if (typeof value === 'string') return types.stringLiteral(value);
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-    return types.numericLiteral(value);
-  }
+  if (typeof value === 'string' || Number.isFinite(value)) return String(value);
   throw refusal(
     key,
     'AOT: a key of a table of components must be a constant string or number',
     'write the key, or name a constant or an enum member.',
   );
+}
+
+/**
+ * Tests what a table is read by against one of its keys. `1` and `'1'` read the same entry, so a key that is a
+ * number's text is tested as both. The one the read can't be folds to false.
+ *
+ * @param read  What the table is read by.
+ * @param key  The key.
+ *
+ * @returns The test.
+ */
+function keyTest(read: t.Expression, key: string): t.Expression {
+  const is = (literal: t.Expression): t.Expression => ({
+    ...types.binaryExpression('===', types.cloneNode(read), literal),
+    loc: read.loc,
+  });
+  const asText = is(types.stringLiteral(key));
+  const value = Number(key);
+  if (!Number.isFinite(value) || String(value) !== key) return asText;
+  const size = types.numericLiteral(Math.abs(value));
+  const asNumber = is(value < 0 ? types.unaryExpression('-', size) : size);
+  return {
+    ...types.logicalExpression('||', asNumber, asText),
+    loc: read.loc,
+  };
 }
 
 /**
@@ -184,7 +207,7 @@ function entriesOf(
 ): Entry[] {
   if (table.type === 'ArrayExpression') {
     return table.elements.map((element, index) => ({
-      key: types.numericLiteral(index),
+      key: String(index),
       component: componentIn(element, table),
     }));
   }
@@ -200,12 +223,10 @@ function entriesOf(
     }
     const key =
       property.key.type === 'Identifier' && !property.computed
-        ? types.stringLiteral(property.key.name)
+        ? property.key.name
         : constantKey(property.key, from);
     const entry = {key, component: componentIn(property.value, table)};
-    const written = entries.findIndex(each =>
-      types.isNodesEquivalent(each.key, key),
-    );
+    const written = entries.findIndex(each => each.key === key);
     if (written < 0) entries.push(entry);
     else entries[written] = entry;
   }
@@ -364,14 +385,8 @@ export function expandComponentTables(ast: t.File): void {
         };
         const chain = lookup.entries.reduceRight<t.Expression>(
           (otherwise, {key, component}) => {
-            const test = types.binaryExpression(
-              '===',
-              types.cloneNode(lookup.key),
-              types.cloneNode(key),
-            );
-            test.loc = lookup.key.loc;
             const choice = types.conditionalExpression(
-              test,
+              keyTest(lookup.key, key),
               named(component),
               otherwise,
             );

@@ -1178,6 +1178,24 @@ function typeLogical(
     };
   }
 
+  // `test || false` is the test, when both are booleans.
+  if (source.operator === '||' && isBoolean(left.type)) {
+    if (right.kind === 'boolean' && !right.value) return left;
+    if (left.kind === 'boolean' && !left.value && isBoolean(right.type)) {
+      return right;
+    }
+  }
+  // A check for null in front of a comparison that can't be true is never true either.
+  if (
+    source.operator === '&&' &&
+    source.left.kind === 'fixed' &&
+    isBoolean(left.type) &&
+    right.kind === 'boolean' &&
+    !right.value
+  ) {
+    return right;
+  }
+
   // Otherwise the result is the truth of the expression, a boolean only when both operands are.
   return {
     kind: 'logical',
