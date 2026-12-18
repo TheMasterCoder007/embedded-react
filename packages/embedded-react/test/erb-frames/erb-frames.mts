@@ -801,6 +801,54 @@ const SCENARIOS: Scenario[] = [
     taps: '32,20 32,20 32,48 84,20 84,48',
     flowA: true,
   },
+  // Buttons: row 1 hit, quiet, bump, reset; row 2 flip, far, later, and a component given the object as a prop.
+  {
+    name: 'module-state',
+    file: fixture('module-state'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // quiet twice sets the `let` and renders nothing, so the screen is as it started.
+  {
+    name: 'module-state-quiet',
+    file: fixture('module-state'),
+    screen: PORTRAIT,
+    taps: '84,20 84,20',
+    sameAs: 'module-state',
+    flowA: true,
+  },
+  // Then hit: 3 hits, and the mount effect's 7 shows.
+  {
+    name: 'module-state-hit',
+    file: fixture('module-state'),
+    screen: PORTRAIT,
+    taps: '84,20 84,20 32,20',
+    flowA: true,
+  },
+  // bump twice, the component's bump, then flip through a helper: the counter at 9, armed.
+  {
+    name: 'module-state-bump',
+    file: fixture('module-state'),
+    screen: PORTRAIT,
+    taps: '136,20 136,20 188,48 32,48',
+    flowA: true,
+  },
+  // bump, reset through the arrow function, flip twice: the counter back at 0, safe.
+  {
+    name: 'module-state-reset',
+    file: fixture('module-state'),
+    screen: PORTRAIT,
+    taps: '136,20 188,20 32,48 32,48',
+    flowA: true,
+  },
+  // far twice sets the other file's `let` and object; later sets a `let` from a timer.
+  {
+    name: 'module-state-far',
+    file: fixture('module-state'),
+    screen: PORTRAIT,
+    taps: '84,48 84,48 136,48 ~250',
+    flowA: true,
+  },
   // States that start from a settings service's fields, getter and methods, as a prop, through a context and directly.
   {
     name: 'state-from-instance',

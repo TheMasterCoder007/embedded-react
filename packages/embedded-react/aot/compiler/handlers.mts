@@ -26,6 +26,7 @@ import {
   ENGINE_STRING_MAX,
   withLoc,
 } from './diagnostics.mts';
+import {FIELD_SEPARATOR, fieldDisplay, LET_FIELD} from './field-names.mts';
 import type {AotError, SourcePosition} from './diagnostics.mts';
 import {
   evalStatic,
@@ -2745,7 +2746,7 @@ function lowerHandlerExprImpl(
     const ref = refTarget(expression.left, environment);
     if (!ref) {
       throw new Error(
-        'AOT: a handler can only assign a `let` local or `ref.current`',
+        'AOT: a handler can only assign a `let`, a field or `ref.current`',
       );
     }
 
@@ -2895,7 +2896,12 @@ function lowerHandlerExprImpl(
   if (targetState.field) {
     if (environment.workedInRender) {
       throw aotError(
-        `AOT: field "${targetState.name}" can't be set in render`,
+        `AOT: ${
+          'slotName' in targetState &&
+          targetState.slotName.endsWith(`${FIELD_SEPARATOR}${LET_FIELD}`)
+            ? '`let`'
+            : 'field'
+        } "${targetState.name}" can't be set in render`,
         'a method that sets a field is called from a handler, an effect or a timer. In render, read the field ' +
           'or call a method that only works out a value.',
       );
@@ -2930,7 +2936,7 @@ function lowerHandlerExprImpl(
     } catch (error) {
       const aot = error as AotError;
       if (typeof aot.message === 'string' && aot.message.startsWith('AOT:')) {
-        aot.message = aot.message.replaceAll('::', '.');
+        aot.message = fieldDisplay(aot.message);
       }
       throw error;
     }
