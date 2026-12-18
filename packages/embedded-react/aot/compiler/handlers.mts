@@ -26,6 +26,7 @@ import {
   ENGINE_STRING_MAX,
   withLoc,
 } from './diagnostics.mts';
+import {fieldDisplay} from './field-names.mts';
 import type {AotError, SourcePosition} from './diagnostics.mts';
 import {
   evalStatic,
@@ -2745,7 +2746,7 @@ function lowerHandlerExprImpl(
     const ref = refTarget(expression.left, environment);
     if (!ref) {
       throw new Error(
-        'AOT: a handler can only assign a `let` local or `ref.current`',
+        'AOT: a handler can only assign a `let`, a field or `ref.current`',
       );
     }
 
@@ -2930,7 +2931,7 @@ function lowerHandlerExprImpl(
     } catch (error) {
       const aot = error as AotError;
       if (typeof aot.message === 'string' && aot.message.startsWith('AOT:')) {
-        aot.message = aot.message.replaceAll('::', '.');
+        aot.message = fieldDisplay(aot.message);
       }
       throw error;
     }

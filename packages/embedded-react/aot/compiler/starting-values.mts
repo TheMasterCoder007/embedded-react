@@ -32,6 +32,7 @@ import {
   moduleFunctions,
 } from './collect.mts';
 import {aotError} from './diagnostics.mts';
+import {FIELD_SEPARATOR, fieldDisplay} from './field-names.mts';
 import {lowerExpr, lowerLocal} from './expressions.mts';
 import {constantType, valueLeaves} from './nullable-states.mts';
 import {writtenOf} from './picked-values.mts';
@@ -68,7 +69,6 @@ import type {
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /** Joins an instance and a field in the name the field is kept under (see classes.mts). */
-const FIELD_SEPARATOR = '::';
 
 /** The most statements a starting value may run, past which a loop is taken not to end. */
 const MAX_STEPS = 100_000;
@@ -523,7 +523,7 @@ export class StartingValue {
     const {name} = node;
     const {environment, body} = place;
     if (name.includes(FIELD_SEPARATOR)) {
-      const field = `field "${name.replaceAll(FIELD_SEPARATOR, '.')}"`;
+      const field = `field "${fieldDisplay(name)}"`;
       throw new StartRefusal(
         `${field}, which holds callbacks`,
         `reads ${field}`,
@@ -825,9 +825,7 @@ export class StartingValue {
       expression.extra?.fieldWrite &&
       expression.callee.type === 'Identifier'
     ) {
-      const field = expression.callee.name
-        .replace(/=$/, '')
-        .replaceAll(FIELD_SEPARATOR, '.');
+      const field = fieldDisplay(expression.callee.name.replace(/=$/, ''));
       throw new StartRefusal(null, `sets field "${field}"`);
     }
   }
@@ -1241,7 +1239,7 @@ const methodName = (name: string): string | null =>
  */
 function pathOf(node: t.Node): string | null {
   if (node.type === 'Identifier') {
-    return node.name.replaceAll(FIELD_SEPARATOR, '.');
+    return fieldDisplay(node.name);
   }
   if (node.type !== 'MemberExpression' || node.computed) return null;
   const object = pathOf(node.object);

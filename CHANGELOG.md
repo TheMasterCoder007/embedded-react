@@ -30,6 +30,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   `SCREENS[page]`.
 - Flow B starts a state from a class instance's field, getter or method, such as
   `useState(settingsService.getThemeMode())`.
+- Flow B keeps state in a module-level `let`, and in a module-level object with methods, as it does in a class
+  instance.
 
 ### Changed
 
