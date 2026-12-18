@@ -438,6 +438,46 @@ describe('a module-level object with methods', () => {
     expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
   });
 
+  it.each([
+    ['a method', 'constructor() { this.value = 5; }'],
+    ['a function', 'constructor: function () { this.value = 5; }'],
+    ['an arrow function', 'constructor: () => { counter.value = 5; }'],
+    ['a method with a string key', "'constructor'() { this.value = 5; }"],
+  ])(
+    'keeps a member named constructor as %s that runs when called',
+    (_, member) => {
+      const source = appOf(`const counter = {value: 0, ${member}};\n`, [
+        'counter.constructor(); setShown(counter.value);',
+        'setShown(counter.value);',
+      ]);
+      const slot = lower(source).state.find(
+        (state): state is ScalarState =>
+          state.kind === 'scalar' && state.name === 'counter.value',
+      );
+      expect(slot?.initial).toBe(0);
+      const [calls, reads] = handlersOf(source);
+      const sets = (body: unknown) =>
+        JSON.stringify(body).includes(
+          '"kind":"setState","state":{"name":"counter.value"',
+        );
+      expect(sets(calls.body)).toBe(true);
+      expect(sets(reads.body)).toBe(false);
+      expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+    },
+  );
+
+  it('takes the last value of a key written twice', () => {
+    const source = appOf(
+      'const counter = {value: 0, value: 1, bump() { this.value += 1; }};\n',
+      ['counter.bump();'],
+    );
+    const slot = lower(source).state.find(
+      (state): state is ScalarState =>
+        state.kind === 'scalar' && state.name === 'counter.value',
+    );
+    expect(slot?.initial).toBe(1);
+  });
+
   it('is set by its members from outside', () => {
     const source = appOf(OBJECT_COUNTER, [
       'counter.value = 7; setShown(counter.value);',
