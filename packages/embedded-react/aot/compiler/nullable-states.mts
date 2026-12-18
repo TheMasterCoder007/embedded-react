@@ -483,7 +483,7 @@ function rebinds(node: t.Node, name: string): boolean {
  *
  * @returns Its type.
  */
-function constantType(value: unknown): ValueType | null {
+export function constantType(value: unknown): ValueType | null {
   if (typeof value === 'string') return 'string';
   if (typeof value === 'boolean') return 'boolean';
   if (typeof value === 'number')

@@ -124,6 +124,9 @@ while the code that breaks it is still one line.
   fallback first: `(count ?? 0) + 1`. An object that can be null is compared only with null; compare its fields with
   `?.`. A state whose type allows null can be cleared from a child; without a type, a child's `null` is refused. A
   list starts as `[]`, not null.
+- A starting value is worked out when the app is built, from constants, the app's own functions and the fields of a
+  [class instance](#classes). One that reads anything else, another state or `Date.now()`, is refused by name. The
+  function form, `useState(() => …)`, is not supported.
 - A TypeScript `enum` (or `const enum`) is the constant object TypeScript makes of it, so a member is a constant
   wherever one is accepted, a state's or a class field's starting value included, and an enum is exported and
   imported like any other constant. A member is worked out from numbers, strings and the members and enums before it,
@@ -365,6 +368,9 @@ const counter = new Counter(2);
   declare the same `#private` name.
 - Call a method from a handler, an effect, a timer or a helper, in any component or file. Render can read a field,
   a getter, or a method that only works out a value. A method that sets a field can't be called in render.
+- A package doesn't run module code when the app starts, so code at module level can't change an instance:
+  `service.setMode('dark');` or `bus.subscribe(…);` beside the `const` is refused, as is a function called there that
+  does it. Give the field its value in the class or through the constructor, or change it in an effect.
 - Setting a field doesn't render again, as in React. The screen shows the new value when a state changes.
 - A field is set in a statement of its own, `this.count += 1;`, or as what a method returns: `return this.id++;`.
 - An instance can be a prop, a context's value, or a field of an object passed as either:
@@ -373,6 +379,12 @@ const counter = new Counter(2);
   with two instances reads the right one in each. Use the instance through the prop or the context value, a
   `const` made from it, or a destructure of it; `service?.next()` works too. Name it in a hook's dependencies if
   you like: it never changes, so nothing runs again for it.
+- A state can start from an instance's field, a getter, or a method that only works out a value:
+  `useState(settingsService.getThemeMode())`, reached directly, through a prop or through a context. It starts with
+  what the instance holds when the app starts, and keeps its own value when the field changes later. A list or an
+  object is copied, so change the field by setting a new one, `this.rooms = [...this.rooms, room]`: after
+  `this.rooms.push(room)`, React's state would hold the new room too. A method that sets a field or calls a stored
+  callback can't give a starting value.
 - Which instance a prop or a context holds is settled at build time. A choice the app makes as it runs,
   `dark ? darkTheme : lightTheme`, is refused: pass one instance and keep what changes in a field of it.
 

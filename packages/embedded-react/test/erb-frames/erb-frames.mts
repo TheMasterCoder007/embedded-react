@@ -801,6 +801,29 @@ const SCENARIOS: Scenario[] = [
     taps: '32,20 32,20 32,48 84,20 84,48',
     flowA: true,
   },
+  // States that start from a settings service's fields, getter and methods, as a prop, through a context and directly.
+  {
+    name: 'state-from-instance',
+    file: fixture('state-from-instance'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The theme toggled in both, the service louder twice with the copies left at what they started as, a room added.
+  {
+    name: 'state-from-instance-changed',
+    file: fixture('state-from-instance'),
+    screen: PORTRAIT,
+    taps: '32,20 84,20 84,20 32,132',
+    flowA: true,
+  },
+  // Then each copied from the service again.
+  {
+    name: 'state-from-instance-copied',
+    file: fixture('state-from-instance'),
+    screen: PORTRAIT,
+    taps: '32,20 84,20 84,20 32,132 136,20',
+    flowA: true,
+  },
   // A picked id, an error, a user and a class field that start as null, read every way while null.
   {
     name: 'null-states',

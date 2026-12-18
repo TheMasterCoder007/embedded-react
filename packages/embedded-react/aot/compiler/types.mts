@@ -270,6 +270,8 @@ export interface RecordTag {
 export interface StateTable {
   byName: Map<string, StateRecord>;
   bySetter: Map<string, StateRecord | RecordState>;
+  /** For class fields: what each starts as, by the name it is kept under. */
+  starting?: Map<string, unknown>;
 }
 
 /** A `useRef(number)`: a mutable slot that does not re-render. */

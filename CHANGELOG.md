@@ -28,6 +28,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B reads a constant object by a string state that only holds its keys, such as `LABELS[mode]`.
 - Flow B picks a screen by state with an early return, a `switch` or a constant table of components, such as
   `SCREENS[page]`.
+- Flow B starts a state from a class instance's field, getter or method, such as
+  `useState(settingsService.getThemeMode())`.
 
 ### Changed
 
@@ -39,6 +41,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 - Flow B reads a method's argument once, before the method runs, so a method that changes a field the argument
   reads gets the value it was called with.
+- Flow B starts a list state from a constant array, which it used to compile as a broken number.
+- Flow B refuses module-level code that changes a class instance, such as `service.set('dark');`, instead of
+  dropping it.
 
 ## [0.29.0] - 2026-12-15
 ### Added
