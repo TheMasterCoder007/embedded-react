@@ -16,7 +16,7 @@
 
 import {createContext, type ReactNode, useContext, useEffect, useState} from "react";
 import EventBus, {Events} from "../infrastructure/events/event-bus";
-import  {ThemeMode} from "../domain/settings/settings.types";
+import {ThemeMode} from "../domain/settings/settings.types";
 import type {SettingsService} from "../domain/settings/settings.service";
 
 interface ThemeProviderProps {
@@ -25,7 +25,7 @@ interface ThemeProviderProps {
     children: React.ReactNode;
 }
 
-const ThemeContext = createContext<ThemeMode | undefined>(undefined);
+const ThemeContext = createContext<ThemeMode>(ThemeMode.light);
 
 
 /**
@@ -61,10 +61,6 @@ export function ThemeProvider({ eventBus, settingsService, children }: ThemeProv
  *
  * @returns The current theme mode
  */
-export function useTheme(): ThemeMode | undefined {
-    const context = useContext(ThemeContext);
-    if (!context) {
-        throw new Error('useTheme must be used within a ThemeProvider');
-    }
-    return context;
+export function useTheme(): ThemeMode {
+    return useContext(ThemeContext);
 }

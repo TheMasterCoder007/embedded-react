@@ -21,11 +21,11 @@ import {ThemeMode} from "../domain/settings/settings.types";
 import {darkThemeColors, lightThemeColors, type Theme} from "../styles/colors";
 
 export function AppLayout(): ReactNode {
-    const themeMode = useTheme();
+    const themeMode: ThemeMode = useTheme();
     const theme: Theme = themeMode === ThemeMode.dark ? darkThemeColors : lightThemeColors;
 
     return (<View style={[styles.root, {backgroundColor: theme.background}]}>
-        <Text style={{fontSize: 32}}>App Layout</Text>
+        <Text style={{fontSize: 32, color: theme.text}}>App Layout</Text>
     </View>)
 }
 
