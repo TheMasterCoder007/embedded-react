@@ -26,7 +26,7 @@ import {
   ENGINE_STRING_MAX,
   withLoc,
 } from './diagnostics.mts';
-import {fieldDisplay} from './field-names.mts';
+import {FIELD_SEPARATOR, fieldDisplay, LET_FIELD} from './field-names.mts';
 import type {AotError, SourcePosition} from './diagnostics.mts';
 import {
   evalStatic,
@@ -2896,7 +2896,12 @@ function lowerHandlerExprImpl(
   if (targetState.field) {
     if (environment.workedInRender) {
       throw aotError(
-        `AOT: field "${targetState.name}" can't be set in render`,
+        `AOT: ${
+          'slotName' in targetState &&
+          targetState.slotName.endsWith(`${FIELD_SEPARATOR}${LET_FIELD}`)
+            ? '`let`'
+            : 'field'
+        } "${targetState.name}" can't be set in render`,
         'a method that sets a field is called from a handler, an effect or a timer. In render, read the field ' +
           'or call a method that only works out a value.',
       );

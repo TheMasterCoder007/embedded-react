@@ -227,7 +227,24 @@ function classOfObject(
   classes: t.ClassDeclaration[],
 ): string {
   const className = `${OBJECT_CLASS}${display}`;
-  const members: t.ClassBody['body'] = [];
+  let members: t.ClassBody['body'] = [];
+  // A key written again replaces the one before it, as in JS; a getter and a setter share a name.
+  const kinds = new Map<t.Node, {name: string; kind: string}>();
+  const add = (member: t.ClassBody['body'][number], name: string): void => {
+    const kind =
+      member.type === 'ClassMethod' && member.kind !== 'method'
+        ? member.kind
+        : 'value';
+    members = members.filter(earlier => {
+      const before = kinds.get(earlier)!;
+      return (
+        before.name !== name ||
+        (kind !== 'value' && before.kind !== 'value' && before.kind !== kind)
+      );
+    });
+    kinds.set(member, {name, kind});
+    members.push(member);
+  };
   for (const property of object.properties) {
     if (property.type === 'SpreadElement') {
       throw refusal(
@@ -252,29 +269,50 @@ function classOfObject(
     const name = key.type === 'Identifier' ? key.name : key.value;
 
     if (property.type === 'ObjectMethod') {
-      members.push({
-        ...types.classMethod(
-          property.kind,
-          key,
-          property.params as t.ClassMethod['params'],
-          property.body,
-        ),
-        generator: property.generator,
-        async: property.async,
-        loc: property.loc,
-      });
+      add(
+        {
+          ...types.classMethod(
+            property.kind,
+            key,
+            property.params as t.ClassMethod['params'],
+            property.body,
+          ),
+          generator: property.generator,
+          async: property.async,
+          loc: property.loc,
+        },
+        name,
+      );
       continue;
     }
 
     const value = unwrapped(property.value);
     if (value.type === 'FunctionExpression') {
+      const ownName = value.id?.name;
+      if (
+        ownName &&
+        holds(
+          value.body,
+          each => each.type === 'Identifier' && each.name === ownName,
+        )
+      ) {
+        throw refusal(
+          `AOT: function "${ownName}" in object "${display}" reads its own name`,
+          `a member is compiled as a method, which has no name of its own inside. Call it through the object: ` +
+            `this.${name}().`,
+          value,
+        );
+      }
       // Its `this` is the object, as a method's is.
-      members.push({
-        ...types.classMethod('method', key, value.params, value.body),
-        generator: value.generator,
-        async: value.async,
-        loc: property.loc,
-      });
+      add(
+        {
+          ...types.classMethod('method', key, value.params, value.body),
+          generator: value.generator,
+          async: value.async,
+          loc: property.loc,
+        },
+        name,
+      );
       continue;
     }
     if (
@@ -291,7 +329,7 @@ function classOfObject(
     const held = isObjectWithMethods(value)
       ? instanceOf(classOfObject(value, `${display}.${name}`, classes), value)
       : (property.value as t.Expression);
-    members.push({...types.classProperty(key, held), loc: property.loc});
+    add({...types.classProperty(key, held), loc: property.loc}, name);
   }
   classes.push(classOf(className, members, object));
   return className;
@@ -305,20 +343,13 @@ function classOfObject(
  * @returns Whether they do.
  */
 function rendersWhenRun(path: NodePath<t.Function>): boolean {
-  // Declared at module level, as `function App() {}` or `const App = () => {}`.
-  const holder = path.isFunctionDeclaration() ? path : path.parentPath;
-  const declaration = holder.isVariableDeclarator()
-    ? holder.parentPath
-    : holder;
-  const statement = declaration.parentPath?.isExportDeclaration()
-    ? declaration.parentPath
-    : declaration;
-  if (!statement.parentPath?.isProgram()) return false;
+  // Written at module level, on its own or wrapped: `function App() {}`, `const Card = memo(() => {})`.
+  if (path.getFunctionParent()) return false;
+  const declarator = path.findParent(parent => parent.isVariableDeclarator());
   const id = path.isFunctionDeclaration()
     ? path.node.id
-    : holder.isVariableDeclarator()
-      ? holder.node.id
-      : null;
+    : (path.isFunctionExpression() && path.node.id) ||
+      (declarator?.node as t.VariableDeclarator | undefined)?.id;
   if (id?.type === 'Identifier' && /^use[A-Z0-9]/.test(id.name)) return true;
   return holds(
     path.node,
@@ -352,8 +383,8 @@ function namesSetBy(path: NodePath): NodePath<t.Identifier>[] {
  * @param ast  The parsed app, with its other files merged in.
  *
  * @throws An AotError for a `let` that is set but starts with no value, or is set by module code or as a component
- *   renders, and for an object with methods that has a spread, a computed name or an arrow function that reads
- *   `this`.
+ *   renders, and for an object with methods that has a spread, a computed name, an arrow function that reads
+ *   `this` or a named function that reads its own name.
  */
 export function lowerModuleState(ast: t.File): void {
   traverse.cache.clear();

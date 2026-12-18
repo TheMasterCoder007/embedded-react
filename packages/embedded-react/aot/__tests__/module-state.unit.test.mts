@@ -25,7 +25,7 @@ import type {ScalarState} from '../compiler/types.mts';
 const OPTIONS = {filename: 'App.tsx', screen: {width: 240, height: 320}};
 
 const HEAD =
-  "import {useEffect, useState} from 'react';\n" +
+  "import {memo, useEffect, useState} from 'react';\n" +
   "import {Pressable, StyleSheet, Text, View} from 'embedded-react';\n";
 
 type Files = Record<string, string>;
@@ -240,6 +240,30 @@ describe('a module-level let', () => {
         '<Text>{renders}</Text>',
       ],
       [
+        'a memo component',
+        'let renders = 0;\nconst Card = memo(() => { renders += 1; return <Text>{renders}</Text>; });\n',
+        '',
+        '<Card />',
+      ],
+      [
+        'a memo component written as a function',
+        'let renders = 0;\nconst Card = memo(function Card() { renders += 1; return <Text>{renders}</Text>; });\n',
+        '',
+        '<Card />',
+      ],
+      [
+        'a component that is wrapped later',
+        'let renders = 0;\nfunction Inner() { renders += 1; return <Text>{renders}</Text>; }\nconst Card = memo(Inner);\n',
+        '',
+        '<Card />',
+      ],
+      [
+        'a custom hook written as an arrow function',
+        'let renders = 0;\nconst useRenders = () => { renders += 1; return renders; };\n',
+        'const count = useRenders();',
+        '<Text>{count}</Text>',
+      ],
+      [
         'a custom hook',
         'let renders = 0;\nfunction useRenders() { renders += 1; return renders; }\n',
         'const count = useRenders();',
@@ -248,6 +272,25 @@ describe('a module-level let', () => {
     ])('when %s sets it as it renders', (_, before, hooks, jsx) => {
       const message = failure(appOf(before, ['setShown(1);'], jsx, hooks));
       expect(message).toContain('"renders" is set while a component renders');
+    });
+
+    it.each([
+      [
+        'a memo',
+        'const label = useMemo(() => { hits += 1; return shown * 2; }, [shown]);',
+        '<Text>{label}</Text>',
+      ],
+      ['a helper render calls', '', '<Text>{next()}</Text>'],
+    ])('when %s sets it as it renders', (_, hooks, jsx) => {
+      const message = failure(
+        appOf(
+          'let hits = 0;\nfunction next() { hits += 1; return hits; }\n',
+          ['setShown(1);'],
+          jsx,
+          hooks,
+        ).replace('{memo,', '{memo, useMemo,'),
+      );
+      expect(message).toContain('`let` "hits" can\'t be set in render');
     });
 
     it('when it holds a function', () => {
@@ -466,6 +509,54 @@ describe('a module-level object with methods', () => {
     },
   );
 
+  it.each([
+    ['a value then a method', 'bump: 0, bump() { this.value += 10; }'],
+    [
+      'a method then a method',
+      'bump() { this.value += 1; }, bump() { this.value += 10; }',
+    ],
+    [
+      'a method then a function',
+      'bump() { this.value += 1; }, bump: function () { this.value += 10; }',
+    ],
+    [
+      'a method then an arrow function',
+      'bump() { this.value += 1; }, bump: () => { counter.value += 10; }',
+    ],
+    [
+      'a getter then a method',
+      'get bump() { return 1; }, bump() { this.value += 10; }',
+    ],
+  ])('takes the last of a key written as %s', (_, members) => {
+    const twice = appOf(`const counter = {value: 0, ${members}};\n`, [
+      'counter.bump(); setShown(counter.value);',
+    ]);
+    const once = appOf(
+      'const counter = {value: 0, bump() { this.value += 10; }};\n',
+      ['counter.bump(); setShown(counter.value);'],
+    );
+    expect(programOf(twice)).toBe(programOf(once));
+  });
+
+  it('takes the last of a method then a value', () => {
+    const source = appOf(
+      'const counter = {value: 0, bump() { this.value += 1; }, bump: 3, go() { this.value += this.bump; }};\n',
+      ['counter.go(); setShown(counter.bump);'],
+    );
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+  });
+
+  it('keeps a getter and a setter of one name, and the last of each', () => {
+    const source = appOf(
+      'const counter = {\n  value: 0,\n  get level() { return 1; },\n' +
+        '  set level(next: number) { this.value = next; },\n  get level() { return this.value * 2; },\n};\n',
+      ['counter.level = 5; setShown(counter.level);'],
+    );
+    const [handler] = handlersOf(source);
+    expect([...fieldsIn(handler.body)]).toEqual(['counter.value']);
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+  });
+
   it('takes the last value of a key written twice', () => {
     const source = appOf(
       'const counter = {value: 0, value: 1, bump() { this.value += 1; }};\n',
@@ -476,6 +567,16 @@ describe('a module-level object with methods', () => {
         state.kind === 'scalar' && state.name === 'counter.value',
     );
     expect(slot?.initial).toBe(1);
+  });
+
+  it('takes a named function that does not read its name', () => {
+    const source = appOf(
+      'function bump() { return 7; }\n' +
+        'const counter = {value: 0, bump: function bump() { this.value += 1; }, ' +
+        'seven: function seven() { return bump(); }};\n',
+      ['counter.bump(); setShown(counter.seven());'],
+    );
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
   });
 
   it('is set by its members from outside', () => {
@@ -555,6 +656,19 @@ describe('a module-level object with methods', () => {
         '"counter.bump" is an arrow function that reads `this`',
       );
       expect(message).toContain('Read counter by its name');
+    });
+
+    it('when a named function reads its own name', () => {
+      const message = failure(
+        appOf(
+          'const counter = {value: 0, bump: function bump() { this.value += 1; return bump; }};\n',
+          ['counter.bump();'],
+        ),
+      );
+      expect(message).toContain(
+        'function "bump" in object "counter" reads its own name',
+      );
+      expect(message).toContain('this.bump()');
     });
 
     it('with a spread', () => {

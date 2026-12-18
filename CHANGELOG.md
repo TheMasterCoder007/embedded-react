@@ -46,6 +46,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B starts a list state from a constant array, which it used to compile as a broken number.
 - Flow B refuses module-level code that changes a class instance, such as `service.set('dark');`, instead of
   dropping it.
+- A vector drawing with thousands of edges across one row no longer takes seconds to draw.
 
 ## [0.29.0] - 2026-12-15
 ### Added
