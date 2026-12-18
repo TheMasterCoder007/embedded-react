@@ -1019,12 +1019,122 @@ const SCENARIOS: Scenario[] = [
     taps: '84,20 136,20 32,20',
     flowA: true,
   },
-  // Back to a counter left at 1: Flow B keeps the state of a screen that is gone, where React starts it again.
+  // Back to a counter left at 1: a screen that is gone starts again, so it counts from 0.
   {
     name: 'screens-return-kept',
     file: fixture('screens-return'),
     screen: PORTRAIT,
     taps: '84,20 32,48 136,20 84,20',
+    flowA: true,
+  },
+  // A panel open at load: its mount effects ran once, and its interval ticked twice, where it stops counting.
+  {
+    name: 'remount',
+    file: fixture('remount'),
+    screen: PORTRAIT,
+    taps: '~250',
+    flowA: true,
+  },
+  // Counted twice with its detail open and tapped: press 2, large, three marks, and the timeout fired.
+  {
+    name: 'remount-used',
+    file: fixture('remount'),
+    screen: PORTRAIT,
+    taps: '32,48 32,48 84,48 136,48 32,132 ~350',
+    flowA: true,
+  },
+  // Then closed: its cleanup ran, and nothing of it is left.
+  {
+    name: 'remount-closed',
+    file: fixture('remount'),
+    screen: PORTRAIT,
+    taps: '32,48 32,48 84,48 136,48 32,132 32,20 ~500',
+    flowA: true,
+  },
+  // And opened again: count 0, none, small, one mark, no detail, a new interval, and the old timeout never fires.
+  {
+    name: 'remount-again',
+    file: fixture('remount'),
+    screen: PORTRAIT,
+    taps: '32,48 32,48 84,48 136,48 32,132 32,20 ~100 32,20 ~250',
+    flowA: true,
+  },
+  // A detail closed and opened inside the panel starts again alone: taps 0, shown twice, the panel's count kept.
+  {
+    name: 'remount-detail',
+    file: fixture('remount'),
+    screen: PORTRAIT,
+    taps: '32,48 84,48 32,132 32,132 84,48 84,48',
+    flowA: true,
+  },
+  // A picker between two screens, with a frame's children under it.
+  {
+    name: 'remount-picks',
+    file: fixture('remount-picks'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // Kept once, slid, and tapped in the frame: kept 1, moves 1 with the box across, taps 1.
+  {
+    name: 'remount-picks-used',
+    file: fixture('remount-picks'),
+    screen: PORTRAIT,
+    taps: '32,48 32,76 32,104 ~300',
+    flowA: true,
+  },
+  // Swapped to the wide screen and halved, then back: the picker keeps its count, and the slider starts again.
+  {
+    name: 'remount-picks-swapped',
+    file: fixture('remount-picks'),
+    screen: PORTRAIT,
+    taps: '32,48 32,76 ~300 84,20 32,76 84,20',
+    flowA: true,
+  },
+  // The wide screen halved, left and come back to: it starts from half the screen's width again.
+  {
+    name: 'remount-picks-sized',
+    file: fixture('remount-picks'),
+    screen: PORTRAIT,
+    taps: '84,20 32,76 32,76 84,20 84,20',
+    flowA: true,
+  },
+  // The picker off and on again: its own count starts again too.
+  {
+    name: 'remount-picks-off',
+    file: fixture('remount-picks'),
+    screen: PORTRAIT,
+    taps: '32,48 32,76 ~300 32,20 32,20',
+    flowA: true,
+  },
+  // The frame closed and opened: the children it was given start again.
+  {
+    name: 'remount-picks-frame',
+    file: fixture('remount-picks'),
+    screen: PORTRAIT,
+    taps: '32,104 32,104 136,20 136,20',
+    flowA: true,
+  },
+  // A part its panel's mount effect closes in the update that built both: its effect ran, then its cleanup.
+  {
+    name: 'remount-late',
+    file: fixture('remount-late'),
+    screen: PORTRAIT,
+    taps: '32,20 ~300',
+    flowA: true,
+  },
+  // The same with nothing cleared: the interval the part started late is stopped, so no ticks.
+  {
+    name: 'remount-late-timer',
+    file: fixture('remount-late-timer'),
+    screen: PORTRAIT,
+    taps: '32,20 ~300',
+  },
+  // The part shown again after that slides and ticks, to the 3 it counts to.
+  {
+    name: 'remount-late-timer-again',
+    file: fixture('remount-late-timer'),
+    screen: PORTRAIT,
+    taps: '32,20 ~300 32,48 ~500',
   },
   // Plain consts worked out from state, read in text, a style, an `&&`, a handler, an effect and a child.
   {

@@ -1836,7 +1836,11 @@ function lowerTimer(
   // Reserve the timer's slot before compiling its body, which may add timers of its own.
   const slot = context.output.timerFunctions.length;
   const timerFunctionName = `timer_${slot}`;
-  context.output.timerFunctions.push({name: timerFunctionName, callback: null});
+  context.output.timerFunctions.push({
+    name: timerFunctionName,
+    callback: null,
+    scope: environment.owner,
+  });
   context.output.timerFunctions[slot].callback = lowerHandler(
     callback,
     environment,
@@ -4387,7 +4391,12 @@ export function lowerEffect(
   const isMount =
     effect.dependencies.type === 'ArrayExpression' &&
     effect.dependencies.elements.length === 0;
-  if (isMount) {
+  // In a branch a conditional builds it runs each time the branch is built, and its cleanup when that is destroyed.
+  const {scope} = environment;
+  const lastStatement = statements[statements.length - 1];
+  const hasCleanup =
+    lastStatement?.type === 'ReturnStatement' && isFn(lastStatement.argument);
+  if (isMount && !(scope && hasCleanup)) {
     const context: StatementContext = {
       stateChanged: false,
       output,
@@ -4401,6 +4410,7 @@ export function lowerEffect(
       output.mountEffects.push({
         kind: 'inline',
         callback: {body: lowered, updatesState: context.stateChanged},
+        scope,
       });
 
       return;
@@ -4413,6 +4423,7 @@ export function lowerEffect(
       kind: 'call',
       name,
       updatesState: context.stateChanged,
+      scope,
     });
 
     return;
@@ -4462,15 +4473,13 @@ export function lowerEffect(
   });
 
   // React runs the previous cleanup before a re-run; an `armed` flag records whether the last run reached it.
-  const lastStatement = statements[statements.length - 1];
-  const hasCleanup =
-    lastStatement?.type === 'ReturnStatement' && isFn(lastStatement.argument);
   const dependencyEffect: IrDepEffect = {
     id: effectId,
     dependencies,
     body: [],
     hasCleanup,
     cleanup: null,
+    scope,
   };
   const context: StatementContext = {
     stateChanged: false,
@@ -4520,9 +4529,16 @@ export function lowerEffect(
   );
   output.effectFunctions.push({kind: 'effect', effect: dependencyEffect});
 
+  output.mountEffects.push({
+    kind: 'depEffect',
+    effect: dependencyEffect,
+    scope,
+  });
+  // A mount-once effect kept for its cleanup has no deps to check.
+  if (isMount) return;
+
   // A copy of each dep, taken at mount; the update re-runs the effect when one no longer matches its copy.
   output.effectDeclarations.push({kind: 'deps', effect: dependencyEffect});
-  output.mountEffects.push({kind: 'depEffect', effect: dependencyEffect});
   output.dependencyEffects.push(dependencyEffect);
 }
 

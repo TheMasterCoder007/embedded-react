@@ -31,6 +31,12 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B starts a state from a class instance's field, getter or method, such as
   `useState(settingsService.getThemeMode())`.
 
+### Changed
+
+- Flow B starts a component again each time the branch it is in is shown, as React does: its state goes back to
+  its first values, its mount effects run, and its cleanups run when it closes.
+- Flow B packages are now format minor 33. Firmware built before this version does not load them.
+
 ### Fixed
 
 - Flow B reads a method's argument once, before the method runs, so a method that changes a field the argument

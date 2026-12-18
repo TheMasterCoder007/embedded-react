@@ -21,7 +21,12 @@
 import {isBootOnlyNode, isBootOnlyVector} from './reads.mts';
 import type {SourcePosition} from '../diagnostics.mts';
 import type {AnimBind, TextSpan} from '../style-text.mts';
-import type {ListState, PropConstant, StaticAssign} from '../types.mts';
+import type {
+  ListState,
+  MountScope,
+  PropConstant,
+  StaticAssign,
+} from '../types.mts';
 import type {IrExpr} from './expressions.mts';
 import type {IrPanResponder} from './pan-responder.mts';
 import type {IrText} from './text.mts';
@@ -171,6 +176,8 @@ export interface IrConditional {
   toggle: boolean;
   whenTrue: IrBranch;
   whenFalse: IrBranch;
+  /** What each branch's components own, for one that builds its branches. */
+  scopes?: {whenTrue: MountScope; whenFalse: MountScope};
 }
 
 /** One branch of a conditional. */

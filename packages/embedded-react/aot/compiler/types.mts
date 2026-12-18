@@ -512,6 +512,18 @@ export interface FunctionProp {
 }
 
 /**
+ * A branch a state-driven conditional builds and destroys. What the components in it own starts again each time it
+ * is built, as a component React mounts does.
+ */
+export interface MountScope {
+  /** The branch it sits in, or null outside any. */
+  parent: MountScope | null;
+  states: StateRecord[];
+  refs: RefRecord[];
+  animations: AnimRecord[];
+}
+
+/**
  * The expression environment: everything a JS expression can refer to while it is lowered. The App's
  * env is built once per compile; an inlined component, a list row, a handler, and an effect each extend it
  * with their own bindings.
@@ -552,6 +564,10 @@ export interface Env {
   inListRow?: boolean;
   /** Whether what is being emitted is mounted: the conditions it is built under, and its list row being in use. */
   mounted?: IrExpr | null;
+  /** The branch what is being emitted is built with, when a state-driven conditional builds it. */
+  scope?: MountScope | null;
+  /** The branch the component being emitted is built with, which its timers stop with. */
+  owner?: MountScope | null;
   /** Lowering a handler, an effect or a timer, which runs apart from the render. */
   outsideRender?: boolean;
   /** Working out a value render reads, as statements, so still in render. */

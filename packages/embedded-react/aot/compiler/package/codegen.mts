@@ -760,7 +760,7 @@ export class Codegen {
    *
    * @returns The register.
    */
-  private enumValue(set: number, index: number): Register {
+  enumValue(set: number, index: number): Register {
     const register = this.builder.register('enum');
     this.builder.abx('LOADE', register.index, index, set);
     return register;

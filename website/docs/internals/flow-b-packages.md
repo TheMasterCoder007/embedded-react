@@ -202,6 +202,19 @@ Each branch of a conditional on state is a branch template. The update first `DE
 whose test now picks another, then `BUILD`s each branch picked that isn't built, before the first
 sibling after it that is. So a panel's `node_count` is the most nodes any one state of the app shows.
 A conditional in a list row is built with its row instead, every branch toggled by `display`.
+
+**A branch's components start again.** What the components in a branch own is the branch's: their state, refs, lists
+and animated values, their effects, and the timers their code starts. A branch that owns something has an int slot:
+0 while it isn't built, 1 once it is, and 2 once its mount effects have run. Before the update `BUILD`s the branch it
+sets those slots back to the values they load with and queues the branch's mount effects, one function for all of
+them. As it `DESTROY`s the branch it queues one function that ends it: the cleanups whose effects ran, then the
+branch's timers stopped with `TSTOP` and its animated values set back, which ends what animates them. That function
+waits in line behind the mount effects, so a branch destroyed before they ran still runs them, then ends what they
+started. A dep-driven effect in a
+branch checks its deps only while the slot holds 2, so it runs first from the mount effects and never while its
+component is gone. Two branches of one conditional that sit in the same outer branch share that branch's slot, so
+what a component around them owns is kept while the conditional swaps them. A component in a list row is built once
+and keeps what it owns.
 No node flags are defined yet, so `flags` is 0.
 
 The codes these records hold, as `runtime/erb_format.h` defines them:
@@ -534,7 +547,7 @@ extension word is never an instruction, and a branch into one is rejected. The f
 | Logging       | `FMTLOG` (the text built so far, as one line to `ErbConfig::log`: a `console.*` call; since minor 15)                                                                                                                                                                                                                                                                                                                           |
 | Props         | `PROPS` (start the scratch from a constant prop set), `PSET` per value kind, `SPANS`, `COMMIT` (to a node)                                                                                                                                                                                                                                                                                                                      |
 | Nodes         | `BUILD` (a branch or row template), `DESTROY`, `SCROLL`, `FOCUS`, `BLUR`, `INPUT` (read a text input); since minor 16, `SCROLLAT` (a scroll position and its range); since minor 22, `SCROLLE` (a scroll that eases there)                                                                                                                                                                                                      |
-| Timers        | `TSTART` (function, ms, repeat; gives an id), `TCLEAR`                                                                                                                                                                                                                                                                                                                                                                          |
+| Timers        | `TSTART` (function, ms, repeat; gives an id), `TCLEAR`; since minor 33, `TSTOP` (every timer that runs a function)                                                                                                                                                                                                                                                                                                              |
 | Animation     | `ASTART` (a descriptor, with `toValue`s from registers), `ASTOP`, `AVSET`, `AVGET`                                                                                                                                                                                                                                                                                                                                              |
 | Vectors       | `VTAPE` (a tape and its paints into the scratch), `VSET` (a float of it), `VCOMMIT` (to a node, with the tape's paints), `VDIRTY`; since minor 3, `VPAINT`, `VGRAD`, `VCOMMITP`                                                                                                                                                                                                                                                 |
 | The panel     | `SCREEN` (the real width or height, since minor 6)                                                                                                                                                                                                                                                                                                                                                                              |
@@ -646,7 +659,8 @@ event whose component is mounted: from the conditions it is built under and its 
 before any of them runs, as Flow A calls the subscribers it had when the event came.
 
 An effect is queued by `EFFECT` from the update (or from the boot function, for a mount effect) and runs
-after the pass, as its own run with its own budget, before any other queued event.
+after the pass, as its own run with its own budget, before any other queued event. The mount effects of the
+components in a branch run when the branch is built, not at load.
 
 ### Strings and text
 

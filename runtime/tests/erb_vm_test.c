@@ -2199,6 +2199,36 @@ static void test_timers_and_effects(void)
     erb_tick(100);
     CHECK(slot_int(SLOT_COUNT) > 8, "the tick after that counts its time");
 
+    /* TSTOP stops every timer that runs a function. */
+    base();
+    {
+        const uint8_t types[] = {ERB_TYPE_BOOL, ERB_TYPE_INT, ERB_TYPE_INT};
+        const uint32_t boot[] = {
+            OP_ABX(LOADI, 2, 100),
+            OP_ABC(TSTART, 1, 2, 1),
+            FUNCTION_TIMER,
+            OP_ABC(TSTART, 1, 2, 0),
+            FUNCTION_TIMER,
+            OP_ABX(TSTOP, 0, FUNCTION_TIMER),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        tpkg_set_code(&s_package_spec, FUNCTION_BOOT, types, 3, boot, 7);
+        const uint8_t timer_types[] = {ERB_TYPE_INT, ERB_TYPE_INT};
+        const uint32_t timer[] = {
+            OP_ABX(GET32, 0, SLOT_COUNT),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABC(ADD, 0, 0, 1),
+            OP_ABX(SET32, 0, SLOT_COUNT),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        tpkg_set_code(&s_package_spec, FUNCTION_TIMER, timer_types, 2, timer, 5);
+    }
+    CHECK(load(), "loads");
+    const int32_t before_stop = slot_int(SLOT_COUNT);
+    erb_tick(100);
+    erb_tick(100);
+    CHECK(slot_int(SLOT_COUNT) == before_stop, "TSTOP stops a function's timers, repeating or not");
+
     /* A mount effect: queued by the boot function, run after the first update. */
     base();
     {
