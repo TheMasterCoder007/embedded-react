@@ -2220,6 +2220,9 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
             case ERB_OP_TCLEAR:
                 erb_rt_timer_clear(registers[operand_a]);
                 break;
+            case ERB_OP_TSTOP:
+                erb_rt_timer_stop((uint16_t)operand_bx);
+                break;
 
             /* Animation */
             case ERB_OP_ASTART:

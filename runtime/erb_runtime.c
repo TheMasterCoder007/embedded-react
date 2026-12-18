@@ -1519,6 +1519,19 @@ void erb_rt_timer_clear(int32_t timer_id)
     }
 }
 
+void erb_rt_timer_stop(uint16_t function)
+{
+    const uint32_t count = g_erb.program.regions[ERB_REGION_TIMERS].count;
+    ErbTimer* table = timers();
+    for (uint32_t index = 0; index < count; index++)
+    {
+        if (table[index].function == function)
+        {
+            table[index].active = 0u;
+        }
+    }
+}
+
 static void tick_timers(uint32_t elapsed_ms)
 {
     const uint32_t count = g_erb.program.regions[ERB_REGION_TIMERS].count;

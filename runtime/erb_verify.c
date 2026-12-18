@@ -2770,6 +2770,11 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
                 || erb_function(program, extension)[ERB_FUNCTION_KIND_AT] != ERB_FUNCTION_KIND_TIMER)
                 BAD("TSTART function, repeat or timer table");
             break;
+        case ERB_OP_TSTOP:
+            if (!program->regions[ERB_REGION_TIMERS].present || operand_bx >= program->function_count
+                || erb_function(program, operand_bx)[ERB_FUNCTION_KIND_AT] != ERB_FUNCTION_KIND_TIMER)
+                BAD("TSTOP function or timer table");
+            break;
         case ERB_OP_ASTART:
         {
             uint32_t size;

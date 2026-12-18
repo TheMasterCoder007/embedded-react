@@ -29,6 +29,12 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B picks a screen by state with an early return, a `switch` or a constant table of components, such as
   `SCREENS[page]`.
 
+### Changed
+
+- Flow B starts a component again each time the branch it is in is shown, as React does: its state goes back to
+  its first values, its mount effects run, and its cleanups run when it closes.
+- Flow B packages are now format minor 33. Firmware built before this version does not load them.
+
 ### Fixed
 
 - Flow B reads a method's argument once, before the method runs, so a method that changes a field the argument

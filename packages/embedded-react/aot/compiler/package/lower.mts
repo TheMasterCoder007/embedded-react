@@ -75,7 +75,7 @@ import {
 } from '../ir/reads.mts';
 import {armedFlag} from '../ir/functions.mts';
 import {AnimationPlan, doneFunctions, startPressFade} from './animations.mts';
-import {Arena} from './arena.mts';
+import {Arena, NO_INITIAL} from './arena.mts';
 import {CallbackPlan} from './callbacks.mts';
 import {FunctionBuilder, OP} from './bytecode.mts';
 import {internedStates} from './enums.mts';
@@ -147,7 +147,13 @@ import type {IrStateDrivenVector} from '../ir/vectors.mts';
 import type {StateReads} from '../ir/reads.mts';
 import type {ResolvedOptions} from '../options.mts';
 import type {TextSpan} from '../style-text.mts';
-import type {ListState, Local, ScalarState, StateRecord} from '../types.mts';
+import type {
+  ListState,
+  Local,
+  MountScope,
+  ScalarState,
+  StateRecord,
+} from '../types.mts';
 import type {
   Program,
   ProgramBinding,
@@ -242,6 +248,22 @@ interface TreePlan {
   places: Map<IrNode, Within>;
 }
 
+/** A branch whose components own something, which starts again each time the branch is built. */
+interface Mount {
+  scope: MountScope;
+  branching: Branching;
+  /** The branches of its conditional it is built with, by number. */
+  alternatives: Set<number>;
+  /** 0 while it isn't built, 1 once it is, and 2 once its mount effects have run. */
+  state: Slot;
+  /** Its components' mount effects, in the order they run. */
+  effects: IrMountEffect[];
+  /** Their effects with a cleanup. */
+  cleanups: IrDepEffect[];
+  /** The timer functions their code starts. */
+  timers: string[];
+}
+
 /** A dep-driven effect's copy of one dep, and the type it is kept in. */
 interface DepCopy {
   slot: Slot;
@@ -256,6 +278,8 @@ interface EffectSlots {
   checksQueued: Slot | null;
   /** The next mount effect the update queues, plus one; 0 for none. */
   mountNext: Slot | null;
+  /** The mount effects the load runs: those outside every branch. */
+  mounts: IrMountEffect[];
 }
 
 /** Everything lowering one program shares. */
@@ -270,6 +294,8 @@ interface Lowering {
   rows: ProgramRow[];
   pools: Pool[];
   branchings: Branching[];
+  /** The branches whose components own something, each before those inside it. */
+  mounts: Mount[];
   /** The branch each node in one sits in. */
   places: Map<IrNode, Within>;
   /** The branch and row templates, after the root. */
@@ -290,8 +316,16 @@ interface Lowering {
   /** Toggled by the resize function, so the update sets again what reads the screen's size. */
   resized: Slot | null;
   effects: EffectSlots;
-  /** The function each dep-driven effect checks its deps in, and each mount effect's. */
-  effectFunctions: {checks: number[]; mounts: number[]};
+  /**
+   * The function each dep-driven effect checks its deps in, each mount effect's, and the ones a branch's mount
+   * effects and cleanups run in.
+   */
+  effectFunctions: {
+    checks: number[];
+    mounts: number[];
+    built: Map<Mount, number>;
+    destroyed: Map<Mount, number>;
+  };
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -694,6 +728,71 @@ function planTree(
 }
 
 /**
+ * The branches whose components own something: state, refs, animated values, effects or timers.
+ *
+ * @param app  The app.
+ * @param branchings  The tree's conditionals that build their branches, each before those in its branches.
+ * @param arena  Lays out each branch's slot.
+ *
+ * @returns The branches, each before those inside it.
+ */
+function planMounts(app: IrApp, branchings: Branching[], arena: Arena): Mount[] {
+  const {output} = app;
+  const mounts: Mount[] = [];
+  for (const branching of branchings) {
+    // A conditional that is another's branch shares its branching, so a scope may hold several of its branches.
+    const found = new Map<MountScope, Set<number>>();
+    const visit = (branch: IrBranch, scopes: MountScope[]): void => {
+      if (branch?.kind === 'conditional') {
+        const {scopes: own} = branch;
+        visit(branch.whenTrue, own ? [...scopes, own.whenTrue] : scopes);
+        visit(branch.whenFalse, own ? [...scopes, own.whenFalse] : scopes);
+        return;
+      }
+      if (!branch) {
+        return;
+      }
+      const alternative = branching.alternatives.indexOf(branch) + 1;
+      for (const scope of scopes) {
+        found.set(scope, (found.get(scope) ?? new Set()).add(alternative));
+      }
+    };
+    visit(branching.conditional, []);
+    for (const [scope, alternatives] of found) {
+      const effects = output.mountEffects.filter(
+        mountEffect => mountEffect.scope === scope,
+      );
+      const timers = output.timerFunctions.flatMap(timer =>
+        timer.scope === scope ? [timer.name] : [],
+      );
+      if (
+        !scope.states.length &&
+        !scope.refs.length &&
+        !scope.animations.length &&
+        !effects.length &&
+        !timers.length
+      ) {
+        continue;
+      }
+      mounts.push({
+        scope,
+        branching,
+        alternatives,
+        state: arena.slot(ValueType.int, 0),
+        effects,
+        cleanups: effects.flatMap(mountEffect =>
+          mountEffect.kind === 'depEffect' && mountEffect.effect.hasCleanup
+            ? [mountEffect.effect]
+            : [],
+        ),
+        timers,
+      });
+    }
+  }
+  return mounts;
+}
+
+/**
  * The siblings something goes before, in order: each branch until one that is always built when they are.
  *
  * @param after  The siblings after it.
@@ -754,6 +853,7 @@ function planSlots(
   | 'rows'
   | 'pools'
   | 'branchings'
+  | 'mounts'
   | 'places'
   | 'inputText'
   | 'textBuffers'
@@ -1102,6 +1202,7 @@ function planSlots(
     places: new Map(),
   };
   planTree(app.root, null, {pools, branchings, places}, arena);
+  const mounts = planMounts(app, branchings, arena);
   for (const placed of [...pools, ...branchings]) {
     placed.anchors = anchorsOf(placed.after, pools, branchings);
   }
@@ -1202,7 +1303,11 @@ function planSlots(
     output.timerFunctions.some(timer => timer.callback!.updatesState) ||
     output.storedCallbacks.some(stored => stored.callback!.updatesState) ||
     output.nativeEventHandlers.some(handler => handler.callback.updatesState) ||
-    output.mountEffects.some(mountUpdates) ||
+    output.mountEffects.some(
+      mountEffect =>
+        mountUpdates(mountEffect) ||
+        (mountEffect.kind === 'depEffect' && setsState(mountEffect.effect)),
+    ) ||
     output.dependencyEffects.some(setsState) ||
     completionsOf(app).some(completion => completion.updatesState);
   const requested = requestsUpdate
@@ -1230,13 +1335,14 @@ function planSlots(
     : null;
 
   // The mount effects run each dep-driven effect first, so its checks wait for the last of them.
+  const loadMounts = output.mountEffects.filter(
+    mountEffect => !mountEffect.scope,
+  );
   const checksQueued = output.dependencyEffects.length
-    ? arena.slot(ValueType.bool, 1)
+    ? arena.slot(ValueType.bool, loadMounts.length ? 1 : 0)
     : null;
   // The first mount effect is queued by the first pass.
-  const mountNext = output.mountEffects.length
-    ? arena.slot(ValueType.int, 1)
-    : null;
+  const mountNext = loadMounts.length ? arena.slot(ValueType.int, 1) : null;
 
   if (output.timerFunctions.length) {
     arena.timerTable(caps.maxTimers);
@@ -1246,6 +1352,11 @@ function planSlots(
   if (hasEffects) {
     arena.eventQueue(2 * output.dependencyEffects.length + 1);
   }
+  // A branch's mount effects wait once, and so do its cleanups.
+  arena.eventQueue(
+    mounts.filter(mount => mount.effects.length).length +
+      mounts.filter(mount => mount.cleanups.length).length,
+  );
 
   arena.layOut();
   return {
@@ -1255,6 +1366,7 @@ function planSlots(
     rows,
     pools,
     branchings,
+    mounts,
     places,
     inputText,
     textBuffers,
@@ -1262,7 +1374,7 @@ function planSlots(
     once,
     rowsPending,
     resized,
-    effects: {copies, checksQueued, mountNext},
+    effects: {copies, checksQueued, mountNext, mounts: loadMounts},
   };
 }
 
@@ -1889,6 +2001,203 @@ function whileBuilt(
 }
 
 /**
+ * Sets a slot back to the value it is loaded with.
+ *
+ * @param codegen  The function's codegen.
+ * @param slot  The slot.
+ * @param tables  The program's tables.
+ */
+function resetSlot(codegen: Codegen, slot: Slot, tables: ProgramTables): void {
+  const {builder} = codegen;
+  codegen.scoped(() => {
+    switch (slot.type) {
+      case ValueType.int:
+      case ValueType.bool:
+        setConstant(codegen, slot, slot.init);
+        break;
+      case ValueType.float: {
+        const value = builder.register('float');
+        builder.abx('LOADK', value.index, tables.constant32(slot.init));
+        builder.abx('SET32', value.index, slot.index);
+        break;
+      }
+      case ValueType.enum:
+        builder.abx(
+          'SET32',
+          codegen.enumValue(slot.aux, slot.init).index,
+          slot.index,
+        );
+        break;
+      case ValueType.int64: {
+        const value = builder.register('int64');
+        builder.abx(
+          'LOADK64',
+          value.index,
+          slot.init === NO_INITIAL ? tables.constant64(0n) : slot.init,
+        );
+        builder.abx('SET64', value.index, slot.index);
+        break;
+      }
+      case ValueType.string: {
+        const value = builder.register('string');
+        builder.abx(
+          'LOADS',
+          value.index,
+          slot.init === NO_INITIAL ? tables.string('') : slot.init,
+        );
+        builder.abx('SETS', value.index, slot.index);
+        break;
+      }
+    }
+  });
+}
+
+/**
+ * Starts what a branch's components own again: their state, lists and refs as the load leaves them.
+ *
+ * @param codegen  The update function's codegen.
+ * @param mount  The branch.
+ * @param lowering  The program being lowered.
+ */
+function resetMount(codegen: Codegen, mount: Mount, lowering: Lowering): void {
+  const {builder} = codegen;
+  const {slots} = lowering;
+  for (const state of mount.scope.states) {
+    if (state.kind === 'list') {
+      const pool = slots.lists.get(state);
+      // A list worked out from others is filled by the update.
+      if (!pool || state.derived || state.constant || state.handlerSplit) {
+        continue;
+      }
+      builder.abx('CLEAR', 0, pool.slot.index);
+      appendInitialItems(state, codegen, lowering);
+      continue;
+    }
+    const slot = slots.states.get(state);
+    if (!slot || state.host || state.worked || state.field) {
+      continue;
+    }
+    const {bootInitial} = state;
+    if (bootInitial) {
+      codegen.scoped(() =>
+        codegen.set(
+          slot,
+          codegen.value({
+            kind: 'boot',
+            slot: bootInitial,
+            type: bootInitial.type,
+          }),
+        ),
+      );
+    } else {
+      resetSlot(codegen, slot, slots.tables);
+    }
+  }
+  for (const ref of mount.scope.refs) {
+    const slot = ref.kind === 'value' ? slots.refs.get(ref) : undefined;
+    if (slot) {
+      resetSlot(codegen, slot, slots.tables);
+    }
+  }
+}
+
+/**
+ * Starts the branches a conditional's branch is built with, before it is built: what their components own is set
+ * back, and their mount effects wait for the pass to end.
+ *
+ * @param codegen  The update function's codegen.
+ * @param branching  The conditional.
+ * @param alternative  The branch being built.
+ * @param lowering  The program being lowered.
+ */
+function startMounts(
+  codegen: Codegen,
+  branching: Branching,
+  alternative: number,
+  lowering: Lowering,
+): void {
+  const {builder} = codegen;
+  for (const mount of lowering.mounts) {
+    if (mount.branching !== branching || !mount.alternatives.has(alternative)) {
+      continue;
+    }
+    // One that holds the branch built before goes on as it is.
+    const going = builder.label();
+    codegen.scoped(() =>
+      builder.branch('JT', going, codegen.truthy(codegen.get(mount.state))),
+    );
+    resetMount(codegen, mount, lowering);
+    const effects = lowering.effectFunctions.built.get(mount);
+    setConstant(codegen, mount.state, effects === undefined ? 2 : 1);
+    if (effects !== undefined) {
+      builder.abx('EFFECT', 0, effects);
+    }
+    builder.place(going);
+  }
+}
+
+/**
+ * Ends the branches that go with a conditional's branch as it is destroyed: their cleanups wait for the pass to
+ * end, and their timers and animations stop.
+ *
+ * @param codegen  The update function's codegen.
+ * @param branching  The conditional.
+ * @param choice  The branch its tests pick now.
+ * @param lowering  The program being lowered.
+ */
+function endMounts(
+  codegen: Codegen,
+  branching: Branching,
+  choice: Register,
+  lowering: Lowering,
+): void {
+  const {builder} = codegen;
+  const {slots} = lowering;
+  for (const mount of lowering.mounts) {
+    const own = mount.branching === branching;
+    if (!own && !branching.nested.includes(mount.branching)) {
+      continue;
+    }
+    const kept = builder.label();
+    codegen.scoped(() => {
+      builder.branch('JF', kept, codegen.truthy(codegen.get(mount.state)));
+      // One that holds the branch picked now goes on.
+      if (own) {
+        for (const alternative of mount.alternatives) {
+          builder.branch(
+            'JT',
+            kept,
+            codegen.same(choice, codegen.load('int', alternative)),
+          );
+        }
+      }
+    });
+    setConstant(codegen, mount.state, 0);
+    const cleanups = lowering.effectFunctions.destroyed.get(mount);
+    if (cleanups !== undefined) {
+      builder.abx('EFFECT', 0, cleanups);
+    }
+    for (const timer of mount.timers) {
+      builder.abx('TSTOP', 0, slots.timerFunctions.get(timer)!);
+    }
+    // Setting an animated value ends what animates it.
+    for (const animation of mount.scope.animations) {
+      const value = slots.animations.values.get(animation.slotName);
+      if (value) {
+        codegen.scoped(() =>
+          builder.abx(
+            'AVSET',
+            codegen.load('float', animation.initial).index,
+            value.index,
+          ),
+        );
+      }
+    }
+    builder.place(kept);
+  }
+}
+
+/**
  * The branch a conditional's tests pick: its number, or 0 for one that builds nothing.
  *
  * @param codegen  The function's codegen.
@@ -2107,14 +2416,12 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
       builder.branch('JF', kept, codegen.truthy(built));
       whenRead(conditionalReads(branching.conditional), () =>
         codegen.scoped(() => {
-          builder.branch(
-            'JT',
-            kept,
-            codegen.same(picked(codegen, branching), built),
-          );
+          const choice = picked(codegen, branching);
+          builder.branch('JT', kept, codegen.same(choice, built));
           const root = builder.register('node');
           builder.abx('GET64', root.index, branching.root.index);
           builder.abc('DESTROY', root.index);
+          endMounts(codegen, branching, choice, lowering);
           for (const each of [branching, ...branching.nested]) {
             setConstant(codegen, each.built, 0);
           }
@@ -2220,6 +2527,7 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
               other,
               codegen.same(choice, codegen.load('int', alternative)),
             );
+            startMounts(codegen, branching, alternative, lowering);
             const parent = nodeHandle(codegen, branching.parent, lowering);
             const root = builder.register('node');
             buildBefore(codegen, parent, branching.anchors, lowering, before =>
@@ -2280,10 +2588,9 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
   // The first mount effect, then each one after a mount effect that set state.
   if (mountNext) {
     const {mounts} = lowering.effectFunctions;
-    const queued = output.mountEffects.flatMap((_, index) =>
-      index === 0 || mountUpdates(output.mountEffects[index - 1])
-        ? [index]
-        : [],
+    const loadMounts = lowering.effects.mounts;
+    const queued = loadMounts.flatMap((_, index) =>
+      index === 0 || mountUpdates(loadMounts[index - 1]) ? [index] : [],
     );
     for (const index of queued) {
       codegen.scoped(() => {
@@ -2778,20 +3085,36 @@ function runEffect(
   codegen: Codegen,
   lowering: Lowering,
 ): void {
-  const {builder} = codegen;
-  if (effect.hasCleanup) {
-    const armed = lowering.slots.armed.get(armedFlag(effect.id))!;
-    const skip = builder.label();
-    codegen.scoped(() => {
-      const flag = builder.register('bool');
-      builder.abx('GET32', flag.index, armed.index);
-      builder.branch('JF', skip, flag);
-    });
-    setConstant(codegen, armed, 0);
-    codegen.body(effect.cleanup ?? []);
-    builder.place(skip);
-  }
+  runCleanup(effect, codegen, lowering);
   codegen.body(effect.body);
+}
+
+/**
+ * An effect's cleanup, if its last run reached it.
+ *
+ * @param effect  The effect.
+ * @param codegen  The function's codegen.
+ * @param lowering  The program being lowered.
+ */
+function runCleanup(
+  effect: IrDepEffect,
+  codegen: Codegen,
+  lowering: Lowering,
+): void {
+  const {builder} = codegen;
+  if (!effect.hasCleanup) {
+    return;
+  }
+  const armed = lowering.slots.armed.get(armedFlag(effect.id))!;
+  const skip = builder.label();
+  codegen.scoped(() => {
+    const flag = builder.register('bool');
+    builder.abx('GET32', flag.index, armed.index);
+    builder.branch('JF', skip, flag);
+  });
+  setConstant(codegen, armed, 0);
+  codegen.body(effect.cleanup ?? []);
+  builder.place(skip);
 }
 
 /**
@@ -2820,6 +3143,17 @@ function checkedEffect(
   if (effect === lowering.app.output.dependencyEffects[0]) {
     setConstant(codegen, lowering.effects.checksQueued!, 0);
   }
+  // One in a branch waits for the branch's mount effects, which run it first, and stops when it is destroyed.
+  const mount = lowering.mounts.find(each => each.scope === effect.scope);
+  if (mount) {
+    codegen.scoped(() =>
+      builder.branch(
+        'JF',
+        end,
+        codegen.same(codegen.get(mount.state), codegen.load('int', 2)),
+      ),
+    );
+  }
   const changed = builder.register('bool');
   builder.abx('LOADI', changed.index, 0);
   effect.dependencies.forEach((dependency, index) => {
@@ -2844,33 +3178,32 @@ function checkedEffect(
 }
 
 /**
- * The function a mount effect runs in, after the first update. One that set
- * state has the next pass queue the mount effect after it; any other queues it itself.
+ * A mount effect's run: its body, then for a dep-driven one a copy of each dep.
  *
- * @param index  The mount effect's place in the order.
+ * @param mount  The mount effect.
+ * @param builder  The function it runs in.
  * @param lowering  The program being lowered.
  *
- * @returns The function.
+ * @returns The codegen it was lowered with, for what the function does next.
  */
-function mountEffect(index: number, lowering: Lowering): ProgramFunction {
+function runMountEffect(
+  mount: IrMountEffect,
+  builder: FunctionBuilder,
+  lowering: Lowering,
+): Codegen {
   const {output} = lowering.app;
-  const mount = output.mountEffects[index];
-  const builder = new FunctionBuilder(
-    FunctionKind.effect,
-    `mount effect ${index}`,
-  );
   const end = builder.label();
   const codegen = new Codegen(builder, lowering.slots, {onReturn: end});
   switch (mount.kind) {
     case 'inline':
-      codegen.statements(mount.callback.body);
+      codegen.body(mount.callback.body);
       break;
     case 'call': {
       const called = output.effectFunctions.find(
         effectFunction =>
           effectFunction.kind === 'mount' && effectFunction.name === mount.name,
       );
-      codegen.statements(called?.kind === 'mount' ? called.body : []);
+      codegen.body(called?.kind === 'mount' ? called.body : []);
       break;
     }
     case 'depEffect':
@@ -2881,7 +3214,7 @@ function mountEffect(index: number, lowering: Lowering): ProgramFunction {
 
   // A dep-driven effect keeps a copy of each dep, taken after it ran.
   if (mount.kind === 'depEffect') {
-    const copies = lowering.effects.copies.get(mount.effect)!;
+    const copies = lowering.effects.copies.get(mount.effect) ?? [];
     mount.effect.dependencies.forEach((dependency, dependencyIndex) =>
       codegen.scoped(() =>
         codegen.set(
@@ -2891,8 +3224,86 @@ function mountEffect(index: number, lowering: Lowering): ProgramFunction {
       ),
     );
   }
+  return codegen;
+}
 
-  const hasNext = index + 1 < output.mountEffects.length;
+/**
+ * The function a branch's mount effects run in, each time the branch is built.
+ *
+ * @param mount  The branch.
+ * @param lowering  The program being lowered.
+ *
+ * @returns The function.
+ */
+function builtEffects(mount: Mount, lowering: Lowering): ProgramFunction {
+  const builder = new FunctionBuilder(FunctionKind.effect, 'a branch built');
+  let codegen = new Codegen(builder, lowering.slots);
+  for (const effect of mount.effects) {
+    const checkpoint = builder.checkpoint();
+    codegen = runMountEffect(effect, builder, lowering);
+    builder.release(checkpoint);
+  }
+  if (
+    mount.effects.some(
+      effect =>
+        mountUpdates(effect) ||
+        (effect.kind === 'depEffect' && setsState(effect.effect)),
+    )
+  ) {
+    requestUpdate(codegen, lowering);
+  }
+  // Its dep-driven effects check their deps from here on, unless it was destroyed while this waited.
+  const end = builder.label();
+  codegen.scoped(() =>
+    builder.branch('JF', end, codegen.truthy(codegen.get(mount.state))),
+  );
+  setConstant(codegen, mount.state, 2);
+  builder.place(end);
+  return builder.finish();
+}
+
+/**
+ * The function a branch's cleanups run in, once the branch is destroyed: each effect's whose last run reached it.
+ *
+ * @param mount  The branch.
+ * @param lowering  The program being lowered.
+ *
+ * @returns The function.
+ */
+function destroyedEffects(mount: Mount, lowering: Lowering): ProgramFunction {
+  const builder = new FunctionBuilder(
+    FunctionKind.effect,
+    'a branch destroyed',
+  );
+  const codegen = new Codegen(builder, lowering.slots);
+  for (const effect of mount.cleanups) {
+    codegen.scoped(() => runCleanup(effect, codegen, lowering));
+  }
+  if (mount.cleanups.some(setsState)) {
+    requestUpdate(codegen, lowering);
+  }
+  return builder.finish();
+}
+
+/**
+ * The function a mount effect runs in, after the first update. One that set
+ * state has the next pass queue the mount effect after it; any other queues it itself.
+ *
+ * @param index  The mount effect's place in the order.
+ * @param lowering  The program being lowered.
+ *
+ * @returns The function.
+ */
+function mountEffect(index: number, lowering: Lowering): ProgramFunction {
+  const loadMounts = lowering.effects.mounts;
+  const mount = loadMounts[index];
+  const builder = new FunctionBuilder(
+    FunctionKind.effect,
+    `mount effect ${index}`,
+  );
+  const codegen = runMountEffect(mount, builder, lowering);
+
+  const hasNext = index + 1 < loadMounts.length;
   if (mountUpdates(mount)) {
     requestUpdate(codegen, lowering);
     if (hasNext) {
@@ -3198,7 +3609,12 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
     handlers: new Map(),
     bindings: [],
     templates: [],
-    effectFunctions: {checks: [], mounts: []},
+    effectFunctions: {
+      checks: [],
+      mounts: [],
+      built: new Map(),
+      destroyed: new Map(),
+    },
   };
   const {output} = app;
 
@@ -3287,7 +3703,17 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
   }
   lowering.effectFunctions = {
     checks: output.dependencyEffects.map(() => next++),
-    mounts: output.mountEffects.map(() => next++),
+    mounts: lowering.effects.mounts.map(() => next++),
+    built: new Map(
+      lowering.mounts
+        .filter(mount => mount.effects.length)
+        .map(mount => [mount, next++]),
+    ),
+    destroyed: new Map(
+      lowering.mounts
+        .filter(mount => mount.cleanups.length)
+        .map(mount => [mount, next++]),
+    ),
   };
   // Then the animations' done functions, and the completions they and the rest call, after every caller.
   const {animations} = lowering.slots;
@@ -3301,7 +3727,13 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
     ),
     ...subscribed.map(handlers => nativeEventBody(handlers, lowering)),
     ...output.dependencyEffects.map(effect => checkedEffect(effect, lowering)),
-    ...output.mountEffects.map((_, index) => mountEffect(index, lowering)),
+    ...lowering.effects.mounts.map((_, index) => mountEffect(index, lowering)),
+    ...[...lowering.effectFunctions.built.keys()].map(mount =>
+      builtEffects(mount, lowering),
+    ),
+    ...[...lowering.effectFunctions.destroyed.keys()].map(mount =>
+      destroyedEffects(mount, lowering),
+    ),
     ...doneFunctions(
       animations,
       builder => new Codegen(builder, lowering.slots),

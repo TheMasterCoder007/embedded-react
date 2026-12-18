@@ -43,9 +43,12 @@ while the code that breaks it is still one line.
   write `count > 0 && <El/>`.
 - A state-driven `&&` or ternary builds the branch it picks and destroys it when another is picked,
   so the package needs nodes for the largest set shown at once. To keep a small branch that flips
-  often built, write `<El visible={cond}/>` instead. In a list row, every branch is built with the
-  row and toggled. The state of a component in a branch is kept while the branch is gone,
-  where React starts it again, and its mount effects run once, when the app starts.
+  often built, write `<El visible={cond}/>` instead. A component in a branch starts again each time the
+  branch is built, as React mounts it: its state, refs, lists and animated values go back to their first values and
+  its mount effects run. When the branch is destroyed its effects' cleanups run, and the timers and animations it
+  started stop, whether or not a cleanup clears them. A branch inside a branch does the same on its own.
+  In a list row, every branch is built with the row and toggled, so a component in one keeps its state while it
+  is hidden, and its mount effects run once, when the app starts.
   `updateVector` can't draw on a node in a branch, and `scrollTo` can't scroll one.
 - An app can be split across files. The compiler follows `App`'s relative imports of `.ts`, `.tsx`, `.js` and
   `.jsx` files, and theirs: components, custom hooks, helpers and constants compile as if they were written in

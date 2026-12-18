@@ -18,7 +18,7 @@
  - Imports
  ---------------------------------------------------------------------------------------------------------------------*/
 
-import type {SlotKind} from '../types.mts';
+import type {MountScope, SlotKind} from '../types.mts';
 import type {
   IrCompletion,
   IrCompletionWait,
@@ -65,6 +65,8 @@ export type IrHandler =
 export interface IrTimerFunction {
   name: string;
   callback: IrCallback | null;
+  /** The branch its component is built with: its timers stop when the branch is destroyed. */
+  scope?: MountScope | null;
 }
 
 /** A native event an app subscribes to, as the firmware registers it. */
@@ -123,6 +125,8 @@ export interface IrDepEffect {
   hasCleanup: boolean;
   /** The cleanup, `effect_<id>_cleanup()`, once lowered. */
   cleanup: IrStmt[] | null;
+  /** The branch its component is built with: it runs only while the branch is built. */
+  scope?: MountScope | null;
 }
 
 /** A function an effect runs in, in the order the effects lower. */
@@ -132,12 +136,16 @@ export type IrEffectFunction =
   /** A mount-once effect with an early `return`, which needs a function of its own. */
   | {kind: 'mount'; name: string; body: IrStmt[]};
 
-/** What the build runs, once, after the first update. */
-export type IrMountEffect =
+/**
+ * What the build runs, once, after the first update. One of a component in a branch runs each time the branch is
+ * built instead.
+ */
+export type IrMountEffect = {scope?: MountScope | null} & (
   | {kind: 'inline'; callback: IrCallback}
   | {kind: 'call'; name: string; updatesState: boolean}
   /** Runs a dep-driven effect and keeps a copy of each dep. */
-  | {kind: 'depEffect'; effect: IrDepEffect};
+  | {kind: 'depEffect'; effect: IrDepEffect}
+);
 
 /** A variable that effects and animation chains keep between calls. */
 export type IrStaticDecl =

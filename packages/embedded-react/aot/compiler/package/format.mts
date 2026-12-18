@@ -26,7 +26,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 export const FORMAT_MAJOR = 1;
-export const FORMAT_MINOR = 32;
+export const FORMAT_MINOR = 33;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
 export const ENGINE_ABI = 12;
@@ -519,6 +519,7 @@ export const OPCODES: readonly OpcodeInfo[] = [
   ['SCROLLE', 'abc', 1],
   ['LOADFN', 'abx', 2],
   ['CALLI', 'abc', 2],
+  ['TSTOP', 'abx', 1],
 ];
 
 /*----------------------------------------------------------------------------------------------------------------------

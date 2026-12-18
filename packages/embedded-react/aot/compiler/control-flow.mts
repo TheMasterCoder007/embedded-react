@@ -84,6 +84,7 @@ import type {
   FunctionProp,
   ListState,
   Local,
+  MountScope,
   Scope,
   StateTable,
 } from './types.mts';
@@ -694,9 +695,20 @@ function expandComponent(
   output.childRefs.push(...childRefs.values());
   output.childAnimations.push(...childAnimations.values());
 
+  // In a branch a conditional builds, they start again each time it is built.
+  const mountScope = environment.scope;
+  if (mountScope) {
+    if (childState !== state) {
+      mountScope.states.push(...childState.byName.values());
+    }
+    mountScope.refs.push(...childRefs.values());
+    mountScope.animations.push(...childAnimations.values());
+  }
+
   // The child's expression environment: the caller's, with every name-keyed table replaced by the child's.
   const childEnvironment: Env = {
     ...environment,
+    owner: mountScope ?? null,
     constants: childScope,
     locals: childLocals,
     children,
@@ -800,7 +812,12 @@ export function emitProvider(
           only,
           slot.scope,
           output,
-          {...slot.environment, providers: provided.providers},
+          {
+            ...slot.environment,
+            providers: provided.providers,
+            mounted: environment.mounted,
+            scope: environment.scope,
+          },
           state,
           options,
         ),
@@ -1106,6 +1123,20 @@ const mountedWhile = (environment: Env, test: IrExpr): IrExpr =>
     : test;
 
 /**
+ * A new branch inside whatever its surroundings are built with.
+ *
+ * @param environment  The environment around the conditional.
+ *
+ * @returns The branch's scope.
+ */
+const mountScopeIn = (environment: Env): MountScope => ({
+  parent: environment.scope ?? null,
+  states: [],
+  refs: [],
+  animations: [],
+});
+
+/**
  * Whether a folded child value renders nothing, as React treats it: false, null, undefined and the empty string.
  *
  * @param value  The folded value.
@@ -1242,10 +1273,18 @@ function lowerBranch(
       toggle ? {kind: 'condition', test, negate, within} : null;
     // A test on a tagged object's tag narrows the fields each branch can read.
     const narrowing = narrowOn(testNode, environment);
+    // A branch that is built and destroyed owns what the components in it keep.
+    const scopes = toggle
+      ? undefined
+      : {
+          whenTrue: mountScopeIn(environment),
+          whenFalse: mountScopeIn(environment),
+        };
     return {
       kind: 'conditional',
       test,
       toggle,
+      ...(scopes && {scopes}),
       whenTrue: lowerBranch(
         whenTrue,
         narrowedScope(scope, narrowing.whenTrue),
@@ -1253,6 +1292,7 @@ function lowerBranch(
         {
           ...narrowed(environment, narrowing.whenTrue),
           mounted: mountedWhile(environment, test),
+          scope: scopes?.whenTrue ?? environment.scope,
         },
         state,
         shown(false),
@@ -1270,6 +1310,7 @@ function lowerBranch(
                 operand: test,
                 type: BOOL,
               }),
+              scope: scopes?.whenFalse ?? environment.scope,
             },
             state,
             shown(true),
@@ -1380,7 +1421,12 @@ export function emitChildren(
             slot.nodes,
             slot.scope,
             output,
-            {...slot.environment, providers: environment.providers},
+            {
+              ...slot.environment,
+              providers: environment.providers,
+              mounted: environment.mounted,
+              scope: environment.scope,
+            },
             state,
           ),
         ),
