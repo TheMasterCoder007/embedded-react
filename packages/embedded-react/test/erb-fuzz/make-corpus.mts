@@ -60,7 +60,7 @@ const SEEDS: Seed[] = [
   },
   {
     name: 'thermostat',
-    file: join(ROOT, 'demos/thermostat/App.jsx'),
+    file: join(ROOT, 'demos/thermostat/App.tsx'),
   },
 ];
 

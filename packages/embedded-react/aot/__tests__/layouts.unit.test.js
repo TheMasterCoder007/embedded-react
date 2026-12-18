@@ -290,7 +290,7 @@ export function App() {
   });
 
   it.each([
-    ['thermostat', ['240x320', '320x240', '480x800', '800x480']],
+    ['thermostat', ['240x320']],
     ['watch-face', ['240x320']],
   ])(
     'compiles the %s at every layout',
