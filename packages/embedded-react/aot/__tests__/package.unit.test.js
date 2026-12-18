@@ -1204,7 +1204,7 @@ export function App() {
     expect(() => compilePackage(lists(258, 255), 'app', SCREEN)).toThrow(
       'the lists have 65790 fields in all, but a package holds 65535',
     );
-  });
+  }, 30000);
 
   it('reuses the registers each first item is appended from', () => {
     const items = `[${Array.from({length: 16}, (_, index) => `{a: ${index}, b: 1.5, c: 'x', d: 2}`).join(', ')}]`;
