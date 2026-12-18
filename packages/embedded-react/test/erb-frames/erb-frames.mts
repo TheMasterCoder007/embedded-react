@@ -1091,6 +1091,28 @@ const SCENARIOS: Scenario[] = [
     taps: '32,104 32,104 136,20 136,20',
     flowA: true,
   },
+  // A part its panel's mount effect closes in the update that built both: its effect ran, then its cleanup.
+  {
+    name: 'remount-late',
+    file: fixture('remount-late'),
+    screen: PORTRAIT,
+    taps: '32,20 ~300',
+    flowA: true,
+  },
+  // The same with nothing cleared: the interval the part started late is stopped, so no ticks.
+  {
+    name: 'remount-late-timer',
+    file: fixture('remount-late-timer'),
+    screen: PORTRAIT,
+    taps: '32,20 ~300',
+  },
+  // The part shown again after that slides and ticks, to the 3 it counts to.
+  {
+    name: 'remount-late-timer-again',
+    file: fixture('remount-late-timer'),
+    screen: PORTRAIT,
+    taps: '32,20 ~300 32,48 ~500',
+  },
   // Plain consts worked out from state, read in text, a style, an `&&`, a handler, an effect and a child.
   {
     name: 'render-constants',

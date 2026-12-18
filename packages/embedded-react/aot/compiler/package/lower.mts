@@ -736,7 +736,11 @@ function planTree(
  *
  * @returns The branches, each before those inside it.
  */
-function planMounts(app: IrApp, branchings: Branching[], arena: Arena): Mount[] {
+function planMounts(
+  app: IrApp,
+  branchings: Branching[],
+  arena: Arena,
+): Mount[] {
   const {output} = app;
   const mounts: Mount[] = [];
   for (const branching of branchings) {
@@ -1352,10 +1356,10 @@ function planSlots(
   if (hasEffects) {
     arena.eventQueue(2 * output.dependencyEffects.length + 1);
   }
-  // A branch's mount effects wait once, and so do its cleanups.
+  // A branch's mount effects wait once, and so does what ends it.
   arena.eventQueue(
     mounts.filter(mount => mount.effects.length).length +
-      mounts.filter(mount => mount.cleanups.length).length,
+      mounts.filter(endsLater).length,
   );
 
   arena.layOut();
@@ -2137,8 +2141,8 @@ function startMounts(
 }
 
 /**
- * Ends the branches that go with a conditional's branch as it is destroyed: their cleanups wait for the pass to
- * end, and their timers and animations stop.
+ * Ends the branches that go with a conditional's branch as it is destroyed: their cleanups, and the stop of their
+ * timers and animations, wait for the pass to end.
  *
  * @param codegen  The update function's codegen.
  * @param branching  The conditional.
@@ -2152,7 +2156,6 @@ function endMounts(
   lowering: Lowering,
 ): void {
   const {builder} = codegen;
-  const {slots} = lowering;
   for (const mount of lowering.mounts) {
     const own = mount.branching === branching;
     if (!own && !branching.nested.includes(mount.branching)) {
@@ -2173,25 +2176,9 @@ function endMounts(
       }
     });
     setConstant(codegen, mount.state, 0);
-    const cleanups = lowering.effectFunctions.destroyed.get(mount);
-    if (cleanups !== undefined) {
-      builder.abx('EFFECT', 0, cleanups);
-    }
-    for (const timer of mount.timers) {
-      builder.abx('TSTOP', 0, slots.timerFunctions.get(timer)!);
-    }
-    // Setting an animated value ends what animates it.
-    for (const animation of mount.scope.animations) {
-      const value = slots.animations.values.get(animation.slotName);
-      if (value) {
-        codegen.scoped(() =>
-          builder.abx(
-            'AVSET',
-            codegen.load('float', animation.initial).index,
-            value.index,
-          ),
-        );
-      }
+    const ended = lowering.effectFunctions.destroyed.get(mount);
+    if (ended !== undefined) {
+      builder.abx('EFFECT', 0, ended);
     }
     builder.place(kept);
   }
@@ -3263,7 +3250,24 @@ function builtEffects(mount: Mount, lowering: Lowering): ProgramFunction {
 }
 
 /**
- * The function a branch's cleanups run in, once the branch is destroyed: each effect's whose last run reached it.
+ * Whether a destroyed branch has anything to end: a cleanup to run, or a timer or an animation to stop.
+ *
+ * @param mount  The branch.
+ *
+ * @returns True when it has.
+ */
+function endsLater(mount: Mount): boolean {
+  return (
+    mount.cleanups.length > 0 ||
+    mount.timers.length > 0 ||
+    mount.scope.animations.length > 0
+  );
+}
+
+/**
+ * The function a destroyed branch ends in: the cleanup of each effect whose last run reached it, then its timers
+ * and animations stopped. It waits in line behind the branch's mount effects, so what they start is stopped too
+ * when the branch is destroyed before they run.
  *
  * @param mount  The branch.
  * @param lowering  The program being lowered.
@@ -3278,6 +3282,22 @@ function destroyedEffects(mount: Mount, lowering: Lowering): ProgramFunction {
   const codegen = new Codegen(builder, lowering.slots);
   for (const effect of mount.cleanups) {
     codegen.scoped(() => runCleanup(effect, codegen, lowering));
+  }
+  for (const timer of mount.timers) {
+    builder.abx('TSTOP', 0, lowering.slots.timerFunctions.get(timer)!);
+  }
+  // Setting an animated value ends what animates it.
+  for (const animation of mount.scope.animations) {
+    const value = lowering.slots.animations.values.get(animation.slotName);
+    if (value) {
+      codegen.scoped(() =>
+        builder.abx(
+          'AVSET',
+          codegen.load('float', animation.initial).index,
+          value.index,
+        ),
+      );
+    }
   }
   if (mount.cleanups.some(setsState)) {
     requestUpdate(codegen, lowering);
@@ -3710,9 +3730,7 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
         .map(mount => [mount, next++]),
     ),
     destroyed: new Map(
-      lowering.mounts
-        .filter(mount => mount.cleanups.length)
-        .map(mount => [mount, next++]),
+      lowering.mounts.filter(endsLater).map(mount => [mount, next++]),
     ),
   };
   // Then the animations' done functions, and the completions they and the rest call, after every caller.

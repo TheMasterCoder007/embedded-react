@@ -207,8 +207,10 @@ A conditional in a list row is built with its row instead, every branch toggled 
 and animated values, their effects, and the timers their code starts. A branch that owns something has an int slot:
 0 while it isn't built, 1 once it is, and 2 once its mount effects have run. Before the update `BUILD`s the branch it
 sets those slots back to the values they load with and queues the branch's mount effects, one function for all of
-them. As it `DESTROY`s the branch it queues the cleanups whose effects ran, again one function, stops the branch's
-timers with `TSTOP` and sets its animated values back, which ends what animates them. A dep-driven effect in a
+them. As it `DESTROY`s the branch it queues one function that ends it: the cleanups whose effects ran, then the
+branch's timers stopped with `TSTOP` and its animated values set back, which ends what animates them. That function
+waits in line behind the mount effects, so a branch destroyed before they ran still runs them, then ends what they
+started. A dep-driven effect in a
 branch checks its deps only while the slot holds 2, so it runs first from the mount effects and never while its
 component is gone. Two branches of one conditional that sit in the same outer branch share that branch's slot, so
 what a component around them owns is kept while the conditional swaps them. A component in a list row is built once
