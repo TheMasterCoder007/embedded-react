@@ -849,6 +849,37 @@ const SCENARIOS: Scenario[] = [
     taps: '84,48 84,48 136,48 ~250',
     flowA: true,
   },
+  // Setters that read their value twice. Buttons: flip, add, next, for an object and then a class instance.
+  {
+    name: 'setter-arguments',
+    file: fixture('setter-arguments'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The object flipped on, then the instance: each setter sees true both times, so last is 1.
+  {
+    name: 'setter-arguments-flip',
+    file: fixture('setter-arguments'),
+    screen: PORTRAIT,
+    taps: '32,20 32,48',
+    flowA: true,
+  },
+  // 2 added twice to the object and once to the instance: last is twice the total.
+  {
+    name: 'setter-arguments-add',
+    file: fixture('setter-arguments'),
+    screen: PORTRAIT,
+    taps: '84,20 84,20 84,48',
+    flowA: true,
+  },
+  // The total set from a method that counts its calls: one step a press.
+  {
+    name: 'setter-arguments-next',
+    file: fixture('setter-arguments'),
+    screen: PORTRAIT,
+    taps: '136,20 136,48 136,48',
+    flowA: true,
+  },
   // States that start from a settings service's fields, getter and methods, as a prop, through a context and directly.
   {
     name: 'state-from-instance',

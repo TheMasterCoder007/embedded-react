@@ -2221,7 +2221,7 @@ function inlineReducer(
 }
 
 /**
- * Whether an expression reads what changes at once: a field, or a ref's `current`.
+ * Whether an expression reads what changes at once: a field, a ref's `current`, or what a getter or a method gives.
  *
  * @param node  The expression.
  *
@@ -2235,6 +2235,14 @@ function readsChanging(node: t.Node): boolean {
     !node.computed &&
     node.property.type === 'Identifier' &&
     node.property.name === 'current'
+  ) {
+    return true;
+  }
+  // A getter or a method may read any field, and a method may set one.
+  if (
+    node.type === 'CallExpression' &&
+    node.callee.type === 'Identifier' &&
+    methodOf(node.callee.name) !== undefined
   ) {
     return true;
   }
