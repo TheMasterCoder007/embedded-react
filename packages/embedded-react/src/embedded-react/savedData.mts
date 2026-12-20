@@ -74,12 +74,38 @@ const SIGNATURES = {
 
 const STORE_PREFIX = 'savedData:';
 
+// The most bytes of UTF-8 a saved string holds.
+const MAX_STRING_BYTES = 255;
+
+// A string cut to the bytes a field holds, at a whole character.
+function cutToFit(text: string): string {
+  let bytes = 0;
+  let index = 0;
+  while (index < text.length) {
+    const codePoint = text.codePointAt(index) as number;
+    const size =
+      codePoint < 0x80
+        ? 1
+        : codePoint < 0x800
+          ? 2
+          : codePoint < 0x10000
+            ? 3
+            : 4;
+    if (bytes + size > MAX_STRING_BYTES) {
+      return text.slice(0, index);
+    }
+    bytes += size;
+    index += codePoint > 0xffff ? 2 : 1;
+  }
+  return text;
+}
+
 // What a value becomes in its field: as Flow B's slot keeps it.
 const CONVERSIONS: Record<TypeCode, (value: unknown) => Value> = {
   i: value => Math.trunc(Number(value)) | 0,
   f: value => Math.fround(Number(value)),
   b: value => !!value,
-  s: value => String(value),
+  s: value => cutToFit(String(value)),
 };
 
 // How to put each saved data back to its defaults.

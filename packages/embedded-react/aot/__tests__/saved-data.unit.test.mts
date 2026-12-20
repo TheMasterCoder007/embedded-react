@@ -249,6 +249,23 @@ describe('saved data', () => {
     });
   });
 
+  describe('a state without a setter', () => {
+    it('is given a setter name nothing in reach has', () => {
+      const source =
+        HEAD +
+        DATA +
+        'const set$level = 1;\n' +
+        'export function App() {\n' +
+        '  const set$level$ = 2;\n' +
+        '  const [level] = useState(Saved.brightness);\n' +
+        '  const [other] = useState(Saved.brightness + set$level + set$level$);\n' +
+        '  return <View><Text>{level}{other}</Text></View>;\n}\n';
+      const lowered = lower(source);
+      expect(lowered.output.mountEffects).toHaveLength(2);
+      compiles(source);
+    });
+  });
+
   // Every way the saved data can be named, hidden and used.
   describe('by source, shadow and use', () => {
     const SOURCES: Record<
@@ -461,6 +478,28 @@ describe('saved data', () => {
           'the saved field brightness is used at module level',
         );
       }
+    });
+
+    it("an app name that is the storage module's own", () => {
+      for (const use of [
+        'const __erStorage = 1;\n',
+        'function __erStorage() { return 1; }\n',
+        'function twice(__erStorage: number) { return __erStorage * 2; }\n',
+      ]) {
+        expect(
+          failure(appOf(DATA + use, 'setShown(Saved.brightness);')),
+        ).toContain(
+          'the name __erStorage is the one saved data reads the storage module by',
+        );
+      }
+      // An app without saved data keeps the name.
+      expect(() =>
+        compilePackage(
+          appOf('const __erStorage = 1;\n', 'setShown(__erStorage);'),
+          'app',
+          OPTIONS,
+        ),
+      ).not.toThrow();
     });
 
     it('clearSavedData() without the saved data', () => {

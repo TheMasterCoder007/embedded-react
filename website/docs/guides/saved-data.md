@@ -56,7 +56,7 @@ export function App() {
 - **One declaration.** An app declares its saved data once, in a module-level `const`, in any of its files. Every
   field has a default, written as a literal.
 - **Four types.** A field is an `Int`, a `number`, a `boolean` or a `string`. An `Int` is a 32-bit whole number, and
-  a value with a fraction is cut to its whole part. A `number` is a 32-bit float. A string holds up to 255 bytes.
+  a value with a fraction is cut to its whole part. A `number` is a 32-bit float. A string holds up to 255 bytes of UTF-8, and a longer one is cut there, at a whole character.
   Without an interface the types come from the defaults: `80` is an `Int`, `21.5` and `80.0` are numbers.
 - **Reading.** `Saved.brightness` is the stored value, or the default when nothing is stored. The fields are loaded
   before the first frame, so a component can read one as it renders, and a `useState` or a `useRef` can start from

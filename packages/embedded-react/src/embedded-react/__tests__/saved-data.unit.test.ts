@@ -127,6 +127,22 @@ describe('savedData', () => {
     expect(saved.setTemp).toBe(Math.fround(0.1));
   });
 
+  it('cuts a string to 255 bytes, at a whole character', () => {
+    const {kept} = firmware();
+    const saved = savedData(DEFAULTS, TYPES);
+    saved.vesselName = 'x'.repeat(300);
+    expect(saved.vesselName).toBe('x'.repeat(255));
+    expect(kept.get('vesselName')).toBe('x'.repeat(255));
+    // é is two bytes, so 127 of them fit after one x, and a 128th doesn't.
+    saved.vesselName = 'x' + 'é'.repeat(200);
+    expect(saved.vesselName).toBe('x' + 'é'.repeat(127));
+    // An emoji is four bytes and two UTF-16 units, and is kept or dropped whole.
+    saved.vesselName = 'xxx' + '😀'.repeat(100);
+    expect(saved.vesselName).toBe('xxx' + '😀'.repeat(63));
+    const long = savedData({name: 'y'.repeat(400)}, {name: 's'});
+    expect(long.name).toBe('y'.repeat(255));
+  });
+
   it('reads a field stored as another type as its default', () => {
     firmware(new Map<string, Stored>([['vesselName', 7]]));
     expect(savedData(DEFAULTS, TYPES).vesselName).toBe('Boat');

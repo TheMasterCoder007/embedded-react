@@ -58,6 +58,20 @@ void storage_nvs_init(void)
     }
 }
 
+/*
+ * Runs an NVS call on the handle. Firmware that starts NVS again after storage_nvs_init(), as the Wi-Fi code does to
+ * erase it on the first encrypted boot, leaves the handle closed, so it is opened again and the call repeated.
+ */
+#define ON_HANDLE(error, call)                                                                                         \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        (error) = (call);                                                                                              \
+        if ((error) == ESP_ERR_NVS_INVALID_HANDLE && nvs_open(STORAGE_NAMESPACE, NVS_READWRITE, &s_handle) == ESP_OK)  \
+        {                                                                                                              \
+            (error) = (call);                                                                                          \
+        }                                                                                                              \
+    } while (0)
+
 /* Writes the change to flash, after a set or a remove that worked. */
 static void commit(const char* key, esp_err_t error)
 {
@@ -75,7 +89,8 @@ static void commit(const char* key, esp_err_t error)
 #define SET(key, set)                                                                                                  \
     do                                                                                                                 \
     {                                                                                                                  \
-        esp_err_t set_error = (set);                                                                                   \
+        esp_err_t set_error;                                                                                           \
+        ON_HANDLE(set_error, (set));                                                                                   \
         if (set_error != ESP_OK && nvs_erase_key(s_handle, (key)) == ESP_OK)                                           \
         {                                                                                                              \
             set_error = (set);                                                                                         \
@@ -86,9 +101,14 @@ static void commit(const char* key, esp_err_t error)
 bool storage_nvs_get_int(const int32_t* arguments, int32_t* result, void* context)
 {
     (void)context;
-    int32_t value;
-    const char* key = erb_native_string(arguments[STORAGE_GET_INT_ARG_KEY]);
-    *result = s_open && nvs_get_i32(s_handle, key, &value) == ESP_OK ? value : arguments[STORAGE_GET_INT_ARG_FALLBACK];
+    int32_t value = 0;
+    esp_err_t error = ESP_FAIL;
+    if (s_open)
+    {
+        const char* key = erb_native_string(arguments[STORAGE_GET_INT_ARG_KEY]);
+        ON_HANDLE(error, nvs_get_i32(s_handle, key, &value));
+    }
+    *result = error == ESP_OK ? value : arguments[STORAGE_GET_INT_ARG_FALLBACK];
     return true;
 }
 
@@ -108,10 +128,14 @@ bool storage_nvs_get_float(const int32_t* arguments, int32_t* result, void* cont
 {
     (void)context;
     /* A number is kept as its bits, which a cell holds too. */
-    uint32_t bits;
-    const char* key = erb_native_string(arguments[STORAGE_GET_FLOAT_ARG_KEY]);
-    *result = s_open && nvs_get_u32(s_handle, key, &bits) == ESP_OK ? (int32_t)bits
-                                                                    : arguments[STORAGE_GET_FLOAT_ARG_FALLBACK];
+    uint32_t bits = 0;
+    esp_err_t error = ESP_FAIL;
+    if (s_open)
+    {
+        const char* key = erb_native_string(arguments[STORAGE_GET_FLOAT_ARG_KEY]);
+        ON_HANDLE(error, nvs_get_u32(s_handle, key, &bits));
+    }
+    *result = error == ESP_OK ? (int32_t)bits : arguments[STORAGE_GET_FLOAT_ARG_FALLBACK];
     return true;
 }
 
@@ -131,11 +155,14 @@ bool storage_nvs_get_string(const int32_t* arguments, int32_t* result, void* con
 {
     (void)context;
     size_t length = sizeof(s_string);
-    const char* key = erb_native_string(arguments[STORAGE_GET_STRING_ARG_KEY]);
+    esp_err_t error = ESP_FAIL;
+    if (s_open)
+    {
+        const char* key = erb_native_string(arguments[STORAGE_GET_STRING_ARG_KEY]);
+        ON_HANDLE(error, nvs_get_str(s_handle, key, s_string, &length));
+    }
     /* The fallback is the app's own string, so its cell is handed back as it is. */
-    *result = s_open && nvs_get_str(s_handle, key, s_string, &length) == ESP_OK
-                  ? erb_native_text(s_string)
-                  : arguments[STORAGE_GET_STRING_ARG_FALLBACK];
+    *result = error == ESP_OK ? erb_native_text(s_string) : arguments[STORAGE_GET_STRING_ARG_FALLBACK];
     return true;
 }
 
@@ -158,7 +185,8 @@ bool storage_nvs_remove(const int32_t* arguments, int32_t* result, void* context
     if (s_open)
     {
         const char* key = erb_native_string(arguments[STORAGE_REMOVE_ARG_KEY]);
-        const esp_err_t error = nvs_erase_key(s_handle, key);
+        esp_err_t error;
+        ON_HANDLE(error, nvs_erase_key(s_handle, key));
         /* A key nothing was stored under has nothing to remove. */
         if (error != ESP_ERR_NVS_NOT_FOUND)
         {

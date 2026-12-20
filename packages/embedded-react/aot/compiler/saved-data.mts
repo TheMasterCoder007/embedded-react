@@ -247,6 +247,28 @@ function savedCallsIn(
 }
 
 /**
+ * The first identifier of a name in a tree, whatever it names.
+ *
+ * @param node  The tree.
+ * @param name  The name.
+ *
+ * @returns The identifier, or null.
+ */
+function identifierIn(node: t.Node, name: string): t.Node | null {
+  if (
+    (node.type === 'Identifier' || node.type === 'JSXIdentifier') &&
+    node.name === name
+  ) {
+    return node;
+  }
+  for (const child of childrenOf(node)) {
+    const found = identifierIn(child, name);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
  * The module-level declarations of saved data.
  *
  * @param program  The program.
@@ -648,6 +670,14 @@ export function collectSavedData(
     );
   }
   const [{declarator, call}] = declarations;
+  const reserved = identifierIn(program, STORAGE_BINDING);
+  if (reserved) {
+    throw refusal(
+      reserved,
+      `AOT: the name ${STORAGE_BINDING} is the one saved data reads the storage module by`,
+      'give it another name.',
+    );
+  }
   // An interface imported as a type isn't merged into the program, so it is read from its file.
   const findMembers: FindMembers = name => {
     for (const source of Object.values(sourceFiles)) {
@@ -850,6 +880,8 @@ export function lowerSavedData(ast: t.File, saved: SavedData | null): void {
     assignment: string;
     value: t.Expression;
   }[] = [];
+  /** The setter names made here, which the scope doesn't know yet. */
+  const taken = new Set<string>();
   traverse(ast, {
     MemberExpression(path) {
       // Module code runs before boot loads the fields.
@@ -945,10 +977,21 @@ export function lowerSavedData(ast: t.File, saved: SavedData | null): void {
       let assignment: string;
       if (target.type === 'ArrayPattern') {
         const stateName = (target.elements[0] as t.Identifier).name;
-        target.elements[1] ??= locatedAt(
-          {type: 'Identifier', name: `set$${stateName}`} as t.Identifier,
-          target,
-        );
+        if (!target.elements[1]) {
+          let setterName = `set$${stateName}`;
+          while (
+            path.scope.hasBinding(setterName) ||
+            path.scope.hasGlobal(setterName) ||
+            taken.has(setterName)
+          ) {
+            setterName += '$';
+          }
+          taken.add(setterName);
+          target.elements[1] = locatedAt(
+            {type: 'Identifier', name: setterName} as t.Identifier,
+            target,
+          );
+        }
         assignment = `${(target.elements[1] as t.Identifier).name}(0)`;
       } else {
         assignment = `${(target as t.Identifier).name}.current = 0`;
