@@ -832,20 +832,22 @@ describe('a module-level object with methods', () => {
       },
     );
 
-    it.each([['__proto__: base'], ["'__proto__': base"]])(
-      'when it sets its prototype with %s',
-      member => {
-        const message = failure(
-          appOf(
-            `const base = {value: 1};\nconst counter = {${member}, count: 0, bump() { this.count += 1; }};\n`,
-            ['counter.bump();'],
-          ),
-        );
-        expect(message).toContain(
-          'object "counter" sets its prototype with __proto__',
-        );
-      },
-    );
+    it.each([
+      ['__proto__: base'],
+      ["'__proto__': base"],
+      ['__proto__: base, __proto__() { return 1; }'],
+      ['__proto__() { return 1; }, __proto__: base'],
+    ])('when it sets its prototype with %s', member => {
+      const message = failure(
+        appOf(
+          `const base = {value: 1};\nconst counter = {${member}, count: 0, bump() { this.count += 1; }};\n`,
+          ['counter.bump();'],
+        ),
+      );
+      expect(message).toContain(
+        'object "counter" sets its prototype with __proto__',
+      );
+    });
 
     it('with a spread', () => {
       const message = failure(

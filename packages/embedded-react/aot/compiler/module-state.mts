@@ -377,6 +377,14 @@ function replacedMembersOf(
     const {key} = property;
     if (key.type !== 'Identifier' && key.type !== 'StringLiteral') continue;
     const name = key.type === 'Identifier' ? key.name : key.value;
+    // `__proto__: value` sets the prototype, which a member of that name neither replaces nor is replaced by.
+    if (
+      name === '__proto__' &&
+      property.type === 'ObjectProperty' &&
+      !property.shorthand
+    ) {
+      continue;
+    }
     const kind =
       property.type === 'ObjectMethod' && property.kind !== 'method'
         ? property.kind
