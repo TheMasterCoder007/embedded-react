@@ -339,6 +339,15 @@ function classOfObject(
         value,
       );
     }
+    // A nested object is named by the path to it, which a dot in a key would make another's.
+    if (isObjectWithMethods(value) && name.includes('.')) {
+      throw refusal(
+        `AOT: object "${display}" holds an object with methods under "${name}"`,
+        "an object with methods is named by the path to it, so the key that holds it can't have a dot. " +
+          'Rename the key.',
+        property,
+      );
+    }
     const held = isObjectWithMethods(value)
       ? instanceOf(classOfObject(value, `${display}.${name}`, classes), value)
       : (property.value as t.Expression);

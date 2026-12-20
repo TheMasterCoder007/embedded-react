@@ -637,6 +637,14 @@ describe('a module-level object with methods', () => {
     expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
   });
 
+  it('takes a plain value under a key with a dot', () => {
+    const source = appOf(
+      "const app = {'a.b': 2, count: 0, bump() { this.count += this['a.b']; }};\n",
+      ['app.bump(); setShown(app.count);'],
+    );
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+  });
+
   it('is set by its members from outside', () => {
     const source = appOf(OBJECT_COUNTER, [
       'counter.value = 7; setShown(counter.value);',
@@ -754,6 +762,25 @@ describe('a module-level object with methods', () => {
       const message = failure(appOf(before, ['counter.bump();']));
       expect(message).toContain(`a member can't be named "${name}"`);
     });
+
+    it.each([
+      [
+        'beside the same path',
+        "const app = {'a.b': {one: 0, bump() { this.one += 1; }}, a: {b: {two: 0, grow() { this.two += 2; }}, keep() { return 1; }}, go() { return 1; }};\n",
+      ],
+      [
+        'on its own',
+        "const app = {'a.b': {one: 0, bump() { this.one += 1; }}, go() { return 1; }};\n",
+      ],
+    ])(
+      'with an object with methods under a key with a dot, %s',
+      (_, before) => {
+        const message = failure(appOf(before, ["app['a.b'].bump();"]));
+        expect(message).toContain(
+          'object "app" holds an object with methods under "a.b"',
+        );
+      },
+    );
 
     it.each([['__proto__: base'], ["'__proto__': base"]])(
       'when it sets its prototype with %s',
