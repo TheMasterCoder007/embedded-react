@@ -73,6 +73,7 @@ import type {NativeModule} from './native-modules.mts';
 import {inlineCustomHooks} from './custom-hooks.mts';
 import {lowerAsync} from './async.mts';
 import {collectFields, lowerClasses} from './classes.mts';
+import {lowerModuleState} from './module-state.mts';
 import {
   bindCallbackFields,
   lowerStoredCallbacks,
@@ -335,6 +336,7 @@ function lowerProgram(
   expandComponentTables(ast);
   markHooksAfterReturns(ast.program);
   lowerAsync(ast);
+  lowerModuleState(ast);
   const classes = lowerClasses(ast);
   rewriteWindowDimensions(ast);
   const raisesAlerts = rewriteAlerts(ast);

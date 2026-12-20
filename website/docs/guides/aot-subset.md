@@ -39,6 +39,7 @@ while the code that breaks it is still one line.
   Each compiles as the state-driven ternary it stands for, described below. A picked branch holds only `if`,
   `switch` and `return`, so a `const` goes above it, and a hook goes above the first early return, as React has it.
   A list row must be one element: wrap a component that picks in a `<View>` there.
+
 - The left of a state-driven `&&` must be a condition, not a number: React draws a `0` as text, so
   write `count > 0 && <El/>`.
 - A state-driven `&&` or ternary builds the branch it picks and destroys it when another is picked,
@@ -451,6 +452,41 @@ useEffect(() => {
   is left out.
 
 Not supported: calling a stored callback in render.
+
+### State without a class
+
+A `let` at module level, and an object written there with methods, keep state the same way an instance does:
+
+```js
+let hits = 0;
+
+const counter = {
+  value: 0,
+  bump() {
+    this.value += 1;
+    return this.value;
+  },
+  reset: () => {
+    counter.value = 0;
+  },
+};
+
+// onPress={() => { hits += 1; setShown(counter.bump()); }}
+```
+
+- A `let` that a handler, an effect, a timer or a helper sets gets a slot, typed from what it starts as: a number, a
+  boolean or a string. It needs a starting value, and keeps that kind. It can be read anywhere, exported, and set
+  from another file through a function. A `let` nothing sets is a constant.
+- Setting it doesn't render again, as in React. The screen shows the new value when a state changes.
+- A `let` can't be set as a component renders, in its body or in a custom hook's. Set it in a handler or an effect.
+- An object with at least one function in it is compiled as an instance of a class with those members, so
+  everything above about fields, methods, getters and setters holds for it, passing it as a prop or a context value
+  included. In a method, `this` is the object. An arrow function has no `this`, so it reads the object by its name.
+- The object's members are the ones it is written with. A spread, a computed name or `__proto__: base` in it, and a
+  member added later, `counter.extra = 1`, are refused.
+- Code at module level can't set the `let` or change the object, as it can't change an instance.
+
+Not supported: an object made while the app runs, a `let` that holds a function and is set, and `var`.
 
 ## Styles and colours
 
