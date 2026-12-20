@@ -28,6 +28,9 @@ export const FIELD_SEPARATOR = '::';
 /** The one field of the instance a module-level `let` is kept as, which no JS name can be. */
 export const LET_FIELD = '=';
 
+/** Starts the name of the class a module-level `let` is an instance of, which no JS name can. */
+export const LET_CLASS = 'let ';
+
 /** Starts the name of the class an object literal with methods is an instance of, which no JS name can. */
 export const OBJECT_CLASS = 'object ';
 

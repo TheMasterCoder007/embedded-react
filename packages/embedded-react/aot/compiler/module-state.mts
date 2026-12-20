@@ -31,7 +31,7 @@
 
 import {traverse, types} from '@babel/core';
 import {aotError, locateError} from './diagnostics.mts';
-import {LET_FIELD, OBJECT_CLASS} from './field-names.mts';
+import {LET_CLASS, LET_FIELD, OBJECT_CLASS} from './field-names.mts';
 import type {NodePath} from '@babel/core';
 import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
@@ -267,6 +267,19 @@ function classOfObject(
       );
     }
     const name = key.type === 'Identifier' ? key.name : key.value;
+    // `__proto__: value` sets the object's prototype; a method or a short `{__proto__}` is a member like any other.
+    if (
+      name === '__proto__' &&
+      property.type === 'ObjectProperty' &&
+      !property.shorthand
+    ) {
+      throw refusal(
+        `AOT: object "${display}" sets its prototype with __proto__`,
+        'an object with methods is compiled as a class instance, which has no prototype to set. Write the ' +
+          'members it would inherit in the object.',
+        property,
+      );
+    }
 
     if (property.type === 'ObjectMethod') {
       add(
@@ -517,7 +530,7 @@ export function lowerModuleState(ast: t.File): void {
         use.replaceWith(field(use.node));
       }
 
-      const className = `let ${name}`;
+      const className = `${LET_CLASS}${name}`;
       statements.push(
         classOf(
           className,

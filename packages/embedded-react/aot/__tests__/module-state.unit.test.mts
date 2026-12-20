@@ -579,6 +579,17 @@ describe('a module-level object with methods', () => {
     expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
   });
 
+  it.each([
+    ['a method', '__proto__() { return 1; }'],
+    ['a short member', '__proto__'],
+  ])('takes a member named __proto__ written as %s', (_, member) => {
+    const source = appOf(
+      `const __proto__ = 2;\nconst counter = {count: 0, ${member}, bump() { this.count += 1; }};\n`,
+      ['counter.bump(); setShown(counter.count);'],
+    );
+    expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
+  });
+
   it('is set by its members from outside', () => {
     const source = appOf(OBJECT_COUNTER, [
       'counter.value = 7; setShown(counter.value);',
@@ -670,6 +681,47 @@ describe('a module-level object with methods', () => {
       );
       expect(message).toContain('this.bump()');
     });
+
+    it.each([
+      [
+        "an object's member named =",
+        "const counter = {value: 0, '=': 1, bump() { this.value += 1; }};\n",
+        '=',
+      ],
+      [
+        "a class's member named =",
+        "class Counter { value = 0; '=' = 1; bump() { this.value += 1; } }\nconst counter = new Counter();\n",
+        '=',
+      ],
+      [
+        "an object's member with :: in its name",
+        "const counter = {value: 0, 'a::b': 1, bump() { this.value += 1; }};\n",
+        'a::b',
+      ],
+      [
+        "a class's member with :: in its name",
+        "class Counter { value = 0; 'a::b' = 1; bump() { this.value += 1; } }\nconst counter = new Counter();\n",
+        'a::b',
+      ],
+    ])('with %s', (_, before, name) => {
+      const message = failure(appOf(before, ['counter.bump();']));
+      expect(message).toContain(`a member can't be named "${name}"`);
+    });
+
+    it.each([['__proto__: base'], ["'__proto__': base"]])(
+      'when it sets its prototype with %s',
+      member => {
+        const message = failure(
+          appOf(
+            `const base = {value: 1};\nconst counter = {${member}, count: 0, bump() { this.count += 1; }};\n`,
+            ['counter.bump();'],
+          ),
+        );
+        expect(message).toContain(
+          'object "counter" sets its prototype with __proto__',
+        );
+      },
+    );
 
     it('with a spread', () => {
       const message = failure(

@@ -35,6 +35,7 @@ import {aotError, locateError} from './diagnostics.mts';
 import {
   FIELD_SEPARATOR,
   fieldDisplay,
+  LET_CLASS,
   LET_FIELD,
   memberDisplay,
   OBJECT_CLASS,
@@ -575,6 +576,18 @@ function classRecordOf(node: t.ClassDeclaration): ClassRecord {
       throw refusal(
         `AOT: class ${name} has a member with a computed name`,
         'name each field and method outright, so the compiler knows the class has it.',
+        member,
+      );
+    }
+    // Fields are kept under names built from these, so a member can't have one.
+    if (
+      !name.startsWith(LET_CLASS) &&
+      (memberName === LET_FIELD || memberName.includes(FIELD_SEPARATOR))
+    ) {
+      throw refusal(
+        `AOT: a member can't be named "${memberName}"`,
+        `the compiler keeps fields under names it builds with "${FIELD_SEPARATOR}" and "${LET_FIELD}". Rename ` +
+          'the member.',
         member,
       );
     }

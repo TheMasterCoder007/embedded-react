@@ -482,8 +482,8 @@ const counter = {
 - An object with at least one function in it is compiled as an instance of a class with those members, so
   everything above about fields, methods, getters and setters holds for it, passing it as a prop or a context value
   included. In a method, `this` is the object. An arrow function has no `this`, so it reads the object by its name.
-- The object's members are the ones it is written with. A spread or a computed name in it, and a member added
-  later, `counter.extra = 1`, are refused.
+- The object's members are the ones it is written with. A spread, a computed name or `__proto__: base` in it, and a
+  member added later, `counter.extra = 1`, are refused.
 - Code at module level can't set the `let` or change the object, as it can't change an instance.
 
 Not supported: an object made while the app runs, a `let` that holds a function and is set, and `var`.
