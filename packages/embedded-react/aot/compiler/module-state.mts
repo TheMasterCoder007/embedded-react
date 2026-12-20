@@ -245,7 +245,9 @@ function classOfObject(
     kinds.set(member, {name, kind});
     members.push(member);
   };
+  const replaced = replacedMembersOf(object);
   for (const property of object.properties) {
+    if (replaced.has(property)) continue;
     if (property.type === 'SpreadElement') {
       throw refusal(
         `AOT: object "${display}" has methods and a spread`,
@@ -358,6 +360,39 @@ function classOfObject(
 }
 
 /**
+ * The members of an object literal that a later one of the same name replaces. A getter and a setter of one name
+ * are both kept.
+ *
+ * @param object  The object literal.
+ *
+ * @returns The replaced members.
+ */
+function replacedMembersOf(
+  object: t.ObjectExpression,
+): Set<t.ObjectExpression['properties'][number]> {
+  const replaced = new Set<t.ObjectExpression['properties'][number]>();
+  const latest = new Map<string, {member: t.Node; kind: string}[]>();
+  for (const property of object.properties) {
+    if (property.type === 'SpreadElement' || property.computed) continue;
+    const {key} = property;
+    if (key.type !== 'Identifier' && key.type !== 'StringLiteral') continue;
+    const name = key.type === 'Identifier' ? key.name : key.value;
+    const kind =
+      property.type === 'ObjectMethod' && property.kind !== 'method'
+        ? property.kind
+        : 'value';
+    const kept = (latest.get(name) ?? []).filter(earlier => {
+      const isPair =
+        kind !== 'value' && earlier.kind !== 'value' && earlier.kind !== kind;
+      if (!isPair) replaced.add(earlier.member as t.ObjectProperty);
+      return isPair;
+    });
+    latest.set(name, [...kept, {member: property, kind}]);
+  }
+  return replaced;
+}
+
+/**
  * Whether a function's own statements run while a component renders: a component, or a custom hook.
  *
  * @param path  The function.
@@ -380,8 +415,8 @@ function rendersWhenRun(path: NodePath<t.Function>): boolean {
 }
 
 /**
- * Whether the app can run the code at a path: it is in a component, a custom hook or a method, or in a module-level
- * function one of those names.
+ * Whether the app can run the code at a path, or read what it works out: it is in a component, a custom hook or a
+ * method, in a module-level function one of those names, or in module code that keeps its value.
  *
  * @param path  The code.
  * @param seen  The functions already followed.
@@ -397,7 +432,18 @@ function runsInApp(path: NodePath, seen: Set<t.Node>): boolean {
   ) {
     outermost = parent;
   }
-  if (!outermost || seen.has(outermost.node)) return false;
+  // Module code that keeps a value, such as a `const` or a context's default, hands it to the app.
+  if (!outermost) {
+    const statement = path.findParent(
+      parent => parent.parentPath?.isProgram() ?? false,
+    );
+    return Boolean(
+      statement?.isVariableDeclaration() ||
+      statement?.isClassDeclaration() ||
+      statement?.isExportDeclaration(),
+    );
+  }
+  if (seen.has(outermost.node)) return false;
   seen.add(outermost.node);
   if (
     outermost.isMethod() ||

@@ -178,6 +178,11 @@ describe('a module-level let', () => {
       'setShown(1);',
     ],
     [
+      'a function module code hands to a timer reads it',
+      'let hits = 0;\nhits = 3;\nfunction log() { console.log(hits); }\nsetTimeout(log, 10);\n',
+      'setShown(1);',
+    ],
+    [
       'a function only module code runs reads it',
       'let hits = 0;\nhits = 3;\nfunction log() { console.log(hits); }\nlog();\n',
       'setShown(1);',
@@ -213,6 +218,19 @@ describe('a module-level let', () => {
     for (const [reader, press] of READERS) {
       const message = failure(
         appOf(`let hits = 0;\n${change}\n${reader}`, [press]),
+      );
+      expect(message).toContain('"hits" is set at module level');
+    }
+    // Module code that keeps the value, or a function that reads it, hands it to the app.
+    const KEPT = [
+      'const twice = hits * 2;\n',
+      'function read() { return hits; }\nconst same = read;\n',
+      'function read() { return hits; }\nclass Store { get = read; }\n',
+      'function read() { return hits; }\nexport const store = {get: read};\n',
+    ];
+    for (const kept of KEPT) {
+      const message = failure(
+        appOf(`let hits = 0;\n${change}\n${kept}`, ['setShown(1);']),
       );
       expect(message).toContain('"hits" is set at module level');
     }
@@ -636,6 +654,38 @@ describe('a module-level object with methods', () => {
     );
     expect(() => compilePackage(source, 'app', OPTIONS)).not.toThrow();
   });
+
+  it.each([
+    [
+      'another object with methods',
+      'child: {one: 0, bump() { this.one += 1; }}, child: {two: 0, grow() { this.two += 2; }}',
+      'child: {two: 0, grow() { this.two += 2; }}',
+      'app.child.grow(); setShown(app.child.two);',
+    ],
+    [
+      'a plain value',
+      'child: {one: 0, bump() { this.one += 1; }}, child: 2',
+      'child: 2',
+      'setShown(app.child + app.go());',
+    ],
+    [
+      'a plain value, the first one that would be refused',
+      'child: {one: 0, bump: () => this}, child: 2',
+      'child: 2',
+      'setShown(app.child + app.go());',
+    ],
+  ])(
+    'takes the last of a key written twice, an object with methods then %s',
+    (_, twice, once, press) => {
+      const programOf = (members: string) =>
+        compilePackage(
+          appOf(`const app = {${members}, go() { return 1; }};\n`, [press]),
+          'app',
+          OPTIONS,
+        ).program;
+      expect(programOf(twice)).toEqual(programOf(once));
+    },
+  );
 
   it('takes a plain value under a key with a dot', () => {
     const source = appOf(
