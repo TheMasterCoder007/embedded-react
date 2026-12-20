@@ -17,7 +17,11 @@
 // savedData in Flow A, over a faked firmware and in the simulators. Whether a bundle keeps its fields through a
 // restart on the real bridge is test/erb-frames' job (saved-data.tsx).
 import {afterEach, describe, expect, it} from 'vitest';
-import {clearSavedData, savedData} from '../savedData.mts';
+import {
+  clearSavedData,
+  endSavedDataDeclarations,
+  savedData,
+} from '../savedData.mts';
 
 const DEFAULTS = {
   brightness: 80,
@@ -75,6 +79,7 @@ afterEach(() => {
   delete globalThis.__erNative;
   delete globalThis.__erPersist;
   delete globalThis.__erSavedValues;
+  endSavedDataDeclarations();
 });
 
 describe('savedData', () => {
@@ -207,6 +212,40 @@ describe('savedData', () => {
     savedData(DEFAULTS, TYPES, true).brightness = 45;
     expect([...store.keys()]).toEqual(['savedData:brightness']);
     expect(savedData(DEFAULTS, TYPES, true).brightness).toBe(45);
+  });
+
+  it('refuses a second declaration in another file', () => {
+    firmware();
+    savedData(DEFAULTS, TYPES, false, 'src/data.ts');
+    expect(() =>
+      savedData({count: 1}, {count: 'i'}, false, 'src/more.ts'),
+    ).toThrow('savedData() is called in src/data.ts and in src/more.ts');
+  });
+
+  it('takes the same declaration again when the app loads again', () => {
+    firmware();
+    savedData(DEFAULTS, TYPES, false, 'src/data.ts');
+    // A reload that failed before the app registered runs the same file again.
+    expect(() =>
+      savedData(DEFAULTS, TYPES, false, 'src/data.ts'),
+    ).not.toThrow();
+    // Once the app has registered, a reload may have moved the declaration.
+    endSavedDataDeclarations();
+    expect(() =>
+      savedData(DEFAULTS, TYPES, false, 'src/moved.ts'),
+    ).not.toThrow();
+  });
+
+  it('reads an Int field that was a boolean, and a boolean that was an Int', () => {
+    firmware(
+      new Map<string, Stored>([
+        ['brightness', 1],
+        ['isFahrenheit', 45],
+      ]),
+    );
+    const saved = savedData(DEFAULTS, TYPES);
+    expect(saved.brightness).toBe(1);
+    expect(saved.isFahrenheit).toBe(true);
   });
 
   it('needs the types the bundler passes', () => {

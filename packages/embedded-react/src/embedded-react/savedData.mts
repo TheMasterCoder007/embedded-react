@@ -189,17 +189,36 @@ function store(storage: Storage, key: string, type: TypeCode, value: Value) {
   }
 }
 
-// `defaults` gives each field its value until one is stored. The bundler passes `types`, and `simulated` in the
-// simulators.
+// The file the app's saved data is declared in, while the app loads.
+let declaredIn: string | undefined;
+
+// The app has loaded: the next savedData() is a reload's, which may have moved the declaration.
+export function endSavedDataDeclarations(): void {
+  declaredIn = undefined;
+}
+
+// `defaults` gives each field its value until one is stored. The bundler passes `types`, `simulated` in the
+// simulators, and the file the call is in.
 export function savedData<T extends object>(
   defaults: T,
   types?: Record<string, TypeCode>,
   simulated?: boolean,
+  file?: string,
 ): T {
   if (!types) {
     throw new Error(
       'savedData() has no field types; build the app with the embedded-react CLI, which reads its interface',
     );
+  }
+  // Two declarations would read and write the same keys. The bundler refuses two in one file.
+  if (file !== undefined) {
+    if (declaredIn !== undefined && declaredIn !== file) {
+      throw new Error(
+        `an app declares its saved data once, but savedData() is called in ${declaredIn} and in ${file}; ` +
+          'keep every saved field in one savedData() call',
+      );
+    }
+    declaredIn = file;
   }
   const storage: Storage = nativeModule.optional(
     'storage',

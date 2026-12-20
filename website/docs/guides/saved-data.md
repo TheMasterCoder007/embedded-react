@@ -80,6 +80,8 @@ characters, which is the shortest key limit among the common stores.
 - **Renaming a field** makes it a new field, which starts at its default.
 - **Removing a field** leaves its value in storage, unused.
 - **Changing a field's type** reads the default until the app next writes the field, which replaces the old value.
+  An `Int` and a `boolean` are stored the same way, so a field changed between those two keeps its value: 0 reads
+  as `false` and anything else as `true`, and `true` reads as 1.
 
 The store belongs to the device, not to the app. A different app that declares a field of the same name and type
 reads the value the last app left.

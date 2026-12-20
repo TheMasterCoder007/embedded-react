@@ -111,7 +111,12 @@ export async function loadAppFile(
         watchFiles.push(found);
         return savedInterfaceIn(readFileSync(found, 'utf8'), imported.exported);
       };
-      contents = addSavedDataTypes(contents, findMembers, !!options.mocks);
+      contents = addSavedDataTypes(
+        contents,
+        findMembers,
+        !!options.mocks,
+        relative(process.cwd(), path),
+      );
     }
   } catch (error) {
     const aotError = error as AotError & {code?: string};

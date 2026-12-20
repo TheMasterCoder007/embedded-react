@@ -547,19 +547,26 @@ describe('saved data', () => {
         `${HEAD}${INTERFACE}export const Saved = savedData<AppData>(${DEFAULTS});\n`,
       );
       expect(typed).toContain(
-        `savedData<AppData>(${DEFAULTS}, {"brightness":"i","setTemp":"f","vesselName":"s","isFahrenheit":"b"});`,
+        `savedData<AppData>(${DEFAULTS}, {"brightness":"i","setTemp":"f","vesselName":"s","isFahrenheit":"b"}, false, "");`,
       );
     });
 
-    it('says so in the simulators', () => {
+    it('says so in the simulators, and names the file', () => {
       const typed = addSavedDataTypes(
         'const Saved = savedData({count: 1});\n',
         () => null,
         true,
+        'src/data.ts',
       );
       expect(typed).toBe(
-        'const Saved = savedData({count: 1}, {"count":"i"}, true);\n',
+        'const Saved = savedData({count: 1}, {"count":"i"}, true, "src/data.ts");\n',
       );
+    });
+
+    it('leaves a file without a declaration as it is', () => {
+      const source =
+        'const savedData = 1;\nexport const twice = savedData * 2;\n';
+      expect(addSavedDataTypes(source)).toBe(source);
     });
 
     it('reads an interface the file imports', () => {
@@ -580,6 +587,11 @@ describe('saved data', () => {
           'function App() { const kept = savedData({count: 1}); }\n',
         ),
       ).toThrow('outside a module-level const');
+      expect(() =>
+        addSavedDataTypes(
+          'const Saved = savedData({count: 1});\nconst Other = savedData({more: 1});\n',
+        ),
+      ).toThrow('declares its saved data once');
     });
   });
 });

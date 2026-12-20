@@ -1056,6 +1056,8 @@ function refuseClears(ast: t.File, saved: SavedData | null): void {
  * @param source  An app file's source.
  * @param findMembers  Finds an interface the file imports.
  * @param simulated  True in the simulators, which have no firmware.
+ * @param file  The file's name, which tells savedData() a second declaration in another file from the same one
+ *   loaded again.
  *
  * @returns The source with the types added.
  */
@@ -1063,6 +1065,7 @@ export function addSavedDataTypes(
   source: string,
   findMembers: FindMembers = () => null,
   simulated = false,
+  file = '',
 ): string {
   const program = parse(source, {
     sourceType: 'module',
@@ -1078,19 +1081,25 @@ export function addSavedDataTypes(
       DECLARATION_HINT + '.',
     );
   }
-  let typed = source;
-  for (const {call} of declarations.reverse()) {
-    const fields = fieldsOf(call, program, findMembers);
-    const types = Object.fromEntries(
-      fields.map(field => [field.name, TYPE_CODES[field.type]]),
+  if (!declarations.length) return source;
+  if (declarations.length > 1) {
+    throw refusal(
+      declarations[1].declarator,
+      'AOT: an app declares its saved data once',
+      'keep every saved field in one savedData() call.',
     );
-    const end = call.arguments[0].end!;
-    typed =
-      typed.slice(0, end) +
-      `, ${JSON.stringify(types)}${simulated ? ', true' : ''}` +
-      typed.slice(end);
   }
-  return typed;
+  const [{call}] = declarations;
+  const fields = fieldsOf(call, program, findMembers);
+  const types = Object.fromEntries(
+    fields.map(field => [field.name, TYPE_CODES[field.type]]),
+  );
+  const end = call.arguments[0].end!;
+  return (
+    source.slice(0, end) +
+    `, ${JSON.stringify(types)}, ${simulated}, ${JSON.stringify(file)}` +
+    source.slice(end)
+  );
 }
 
 /**
