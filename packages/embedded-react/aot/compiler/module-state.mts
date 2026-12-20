@@ -371,6 +371,47 @@ function rendersWhenRun(path: NodePath<t.Function>): boolean {
 }
 
 /**
+ * Whether the app can run the code at a path: it is in a component, a custom hook or a method, or in a module-level
+ * function one of those names.
+ *
+ * @param path  The code.
+ * @param seen  The functions already followed.
+ *
+ * @returns Whether it can.
+ */
+function runsInApp(path: NodePath, seen: Set<t.Node>): boolean {
+  let outermost: NodePath<t.Function> | null = null;
+  for (
+    let parent = path.getFunctionParent();
+    parent;
+    parent = parent.getFunctionParent()
+  ) {
+    outermost = parent;
+  }
+  if (!outermost || seen.has(outermost.node)) return false;
+  seen.add(outermost.node);
+  if (
+    outermost.isMethod() ||
+    outermost.parentPath.isClassProperty() ||
+    outermost.parentPath.isObjectProperty() ||
+    rendersWhenRun(outermost)
+  ) {
+    return true;
+  }
+  const declarator = outermost.parentPath;
+  const id = outermost.isFunctionDeclaration()
+    ? outermost.node.id
+    : declarator.isVariableDeclarator()
+      ? declarator.node.id
+      : null;
+  if (id?.type !== 'Identifier') return false;
+  const named = outermost.scope.getProgramParent().getBinding(id.name);
+  return Boolean(
+    named?.referencePaths.some(reference => runsInApp(reference, seen)),
+  );
+}
+
+/**
  * The names an assignment, an update or a loop head sets.
  *
  * @param path  The statement or expression that sets them.
@@ -466,6 +507,18 @@ export function lowerModuleState(ast: t.File): void {
         violation.getFunctionParent(),
       );
       if (!binding || !setLater?.length) {
+        // The app's functions would read the value it was declared with.
+        const setByModule = binding?.constantViolations[0];
+        const readLater = binding?.referencePaths.some(reference =>
+          runsInApp(reference, new Set()),
+        );
+        if (binding && setByModule && readLater) {
+          throw refusal(
+            `AOT: "${binding.identifier.name}" is set at module level`,
+            `${MODULE_CODE}Give the \`let\` its value where it is declared.`,
+            setByModule.node,
+          );
+        }
         statements.push(declared(declarator, declaration.kind));
         continue;
       }

@@ -170,9 +170,56 @@ describe('a module-level let', () => {
     expect(programOf(app('let'))).toBe(programOf(app('const')));
   });
 
-  it('is left alone when only module code sets it', () => {
-    const source = appOf('let hits = 0;\nhits = 3;\n', ['setShown(hits);']);
-    expect(fieldSlots(source)).toEqual([]);
+  it.each([
+    ['nothing reads it', 'let hits = 0;\nhits = 3;\n', 'setShown(1);'],
+    [
+      'only module code reads it',
+      'let hits = 0;\nhits = 3;\nconsole.log(hits);\n',
+      'setShown(1);',
+    ],
+    [
+      'a function only module code runs reads it',
+      'let hits = 0;\nhits = 3;\nfunction log() { console.log(hits); }\nlog();\n',
+      'setShown(1);',
+    ],
+  ])(
+    'is left alone when only module code sets it and %s',
+    (_, before, press) => {
+      const source = appOf(before, [press]);
+      expect(fieldSlots(source)).toEqual([]);
+    },
+  );
+
+  // Module code isn't run, so the app would read the value the `let` was declared with.
+  it.each([
+    ['set', 'hits = 3;'],
+    ['added to', 'hits += 3;'],
+    ['counted up', 'hits++;'],
+    ['set in a block', 'if (true) { hits = 3; }'],
+  ])('is refused when module code has it %s and', (_, change) => {
+    const READERS: [string, string][] = [
+      ['', 'setShown(hits);'],
+      ['function read() { return hits; }\n', 'setShown(read());'],
+      ['const read = () => hits;\n', 'setShown(read());'],
+      [
+        'function inner() { return hits; }\nfunction read() { return inner(); }\n',
+        'setShown(read());',
+      ],
+      [
+        'const reader = {read() { return hits; }};\n',
+        'setShown(reader.read());',
+      ],
+    ];
+    for (const [reader, press] of READERS) {
+      const message = failure(
+        appOf(`let hits = 0;\n${change}\n${reader}`, [press]),
+      );
+      expect(message).toContain('"hits" is set at module level');
+    }
+    const shown = failure(
+      appOf(`let hits = 0;\n${change}\n`, [], '<Text>{hits}</Text>'),
+    );
+    expect(shown).toContain('"hits" is set at module level');
   });
 
   it('keeps each name of one declaration', () => {
