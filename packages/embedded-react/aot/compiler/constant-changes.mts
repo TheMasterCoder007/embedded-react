@@ -312,7 +312,8 @@ export function refuseConstantChanges(
     try {
       const loop = declarator.parentPath.parentPath;
       if (loop?.isForOfStatement() && loop.node.left === declarator.parent) {
-        return constantOf(loop.get('right'));
+        const list = constantOf(loop.get('right'));
+        return list && itemOf(list);
       }
       return valueConstant(declarator.get('init') as NodePath, binding);
     } finally {
@@ -354,6 +355,22 @@ export function refuseConstantChanges(
       }
     }
     return written;
+  };
+
+  /** Whether a change to a constant would be lost: a component reads it, or declares it. */
+  const isShown = ({name, binding}: Constant): boolean =>
+    binding.scope.path.isProgram()
+      ? read.has(binding) || readNames.has(name)
+      : isRendering;
+
+  /** An item of a constant array: a part of it, or another constant an item is written as, one the app shows first. */
+  const itemOf = (list: Constant): Constant => {
+    const part: Constant = {name: list.name, binding: list.binding};
+    if (!list.value?.isArrayExpression()) return part;
+    const items = list.value
+      .get('elements')
+      .map((_, place) => memberOf(list, String(place)));
+    return items.find(isShown) ?? items[0] ?? part;
   };
 
   /** A member of a constant: a part of it, or another constant the member is written as. */
@@ -398,11 +415,8 @@ export function refuseConstantChanges(
 
   /** Refuses a change to a constant whose contents the app shows, and so would lose. */
   const refuse = (written: string, constant: Constant, at: NodePath): void => {
-    const {name, binding} = constant;
-    const isModule = binding.scope.path.isProgram();
-    if (isModule ? !read.has(binding) && !readNames.has(name) : !isRendering) {
-      return;
-    }
+    const {name} = constant;
+    if (!isShown(constant)) return;
     const error = aotError(
       `AOT: "${written}" changes the constant "${name}" after it is declared`,
       'a package takes a constant as it is written where it is declared, so the change would be lost. ' +
@@ -476,9 +490,9 @@ export function refuseConstantChanges(
     );
   };
 
-  /** The function of the app a call runs: one a name is declared as, or one a constant holds under a name. */
-  const calledBy = (call: CallPath): NodePath<t.Function> | null => {
-    const callee = barePath(call.get('callee') as NodePath);
+  /** The function of the app an expression names: one a name is declared as, or one a constant holds under a name. */
+  const functionOf = (path: NodePath): NodePath<t.Function> | null => {
+    const callee = barePath(path);
     if (callee.isMemberExpression() || callee.isOptionalMemberExpression()) {
       const object = constantOf(callee.get('object') as NodePath);
       const name = memberName(callee.node);
@@ -498,16 +512,16 @@ export function refuseConstantChanges(
       : null;
   };
 
-  /** Reads the function a call runs, its parameters holding the constants this call gives them. */
-  const follow = (call: CallPath): void => {
-    const called = calledBy(call);
-    if (!called) return;
-
+  /** Reads a function that is called, its parameters holding the constants the call gives them, by their place. */
+  const follow = (
+    called: NodePath<t.Function>,
+    constants: (Constant | null | undefined)[],
+  ): void => {
     const parameters = called.get('params');
-    const constants = call
-      .get('arguments')
-      .map(argument => constantOf(argument as NodePath));
-    const key = [isRendering, ...constants.map(each => each?.name)].join('\n');
+    const key = [
+      isRendering,
+      ...Array.from(constants, each => each?.name),
+    ].join('\n');
     const seen = followed.get(called.node) ?? new Set();
     followed.set(called.node, seen);
     if (seen.has(key)) return;
@@ -541,20 +555,41 @@ export function refuseConstantChanges(
       }
       return;
     }
-    if (isMember(callee)) {
-      const method = memberName(callee) ?? '';
-      const calleePath = barePath(call.get('callee') as NodePath);
+    const calleePath = barePath(call.get('callee') as NodePath);
+    const method = isMember(callee) ? (memberName(callee) ?? '') : null;
+    if (method !== null) {
       const constant = constantOf(calleePath.get('object') as NodePath);
       if (constant && LIST_CHANGES.has(method)) {
         refuse(`${writtenAs(callee)}(…)`, constant, call);
       }
-      // A function an array method calls takes the array's items.
-      const callback = functionAt(first);
-      for (const place of ITEM_PARAMETERS.get(method) ?? []) {
-        giveParameter(callback?.get('params')[place], constant);
+      // A function an array method calls takes the array's items: one written in place is read where it is, and
+      // one passed by its name is followed.
+      const places = ITEM_PARAMETERS.get(method);
+      const written = functionAt(first);
+      const named = places && first?.node && !written && functionOf(first);
+      const item = constant && itemOf(constant);
+      const items: (Constant | null)[] = [];
+      for (const place of places ?? []) {
+        giveParameter(written?.get('params')[place], item);
+        items[place] = item;
       }
+      if (named) follow(named, items);
+    } else if (
+      RENDER_HOOKS.has(calledName(callee) ?? '') &&
+      first?.node &&
+      !functionAt(first)
+    ) {
+      // `useMemo(build, [])` runs a function passed by its name as the component renders.
+      const named = functionOf(first);
+      if (named) follow(named, []);
     }
-    follow(call);
+    const called = functionOf(calleePath);
+    if (called) {
+      follow(
+        called,
+        call.get('arguments').map(argument => constantOf(argument as NodePath)),
+      );
+    }
   };
 
   const visitor: Visitor = {

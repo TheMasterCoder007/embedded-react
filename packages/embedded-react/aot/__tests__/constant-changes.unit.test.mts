@@ -265,6 +265,49 @@ describe('where a change to a constant is written', () => {
     );
   });
 
+  it.each([
+    // A function passed by its name to a call that runs it.
+    ["function change() { T.home = 'Start'; }\n[1].forEach(change);", 'T.home'],
+    ["const change = () => { T.home = 'Start'; };\n[1].map(change);", 'T.home'],
+    [
+      "const actions = {change: () => { T.home = 'Start'; }};\n[1].forEach(actions.change);",
+      'T.home',
+    ],
+    [
+      "const ROWS = [T];\nfunction patch(row: any) { row.home = 'Start'; }\nROWS.forEach(patch);",
+      'row.home',
+    ],
+    [
+      "const ROWS = [T];\nfunction patch(sum: number, row: any) { row.home = 'Start'; return sum; }\nROWS.reduce(patch, 0);",
+      'row.home',
+    ],
+  ])('is refused in a function passed by name: %s', (code, written) => {
+    expect(errorOf(`${declare}\n${code}\n${app}`).message).toContain(
+      refused(written),
+    );
+  });
+
+  it.each([
+    'for (const row of ROWS) row.home = V;',
+    'ROWS.forEach(row => { row.home = V; });',
+    'ROWS[1].home = V;',
+  ])('is refused in a row that is another constant: %s', write => {
+    const code = `const ROWS = [{home: 'a'}, T];\n${write.replaceAll('V', "'Start'")}`;
+    expect(errorOf(`${declare}\n${code}\n${app}`).message).toContain(
+      'changes the constant "T" after it is declared',
+    );
+  });
+
+  it('is refused in a function a hook is passed by name', () => {
+    const source = `${declare}
+function build() { T.home = 'Start'; return 1; }
+export function App() {
+  const n = useMemo(build, []);
+  return <View><Text>{T.home}{n}</Text></View>;
+}`;
+    expect(errorOf(source).message).toContain(refused('T.home'));
+  });
+
   it('is refused in a function of an object a component calls', () => {
     const source = `${declare}
 export function App() {
@@ -370,6 +413,9 @@ describe('a change to something that is not a constant the app shows', () => {
     "const copy = {...T}; copy.home = 'Start';",
     'const sorted = Object.keys(T).sort(); sorted.reverse();',
     'const sorted = [...Object.keys(T)].sort();',
+    // A function passed by its name that changes only what no component reads.
+    "const hidden = [{home: 'h'}]; function fill(row: any) { row.home = 'x'; } hidden.forEach(fill);",
+    "function change() { T.home = 'Start'; } setTimeout(change, 10);",
     // A function nothing calls as the app loads.
     "function change() { T.home = 'Start'; }",
     "const change = () => { T.home = 'Start'; };",
