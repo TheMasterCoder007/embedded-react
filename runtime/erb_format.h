@@ -35,7 +35,7 @@
 #define ERB_FORMAT_MAJOR 1u
 
 /** @brief Additions within the major. A package's minor may be at most this. */
-#define ERB_FORMAT_MINOR 32u
+#define ERB_FORMAT_MINOR 33u
 
 /** @brief The minor whose table directory names each table's panel. Before it, every table is every panel's. */
 #define ERB_FORMAT_MINOR_PANELS 4u
@@ -103,6 +103,9 @@
  * ERB_FUNCTION_KIND_CALLBACK, LOADFN and CALLI.
  */
 #define ERB_FORMAT_MINOR_CALLBACKS 32u
+
+/** @brief The minor whose packages can stop a function's timers: TSTOP. */
+#define ERB_FORMAT_MINOR_TIMER_STOP 33u
 
 /** @brief The container tag of a Flow B package. */
 #define ERB_TAG "erb"
@@ -929,7 +932,9 @@ enum
     X(SCROLLE,  ERB_F_ABC, 1, 0, ERBO_N, ERBO_F, ERBO_F)  /* ease node A's scroll to x B, y C */                    \
     /* Function references, since minor 32: ext = a callback set */                                                    \
     X(LOADFN,   ERB_F_ABX, 2, 1, ERBO_R, ERBO_K, ERBO_X)  /* A = member Bx of the set, or no function */               \
-    X(CALLI,    ERB_F_ABC, 2, 0, ERBO_R, ERBO_R, ERBO_X)  /* the set's member B holds, arguments from A */
+    X(CALLI,    ERB_F_ABC, 2, 0, ERBO_R, ERBO_R, ERBO_X)  /* the set's member B holds, arguments from A */              \
+    /* Timers, since minor 33 */                                                                                       \
+    X(TSTOP,    ERB_F_ABX, 1, 0, ERBO_X, ERBO_K, ERBO_X)  /* stop every timer that runs function Bx */
 /* clang-format on */
 
 /** @brief Opcodes. 0 is never an instruction. */

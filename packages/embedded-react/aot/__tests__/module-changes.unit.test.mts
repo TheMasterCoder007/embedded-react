@@ -391,7 +391,6 @@ describe('an instance held some other way', () => {
     'const all: any[] = []; all.push(service); all.length = 0;',
     'const ring: any = {service}; ring.self = ring; console.log(ring.self.self.service.getMode());',
     "const copies = [service].map(each => ({mode: each.mode})); copies[0].mode = 'dark';",
-    "const held = {mode: 'a', go() { this.mode = 'b'; }}; console.log(service.mode); held.go();",
   ])('leaves what holds it alone: %s', code => {
     expect(() =>
       compilePackage(sourceWith(code), 'app', OPTIONS),

@@ -30,6 +30,14 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   `SCREENS[page]`.
 - Flow B starts a state from a class instance's field, getter or method, such as
   `useState(settingsService.getThemeMode())`.
+- Flow B keeps state in a module-level `let`, and in a module-level object with methods, as it does in a class
+  instance.
+
+### Changed
+
+- Flow B starts a component again each time the branch it is in is shown, as React does: its state goes back to
+  its first values, its mount effects run, and its cleanups run when it closes.
+- Flow B packages are now format minor 33. Firmware built before this version does not load them.
 
 ### Fixed
 
@@ -38,6 +46,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B starts a list state from a constant array, which it used to compile as a broken number.
 - Flow B refuses module-level code that changes a class instance, such as `service.set('dark');`, instead of
   dropping it.
+- A vector drawing with thousands of edges across one row no longer takes seconds to draw.
 
 ## [0.29.0] - 2026-12-15
 ### Added

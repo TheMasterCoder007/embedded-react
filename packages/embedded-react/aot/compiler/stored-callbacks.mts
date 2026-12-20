@@ -27,6 +27,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 import {aotError} from './diagnostics.mts';
+import {fieldDisplay} from './field-names.mts';
 import {withAlertBase} from './alerts.mts';
 import {whenTyped} from './check.mts';
 import {isFn} from './collect.mts';
@@ -99,7 +100,7 @@ const STORE_HINT =
  *
  * @returns `bus.listeners`.
  */
-const displayOf = (key: string): string => key.replaceAll('::', '.');
+const displayOf = fieldDisplay;
 
 /**
  * The set a store's callbacks are in now, after any merges.

@@ -86,6 +86,7 @@
  * with that pool in vector_store.c so it can be placed in PSRAM independently of this file's hot scratch. */
 
 #define VEC_SUBSAMPLES 4             /**< Vertical AA sub-scanlines per pixel row. */
+#define VEC_CROSS_PRESORT_MIN 32     /**< Crossings on a sub-scanline past which they are presorted. */
 #define VEC_FLATNESS_TOLERANCE 0.18f /**< Bezier flatness tolerance (px²). Coarser = fewer edges (AA hides facets). */
 #define VEC_ARC_TOLERANCE                                                                                              \
     0.10f                        /**< Arc chord-error tolerance (px). Geometry build is ~1ms, so keep this fine:       \
@@ -233,6 +234,33 @@ static uint32_t s_row[ERUI_VECTOR_MAX_ROW];
 /* Crossing list reused per sub-scanline. */
 static float s_cross_x[ERUI_VECTOR_MAX_EDGES];
 static int s_cross_direction[ERUI_VECTOR_MAX_EDGES];
+
+/**
+ * @brief Puts the first @p cross_count crossings nearly in order by x, with insertion passes over elements a gap
+ *        apart, the gap shrinking each pass. The caller's plain insertion sort finishes the order.
+ */
+static void cross_presort(int cross_count)
+{
+    static const int gaps[] = {1750, 701, 301, 132, 57, 23, 10, 4};
+    for (size_t gap_index = 0; gap_index < sizeof(gaps) / sizeof(gaps[0]); gap_index++)
+    {
+        const int gap = gaps[gap_index];
+        for (int cross_index = gap; cross_index < cross_count; cross_index++)
+        {
+            const float key_x = s_cross_x[cross_index];
+            const int key_direction = s_cross_direction[cross_index];
+            int insert_index = cross_index - gap;
+            while (insert_index >= 0 && s_cross_x[insert_index] > key_x)
+            {
+                s_cross_x[insert_index + gap] = s_cross_x[insert_index];
+                s_cross_direction[insert_index + gap] = s_cross_direction[insert_index];
+                insert_index -= gap;
+            }
+            s_cross_x[insert_index + gap] = key_x;
+            s_cross_direction[insert_index + gap] = key_direction;
+        }
+    }
+}
 
 #if ERUI_VECTOR_MASK_EDGES > 0
 /* One painted piece of a mask: the fill or the stroke of one of its shapes, as screen-space edges. */
@@ -1435,7 +1463,10 @@ static void rasterize(const ERVecEdge* edges,
             float box_start = 0.0f, box_end = 0.0f;
             if (s_transform && !box_span(sample_y, &box_start, &box_end))
                 continue;
-            /* Insertion sort crossings by x (m is small in practice). */
+            /* Insertion sort crossings by x (m is small in practice). A row that many edges cross is put nearly in
+             * order by wider passes first, which keeps the sort well under m squared. */
+            if (cross_count > VEC_CROSS_PRESORT_MIN)
+                cross_presort(cross_count);
             for (int cross_index = 1; cross_index < cross_count; cross_index++)
             {
                 const float key_x = s_cross_x[cross_index];

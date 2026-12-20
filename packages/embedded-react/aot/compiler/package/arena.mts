@@ -65,7 +65,7 @@ export interface Slot {
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /** The init of a 64-bit or string slot that starts at zero. */
-const NO_INITIAL = 0xffffffff;
+export const NO_INITIAL = 0xffffffff;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Classes

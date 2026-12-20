@@ -1111,6 +1111,18 @@ static void test_bytecode(void)
         EXPECT(ERB_ERROR_BYTECODE, "a bool loaded with 5");
     }
     {
+        const uint32_t code[] = {OP_ABX(TSTOP, 0, FUNCTION_EFFECT), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code(FUNCTION_BOOT, code, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "TSTOP of a function that isn't a timer");
+    }
+    {
+        const uint32_t code[] = {OP_ABX(TSTOP, 0, 40), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code(FUNCTION_BOOT, code, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "TSTOP of a function past the table");
+    }
+    {
         const uint8_t types[] = {ERB_TYPE_FLOAT, ERB_TYPE_FLOAT};
         const uint32_t code[] = {OP_ABC(ADD, 0, 0, 1), OP_ABC(RET, 0, 0, 0)};
         base();

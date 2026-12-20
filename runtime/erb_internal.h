@@ -525,6 +525,7 @@ void erb_rt_commit_tape(ERNode* node, uint16_t tape, const float* floats, bool o
 ErbStatus erb_rt_queue_effect(uint16_t function);
 int32_t erb_rt_timer_start(uint16_t function, int32_t interval_ms, bool repeat);
 void erb_rt_timer_clear(int32_t timer_id);
+void erb_rt_timer_stop(uint16_t function);
 uint32_t erb_rt_anim_start(uint16_t descriptor, uint16_t done_function, const int32_t* to_cells);
 void erb_rt_anim_stop(uint32_t handle);
 

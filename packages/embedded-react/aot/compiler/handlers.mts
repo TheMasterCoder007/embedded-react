@@ -26,6 +26,7 @@ import {
   ENGINE_STRING_MAX,
   withLoc,
 } from './diagnostics.mts';
+import {FIELD_SEPARATOR, fieldDisplay, LET_FIELD} from './field-names.mts';
 import type {AotError, SourcePosition} from './diagnostics.mts';
 import {
   evalStatic,
@@ -1836,7 +1837,11 @@ function lowerTimer(
   // Reserve the timer's slot before compiling its body, which may add timers of its own.
   const slot = context.output.timerFunctions.length;
   const timerFunctionName = `timer_${slot}`;
-  context.output.timerFunctions.push({name: timerFunctionName, callback: null});
+  context.output.timerFunctions.push({
+    name: timerFunctionName,
+    callback: null,
+    scope: environment.owner,
+  });
   context.output.timerFunctions[slot].callback = lowerHandler(
     callback,
     environment,
@@ -2741,7 +2746,7 @@ function lowerHandlerExprImpl(
     const ref = refTarget(expression.left, environment);
     if (!ref) {
       throw new Error(
-        'AOT: a handler can only assign a `let` local or `ref.current`',
+        'AOT: a handler can only assign a `let`, a field or `ref.current`',
       );
     }
 
@@ -2891,7 +2896,12 @@ function lowerHandlerExprImpl(
   if (targetState.field) {
     if (environment.workedInRender) {
       throw aotError(
-        `AOT: field "${targetState.name}" can't be set in render`,
+        `AOT: ${
+          'slotName' in targetState &&
+          targetState.slotName.endsWith(`${FIELD_SEPARATOR}${LET_FIELD}`)
+            ? '`let`'
+            : 'field'
+        } "${targetState.name}" can't be set in render`,
         'a method that sets a field is called from a handler, an effect or a timer. In render, read the field ' +
           'or call a method that only works out a value.',
       );
@@ -2926,7 +2936,7 @@ function lowerHandlerExprImpl(
     } catch (error) {
       const aot = error as AotError;
       if (typeof aot.message === 'string' && aot.message.startsWith('AOT:')) {
-        aot.message = aot.message.replaceAll('::', '.');
+        aot.message = fieldDisplay(aot.message);
       }
       throw error;
     }
@@ -4387,7 +4397,12 @@ export function lowerEffect(
   const isMount =
     effect.dependencies.type === 'ArrayExpression' &&
     effect.dependencies.elements.length === 0;
-  if (isMount) {
+  // In a branch a conditional builds it runs each time the branch is built, and its cleanup when that is destroyed.
+  const {scope} = environment;
+  const lastStatement = statements[statements.length - 1];
+  const hasCleanup =
+    lastStatement?.type === 'ReturnStatement' && isFn(lastStatement.argument);
+  if (isMount && !(scope && hasCleanup)) {
     const context: StatementContext = {
       stateChanged: false,
       output,
@@ -4401,6 +4416,7 @@ export function lowerEffect(
       output.mountEffects.push({
         kind: 'inline',
         callback: {body: lowered, updatesState: context.stateChanged},
+        scope,
       });
 
       return;
@@ -4413,6 +4429,7 @@ export function lowerEffect(
       kind: 'call',
       name,
       updatesState: context.stateChanged,
+      scope,
     });
 
     return;
@@ -4462,15 +4479,13 @@ export function lowerEffect(
   });
 
   // React runs the previous cleanup before a re-run; an `armed` flag records whether the last run reached it.
-  const lastStatement = statements[statements.length - 1];
-  const hasCleanup =
-    lastStatement?.type === 'ReturnStatement' && isFn(lastStatement.argument);
   const dependencyEffect: IrDepEffect = {
     id: effectId,
     dependencies,
     body: [],
     hasCleanup,
     cleanup: null,
+    scope,
   };
   const context: StatementContext = {
     stateChanged: false,
@@ -4520,9 +4535,16 @@ export function lowerEffect(
   );
   output.effectFunctions.push({kind: 'effect', effect: dependencyEffect});
 
+  output.mountEffects.push({
+    kind: 'depEffect',
+    effect: dependencyEffect,
+    scope,
+  });
+  // A mount-once effect kept for its cleanup has no deps to check.
+  if (isMount) return;
+
   // A copy of each dep, taken at mount; the update re-runs the effect when one no longer matches its copy.
   output.effectDeclarations.push({kind: 'deps', effect: dependencyEffect});
-  output.mountEffects.push({kind: 'depEffect', effect: dependencyEffect});
   output.dependencyEffects.push(dependencyEffect);
 }
 

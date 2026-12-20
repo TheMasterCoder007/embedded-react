@@ -32,6 +32,14 @@
 
 import {traverse, types} from '@babel/core';
 import {aotError, locateError} from './diagnostics.mts';
+import {
+  FIELD_SEPARATOR,
+  fieldDisplay,
+  LET_CLASS,
+  LET_FIELD,
+  memberDisplay,
+  OBJECT_CLASS,
+} from './field-names.mts';
 import {collectState, isFn} from './collect.mts';
 import {isContainer} from './boot.mts';
 import {
@@ -50,9 +58,6 @@ import type {Caps, FunctionNode, Scope, StateTable} from './types.mts';
 /*----------------------------------------------------------------------------------------------------------------------
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
-
-/** Joins an instance and a field in the field's name, which no JS name or object path can be. */
-const FIELD_SEPARATOR = '::';
 
 /** The array methods that change the array they are called on. */
 export const LIST_CHANGES = new Set([
@@ -386,7 +391,7 @@ const fieldKey = (holder: Instance, name: string): string =>
  *
  * @returns `counter.count`.
  */
-const displayOf = (key: string): string => key.replaceAll(FIELD_SEPARATOR, '.');
+const displayOf = fieldDisplay;
 
 /**
  * The method a helper was made from, as the app writes it.
@@ -571,6 +576,18 @@ function classRecordOf(node: t.ClassDeclaration): ClassRecord {
       throw refusal(
         `AOT: class ${name} has a member with a computed name`,
         'name each field and method outright, so the compiler knows the class has it.',
+        member,
+      );
+    }
+    // Fields are kept under names built from these, so a member can't have one.
+    if (
+      !name.startsWith(LET_CLASS) &&
+      (memberName === LET_FIELD || memberName.includes(FIELD_SEPARATOR))
+    ) {
+      throw refusal(
+        `AOT: a member can't be named "${memberName}"`,
+        `the compiler keeps fields under names it builds with "${FIELD_SEPARATOR}" and "${LET_FIELD}". Rename ` +
+          'the member.',
         member,
       );
     }
@@ -1066,7 +1083,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     }
     if (field.kind === 'unset') {
       throw refusal(
-        `AOT: "${holder.display}.${name}" is read before it has a value`,
+        `AOT: "${memberDisplay(holder.display, name)}" is read before it has a value`,
         'give the field a starting value where it is declared.',
         at,
       );
@@ -1161,7 +1178,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     const field = constructedField(holder, name);
     if (!field) {
       throw refusal(
-        `AOT: a constructor can only read fields, and "${holder.display}.${name}" isn't one yet`,
+        `AOT: a constructor can only read fields, and "${memberDisplay(holder.display, name)}" isn't one yet`,
         'a constructor is worked out at build time: read a field set before this line, a parameter or a ' +
           'constant. Call methods and getters from a method.',
         node,
@@ -1169,7 +1186,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
     }
     if (field.kind === 'unset') {
       throw refusal(
-        `AOT: "${holder.display}.${name}" is read before it has a value`,
+        `AOT: "${memberDisplay(holder.display, name)}" is read before it has a value`,
         'give the field a starting value where it is declared.',
         node,
       );
@@ -1951,7 +1968,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
         const replaced =
           target.kind === 'instance'
             ? target.instance.display
-            : `${target.holder.display}.${target.name}`;
+            : memberDisplay(target.holder.display, target.name);
         throw refusal(
           `AOT: "${replaced}" can't be replaced`,
           target.kind === 'instance'
@@ -1962,7 +1979,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       }
 
       const field = target;
-      const what = `${field.holder.display}.${field.name}`;
+      const what = memberDisplay(field.holder.display, field.name);
       // Setting an inherited static through a subclass would give the subclass a field of its own.
       const through =
         reached.type === 'MemberExpression' && reached.object.type !== 'Super'
@@ -2199,7 +2216,7 @@ export function lowerClasses(ast: t.File): LoweredClasses {
               !parentPath.isExpressionStatement() &&
               !(parentPath.isArrowFunctionExpression() && path.key === 'body')
             ) {
-              const what = `${changed.holder.display}.${changed.name}`;
+              const what = memberDisplay(changed.holder.display, changed.name);
               throw refusal(
                 `AOT: ${what}.${nameOfKey(callee.property, callee.computed)}(…) changes the list, so it must be a ` +
                   'statement of its own',
@@ -2550,6 +2567,13 @@ export function lowerClasses(ast: t.File): LoweredClasses {
           ) !== null,
       ),
     );
+    // An object literal with methods has no class to name.
+    const written = displayOf(change.written);
+    const isObjectChange = instances.some(
+      instance =>
+        instance.classRecord.name.startsWith(OBJECT_CLASS) &&
+        written.startsWith(`${instance.display}.`),
+    );
     throw refusal(
       change.isCall
         ? `AOT: ${change.written} changes an instance at module level`
@@ -2557,7 +2581,11 @@ export function lowerClasses(ast: t.File): LoweredClasses {
       "a package doesn't run module code when the app starts, so the change would be lost. " +
         (isStore
           ? 'Add the callback in an effect.'
-          : 'Give the field its value in the class or through its constructor, or set it in an effect.'),
+          : change.field?.endsWith(`${FIELD_SEPARATOR}${LET_FIELD}`)
+            ? 'Give the `let` its value where it is declared, or set it in an effect.'
+            : isObjectChange
+              ? 'Give the member its value where the object is written, or set it in an effect.'
+              : 'Give the field its value in the class or through its constructor, or set it in an effect.'),
       change.node,
     );
   }
@@ -2824,8 +2852,12 @@ export function collectFields(
   for (const {key, node} of lowered.constants) {
     if (hasBinding(scope, key)) continue;
     throw refusal(
-      `AOT: the starting value of field "${displayOf(key)}" must be a compile-time constant`,
-      'start a field from a literal, a constant or a constructor argument that is one.',
+      key.endsWith(`${FIELD_SEPARATOR}${LET_FIELD}`)
+        ? `AOT: the starting value of \`let ${displayOf(key)}\` must be a compile-time constant`
+        : `AOT: the starting value of field "${displayOf(key)}" must be a compile-time constant`,
+      key.endsWith(`${FIELD_SEPARATOR}${LET_FIELD}`)
+        ? 'start a `let` that is set from a literal, or from a constant that is one.'
+        : 'start a field from a literal, a constant or a constructor argument that is one.',
       node,
     );
   }
@@ -2908,11 +2940,13 @@ export function collectFields(
     // collectState words its errors for a useState.
     const aot = error as AotError;
     if (typeof aot.message === 'string' && aot.message.startsWith('AOT:')) {
+      const isLet = aot.message.includes(`${FIELD_SEPARATOR}${LET_FIELD}"`);
       aot.message = displayOf(aot.message)
         .replace('the initial value of state', 'the starting value of field')
         .replace(/\bstate "/, 'field "');
-      aot.aotHint =
-        'start a field from a number, a string, a boolean or an object of those, worked out from constants.';
+      if (isLet)
+        aot.message = aot.message.replace(/field "([^"]*)"/, '`let $1`');
+      aot.aotHint = `start a ${isLet ? '`let` that is set' : 'field'} from a number, a string, a boolean or an object of those, worked out from constants.`;
     }
     throw error;
   }

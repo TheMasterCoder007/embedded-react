@@ -565,6 +565,31 @@ static int check_image(void)
     return EXIT_SUCCESS;
 }
 
+/** @brief A row that many copies cross, built from right to left, is still filled in order. */
+static int check_crowded_rows(void)
+{
+    enum
+    {
+        COLUMNS = 40,
+        PITCH = 3,
+        TOP = 10,
+        BOTTOM = 110
+    };
+    static const float leftward[4] = {-(float)PITCH, 0.0f, 0.0f, 1.0f};
+    const float last_x = (float)((COLUMNS - 1) * PITCH);
+    tape_begin();
+    tape_repeat(1, COLUMNS, 1, 0, 0.0f, 0.0f, leftward);
+    tape_rect(PAINT_WHITE, last_x, (float)TOP, last_x + 1.0f, (float)BOTTOM);
+    render();
+    for (int y = TOP; y < BOTTOM; y++)
+        for (int x = 0; x < COLUMNS * PITCH; x++)
+            if (get_pixel(x, y) != (x % PITCH == 0 ? WHITE : 0U))
+                return fail("a crowded row is filled out of order");
+    if (get_pixel(0, TOP - 1) != 0U || get_pixel(0, BOTTOM) != 0U)
+        return fail("a crowded row draws past its shape");
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
@@ -574,7 +599,7 @@ int main(void)
         || check_merged(s_sheared_lattice, "sheared copies differ from the same shapes merged") != EXIT_SUCCESS
         || check_seamless() != EXIT_SUCCESS || check_cut() != EXIT_SUCCESS || check_apart() != EXIT_SUCCESS
         || check_bands_and_transform() != EXIT_SUCCESS || check_many_copies() != EXIT_SUCCESS
-        || check_limits() != EXIT_SUCCESS || check_image() != EXIT_SUCCESS)
+        || check_limits() != EXIT_SUCCESS || check_image() != EXIT_SUCCESS || check_crowded_rows() != EXIT_SUCCESS)
         return EXIT_FAILURE;
 
     printf("PASS: vector repeat\n");
