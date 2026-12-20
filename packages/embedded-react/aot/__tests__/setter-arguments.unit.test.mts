@@ -26,7 +26,7 @@ const HEAD =
   "import {useEffect, useState} from 'react';\n" +
   "import {Pressable, Text, View} from 'embedded-react';\n";
 
-/** The members of a store whose setters read `value` twice, with METHOD where a method of the case goes. */
+/** The members of a store whose setters read `value` twice. */
 const MEMBERS = [
   '$on: false',
   '$total: 0',
@@ -36,6 +36,11 @@ const MEMBERS = [
   'set on(value) { this.$on = value; this.last = value ? 1 : 2; }',
   'get total() { return this.$total; }',
   'set total(value) { this.$total = value; this.last = this.$total + value; }',
+  "$label: 'a'",
+  "copy: 'a'",
+  'get label() { return this.$label; }',
+  'set label(value) { this.$label = value; this.copy = value; }',
+  "get marked() { return this.$label + '!'; }",
   'next() { this.steps += 1; return this.steps; }',
 ];
 
@@ -65,6 +70,14 @@ const WRITES: Record<string, [written: string, held: string]> = {
   'a method that changes a field': [
     'S.total = S.next();',
     'const held = S.next(); S.total = held;',
+  ],
+  'a string, through its getter': [
+    "S.label = S.label + '!';",
+    "const held = S.label + '!'; S.label = held;",
+  ],
+  'a string a getter builds': [
+    'S.label = S.marked;',
+    'const held = S.marked; S.label = held;',
   ],
   'a method inside an expression': [
     'S.total = S.next() * 2;',
@@ -118,7 +131,7 @@ function appFor(
     press +
     (caller === 'child prop' ? '<Child store={store} />' : '') +
     '<Pressable onPress={() => setShown(store.last + store.steps)}><Text>s</Text></Pressable>' +
-    '<Text>{shown}</Text></View>;\n}\n'
+    '<Text>{shown}{store.copy}</Text></View>;\n}\n'
   );
 }
 
@@ -157,5 +170,62 @@ describe("a setter's argument", () => {
     expect(programOf(app('(store.on = !store.on)'))).toEqual(
       programOf(app('{ const held = !store.on; store.on = held; }')),
     );
+  });
+});
+
+describe('an object or a list from a getter or a method', () => {
+  const app = (members: string, handler: string) =>
+    HEAD +
+    'class Store {\n' +
+    "  items = [{id: 1, title: 'a'}];\n" +
+    "  spare = [{id: 2, title: 'b'}];\n" +
+    '  point = {x: 1, y: 2};\n' +
+    '  other = {x: 3, y: 4};\n' +
+    `  ${members}\n` +
+    '}\n' +
+    'const store = new Store();\n' +
+    'export function App() {\n' +
+    '  const [shown, setShown] = useState(0);\n' +
+    `  return <View><Pressable onPress={() => { ${handler} setShown(shown + 1); }}><Text>p</Text></Pressable>` +
+    '<Text>{shown}{store.items.length}{store.point.x}</Text></View>;\n}\n';
+  const failure = (source: string): string => {
+    try {
+      compilePackage(source, 'app', SCREEN);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error('the compile passed');
+  };
+
+  // None of these compiled before arguments were held, and each is still refused for what it is, not for the const.
+  it.each([
+    [
+      'an object field from a getter',
+      'get origin() { return this.other; } set at(value) { this.point = value; }',
+      'store.at = store.origin;',
+      'is an object',
+    ],
+    [
+      'an object a method writes',
+      'makeObject() { return {x: 5, y: 0}; } set at(value) { this.point = value; }',
+      'store.at = store.makeObject();',
+      'ObjectExpression',
+    ],
+    [
+      'a list field from a getter',
+      'get rest() { return this.spare; } set all(value) { this.items = value; }',
+      'store.all = store.rest;',
+      'store::spare',
+    ],
+    [
+      'a list a method writes',
+      "fresh() { return [{id: 3, title: 'c'}]; } take(value) { this.items = value; }",
+      'store.take(store.fresh());',
+      'ArrayExpression',
+    ],
+  ])('%s is refused as it was', (_name, members, handler, message) => {
+    const refusal = failure(app(members, handler));
+    expect(refusal).toContain(message);
+    expect(refusal).not.toContain('a handler local must hold');
   });
 });
