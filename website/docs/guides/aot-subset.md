@@ -488,6 +488,28 @@ const counter = {
 
 Not supported: an object made while the app runs, a `let` that holds a function and is set, and `var`.
 
+### Saved data
+
+`savedData()` declares the fields an app keeps through a power cycle (see [Saved data](./saved-data.md)):
+
+```tsx
+const Saved = savedData<AppData>({brightness: 80, vesselName: 'Boat'});
+
+// const [brightness, setBrightness] = useState(Saved.brightness);
+// onPress={() => { Saved.brightness = 40; setBrightness(40); }}
+```
+
+- The declaration is compiled as a module-level object with a getter and a setter for each field, so a field is read
+  and set wherever such an object's is, and setting one doesn't render again.
+- Boot loads each field from the firmware's storage module, before the first frame. A field the app never uses is
+  never loaded.
+- A `useState` or a `useRef` that starts from a field starts from its default and is set from the field as its
+  component is built, before it is shown.
+- A string field takes a 255-byte buffer.
+
+Not supported: reading or setting a field at module level, a second `savedData()`, and one called anywhere but a
+module-level `const`.
+
 ## Styles and colours
 
 - Colors are `#rgb`, `#rrggbb`, `#rrggbbaa` or a named color. `rgba()` and `hsl()` are not parsed.

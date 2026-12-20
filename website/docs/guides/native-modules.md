@@ -20,6 +20,9 @@ the fourth:
 | `motion`      | The IMU's step count and the level's tilt, optional                          | No  | No  | No  | Yes    |
 | `wifi`        | Scan, join and forget networks, the time zone and the network time, optional | No  | Yes | No  | No     |
 
+An app's saved settings need no module of the app's own: the firmware implements the standard `storage` module
+once, and [saved data](./saved-data.md) reads and writes it for any app.
+
 The package is in [`examples/device`](https://github.com/TheMasterCoder007/embedded-react/tree/master/examples/device),
 the apps in [`demos/watch-face`](https://github.com/TheMasterCoder007/embedded-react/tree/master/demos/watch-face)
 and [`demos/thermostat`](https://github.com/TheMasterCoder007/embedded-react/tree/master/demos/thermostat), and each

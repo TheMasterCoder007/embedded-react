@@ -20,6 +20,7 @@
 /*
  * The native modules the desktop hosts offer, both flows alike: the chip of the boards' device package
  * (../device), which every board has. Its thermometer and motion sensor are optional, and a desktop has neither.
+ * They also offer the storage module an app's saved data is kept in, here in RAM (see storage_ram.h).
  */
 
 #include "erb_native.h"

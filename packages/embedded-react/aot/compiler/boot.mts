@@ -19,6 +19,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 import {attemptLowering} from './check.mts';
+import {aotError} from './diagnostics.mts';
 import {BOOL, INT} from './ir/types.mts';
 import type * as t from '@babel/types';
 import type {
@@ -67,6 +68,9 @@ export const PANEL_KEY = '<panel>';
 /** The current compile's boot values, or null outside a compile. */
 let context: BootContext | null = null;
 
+/** The call a saved field starts from: what boot loads it with, then its default (see saved-data.mts). */
+export const SAVED_START = '__erSavedStart';
+
 /** The longest source text an error quotes, and what ends a longer one. */
 const MAX_QUOTED_LENGTH = 80;
 const ELLIPSIS = '...';
@@ -99,6 +103,8 @@ export class BootValue {
   equivalent: BootValue | null = null;
   /** The slot boot reads it from, once looked up; null when boot cannot work it out. */
   slot: IrBootSlot | null | undefined = undefined;
+  /** It is read from storage, or worked out from a value that is, so the build cannot know it. */
+  saved = false;
 
   /**
    * @param node  The expression, or null for a panel dimension.
@@ -197,6 +203,7 @@ export function containsBoot(value: unknown): boolean {
  */
 export function foldBoot(value: unknown): unknown {
   if (isBoot(value)) {
+    if (value.saved) throw savedReadError();
     context?.assumed.add(value.equivalent ?? value);
     return foldBoot(value.value);
   }
@@ -206,6 +213,39 @@ export function foldBoot(value: unknown): unknown {
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [key, foldBoot(entry)]),
   );
+}
+
+/**
+ * The refusal of a saved value read where the build needs to know it.
+ *
+ * @returns The error, for the caller to throw.
+ */
+export const savedReadError = (): Error =>
+  Object.assign(
+    aotError(
+      'AOT: a saved field is read where its value must be known when the app is built',
+      'what is saved is only known on the device. Read the field in a useState, a handler, an effect or render.',
+    ),
+    {isSavedRead: true},
+  );
+
+/**
+ * A saved field's starting value: its default at build, and what storage holds at boot.
+ *
+ * @param load  The expression boot loads it with.
+ * @param initial  Its default.
+ * @param name  The field's name, which its slot is named after.
+ *
+ * @returns The boot value.
+ */
+export function savedBootValue(
+  load: t.Expression,
+  initial: unknown,
+  name: string,
+): BootValue {
+  const value = new BootValue(load, {}, initial, true, `saved_${name}`);
+  value.saved = true;
+  return value;
 }
 
 /**
@@ -517,8 +557,15 @@ export function bootSlotOf(value: BootValue): IrBootSlot | null {
     const {lowering} = context;
     lowering.add(value.node);
     try {
+      // A saved value is loaded by a native call, which render can't make.
+      const slotEnvironment = bootEnv(environment, value.scope);
       expression = attemptLowering(() =>
-        lower(value.node!, bootEnv(environment, value.scope)),
+        lower(
+          value.node!,
+          value.saved
+            ? {...slotEnvironment, outsideRender: true}
+            : slotEnvironment,
+        ),
       );
     } catch {
       return null;
@@ -547,6 +594,7 @@ export function bootSlotOf(value: BootValue): IrBootSlot | null {
       field: slotField(value.name ?? 'value'),
       type: expression.type,
       initializer: {kind: 'expr', expression},
+      ...(value.saved ? {saved: true} : {}),
     };
   }
 

@@ -21,7 +21,10 @@ option(ER_HOTRELOAD "Enable on-device hot reload over USB (dev only)" OFF)
 # fault_record.c is shared with the other ESP32 example: it records a panic for the next boot.
 set(fault_srcs "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common/fault_record.c")
 
-set(host_srcs "main.c" "board.c" "host_common.c" "native_modules.c" ${fault_srcs})
+# storage_nvs.c keeps an app's saved data in NVS, in both flows.
+set(storage_srcs "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common/storage_nvs.c")
+
+set(host_srcs "main.c" "board.c" "host_common.c" "native_modules.c" ${fault_srcs} ${storage_srcs})
 if(ER_HOTRELOAD)
     list(APPEND host_srcs "hotreload_usb.c")
 endif()
@@ -36,7 +39,7 @@ endif()
 # The Flow B build (sdkconfig.defaults.flow-b): loads a compiled package from a slot, in place of the QuickJS host
 # above. The REQUIRES below can't depend on this, so the QuickJS components compile nothing in that build.
 if(CONFIG_ER_FLOW_B)
-    set(host_srcs "main_flow_b.c" "board.c" "host_common.c" "native_modules.c" ${fault_srcs})
+    set(host_srcs "main_flow_b.c" "board.c" "host_common.c" "native_modules.c" ${fault_srcs} ${storage_srcs})
 endif()
 
 idf_component_register(

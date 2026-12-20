@@ -16,8 +16,8 @@
 
 /*
  * Flow A's esbuild loader for an app's own files. It bakes each <SvgText> to outlines and gives each nativeModule()
- * call its methods' signatures, which the bundle's erased types can't, and in the simulators its mock, then runs the bundler's own transform when it has
- * one. esbuild runs one onLoad per file, so a bundler that transforms the app's files calls this from its own, and
+ * call its methods' signatures, which the bundle's erased types can't, and in the simulators its mock, and each
+ * savedData() call its fields' types, then runs the bundler's own transform when it has one. esbuild runs one onLoad per file, so a bundler that transforms the app's files calls this from its own, and
  * loadDependencyFile for every other file, since a package may declare native modules too.
  */
 
@@ -25,8 +25,8 @@
  - Imports
  ---------------------------------------------------------------------------------------------------------------------*/
 
-import {existsSync, readFileSync} from 'node:fs';
-import {dirname, relative} from 'node:path';
+import {existsSync, readFileSync, statSync} from 'node:fs';
+import {dirname, join, relative} from 'node:path';
 import type {OnLoadResult} from 'esbuild';
 import type {AotError} from './compiler/diagnostics.mts';
 
@@ -85,6 +85,33 @@ export async function loadAppFile(
         readNativeFiles(source, dirname(path)),
         mocks,
       );
+    }
+    if (/\bsavedData\b/.test(source)) {
+      const {addSavedDataTypes, savedInterfaceIn} =
+        await import('./compiler/saved-data.mts');
+      const {localImportOf} = await import('./compiler/native-modules.mts');
+      const {parse} = await import('@babel/parser');
+      // An interface the file imports is read from the local file that declares it.
+      const findMembers = (name: string) => {
+        const imported = localImportOf(
+          parse(source, {
+            sourceType: 'module',
+            plugins: ['jsx', 'typescript'],
+          }).program,
+          name,
+        );
+        if (!imported) return null;
+        const base = join(dirname(path), imported.path);
+        const found = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
+          .map(suffix => base + suffix)
+          .find(
+            candidate => existsSync(candidate) && statSync(candidate).isFile(),
+          );
+        if (!found) return null;
+        watchFiles.push(found);
+        return savedInterfaceIn(readFileSync(found, 'utf8'), imported.exported);
+      };
+      contents = addSavedDataTypes(contents, findMembers, !!options.mocks);
     }
   } catch (error) {
     const aotError = error as AotError & {code?: string};

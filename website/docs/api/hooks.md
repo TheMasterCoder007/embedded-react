@@ -31,6 +31,28 @@ hook order, so the state survives transparently. Reach for it directly when you 
 explicitly yours. The value must be JSON-serializable. On a device, and in any release build, it is
 exactly `useState`. [Hot reload](../guides/hot-reload.md) explains the keying.
 
+## savedData
+
+```tsx
+interface AppData {
+  brightness: Int;
+  vesselName: string;
+}
+
+const Saved = savedData<AppData>({brightness: 80, vesselName: 'Boat'});
+
+Saved.brightness = 40; // stored at once
+clearSavedData(Saved); // every field back to its default
+```
+
+The values an app keeps through a power cycle. An app declares them once, in a module-level `const`, each field with
+a literal default. A field is an `Int`, a `number`, a `boolean` or a `string` of up to 255 bytes, and its name, of at
+most 15 characters, is the key the firmware stores it under. Reading a field gives the stored value or its default.
+Writing one stores it, and doesn't render again.
+
+The firmware stores the values through its `storage` native module. On a firmware without it, the fields hold their
+defaults. [Saved data](../guides/saved-data.md) covers both sides.
+
 ## useHostValue
 
 ```jsx

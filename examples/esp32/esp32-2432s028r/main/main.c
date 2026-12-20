@@ -306,6 +306,7 @@ static void run_app(void)
     }
 
     show_reset_fault(touch);
+    native_modules_init();
     load_package(touch);
 
     /* The software keyboard is compiled in via ERUI_ONSCREEN_KEYBOARD=1 (components/engine/CMakeLists.txt)
