@@ -20,7 +20,8 @@
 /*
  * The native modules the S3 offers apps, both flows alike: the chip (its name, free heap and a once-a-second event)
  * and its temperature sensor. They are the device package's chip and thermometer (examples/device), and the table is
- * built from its generated headers. The watch face demo uses them.
+ * built from its generated headers. The watch face demo uses them. The storage module keeps an app's saved data in
+ * NVS (see storage_nvs.h).
  */
 
 #include "erb_native.h"
@@ -37,7 +38,7 @@ extern const ErbNative native_modules[];
 /** @brief How many entries it has. */
 extern const uint16_t native_module_count;
 
-/** @brief Starts the temperature sensor. Without it, a reading never comes. */
+/** @brief Starts storage and the temperature sensor. Call it before an app loads. */
 void native_modules_init(void);
 
 /**

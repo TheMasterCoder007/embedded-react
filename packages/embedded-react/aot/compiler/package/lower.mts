@@ -912,7 +912,11 @@ function planSlots(
     }
     const interned = slots.enums.get(state);
     // One the boot function sets starts at 0, so nothing of the build's panel is left in the package.
-    const initial = state.bootInitial ? 0 : state.initial;
+    const initial = state.bootInitial
+      ? state.slotKind === 'string'
+        ? ''
+        : 0
+      : state.initial;
     const slot = state.callbacks
       ? functionSlot(state.callbacks, slots)
       : interned
@@ -1055,6 +1059,20 @@ function planSlots(
 
   // Boot values: a fraction is kept as a double.
   for (const bootSlot of app.boot.slots) {
+    // A saved string is loaded straight into its field, which is the only thing that reads it.
+    const savedField =
+      bootSlot.saved && bootSlot.type.kind === 'string'
+        ? app.state.find(
+            state =>
+              state.kind === 'scalar' &&
+              state.field &&
+              state.bootInitial === bootSlot,
+          )
+        : undefined;
+    if (savedField) {
+      slots.boot.set(bootSlot, slots.states.get(savedField as ScalarState)!);
+      continue;
+    }
     const slot =
       bootSlot.type.kind === 'float'
         ? arena.slot(ValueType.double)
@@ -1142,6 +1160,10 @@ function planSlots(
   // another, as CALLNS names the first.
   const nativeCalls = new Set<IrNativeCall>();
   stringNativeCalls(bodies(app), nativeCalls);
+  stringNativeCalls(
+    app.boot.slots.map(bootSlot => bootSlot.initializer),
+    nativeCalls,
+  );
   for (const call of nativeCalls) {
     const buffers = call.import.results
       .filter(type => type === 'string')
@@ -3452,7 +3474,7 @@ function resizeFunction(
   const builder = new FunctionBuilder(FunctionKind.resize, 'the screen size');
   const codegen = new Codegen(builder, lowering.slots, {inDoubles: true});
   for (const bootSlot of bootSlots) {
-    if (bootSlot.initializer.kind !== 'native') {
+    if (bootSlot.initializer.kind !== 'native' && !bootSlot.saved) {
       setBootValue(bootSlot, codegen, lowering);
     }
   }
@@ -3499,6 +3521,12 @@ function bootFunction(
   for (const state of lowering.app.state) {
     if (state.kind !== 'scalar' || !state.bootInitial) continue;
     const {bootInitial} = state;
+    // A saved string was loaded into the state itself.
+    if (
+      lowering.slots.boot.get(bootInitial) === lowering.slots.states.get(state)
+    ) {
+      continue;
+    }
     codegen.scoped(() =>
       codegen.set(
         lowering.slots.states.get(state)!,

@@ -32,6 +32,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   `useState(settingsService.getThemeMode())`.
 - Flow B keeps state in a module-level `let`, and in a module-level object with methods, as it does in a class
   instance.
+- `savedData()` keeps an app's own settings through a power cycle in both flows, through a `storage` native module
+  the firmware implements once. The ESP32-S3 and CYD examples keep them in NVS.
 
 ### Changed
 

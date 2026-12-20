@@ -56,7 +56,13 @@ const SKIPPED_KEYS = new Set(['source', 'location']);
 export function internedStates(app: IrApp): Map<ScalarState, string[]> {
   const values = new Map<ScalarState, string[]>();
   for (const state of app.state) {
-    if (state.kind === 'scalar' && state.slotKind === 'string' && !state.host) {
+    // One boot loads can start as any string.
+    if (
+      state.kind === 'scalar' &&
+      state.slotKind === 'string' &&
+      !state.host &&
+      !state.bootInitial
+    ) {
       values.set(state, [String(state.initial)]);
     }
   }

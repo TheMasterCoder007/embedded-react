@@ -17,6 +17,7 @@
 #include "desktop_natives.h"
 
 #include "chip_module.h"
+#include "storage_ram.h"
 
 #include <stddef.h>
 
@@ -31,7 +32,8 @@ enum
     CHIP_NAME,
     CHIP_FREE_MEMORY,
     CHIP_SECOND,
-    NATIVE_COUNT
+    STORAGE_FIRST,
+    NATIVE_COUNT = STORAGE_FIRST + STORAGE_RAM_NATIVE_COUNT
 };
 
 static uint32_t s_posted_seconds;
@@ -56,6 +58,8 @@ const ErbNative desktop_natives[NATIVE_COUNT] = {
     [CHIP_NAME] = {CHIP_NAME_ENTRY, chip_name},
     [CHIP_FREE_MEMORY] = {CHIP_FREE_MEMORY_ENTRY, chip_free_memory},
     [CHIP_SECOND] = {CHIP_SECOND_ENTRY, NULL},
+    /* Where an app's saved data is kept. */
+    [STORAGE_FIRST] = STORAGE_RAM_NATIVES,
 };
 
 const uint16_t desktop_native_count = NATIVE_COUNT;

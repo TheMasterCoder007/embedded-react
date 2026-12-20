@@ -151,7 +151,7 @@ const DECLARATION_HINT =
   "declare it at module level: const Sensors = nativeModule<Sensors>('sensors', 1)";
 
 /** Optional modules a package may have: the runtime's ERB_MAX_OPTIONAL_MODULES. */
-const MAX_OPTIONAL_MODULES = 32;
+export const MAX_OPTIONAL_MODULES = 32;
 
 const EVENTS_HINT =
   'declare the events as an object of methods that return void: events: {reading(celsius: number): void};';

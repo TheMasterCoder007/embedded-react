@@ -74,6 +74,8 @@ import {inlineCustomHooks} from './custom-hooks.mts';
 import {lowerAsync} from './async.mts';
 import {collectFields, lowerClasses} from './classes.mts';
 import {lowerModuleState} from './module-state.mts';
+import {collectSavedData, lowerSavedData} from './saved-data.mts';
+import type {SavedData} from './saved-data.mts';
 import {
   bindCallbackFields,
   lowerStoredCallbacks,
@@ -326,13 +328,16 @@ function lowerProgram(
 ): Omit<IrApp, 'boot' | 'checks'> {
   // Parse the app and prepare the AST for the passes below.
   let nativeModules = new Map<string, NativeModule>();
+  let saved: SavedData | null = null;
   const {ast, layout} = parseApp(source, options, typed => {
     nativeModules = collectNativeModules(typed.program, options.nativeFiles);
+    saved = collectSavedData(typed.program, nativeModules, options.sourceFiles);
     readValueTypes(typed.program);
   });
   // A node's offsets count through every file, the entry first.
   setBootSource(layout.files.map(file => file.source).join(''));
   normalizeUndefined(ast);
+  lowerSavedData(ast, saved);
   expandComponentTables(ast);
   markHooksAfterReturns(ast.program);
   lowerAsync(ast);

@@ -21,11 +21,13 @@
 import {
   BootReadError,
   BootValue,
+  SAVED_START,
   buildValueOf,
   containsBoot,
   foldBoot,
   isBoot,
   isContainer,
+  savedBootValue,
 } from './boot.mts';
 import {ENGINE_STRING_MAX, aotError} from './diagnostics.mts';
 import type {AotError} from './diagnostics.mts';
@@ -59,6 +61,8 @@ interface Fold {
   scope: Scope;
   snapshot: Scope | null;
   start?: StartReads;
+  /** It read a saved value, so every boot value it derives is one too. */
+  readSaved?: boolean;
 }
 
 /** How a state's starting value reads what isn't a constant (see starting-values.mts). Each one it can't read throws. */
@@ -568,8 +572,8 @@ const bootOf = (
   fold: Fold,
   lowerable = true,
   basis: BootValue[] = [],
-): BootValue =>
-  new BootValue(
+): BootValue => {
+  const derived = new BootValue(
     node as t.Expression,
     snapshotOf(fold),
     buildValueOf(value),
@@ -578,6 +582,9 @@ const bootOf = (
     null,
     basis,
   );
+  derived.saved = !!fold.readSaved;
+  return derived;
+};
 
 /**
  * `test ? consequent : alternate` with a test that depends on the panel. Two objects with the same keys merge
@@ -698,6 +705,21 @@ function bootConditional(
  * @returns The value.
  */
 function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
+  const value = evaluateNode(node, scope, fold);
+  if (isBoot(value) && value.saved) fold.readSaved = true;
+  return value;
+}
+
+/**
+ * evaluate's fold of one expression.
+ *
+ * @param node  The expression.
+ * @param scope  Compile-time constants in reach.
+ * @param fold  The fold this expression is part of.
+ *
+ * @returns The value.
+ */
+function evaluateNode(node: t.Node, scope: Scope, fold: Fold): unknown {
   switch (node.type) {
     case 'NumericLiteral':
     case 'StringLiteral':
@@ -884,6 +906,15 @@ function evaluate(node: t.Node, scope: Scope, fold: Fold): unknown {
         (callee.property as t.Identifier).name === 'create'
       ) {
         return evaluate(node.arguments[0], scope, fold);
+      }
+
+      // A saved field's start: boot loads it, and the build knows only its default.
+      if (callee.type === 'Identifier' && callee.name === SAVED_START) {
+        return savedBootValue(
+          node.arguments[0] as t.Expression,
+          evaluate(node.arguments[1], scope, fold),
+          (node.arguments[2] as t.StringLiteral).value,
+        );
       }
 
       // Math.min / max / floor / ceil / round / trunc / abs fold as JS works them out; others are dynamic.

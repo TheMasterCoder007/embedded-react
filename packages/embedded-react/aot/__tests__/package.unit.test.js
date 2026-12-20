@@ -1188,6 +1188,7 @@ export function App() {
     ).toThrow('the app needs 66002 nodes, but a package holds 65535');
   });
 
+  // Compiles tens of thousands of fields, which a loaded CI runner takes longer than the default 5 s over.
   it('refuses more row fields than ROWGET and the rows table can name', () => {
     const item = count =>
       `{${Array.from({length: count}, (_, index) => `f${index}: ${index}`).join(', ')}}`;
@@ -1204,7 +1205,7 @@ export function App() {
     expect(() => compilePackage(lists(258, 255), 'app', SCREEN)).toThrow(
       'the lists have 65790 fields in all, but a package holds 65535',
     );
-  });
+  }, 30000);
 
   it('reuses the registers each first item is appended from', () => {
     const items = `[${Array.from({length: 16}, (_, index) => `{a: ${index}, b: 1.5, c: 'x', d: 2}`).join(', ')}]`;

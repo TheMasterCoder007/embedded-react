@@ -20,6 +20,7 @@
 #include "driver/temperature_sensor.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "storage_nvs.h"
 #include "thermometer_module.h"
 
 #include <stddef.h>
@@ -38,7 +39,8 @@ enum
     CHIP_SECOND,
     THERMOMETER_MEASURE,
     THERMOMETER_READING,
-    NATIVE_COUNT
+    STORAGE_FIRST,
+    NATIVE_COUNT = STORAGE_FIRST + STORAGE_NVS_NATIVE_COUNT
 };
 
 /* `idf.py -DER_BOARD_CRASH_TEST=3` panics when an app calls Chip.freeMemory(), to check a debugger's stop in a call
@@ -88,12 +90,15 @@ const ErbNative native_modules[NATIVE_COUNT] = {
     [CHIP_SECOND] = {CHIP_SECOND_ENTRY, NULL},
     [THERMOMETER_MEASURE] = {THERMOMETER_MEASURE_ENTRY, thermometer_measure},
     [THERMOMETER_READING] = {THERMOMETER_READING_ENTRY, NULL},
+    /* Where an app's saved data is kept. */
+    [STORAGE_FIRST] = STORAGE_NVS_NATIVES,
 };
 
 const uint16_t native_module_count = NATIVE_COUNT;
 
 void native_modules_init(void)
 {
+    storage_nvs_init();
     const temperature_sensor_config_t config =
         TEMPERATURE_SENSOR_CONFIG_DEFAULT(TEMPERATURE_MIN_CELSIUS, TEMPERATURE_MAX_CELSIUS);
     if (temperature_sensor_install(&config, &s_thermometer) != ESP_OK

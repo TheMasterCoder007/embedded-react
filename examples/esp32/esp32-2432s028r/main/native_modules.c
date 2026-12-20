@@ -19,6 +19,7 @@
 #include "chip_module.h"
 #include "erb_runtime.h"
 #include "esp_system.h"
+#include "storage_nvs.h"
 
 #include <stddef.h>
 
@@ -30,7 +31,8 @@ enum
     CHIP_NAME,
     CHIP_FREE_MEMORY,
     CHIP_SECOND,
-    NATIVE_COUNT
+    STORAGE_FIRST,
+    NATIVE_COUNT = STORAGE_FIRST + STORAGE_NVS_NATIVE_COUNT
 };
 
 static uint32_t s_posted_seconds;
@@ -55,9 +57,16 @@ const ErbNative native_modules[NATIVE_COUNT] = {
     [CHIP_NAME] = {CHIP_NAME_ENTRY, chip_name},
     [CHIP_FREE_MEMORY] = {CHIP_FREE_MEMORY_ENTRY, chip_free_memory},
     [CHIP_SECOND] = {CHIP_SECOND_ENTRY, NULL},
+    /* Where an app's saved data is kept. */
+    [STORAGE_FIRST] = STORAGE_NVS_NATIVES,
 };
 
 const uint16_t native_module_count = NATIVE_COUNT;
+
+void native_modules_init(void)
+{
+    storage_nvs_init();
+}
 
 void native_modules_frame(uint32_t uptime_ms)
 {
