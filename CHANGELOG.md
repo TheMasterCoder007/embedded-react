@@ -50,6 +50,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   dropping it.
 - A vector drawing with thousands of edges across one row no longer takes seconds to draw.
 - Flow B gives a setter the value it was set to, where it used to read the field again after changing it.
+- Flow B refuses a change to a constant object or array after it is declared, such as `LABELS.home = 'Start';` or
+  `NAMES.push('c');` at module level or in a component's body, instead of dropping it.
 
 ## [0.29.0] - 2026-12-15
 ### Added
