@@ -277,8 +277,10 @@ export function refuseConstantChanges(
   ast: t.File,
   readNames: ReadonlySet<string>,
 ): void {
-  /** The constant each parameter was given, over the calls followed so far. */
+  /** The constant each parameter holds in the call being followed. */
   const given = new Map<Binding, Constant>();
+  /** The functions module code or a component puts in a constant after it is declared, by the member's name. */
+  const put = new Map<Binding, Map<string, NodePath<t.Function>>>();
   /** The module-level names the components read. */
   let read: ReadonlySet<Binding> = new Set();
   /** Whether the code being read runs as a component renders. */
@@ -318,11 +320,12 @@ export function refuseConstantChanges(
     }
   };
 
-  /** A member of a constant: a part of it, or another constant the member is written as. */
-  const memberOf = (object: Constant, name: string | null): Constant => {
-    const part: Constant = {name: object.name, binding: object.binding};
-    const {value} = object;
-    if (name === null || !value) return part;
+  /** What a constant written out has under a name: the value, or the method. */
+  const writtenMember = (
+    {value}: Constant,
+    name: string | null,
+  ): NodePath | undefined => {
+    if (name === null || !value) return undefined;
     let written: NodePath | undefined;
     if (value.isArrayExpression()) {
       const elements = value.get('elements');
@@ -334,7 +337,9 @@ export function refuseConstantChanges(
     } else if (value.isObjectExpression()) {
       // The last property of the name is the one the object keeps.
       for (const property of value.get('properties')) {
-        if (!property.isObjectProperty()) continue;
+        if (!property.isObjectProperty() && !property.isObjectMethod()) {
+          continue;
+        }
         const {key, computed} = property.node;
         const keyName =
           key.type === 'StringLiteral' || key.type === 'NumericLiteral'
@@ -342,9 +347,19 @@ export function refuseConstantChanges(
             : !computed && key.type === 'Identifier'
               ? key.name
               : null;
-        if (keyName === name) written = property.get('value') as NodePath;
+        if (keyName !== name) continue;
+        written = property.isObjectProperty()
+          ? (property.get('value') as NodePath)
+          : property;
       }
     }
+    return written;
+  };
+
+  /** A member of a constant: a part of it, or another constant the member is written as. */
+  const memberOf = (object: Constant, name: string | null): Constant => {
+    const part: Constant = {name: object.name, binding: object.binding};
+    const written = writtenMember(object, name);
     if (!written?.node) return part;
     const inner = barePath(written);
     if (inner.isObjectExpression() || inner.isArrayExpression()) {
@@ -408,15 +423,38 @@ export function refuseConstantChanges(
     }
   };
 
-  /** Gives the names a parameter binds a constant to hold. */
+  /** Keeps the function an assignment puts in a constant no component reads, for the calls made through it. */
+  const keepPut = (path: NodePath<t.AssignmentExpression>): void => {
+    const target = barePath(path.get('left'));
+    const value = functionAt(path.get('right'));
+    if (!value || path.node.operator !== '=') return;
+    if (!target.isMemberExpression() && !target.isOptionalMemberExpression()) {
+      return;
+    }
+    const constant = constantOf(target.get('object') as NodePath);
+    const name = memberName(target.node);
+    if (!constant || name === null) return;
+    const members = put.get(constant.binding) ?? new Map();
+    put.set(constant.binding, members);
+    members.set(name, value);
+  };
+
+  /** What a scope knows of each name a parameter binds. */
+  const boundBy = (parameter: NodePath | undefined): Binding[] =>
+    parameter?.node
+      ? Object.values(parameter.getBindingIdentifiers()).flatMap(
+          identifier => parameter.scope.getBinding(identifier.name) ?? [],
+        )
+      : [];
+
+  /** Gives the names a parameter binds a constant to hold, or none. */
   const giveParameter = (
     parameter: NodePath | undefined,
     constant: Constant | null,
   ): void => {
-    if (!parameter?.node || !constant) return;
-    for (const identifier of Object.values(parameter.getBindingIdentifiers())) {
-      const binding = parameter.scope.getBinding(identifier.name);
-      if (binding && !given.has(binding)) given.set(binding, constant);
+    for (const binding of boundBy(parameter)) {
+      if (constant) given.set(binding, constant);
+      else given.delete(binding);
     }
   };
 
@@ -438,18 +476,31 @@ export function refuseConstantChanges(
     );
   };
 
-  /** Reads the function a call names, with the constants the call gives its parameters. */
-  const follow = (call: CallPath): void => {
+  /** The function of the app a call runs: one a name is declared as, or one a constant holds under a name. */
+  const calledBy = (call: CallPath): NodePath<t.Function> | null => {
     const callee = barePath(call.get('callee') as NodePath);
-    if (!callee.isIdentifier()) return;
+    if (callee.isMemberExpression() || callee.isOptionalMemberExpression()) {
+      const object = constantOf(callee.get('object') as NodePath);
+      const name = memberName(callee.node);
+      if (!object || name === null) return null;
+      return (
+        put.get(object.binding)?.get(name) ??
+        functionAt(writtenMember(object, name))
+      );
+    }
+    if (!callee.isIdentifier()) return null;
     const binding = callee.scope.getBinding(callee.node.name);
-    if (!binding || binding.constantViolations.length) return;
+    if (!binding || binding.constantViolations.length) return null;
     const declared = binding.path;
-    const called = declared.isFunctionDeclaration()
-      ? declared
-      : declared.isVariableDeclarator()
-        ? functionAt(declared.get('init') as NodePath)
-        : null;
+    if (declared.isFunctionDeclaration()) return declared;
+    return declared.isVariableDeclarator()
+      ? functionAt(declared.get('init') as NodePath)
+      : null;
+  };
+
+  /** Reads the function a call runs, its parameters holding the constants this call gives them. */
+  const follow = (call: CallPath): void => {
+    const called = calledBy(call);
     if (!called) return;
 
     const parameters = called.get('params');
@@ -461,10 +512,22 @@ export function refuseConstantChanges(
     followed.set(called.node, seen);
     if (seen.has(key)) return;
     seen.add(key);
-    constants.forEach((constant, place) =>
-      giveParameter(parameters[place], constant),
+
+    // Another call may be in the middle of the same function, so what its parameters held is put back.
+    const before = parameters.flatMap(parameter =>
+      boundBy(parameter).map(binding => [binding, given.get(binding)] as const),
     );
-    called.traverse(visitor);
+    parameters.forEach((parameter, place) =>
+      giveParameter(parameter, constants[place] ?? null),
+    );
+    try {
+      called.traverse(visitor);
+    } finally {
+      for (const [binding, constant] of before) {
+        if (constant) given.set(binding, constant);
+        else given.delete(binding);
+      }
+    }
   };
 
   /** Refuses a call that changes a constant, and reads the functions it runs. */
@@ -490,7 +553,6 @@ export function refuseConstantChanges(
       for (const place of ITEM_PARAMETERS.get(method) ?? []) {
         giveParameter(callback?.get('params')[place], constant);
       }
-      return;
     }
     follow(call);
   };
@@ -504,6 +566,7 @@ export function refuseConstantChanges(
     },
     AssignmentExpression(path) {
       checkWrite(path.get('left'), path);
+      keepPut(path);
     },
     UpdateExpression(path) {
       checkWrite(path.get('argument'), path);

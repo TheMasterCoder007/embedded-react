@@ -243,6 +243,49 @@ describe('where a change to a constant is written', () => {
     );
   });
 
+  it.each([
+    // A function called before with a constant no component reads.
+    "const hidden = {home: 'h'};\nfunction patch(given: any) { given.home = 'Start'; }\npatch(hidden);\npatch(T);",
+    "const hidden = {home: 'h'};\nfunction patch(given: any) { given.home = 'Start'; }\npatch(T);\npatch(hidden);",
+  ])('is refused in a function called more than once: %s', code => {
+    expect(errorOf(`${declare}\n${code}\n${app}`).message).toContain(
+      refused('given.home'),
+    );
+  });
+
+  it.each([
+    // A function an object holds, written there or put in it later.
+    "const actions = {run: () => { T.home = 'Start'; }};\nactions.run();",
+    "const actions = {run() { T.home = 'Start'; }};\nactions.run();",
+    "const actions: any = {};\nactions.run = () => { T.home = 'Start'; };\nactions.run();",
+    "const actions: any = {};\nactions.run = () => { T.home = 'Start'; };\nconst same = actions;\nsame.run?.();",
+  ])('is refused in a function an object holds: %s', code => {
+    expect(errorOf(`${declare}\n${code}\n${app}`).message).toContain(
+      refused('T.home'),
+    );
+  });
+
+  it('is refused in a function of an object a component calls', () => {
+    const source = `${declare}
+export function App() {
+  const actions = {run: () => { T.home = 'Start'; }};
+  actions.run();
+  return <View><Text>{T.home}</Text></View>;
+}`;
+    expect(errorOf(source).message).toContain(refused('T.home'));
+  });
+
+  it.each([
+    "const B = T;\nconst C = B;\nT.home = 'Start';",
+    "const B = T;\nconst C = B;\nconst D = C;\nT.home = 'Start';",
+    "const B = {all: T};\nfunction read() { return B.all; }\nconst C = read();\nT.home = 'Start';",
+  ])('is refused when a component reads it through several names: %s', code => {
+    const last = code.includes('const D') ? 'D' : 'C';
+    const source = `${declare}\n${code}
+export function App() { return <View><Text>{${last}.home}</Text></View>; }`;
+    expect(errorOf(source).message).toContain(refused('T.home'));
+  });
+
   it('is refused when a component reads the constant through another', () => {
     const source = `${declare}\nT.home = 'Start';\nconst TITLE = T.home;
 export function App() { return <View><Text>{TITLE}</Text></View>; }`;
@@ -321,6 +364,8 @@ describe('a change to something that is not a constant the app shows', () => {
     "const names: string[] = []; names.push('a');",
     'const actions: any = {}; actions.run = () => {}; actions.run();',
     'function fill(given: any) { given.mode = 2; } fill({mode: 1});',
+    "const hidden = {home: 'h'}; function fill(given: any) { given.home = 'x'; } fill(hidden); fill(hidden);",
+    'const actions: any = {}; actions.run = () => { actions.done = true; }; actions.run();',
     // A copy of the constant.
     "const copy = {...T}; copy.home = 'Start';",
     'const sorted = Object.keys(T).sort(); sorted.reverse();',
