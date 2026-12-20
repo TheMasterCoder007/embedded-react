@@ -136,6 +136,11 @@ while the code that breaks it is still one line.
   it starts as one, it is set only to constants (an updater or a reducer may also keep it as it is), and its setter
   isn't passed on. A class field works the same when it is only set to constants. The read can be text, a number, a
   colour, a style or a field of one, `STYLES[mode].color`. A string the compiler can't narrow to the keys is refused.
+- A constant object or array can't be changed after it is declared: the package takes it as it is written there.
+  `LABELS.home = 'Start'`, `delete LABELS.home`, `Object.assign(LABELS, …)`, `NAMES.push('c')` and the other array
+  methods that change the array are refused at module level and in a component's body, through another name for the
+  constant too, for text, a style and a table of components alike. Put the value where the constant is declared, or
+  keep a value that changes in state. Module code can still fill an object no component reads.
 - A custom hook, a `use…` function of the app, is inlined where it is called, so each call (and each instance
   of a component that calls it) has state of its own. Call it at the top of a component or another hook, as React
   requires. It returns once, at its end, and can't call itself. Its result can be destructured,

@@ -74,6 +74,10 @@ import {inlineCustomHooks} from './custom-hooks.mts';
 import {lowerAsync} from './async.mts';
 import {collectFields, lowerClasses} from './classes.mts';
 import {lowerModuleState} from './module-state.mts';
+import {
+  namesComponentsRead,
+  refuseConstantChanges,
+} from './constant-changes.mts';
 import {collectSavedData, lowerSavedData} from './saved-data.mts';
 import type {SavedData} from './saved-data.mts';
 import {
@@ -338,11 +342,13 @@ function lowerProgram(
   setBootSource(layout.files.map(file => file.source).join(''));
   normalizeUndefined(ast);
   lowerSavedData(ast, saved);
+  const readNames = namesComponentsRead(ast);
   expandComponentTables(ast);
   markHooksAfterReturns(ast.program);
   lowerAsync(ast);
   lowerModuleState(ast);
   const classes = lowerClasses(ast);
+  refuseConstantChanges(ast, readNames);
   rewriteWindowDimensions(ast);
   const raisesAlerts = rewriteAlerts(ast);
   rewriteKeyboardDismiss(ast);
