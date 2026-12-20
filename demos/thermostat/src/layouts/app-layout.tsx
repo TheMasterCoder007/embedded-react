@@ -14,18 +14,20 @@
  * limitations under the License.
  */
 
-import {StyleSheet, Text, View} from "embedded-react";
+import {Pressable, StyleSheet, Text, View} from "embedded-react";
 import {type ReactNode} from "react";
 import {useTheme} from "../providers/theme-provider";
 import {ThemeMode} from "../domain/settings/settings.types";
 import {darkThemeColors, lightThemeColors, type Theme} from "../styles/colors";
 
 export function AppLayout(): ReactNode {
-    const themeMode: ThemeMode = useTheme();
+    const {themeMode, setThemeMode} = useTheme();
     const theme: Theme = themeMode === ThemeMode.dark ? darkThemeColors : lightThemeColors;
 
     return (<View style={[styles.root, {backgroundColor: theme.background}]}>
-        <Text style={{fontSize: 32, color: theme.text}}>App Layout</Text>
+        <Pressable style={styles.button} onPress={() => {
+            setThemeMode(themeMode === ThemeMode.dark ? ThemeMode.light : ThemeMode.dark)
+        }}><Text style={{color: 'white', fontSize: 24}}>Toggle Theme</Text></Pressable>
     </View>)
 }
 
@@ -36,4 +38,12 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         padding: 10,
     },
+    button: {
+        width: 200,
+        height: 75,
+        borderRadius: 10,
+        backgroundColor: 'orange',
+        justifyContent: 'center',
+        alignItems: 'center',
+    }
 });

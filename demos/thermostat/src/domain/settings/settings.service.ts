@@ -30,8 +30,8 @@ export class SettingsService {
         return this.themeMode;
     }
 
-    setThemeMode(themeMode: ThemeMode): void {
+    async setThemeMode(themeMode: ThemeMode): Promise<void> {
         this.themeMode = themeMode;
-        this.eventBus.publish(Events.ThemeChanged, themeMode);
+        await this.eventBus.publish(Events.ThemeChanged, themeMode);
     }
 }
