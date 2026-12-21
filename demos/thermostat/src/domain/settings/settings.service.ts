@@ -14,23 +14,66 @@
  * limitations under the License.
  */
 
-import EventBus, {Events} from "../../infrastructure/events/event-bus";
-import {ThemeMode} from "./settings.types";
-import {Saved} from "./settings.data";
+import EventBus, {Events} from '../../infrastructure/events/event-bus';
+import {ThemeMode} from './settings.types';
+import {Saved} from './settings.data';
+import {ScreenBrightness} from 'example-device';
+import type {Int} from 'embedded-react';
 
+/*----------------------------------------------------------------------------------------------------------------------
+ - Service Class
+ ---------------------------------------------------------------------------------------------------------------------*/
 export class SettingsService {
-    private eventBus: EventBus;
+  private eventBus: EventBus;
 
-    constructor(eventBus: EventBus) {
-        this.eventBus = eventBus;
+  constructor(eventBus: EventBus) {
+    this.eventBus = eventBus;
+  }
+
+  /*--------------------------------------------------------------------------------------------------------------------
+   - Methods: Theme
+   -------------------------------------------------------------------------------------------------------------------*/
+
+  getThemeMode(): ThemeMode {
+    return Saved.theme;
+  }
+
+  async setThemeMode(themeMode: ThemeMode): Promise<void> {
+    Saved.theme = themeMode;
+    await this.eventBus.publish(Events.ThemeChanged, themeMode);
+  }
+
+  /*--------------------------------------------------------------------------------------------------------------------
+   - Methods: Screen Brightness
+   -------------------------------------------------------------------------------------------------------------------*/
+
+  private brightnessIsValid(level: Int): boolean {
+    return level >= 0 && level <= 100;
+  }
+
+  getBrightness(): Int {
+    return Saved.brightness;
+  }
+
+  async changeBrightness(level: Int): Promise<void> {
+    if (ScreenBrightness.available) {
+      ScreenBrightness.setBrightness(level);
+      await this.eventBus.publish(Events.ScreenBrightnessChanged, level);
+    }
+  }
+
+  async saveBrightness(level: Int): Promise<void> {
+    if (!this.brightnessIsValid(level)) {
+      return;
     }
 
-    getThemeMode(): ThemeMode {
-        return Saved.theme;
-    }
+    await this.changeBrightness(level);
+    Saved.brightness = level;
+  }
 
-    async setThemeMode(themeMode: ThemeMode): Promise<void> {
-        Saved.theme = themeMode;
-        await this.eventBus.publish(Events.ThemeChanged, themeMode);
+  applyBrightness(): void {
+    if (ScreenBrightness.available) {
+      ScreenBrightness.setBrightness(Saved.brightness);
     }
+  }
 }

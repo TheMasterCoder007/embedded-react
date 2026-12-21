@@ -20,6 +20,8 @@
 #include "network.h"
 #include "wifi_module.h"
 #include "storage_nvs.h"
+#include "screen_brightness_module.h"
+#include "display.h"
 
 #include "native_modules.h"
 
@@ -41,6 +43,8 @@ enum
     WIFI_NETWORK,
     WIFI_SCAN_DONE,
     WIFI_STATUS_CHANGED,
+    SCREEN_BRIGHTNESS_GET_BRIGHTNESS,
+    SCREEN_BRIGHTNESS_SET_BRIGHTNESS,
     STORAGE_FIRST,
     NATIVE_COUNT = STORAGE_FIRST + STORAGE_NVS_NATIVE_COUNT
 };
@@ -62,6 +66,10 @@ static NetworkStatus s_status_result; // status()'s SSID must stay put until the
 
 // time
 static char s_time_zone_result[NETWORK_TIME_ZONE_BYTES]; // timeZone()'s text must stay put until the call returns
+
+// screen brightness
+static int32_t s_brightness = 100;
+static bool s_backlight_on = false;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
@@ -285,6 +293,52 @@ static void post_scan()
     }
 }
 
+/**
+ * @brief Get the screen brightness
+ *
+ * @param arguments - Unused
+ * @param result - The screen brightness
+ * @param context - Unused
+ * @return True to keep the app running, false if something went wrong
+ */
+static bool screen_brightness_get(const int32_t* arguments, int32_t* result, void* context)
+{
+    (void)arguments;
+    (void)context;
+
+    *result = s_brightness;
+    return true;
+}
+
+/**
+ * @brief Set the screen brightness
+ *
+ * @param arguments - The new screen brightness
+ * @param result - True if the brightness was set, false otherwise
+ * @param context - Unused
+ * @return True to keep the app running, false if something went wrong
+ */
+static bool screen_brightness_set(const int32_t* arguments, int32_t* result, void* context)
+{
+    (void)context;
+
+    const int32_t brightness = arguments[SCREEN_BRIGHTNESS_SET_BRIGHTNESS_ARG_BRIGHTNESS];
+    if (brightness < 0 || brightness > 100)
+    {
+        *result = false;
+        return true;
+    }
+
+    s_brightness = brightness;
+    if (s_backlight_on)
+    {
+        display_set_backlight((uint8_t)brightness);
+    }
+
+    *result = true;
+    return true;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Public
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -301,6 +355,8 @@ const ErbNative native_modules[NATIVE_COUNT] = {
     [WIFI_NETWORK] = {WIFI_NETWORK_ENTRY, nullptr},
     [WIFI_SCAN_DONE] = {WIFI_SCAN_DONE_ENTRY, nullptr},
     [WIFI_STATUS_CHANGED] = {WIFI_STATUS_CHANGED_ENTRY, nullptr},
+    [SCREEN_BRIGHTNESS_GET_BRIGHTNESS] = {SCREEN_BRIGHTNESS_GET_BRIGHTNESS_ENTRY, screen_brightness_get},
+    [SCREEN_BRIGHTNESS_SET_BRIGHTNESS] = {SCREEN_BRIGHTNESS_SET_BRIGHTNESS_ENTRY, screen_brightness_set},
     [STORAGE_FIRST] = STORAGE_NVS_NATIVES,
 };
 
@@ -314,6 +370,12 @@ void native_modules_init()
 {
     // initialize persistent device storage
     storage_nvs_init();
+}
+
+void native_modules_backlight_on()
+{
+    s_backlight_on = true;
+    display_set_backlight((uint8_t)s_brightness);
 }
 
 void native_modules_frame()

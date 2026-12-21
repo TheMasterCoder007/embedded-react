@@ -4,6 +4,7 @@
     "lib": ["ES2023"],
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "preserveSymlinks": true,
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,

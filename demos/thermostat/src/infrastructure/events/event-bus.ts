@@ -18,7 +18,8 @@
  - Types : Interfaces : Enums
  ---------------------------------------------------------------------------------------------------------------------*/
 
-import type {ThemeMode} from "../../domain/settings/settings.types";
+import type {ThemeMode} from '../../domain/settings/settings.types';
+import type {Int} from 'embedded-react';
 
 type EventHandler<E extends Events> = (
   payload: EventPayloads[E],
@@ -27,13 +28,15 @@ type EventHandler<E extends Events> = (
 type StoredEventHandler = (payload: unknown) => void | Promise<void>;
 
 export enum Events {
-  // theme
+  // settings
   ThemeChanged,
+  ScreenBrightnessChanged,
 }
 
 interface EventPayloads {
-  // theme events
+  // settings events
   [Events.ThemeChanged]: ThemeMode;
+  [Events.ScreenBrightnessChanged]: Int;
 }
 
 /*----------------------------------------------------------------------------------------------------------------------

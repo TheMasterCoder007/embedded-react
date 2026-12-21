@@ -14,36 +14,62 @@
  * limitations under the License.
  */
 
-import {Pressable, StyleSheet, Text, View} from "embedded-react";
-import {type ReactNode} from "react";
-import {useTheme} from "../providers/theme-provider";
-import {ThemeMode} from "../domain/settings/settings.types";
-import {darkThemeColors, lightThemeColors, type Theme} from "../styles/colors";
+import {Pressable, StyleSheet, Text, View} from 'embedded-react';
+import {type ReactNode, useEffect} from 'react';
+import {useTheme} from '../providers/theme-provider';
+import {ThemeMode} from '../domain/settings/settings.types';
+import {darkThemeColors, lightThemeColors, type Theme} from '../styles/colors';
+import type {SettingsService} from '../domain/settings/settings.service';
+import {BrightnessSlider} from '../components/brightness-slider';
+import type EventBus from '../infrastructure/events/event-bus';
 
-export function AppLayout(): ReactNode {
-    const {themeMode, setThemeMode} = useTheme();
-    const theme: Theme = themeMode === ThemeMode.dark ? darkThemeColors : lightThemeColors;
+interface AppLayoutProps {
+  eventBus: EventBus;
+  settingsService: SettingsService;
+}
 
-    return (<View style={[styles.root, {backgroundColor: theme.background}]}>
-        <Pressable style={styles.button} onPress={() => {
-            setThemeMode(themeMode === ThemeMode.dark ? ThemeMode.light : ThemeMode.dark)
-        }}><Text style={{color: 'white', fontSize: 24}}>Toggle Theme</Text></Pressable>
-    </View>)
+export function AppLayout({
+  eventBus,
+  settingsService,
+}: AppLayoutProps): ReactNode {
+  const {themeMode, setThemeMode} = useTheme();
+  const theme: Theme =
+    themeMode === ThemeMode.dark ? darkThemeColors : lightThemeColors;
+
+  useEffect(() => {
+    settingsService.applyBrightness();
+  }, []);
+
+  return (
+    <View style={[styles.root, {backgroundColor: theme.background}]}>
+      <Pressable
+        style={styles.button}
+        onPress={() => {
+          setThemeMode(
+            themeMode === ThemeMode.dark ? ThemeMode.light : ThemeMode.dark,
+          );
+        }}>
+        <Text style={{color: 'white', fontSize: 24}}>Toggle Theme</Text>
+      </Pressable>
+      <BrightnessSlider eventBus={eventBus} settingsService={settingsService} />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
-    root: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 10,
-    },
-    button: {
-        width: 200,
-        height: 75,
-        borderRadius: 10,
-        backgroundColor: 'orange',
-        justifyContent: 'center',
-        alignItems: 'center',
-    }
+  root: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+    gap: 50,
+  },
+  button: {
+    width: 200,
+    height: 75,
+    borderRadius: 10,
+    backgroundColor: 'orange',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
 });

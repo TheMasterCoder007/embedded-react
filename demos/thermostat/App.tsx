@@ -15,16 +15,18 @@
  */
 
 import React from 'react';
-import {ThemeProvider} from "./src/providers/theme-provider";
-import {SettingsService} from "./src/domain/settings/settings.service";
-import EventBus from "./src/infrastructure/events/event-bus";
-import {AppLayout} from "./src/layouts/app-layout";
+import {ThemeProvider} from './src/providers/theme-provider';
+import {SettingsService} from './src/domain/settings/settings.service';
+import EventBus from './src/infrastructure/events/event-bus';
+import {AppLayout} from './src/layouts/app-layout';
 
 const eventBus: EventBus = new EventBus();
 const settingsService: SettingsService = new SettingsService(eventBus);
 
 export function App(): React.JSX.Element {
   return (
-    <ThemeProvider eventBus={eventBus} settingsService={settingsService}><AppLayout /></ThemeProvider>
+    <ThemeProvider eventBus={eventBus} settingsService={settingsService}>
+      <AppLayout eventBus={eventBus} settingsService={settingsService} />
+    </ThemeProvider>
   );
 }

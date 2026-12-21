@@ -15,25 +15,31 @@
  */
 
 export type Theme = {
-    background: string,
-    text: string,
-    heatTile: string,
-    coolTile: string,
-    holdingTile: string,
-}
+  background: string;
+  text: string;
+  heatTile: string;
+  coolTile: string;
+  holdingTile: string;
+  sliderBackground: string;
+  sliderForeground: string;
+};
 
 export const lightThemeColors: Theme = {
-    background: '#e8ecec',
-    text: '#1d0f07',
-    heatTile: '#f58549',
-    coolTile: '#7db9e3',
-    holdingTile: '#cbd4d5',
-}
+  background: '#e8ecec',
+  text: '#1d0f07',
+  heatTile: '#f58549',
+  coolTile: '#7db9e3',
+  holdingTile: '#cbd4d5',
+  sliderBackground: '#d6dcdd',
+  sliderForeground: '#1d0f07',
+};
 
 export const darkThemeColors: Theme = {
-    background: '#0c1113',
-    text: '#fff1e8',
-    heatTile: '#f58549',
-    coolTile: '#7db9e3',
-    holdingTile: '#1e282b',
-}
+  background: '#0c1113',
+  text: '#fff1e8',
+  heatTile: '#f58549',
+  coolTile: '#7db9e3',
+  holdingTile: '#1e282b',
+  sliderBackground: '#263136',
+  sliderForeground: '#fff1e8',
+};

@@ -15,6 +15,6 @@
  */
 
 export enum ThemeMode {
-    light,
-    dark
+  light,
+  dark,
 }

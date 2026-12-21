@@ -41,4 +41,10 @@ void native_modules_init();
  */
 void native_modules_frame();
 
+/**
+ * @brief Turn the backlight on at the level the app last set, or full when it set none. Call it once the first
+ *        frame is presented.
+ */
+void native_modules_backlight_on();
+
 #endif //ESP32_P4_NATIVE_MODULES_H

@@ -363,7 +363,7 @@ void app_main()
         // backlight
         if (!backlight_on)
         {
-            display_set_backlight(100);
+            native_modules_backlight_on();
             backlight_on = true;
         }
 

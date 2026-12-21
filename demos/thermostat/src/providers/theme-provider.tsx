@@ -14,23 +14,32 @@
  * limitations under the License.
  */
 
-import {createContext, type ReactNode, useContext, useEffect, useState} from "react";
-import EventBus, {Events} from "../infrastructure/events/event-bus";
-import {ThemeMode} from "../domain/settings/settings.types";
-import type {SettingsService} from "../domain/settings/settings.service";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useState,
+} from 'react';
+import EventBus, {Events} from '../infrastructure/events/event-bus';
+import {ThemeMode} from '../domain/settings/settings.types';
+import type {SettingsService} from '../domain/settings/settings.service';
 
 export interface ThemeContextValue {
-    themeMode: ThemeMode;
-    setThemeMode: (themeMode: ThemeMode) => void;
+  themeMode: ThemeMode;
+  setThemeMode: (themeMode: ThemeMode) => void;
 }
 
 interface ThemeProviderProps {
-    eventBus: EventBus;
-    settingsService: SettingsService;
-    children: ReactNode;
+  eventBus: EventBus;
+  settingsService: SettingsService;
+  children: ReactNode;
 }
 
-const ThemeContext = createContext<ThemeContextValue>({themeMode: ThemeMode.light, setThemeMode: () => {}});
+const ThemeContext = createContext<ThemeContextValue>({
+  themeMode: ThemeMode.light,
+  setThemeMode: () => {},
+});
 
 /**
  * App Theme Provider
@@ -40,28 +49,36 @@ const ThemeContext = createContext<ThemeContextValue>({themeMode: ThemeMode.ligh
  * @param children - Child components
  * @returns The ThemeProvider component
  */
-export function ThemeProvider({ eventBus, settingsService, children }: ThemeProviderProps): ReactNode {
-    const [themeMode, setThemeMode] = useState<ThemeMode>(settingsService.getThemeMode());
+export function ThemeProvider({
+  eventBus,
+  settingsService,
+  children,
+}: ThemeProviderProps): ReactNode {
+  const [themeMode, setThemeMode] = useState<ThemeMode>(
+    settingsService.getThemeMode(),
+  );
 
-    useEffect(() => {
-        const onThemeUpdated = (newThemeMode: ThemeMode) => {
-            setThemeMode(newThemeMode);
-        }
+  useEffect(() => {
+    const onThemeUpdated = (newThemeMode: ThemeMode) => {
+      setThemeMode(newThemeMode);
+    };
 
-        eventBus.subscribe(Events.ThemeChanged, onThemeUpdated);
+    eventBus.subscribe(Events.ThemeChanged, onThemeUpdated);
 
-        return () => {
-            eventBus.unsubscribe(Events.ThemeChanged, onThemeUpdated);
-        }
-    }, [eventBus]);
+    return () => {
+      eventBus.unsubscribe(Events.ThemeChanged, onThemeUpdated);
+    };
+  }, [eventBus]);
 
-    const setTheme = async (newThemeMode: ThemeMode): Promise<void> => {
-        await settingsService.setThemeMode(newThemeMode);
-    }
+  const setTheme = async (newThemeMode: ThemeMode): Promise<void> => {
+    await settingsService.setThemeMode(newThemeMode);
+  };
 
-    return (<ThemeContext.Provider value={{themeMode, setThemeMode: setTheme}}>
-        {children}
-    </ThemeContext.Provider>)
+  return (
+    <ThemeContext.Provider value={{themeMode, setThemeMode: setTheme}}>
+      {children}
+    </ThemeContext.Provider>
+  );
 }
 
 /**
@@ -70,6 +87,5 @@ export function ThemeProvider({ eventBus, settingsService, children }: ThemeProv
  * @returns The current theme mode
  */
 export function useTheme(): ThemeContextValue {
-    return useContext(ThemeContext);
+  return useContext(ThemeContext);
 }
-
