@@ -24,7 +24,7 @@ main/
   render_worker.c         the second core's render worker
   native_modules.c        the `wifi` native module, over ../common/network.c
   Kconfig.projbuild       the NTP server
-components/               CMakeLists-only wrappers that compile the engine, the Flow B runtime and the esp32-lcd backend
+components/               CMakeLists-only wrappers that compile the engine, the Flow B runtime and the esp32-dsi backend
 ```
 
 ## Build
@@ -45,7 +45,7 @@ npx embedded-react flash --board esp32-p4 --port PORT
 ```
 
 After editing the JSX, repeat steps 2 and 3, or build the firmware with `idf.py -DER_HOTRELOAD=1 build flash` and let
-`npx embedded-react dev --device PORT --aot` send a package on every save. `-DER_LCD_PPA=1` sends opaque fills, opaque
-copies, and the present's colour conversion through the chip's PPA (off by default). The NTP server is
+`npx embedded-react dev --device PORT --aot` send a package on every save. `-DER_DSI_PPA=0` keeps large fills
+and framebuffer copies off the chip's PPA (on by default). The NTP server is
 `CONFIG_ER_SNTP_SERVER` in menuconfig, under **embedded-react: Wi-Fi**. The engine's pools are set in
 `components/engine/CMakeLists.txt`, and `ERB_ARENA_BYTES` is in `main/main.c`.
