@@ -73,7 +73,7 @@ These change names, formats, or behavior that 1.0 then holds stable.
 
 ### Backends and examples
 
-The backends that run on hardware (`sdl`, `esp32-lcd`, `esp32-spi-lcd`, `pico-spi-lcd`,
+The backends that run on hardware (`sdl`, `esp32-lcd`, `esp32-dsi`, `esp32-spi-lcd`, `pico-spi-lcd`,
 `dma2d`) and power the simulators (`software`, `web`) are done, and the ESP32-S3,
 ESP32-P4, ESP32-2432S028R, RP2040 and desktop examples run end-to-end (see the
 [board guides](https://embedded-react.dev/guides)).

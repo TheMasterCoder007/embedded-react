@@ -29,7 +29,7 @@
 #include "er_scene.h"
 #include "erb_package_slots_esp32.h"
 #include "erb_runtime.h"
-#include "esp32_lcd_backend.h"
+#include "esp32_dsi_backend.h"
 #include "native_renderer.h"
 #include "er_error_screen.h"
 
@@ -154,7 +154,7 @@ static void hold_error_screen(esp_lcd_touch_handle_t touch)
 {
     // draw the error screen and turn the backlight on, since the frame loop hasn't run yet
     er_commit();
-    er_esp32_lcd_present();
+    er_esp32_dsi_present();
     display_set_backlight(100);
 
     for (uint32_t waited_ms = 0; waited_ms < ERROR_HOLD_MS; waited_ms += FRAME_MS)
@@ -169,7 +169,7 @@ static void hold_error_screen(esp_lcd_touch_handle_t touch)
 
         vTaskDelay(pdMS_TO_TICKS(FRAME_MS));
         er_commit();
-        er_esp32_lcd_present();
+        er_esp32_dsi_present();
     }
 
     er_error_screen_hide();
@@ -270,7 +270,7 @@ void app_main()
     }
 
     // initialize the backend
-    if (!er_esp32_lcd_backend_init_dsi(panel, ER_LCD_PIXEL_RGB888))
+    if (!er_esp32_dsi_backend_init(panel))
     {
         ESP_LOGE(LOG_TAG, "render backend init failed");
         return;
@@ -355,7 +355,7 @@ void app_main()
 
         // commit and present
         er_commit();
-        er_esp32_lcd_present();
+        er_esp32_dsi_present();
 
         // backlight
         if (!backlight_on)

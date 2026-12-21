@@ -30,4 +30,5 @@ Options: `ER_LCD_DIRECT` (default 1), `ER_LCD_BUFFER_SYNC` (default 1; 0 has the
 framebuffer missed instead of copying it), `ER_LCD_FB_RGB565` (default 1, 0 on the ESP32-P4; 0 for an
 ARGB8888 canonical build), `ER_LCD_PIE` (default 1; an init-time self-test falls back to the scalar path
 on any mismatch), `ER_LCD_PPA` (default 0).
-Used by `examples/esp32/esp32-s3` and `examples/esp32/esp32-p4`.
+Used by `examples/esp32/esp32-s3`. An unrotated RGB888 DSI panel draws faster through
+[`backends/esp32-dsi`](../esp32-dsi), which `examples/esp32/esp32-p4` uses.

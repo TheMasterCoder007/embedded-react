@@ -37,6 +37,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Changed
 
+- The ESP32-P4 example draws through a new backend, `backends/esp32-dsi`, which draws RGB888 straight into the
+  MIPI-DSI panel's framebuffers. A full-screen frame takes about a quarter of the time.
 - Flow B starts a component again each time the branch it is in is shown, as React does: its state goes back to
   its first values, its mount effects run, and its cleanups run when it closes.
 - Flow B packages are now format minor 33. Firmware built before this version does not load them.

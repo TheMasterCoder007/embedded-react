@@ -13,7 +13,7 @@ MIPI-DSI panel (EK79007), a GT911 capacitive touch controller on I²C, and an ES
 SDIO.
 
 ```text
-App.jsx  →  build --aot  →  app.erpkg  →  flash slot  →  Flow B runtime  →  C engine  →  esp32-lcd backend  →  MIPI-DSI panel
+App.jsx  →  build --aot  →  app.erpkg  →  flash slot  →  Flow B runtime  →  C engine  →  esp32-dsi backend  →  MIPI-DSI panel
                                                                                 ↑
                                                                            GT911 touch
 ```
@@ -94,17 +94,21 @@ more than the firmware reserves is rejected at boot, with both amounts on the er
 
 ## The backend
 
-`backends/esp32-lcd` drives MIPI-DSI panels through `er_esp32_lcd_backend_init_dsi()`, the same backend the
-ESP32-S3 uses for its RGB panel. This example runs the panel in **RGB888** with an ARGB8888 drawing framebuffer, so
-gradients and shadows have no 16-bit banding; the P4's PSRAM has room for it. The panel has three framebuffers
-(`num_fbs` in `display.c`), so each frame goes into one that isn't on screen and the panel switches at vsync.
+`backends/esp32-dsi` draws **RGB888** straight into the panel's framebuffers, so gradients and shadows have no
+16-bit banding and nothing is copied or converted to show a frame. The panel has three framebuffers (`num_fbs` in
+`display.c`), so each frame goes into one that isn't on screen and the panel switches at vsync. The host calls
+`er_esp32_dsi_backend_init(panel)` once and `er_esp32_dsi_present()` after each `er_commit()`.
+
+The framebuffers are in PSRAM, and the CPU reaches them through a cache both cores share. That is what a frame
+costs on this board: a full-screen change takes about 50 ms, a small one a few milliseconds. A rotated panel, or
+one in RGB565, uses `backends/esp32-lcd` through `er_esp32_lcd_backend_init_dsi()` instead.
 
 The engine's pools in `components/engine/CMakeLists.txt` are sized for the panel: 1024 nodes, shadows, gradients,
 3D transforms, bilinear scaling, and the on-screen keyboard on. `ERUI_RENDER_WORKERS=2` splits each frame's raster
 between the main task and a worker pinned to the other core (`main/render_worker.c`).
 
-`-DER_LCD_PPA=1` sends opaque fills, opaque copies, and the present's color conversion through the P4's PPA, its
-2D accelerator. It is off by default: the gain on the thermostat is small.
+Large opaque fills and the copy between framebuffers go through the P4's PPA, its 2D accelerator, which writes
+PSRAM several times faster than the CPU. `-DER_DSI_PPA=0` turns it off.
 
 ## Wi-Fi
 
@@ -160,7 +164,7 @@ synced.
 
 ## Outside the repository
 
-Copy the example folder out on its own and `idf.py build` fetches the engine, the Flow B runtime, the esp32-lcd
+Copy the example folder out on its own and `idf.py build` fetches the engine, the Flow B runtime, the esp32-dsi
 backend, and the shared Wi-Fi code from GitHub at the tag in `CMakeLists.txt`. Flow B needs no QuickJS. The engine
 and the runtime are also on the ESP-IDF Component Registry ([Installation](../../getting-started/installation.mdx)
 has the command), but the backend is not, so the example uses `FetchContent`, which covers all of them.
