@@ -76,7 +76,7 @@ modules it uses:
 
 ```json title="package.json"
 "dependencies": {
-  "embedded-react": "^0.30.0",
+  "embedded-react": "^0.31.0",
   "example-device": "file:./device"
 }
 ```

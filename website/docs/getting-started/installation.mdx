@@ -130,7 +130,7 @@ set(ERUI_PROFILE MCU_PSRAM) # MCU, MCU_PSRAM or DESKTOP: see Memory
 include(FetchContent)
 FetchContent_Declare(embedded-react
   GIT_REPOSITORY https://github.com/TheMasterCoder007/embedded-react.git
-  GIT_TAG        v0.30.0
+  GIT_TAG        v0.31.0
   SOURCE_SUBDIR  engine)
 FetchContent_MakeAvailable(embedded-react)
 target_link_libraries(my_firmware PRIVATE embedded-react)
@@ -153,13 +153,13 @@ which also brings in the Flow B runtime, the display backend and, for Flow A, th
 The runtime is also on the ESP-IDF Component Registry, and brings the engine with it:
 
 ```bash
-idf.py add-dependency "TheMasterCoder007/embedded-react-runtime^0.30.0"
+idf.py add-dependency "TheMasterCoder007/embedded-react-runtime^0.31.0"
 ```
 
 The engine on its own is a separate component:
 
 ```bash
-idf.py add-dependency "TheMasterCoder007/embedded-react^0.30.0"
+idf.py add-dependency "TheMasterCoder007/embedded-react^0.31.0"
 ```
 
 Neither includes a display backend, so you supply your own. The engine needs a pool profile, `MCU` for an ESP32 with no
@@ -175,7 +175,7 @@ idf_build_set_property(COMPILE_DEFINITIONS "ERUI_PROFILE_MCU=1;ERUI_MAX_NODES=48
   <TabItem value="pio" label="PlatformIO">
 
 ```ini
-lib_deps = https://github.com/TheMasterCoder007/embedded-react.git#v0.30.0
+lib_deps = https://github.com/TheMasterCoder007/embedded-react.git#v0.31.0
 ```
 
 This installs the engine and the Flow B runtime as one library, so `erb_load` is ready to link. The QuickJS bridge isn't

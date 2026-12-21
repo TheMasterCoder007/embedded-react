@@ -10,6 +10,8 @@ ESP-IDF Component Registry, PlatformIO) — a single version drives every artifa
 See [Releasing](https://embedded-react.dev/internals/releasing) for the release process.
 
 ## [Unreleased]
+
+## [0.31.0] - 2026-12-21
 ### Changed
 
 - The engine no longer paints a background that opaque views drawn over it cover, such as the root background under
@@ -2121,7 +2123,8 @@ Initial public release.
 - Versioning foundation with a single source of truth propagated to every artifact.
 - The first publish to npm as embedded-react.
 
-[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.27.0...v0.28.0
