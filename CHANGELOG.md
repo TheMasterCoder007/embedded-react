@@ -26,7 +26,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B compiles TypeScript enums, in the app's own files or imported, as constants a state or a class field can
   start from.
 - Flow B reads a constant object by a string state that only holds its keys, such as `LABELS[mode]`.
-- Flow B picks a screen by state with an early return, a, or a constant table of components, such as
+- Flow B picks a screen by state with an early return, a `switch`, or a constant table of components, such as
   `SCREENS[page]`.
 - Flow B starts a state from a class instance's field, getter, or method, such as
   `useState(settingsService.getThemeMode())`.
@@ -590,7 +590,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 ### Changed
 
 - **Breaking:** abbreviated public names are spelled out. In C that covers functions, struct fields, constants, and
-  `ERUI_*` build flags: `ERRect::w` is now `width`, `er_anim_*` is `er_animation_*`, `ERB_ERR_*` is ,`ERB_ERROR_*`
+  `ERUI_*` build flags: `ERRect::w` is now `width`, `er_anim_*` is `er_animation_*`, `ERB_ERR_*` is `ERB_ERROR_*`
   and `ERUI_SCRATCH_W` is `ERUI_SCRATCH_WIDTH`, for example. In JS, the keyboard's `gridCols` is now `gridColumns`,
   and the SVG `fillGrad` and `strokeGrad` props are `fillGradient` and `strokeGradient`.
 - **Breaking:** the npm packages need Node 22.18 or later. Node 18 and 20 are past their end of life.

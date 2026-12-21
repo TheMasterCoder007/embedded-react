@@ -64,7 +64,7 @@ export interface CompileOptions {
   maxValueBindings?: number;
   /** Native methods the package may import. */
   maxImports?: number;
-  /** Native events the package may list, and useNativeEvents it may have. */
+  /** Native events the package may list, and useNativeEvent subscriptions it may have. */
   maxNativeEvents?: number;
   /** Build the package for release: the debug flag clear, and the debug table left out of it. */
   release?: boolean;
