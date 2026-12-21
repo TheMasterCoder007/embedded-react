@@ -22,6 +22,7 @@ import {darkThemeColors, lightThemeColors, type Theme} from '../styles/colors';
 import type {SettingsService} from '../domain/settings/settings.service';
 import {BrightnessSlider} from '../components/brightness-slider';
 import type EventBus from '../infrastructure/events/event-bus';
+import {Pager} from '../components/pager';
 
 interface AppLayoutProps {
   eventBus: EventBus;
@@ -42,16 +43,25 @@ export function AppLayout({
 
   return (
     <View style={[styles.root, {backgroundColor: theme.background}]}>
-      <Pressable
-        style={styles.button}
-        onPress={() => {
-          setThemeMode(
-            themeMode === ThemeMode.dark ? ThemeMode.light : ThemeMode.dark,
-          );
-        }}>
-        <Text style={{color: 'white', fontSize: 24}}>Toggle Theme</Text>
-      </Pressable>
-      <BrightnessSlider eventBus={eventBus} settingsService={settingsService} />
+      <Pager>
+        <View style={styles.page}>
+          <Pressable
+            style={styles.button}
+            onPress={() => {
+              setThemeMode(
+                themeMode === ThemeMode.dark ? ThemeMode.light : ThemeMode.dark,
+              );
+            }}>
+            <Text style={{color: 'white', fontSize: 24}}>Toggle Theme</Text>
+          </Pressable>
+        </View>
+        <View style={styles.page}>
+          <BrightnessSlider
+            eventBus={eventBus}
+            settingsService={settingsService}
+          />
+        </View>
+      </Pager>
     </View>
   );
 }
@@ -59,10 +69,6 @@ export function AppLayout({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 10,
-    gap: 50,
   },
   button: {
     width: 200,
@@ -71,5 +77,12 @@ const styles = StyleSheet.create({
     backgroundColor: 'orange',
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  page: {
+    width: screen.width,
+    height: screen.height - 72,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
   },
 });
