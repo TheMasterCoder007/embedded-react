@@ -1044,69 +1044,17 @@ static void render_view_bg(const ERViewProps* view_props, int box_x, int box_y, 
 
     if (has_border && uniform_width && uniform_color && view_props->border_style == 0 && (border_color_left >> 24))
     {
-        const int inner_x = box_x + border_width_left;
-        const int inner_y = box_y + border_width_top;
-        const int inner_width = width - border_width_left - border_width_right;
-        const int inner_height = height - border_width_top - border_width_bottom;
-        /* Inset radii: shrink each corner by the adjacent border width. */
-        const int inner_radius_top_left =
-            (radius_top_left > border_width_left) ? radius_top_left - border_width_left : 0;
-        const int inner_radius_top_right =
-            (radius_top_right > border_width_right) ? radius_top_right - border_width_right : 0;
-        const int inner_radius_bottom_right =
-            (radius_bottom_right > border_width_right) ? radius_bottom_right - border_width_right : 0;
-        const int inner_radius_bottom_left =
-            (radius_bottom_left > border_width_left) ? radius_bottom_left - border_width_left : 0;
-
-        if ((background_color >> 24) == 0xFFu)
-        {
-            /* Uniform solid border with per-corner radii, opaque background: outer → background
-             * inset. The background hides every border pixel it needs to. */
-            er_rrect_fill_corners(border_color_left,
-                                  box_x,
-                                  box_y,
-                                  width,
-                                  height,
-                                  radius_top_left,
-                                  radius_top_right,
-                                  radius_bottom_right,
-                                  radius_bottom_left);
-            if (inner_width > 0 && inner_height > 0)
-                er_rrect_fill_corners(background_color,
-                                      inner_x,
-                                      inner_y,
-                                      inner_width,
-                                      inner_height,
-                                      inner_radius_top_left,
-                                      inner_radius_top_right,
-                                      inner_radius_bottom_right,
-                                      inner_radius_bottom_left);
-        }
-        else
-        {
-            /* Transparent, translucent, or gradient-backed: a filled border shape would cover what
-             * is behind it (see er_rrect_fill_ring), so stroke the band only. */
-            er_rrect_fill_ring(border_color_left,
-                               box_x,
-                               box_y,
-                               width,
-                               height,
-                               radius_top_left,
-                               radius_top_right,
-                               radius_bottom_right,
-                               radius_bottom_left,
-                               border_width_left);
-            if ((background_color >> 24) != 0 && inner_width > 0 && inner_height > 0)
-                er_rrect_fill_corners(background_color,
-                                      inner_x,
-                                      inner_y,
-                                      inner_width,
-                                      inner_height,
-                                      inner_radius_top_left,
-                                      inner_radius_top_right,
-                                      inner_radius_bottom_right,
-                                      inner_radius_bottom_left);
-        }
+        er_rrect_fill_bordered_corners(background_color,
+                                       border_color_left,
+                                       border_width_left,
+                                       box_x,
+                                       box_y,
+                                       width,
+                                       height,
+                                       radius_top_left,
+                                       radius_top_right,
+                                       radius_bottom_right,
+                                       radius_bottom_left);
     }
     else
     {
@@ -2851,11 +2799,11 @@ static bool view_opaque_box(const ERNode* node, int translate_x, int translate_y
  *   - inset by the largest corner radius, because rounded corners — and the anti-aliased pixels along
  *     them — leave the corner squares showing whatever is underneath,
  *   - inset again, per edge, by the width of any border whose colour is only PARTLY opaque. An opaque
- *     background does not imply an opaque box: for a uniform solid border, render_view_bg fills the
- *     whole shape in the BORDER colour and paints the background back over the inset (see
- *     er_rrect_fill_bordered), so a translucent border leaves a blended ring around an opaque middle.
- *     A fully opaque or fully transparent border needs no inset — the first covers the ring itself,
- *     the second routes to the path that fills the background across the whole shape.
+ *     background does not imply an opaque box: for a uniform solid border, render_view_bg paints
+ *     the border as a band around the background (see er_rrect_fill_bordered), so a translucent
+ *     border leaves a blended ring around an opaque middle. A fully opaque or fully transparent
+ *     border needs no inset — the first covers the ring itself, the second routes to the path that
+ *     fills the background across the whole shape.
  *
  * @param[in] node         Candidate occluder.
  * @param[in] translate_x  Scroll translation in effect for node (its parent's child translation).

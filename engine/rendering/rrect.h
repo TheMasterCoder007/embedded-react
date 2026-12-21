@@ -198,10 +198,9 @@ void er_rrect_fill(uint32_t argb, int x, int y, int width, int height, int radiu
 /**
  * @brief Fills a rounded rectangle with a background color and an optional border ring.
  *
- * Draws the border by painting the outer bounds in border_argb first, then
- * overpainting the inset region in background_argb. When border_width is 0 or border_argb
- * is fully transparent, only the background fill is drawn. The inner corner radius
- * is reduced by border_width to keep the inner and outer arcs concentric.
+ * Draws the border as a band around the background, so a pixel is written once. When
+ * border_width is 0 or border_argb is fully transparent, only the background fill is drawn.
+ * The inner corner radius is reduced by border_width to keep the inner and outer arcs concentric.
  *
  * @param[in] background_argb  Background fill color (straight-alpha ARGB8888).
  * @param[in] border_argb      Border ring color (straight-alpha ARGB8888).
@@ -214,6 +213,33 @@ void er_rrect_fill(uint32_t argb, int x, int y, int width, int height, int radiu
  */
 void er_rrect_fill_bordered(
     uint32_t background_argb, uint32_t border_argb, int border_width, int x, int y, int width, int height, int radius);
+
+/**
+ * @brief er_rrect_fill_bordered() with independent per-corner radii.
+ *
+ * @param[in] background_argb      Background fill color (straight-alpha ARGB8888).
+ * @param[in] border_argb          Border ring color (straight-alpha ARGB8888).
+ * @param[in] border_width         Border thickness in pixels (0 = no border).
+ * @param[in] x                    Left edge of the outer bounding box in framebuffer pixels.
+ * @param[in] y                    Top edge of the outer bounding box in framebuffer pixels.
+ * @param[in] width                Width of the outer bounding box in pixels.
+ * @param[in] height               Height of the outer bounding box in pixels.
+ * @param[in] radius_top_left      Outer top-left corner radius in pixels.
+ * @param[in] radius_top_right     Outer top-right corner radius in pixels.
+ * @param[in] radius_bottom_right  Outer bottom-right corner radius in pixels.
+ * @param[in] radius_bottom_left   Outer bottom-left corner radius in pixels.
+ */
+void er_rrect_fill_bordered_corners(uint32_t background_argb,
+                                    uint32_t border_argb,
+                                    int border_width,
+                                    int x,
+                                    int y,
+                                    int width,
+                                    int height,
+                                    int radius_top_left,
+                                    int radius_top_right,
+                                    int radius_bottom_right,
+                                    int radius_bottom_left);
 
 /**
  * @brief Fills a rounded rectangle with independent per-corner radii.

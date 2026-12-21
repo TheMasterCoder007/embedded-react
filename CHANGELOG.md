@@ -14,6 +14,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 - The engine no longer paints a background that opaque views drawn over it cover, such as the root background under
   full-screen pages in a `ScrollView`.
+- A view with a border and an opaque background is painted in one pass instead of two.
 
 ## [0.30.0] - 2026-12-21
 ### Added

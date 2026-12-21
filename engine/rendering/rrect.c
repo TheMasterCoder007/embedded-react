@@ -347,6 +347,68 @@ int er_rrect_fringe_len(int radius, int half_width, int row_distance)
 #endif
 }
 
+/**
+ * @brief Fills one scanline of a rounded rect: its solid span and the fringe either side of it.
+ *
+ * Pixels in [skip_x0, skip_x1) are left alone, for a caller that paints them itself.
+ *
+ * @param[in] argb        Straight-alpha ARGB8888 color.
+ * @param[in] x           Box left edge in framebuffer pixels.
+ * @param[in] absolute_y  Scanline in framebuffer pixels.
+ * @param[in] width       Box width in pixels.
+ * @param[in] span        The row's span and corner arcs, from er_rrect_row().
+ * @param[in] skip_x0     First skipped pixel, relative to the box's left edge.
+ * @param[in] skip_x1     End of the skipped pixels (exclusive); <= skip_x0 skips nothing.
+ */
+static void fill_row(uint32_t argb, int x, int absolute_y, int width, const ERRRectRow* span, int skip_x0, int skip_x1)
+{
+    if (skip_x1 <= skip_x0)
+    {
+        fill_span(argb, absolute_y, x + span->x0, x + span->x1);
+    }
+    else
+    {
+        fill_span(argb, absolute_y, x + span->x0, x + (span->x1 < skip_x0 ? span->x1 : skip_x0));
+        fill_span(argb, absolute_y, x + (span->x0 > skip_x1 ? span->x0 : skip_x1), x + span->x1);
+    }
+
+#if ERUI_BORDER_AA
+    /* AA fringe on the left corner edge. */
+    for (int step = 0, step_count = er_rrect_fringe_max(span->left_radius); step < step_count; step++)
+    {
+        const float coverage =
+            er_rrect_fringe_cov(span->left_radius, span->left_half_width, span->left_row_distance, step);
+        if (coverage <= 0.0f)
+            break;
+        const int fringe_x = span->x0 - 1 - step;
+        if (coverage < 1.0f && fringe_x >= 0 && (fringe_x < skip_x0 || fringe_x >= skip_x1))
+            er_blit_fill(scale_straight_alpha(argb, (uint8_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f)),
+                         x + fringe_x,
+                         absolute_y,
+                         1,
+                         1);
+    }
+
+    /* AA fringe on the right corner edge. */
+    for (int step = 0, step_count = er_rrect_fringe_max(span->right_radius); step < step_count; step++)
+    {
+        const float coverage =
+            er_rrect_fringe_cov(span->right_radius, span->right_half_width, span->right_row_distance, step);
+        if (coverage <= 0.0f)
+            break;
+        const int fringe_x = span->x1 + step;
+        if (coverage < 1.0f && fringe_x < width && (fringe_x < skip_x0 || fringe_x >= skip_x1))
+            er_blit_fill(scale_straight_alpha(argb, (uint8_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f)),
+                         x + fringe_x,
+                         absolute_y,
+                         1,
+                         1);
+    }
+#else
+    (void)width;
+#endif
+}
+
 void er_rrect_fill_corners(uint32_t argb,
                            int x,
                            int y,
@@ -367,48 +429,7 @@ void er_rrect_fill_corners(uint32_t argb,
         ERRRectRow span;
         er_rrect_row(
             width, height, radius_top_left, radius_top_right, radius_bottom_right, radius_bottom_left, row, &span);
-
-        fill_span(argb, y + row, x + span.x0, x + span.x1);
-
-#if ERUI_BORDER_AA
-        /* AA fringe on the left corner edge. */
-        for (int step = 0, step_count = er_rrect_fringe_max(span.left_radius); step < step_count; step++)
-        {
-            const float coverage =
-                er_rrect_fringe_cov(span.left_radius, span.left_half_width, span.left_row_distance, step);
-            if (coverage <= 0.0f)
-                break;
-            if (coverage < 1.0f)
-            {
-                const int fringe_x = x + span.x0 - 1 - step;
-                if (fringe_x >= x)
-                    er_blit_fill(scale_straight_alpha(argb, (uint8_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f)),
-                                 fringe_x,
-                                 y + row,
-                                 1,
-                                 1);
-            }
-        }
-
-        /* AA fringe on the right corner edge. */
-        for (int step = 0, step_count = er_rrect_fringe_max(span.right_radius); step < step_count; step++)
-        {
-            const float coverage =
-                er_rrect_fringe_cov(span.right_radius, span.right_half_width, span.right_row_distance, step);
-            if (coverage <= 0.0f)
-                break;
-            if (coverage < 1.0f)
-            {
-                const int fringe_x = x + span.x1 + step;
-                if (fringe_x < x + width)
-                    er_blit_fill(scale_straight_alpha(argb, (uint8_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f)),
-                                 fringe_x,
-                                 y + row,
-                                 1,
-                                 1);
-            }
-        }
-#endif
+        fill_row(argb, x, y + row, width, &span, 0, 0);
     }
 }
 
@@ -1015,12 +1036,204 @@ void er_rrect_fill_ring(uint32_t argb,
         x, y, width, height, radius_top_left, radius_top_right, radius_bottom_right, radius_bottom_left, &border);
 }
 
+/** @brief The larger of two ints. */
+static int max_int(int first, int second)
+{
+    return first > second ? first : second;
+}
+
+/**
+ * @brief Fills a uniformly bordered rounded rect with an opaque background, each pixel written once.
+ *
+ * The band is painted around the background, not under it. Only the pixels on the background's
+ * anti-aliased edge get both colours: the border, then the background at its coverage.
+ *
+ * @param[in] background_argb  Opaque background color.
+ * @param[in] border_argb      Border color, opaque or translucent.
+ * @param[in] border_width     Band width in pixels, > 0.
+ * @param[in] x                Outer box left edge in framebuffer pixels.
+ * @param[in] y                Outer box top edge in framebuffer pixels.
+ * @param[in] width            Outer box width in pixels.
+ * @param[in] height           Outer box height in pixels.
+ * @param[in] radius_top_left      Outer top-left radius.
+ * @param[in] radius_top_right     Outer top-right radius.
+ * @param[in] radius_bottom_right  Outer bottom-right radius.
+ * @param[in] radius_bottom_left   Outer bottom-left radius.
+ */
+static void fill_bordered_opaque(uint32_t background_argb,
+                                 uint32_t border_argb,
+                                 int border_width,
+                                 int x,
+                                 int y,
+                                 int width,
+                                 int height,
+                                 int radius_top_left,
+                                 int radius_top_right,
+                                 int radius_bottom_right,
+                                 int radius_bottom_left)
+{
+    const int inner_width = width - 2 * border_width;
+    const int inner_height = height - 2 * border_width;
+    if (inner_width <= 0 || inner_height <= 0)
+    {
+        er_rrect_fill_corners(border_argb,
+                              x,
+                              y,
+                              width,
+                              height,
+                              radius_top_left,
+                              radius_top_right,
+                              radius_bottom_right,
+                              radius_bottom_left);
+        return;
+    }
+
+    int inner_radius_top_left = inset_radius(radius_top_left, border_width, border_width);
+    int inner_radius_top_right = inset_radius(radius_top_right, border_width, border_width);
+    int inner_radius_bottom_right = inset_radius(radius_bottom_right, border_width, border_width);
+    int inner_radius_bottom_left = inset_radius(radius_bottom_left, border_width, border_width);
+    er_rrect_clamp_radii(width, height, &radius_top_left, &radius_top_right, &radius_bottom_right, &radius_bottom_left);
+    er_rrect_clamp_radii(inner_width,
+                         inner_height,
+                         &inner_radius_top_left,
+                         &inner_radius_top_right,
+                         &inner_radius_bottom_right,
+                         &inner_radius_bottom_left);
+
+    /* Rows clear of every corner arc are three plain rects: left band, background, right band. */
+    const int straight_top = max_int(max_int(radius_top_left, radius_top_right),
+                                     border_width + max_int(inner_radius_top_left, inner_radius_top_right));
+    int straight_bottom = height
+                          - max_int(max_int(radius_bottom_left, radius_bottom_right),
+                                    border_width + max_int(inner_radius_bottom_left, inner_radius_bottom_right));
+    if (straight_bottom < straight_top)
+        straight_bottom = straight_top;
+    if (straight_bottom > straight_top)
+    {
+        const int straight_height = straight_bottom - straight_top;
+        er_blit_fill(border_argb, x, y + straight_top, border_width, straight_height);
+        er_blit_fill(background_argb, x + border_width, y + straight_top, inner_width, straight_height);
+        er_blit_fill(border_argb, x + width - border_width, y + straight_top, border_width, straight_height);
+    }
+
+    for (int row = 0; row < height; row++)
+    {
+        if (row == straight_top)
+            row = straight_bottom;
+        if (row >= height)
+            break;
+
+        ERRRectRow outer;
+        er_rrect_row(
+            width, height, radius_top_left, radius_top_right, radius_bottom_right, radius_bottom_left, row, &outer);
+
+        const int inner_row = row - border_width;
+        if (inner_row < 0 || inner_row >= inner_height)
+        {
+            fill_row(border_argb, x, y + row, width, &outer, 0, 0);
+            continue;
+        }
+
+        ERRRectRow inner;
+        er_rrect_row(inner_width,
+                     inner_height,
+                     inner_radius_top_left,
+                     inner_radius_top_right,
+                     inner_radius_bottom_right,
+                     inner_radius_bottom_left,
+                     inner_row,
+                     &inner);
+        /* The border skips the background's solid span, not its fringe. */
+        fill_row(border_argb, x, y + row, width, &outer, border_width + inner.x0, border_width + inner.x1);
+        fill_row(background_argb, x + border_width, y + row, inner_width, &inner, 0, 0);
+    }
+}
+
+void er_rrect_fill_bordered_corners(uint32_t background_argb,
+                                    uint32_t border_argb,
+                                    int border_width,
+                                    int x,
+                                    int y,
+                                    int width,
+                                    int height,
+                                    int radius_top_left,
+                                    int radius_top_right,
+                                    int radius_bottom_right,
+                                    int radius_bottom_left)
+{
+    if (border_width <= 0 || (border_argb >> 24) == 0)
+    {
+        er_rrect_fill_corners(background_argb,
+                              x,
+                              y,
+                              width,
+                              height,
+                              radius_top_left,
+                              radius_top_right,
+                              radius_bottom_right,
+                              radius_bottom_left);
+        return;
+    }
+    if (width <= 0 || height <= 0)
+        return;
+
+    if ((background_argb >> 24) == ER_ALPHA_OPAQUE)
+    {
+        fill_bordered_opaque(background_argb,
+                             border_argb,
+                             border_width,
+                             x,
+                             y,
+                             width,
+                             height,
+                             radius_top_left,
+                             radius_top_right,
+                             radius_bottom_right,
+                             radius_bottom_left);
+        return;
+    }
+
+    /* Anything less than opaque — a translucent background, the transparent default, or a gradient
+     * already painted into this box — is drawn as the band, then the background inside it. */
+    er_rrect_fill_ring(border_argb,
+                       x,
+                       y,
+                       width,
+                       height,
+                       radius_top_left,
+                       radius_top_right,
+                       radius_bottom_right,
+                       radius_bottom_left,
+                       border_width);
+    const int inner_width = width - 2 * border_width;
+    const int inner_height = height - 2 * border_width;
+    if ((background_argb >> 24) != 0 && inner_width > 0 && inner_height > 0)
+        er_rrect_fill_corners(background_argb,
+                              x + border_width,
+                              y + border_width,
+                              inner_width,
+                              inner_height,
+                              inset_radius(radius_top_left, border_width, border_width),
+                              inset_radius(radius_top_right, border_width, border_width),
+                              inset_radius(radius_bottom_right, border_width, border_width),
+                              inset_radius(radius_bottom_left, border_width, border_width));
+}
+
 void er_rrect_fill_bordered(
     uint32_t background_argb, uint32_t border_argb, int border_width, int x, int y, int width, int height, int radius)
 {
     if (border_width <= 0 || (border_argb >> 24) == 0)
     {
         er_rrect_fill(background_argb, x, y, width, height, radius);
+        return;
+    }
+    if (width <= 0 || height <= 0)
+        return;
+
+    if ((background_argb >> 24) == ER_ALPHA_OPAQUE)
+    {
+        fill_bordered_opaque(
+            background_argb, border_argb, border_width, x, y, width, height, radius, radius, radius, radius);
         return;
     }
 
@@ -1030,19 +1243,8 @@ void er_rrect_fill_bordered(
     const int inner_height = height - 2 * border_width;
     const int inner_radius = radius > border_width ? radius - border_width : 0;
 
-    if ((background_argb >> 24) == ER_ALPHA_OPAQUE)
-    {
-        /* Opaque background: fill the whole shape in the border colour and paint the background back
-         * over the inset. Cheaper than stroking a ring, and the background hides every border pixel
-         * it needs to. */
-        er_rrect_fill(border_argb, x, y, width, height, radius);
-        if (inner_width > 0 && inner_height > 0)
-            er_rrect_fill(background_argb, inner_x, inner_y, inner_width, inner_height, inner_radius);
-        return;
-    }
-
     /* Anything less than opaque — a translucent background, the transparent default, or a gradient
-     * already painted into this box — cannot cover a filled border shape, so stroke the band only. */
+     * already painted into this box — is drawn as the band, then the background inside it. */
     er_rrect_fill_ring(border_argb, x, y, width, height, radius, radius, radius, radius, border_width);
     if ((background_argb >> 24) != 0 && inner_width > 0 && inner_height > 0)
         er_rrect_fill(background_argb, inner_x, inner_y, inner_width, inner_height, inner_radius);
