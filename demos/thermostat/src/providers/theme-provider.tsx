@@ -40,7 +40,7 @@ const ThemeContext = createContext<ThemeContextValue>({themeMode: ThemeMode.ligh
  * @param children - Child components
  * @returns The ThemeProvider component
  */
-export async function ThemeProvider({ eventBus, settingsService, children }: ThemeProviderProps): Promise<ReactNode> {
+export function ThemeProvider({ eventBus, settingsService, children }: ThemeProviderProps): ReactNode {
     const [themeMode, setThemeMode] = useState<ThemeMode>(settingsService.getThemeMode());
 
     useEffect(() => {
