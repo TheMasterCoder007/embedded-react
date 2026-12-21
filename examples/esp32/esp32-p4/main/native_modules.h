@@ -31,6 +31,11 @@ extern const uint16_t native_module_count;
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
+ * @brief Initialize native modules. It must run before an app loads
+ */
+void native_modules_init();
+
+/**
  * @brief Post what changed since the last frame: the Wi-Fi status and a finished scan's networks. Call it once per
  *        frame, before erb_tick().
  */

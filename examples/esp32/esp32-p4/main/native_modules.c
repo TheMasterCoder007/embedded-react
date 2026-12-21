@@ -19,6 +19,7 @@
 #include "erb_runtime.h"
 #include "network.h"
 #include "wifi_module.h"
+#include "storage_nvs.h"
 
 #include "native_modules.h"
 
@@ -40,7 +41,8 @@ enum
     WIFI_NETWORK,
     WIFI_SCAN_DONE,
     WIFI_STATUS_CHANGED,
-    NATIVE_COUNT
+    STORAGE_FIRST,
+    NATIVE_COUNT = STORAGE_FIRST + STORAGE_NVS_NATIVE_COUNT
 };
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -299,6 +301,7 @@ const ErbNative native_modules[NATIVE_COUNT] = {
     [WIFI_NETWORK] = {WIFI_NETWORK_ENTRY, nullptr},
     [WIFI_SCAN_DONE] = {WIFI_SCAN_DONE_ENTRY, nullptr},
     [WIFI_STATUS_CHANGED] = {WIFI_STATUS_CHANGED_ENTRY, nullptr},
+    [STORAGE_FIRST] = STORAGE_NVS_NATIVES,
 };
 
 const uint16_t native_module_count = NATIVE_COUNT;
@@ -306,6 +309,12 @@ const uint16_t native_module_count = NATIVE_COUNT;
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
+
+void native_modules_init()
+{
+    // initialize persistent device storage
+    storage_nvs_init();
+}
 
 void native_modules_frame()
 {

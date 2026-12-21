@@ -289,6 +289,9 @@ void app_main()
         ESP_LOGW(LOG_TAG, "touch init failed, input disabled: %s", touch_last_error());
     }
 
+    // initialize the native modules
+    native_modules_init();
+
     // load the package
     load_package(touch);
 

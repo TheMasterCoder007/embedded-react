@@ -16,22 +16,21 @@
 
 import EventBus, {Events} from "../../infrastructure/events/event-bus";
 import {ThemeMode} from "./settings.types";
+import {Saved} from "./settings.data";
 
 export class SettingsService {
     private eventBus: EventBus;
-    private themeMode: ThemeMode;
 
     constructor(eventBus: EventBus) {
         this.eventBus = eventBus;
-        this.themeMode = ThemeMode.light;
     }
 
     getThemeMode(): ThemeMode {
-        return this.themeMode;
+        return Saved.theme;
     }
 
     async setThemeMode(themeMode: ThemeMode): Promise<void> {
-        this.themeMode = themeMode;
+        Saved.theme = themeMode;
         await this.eventBus.publish(Events.ThemeChanged, themeMode);
     }
 }
