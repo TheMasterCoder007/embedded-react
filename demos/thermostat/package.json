@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "embedded-react": "file:../../packages/embedded-react",
+    "embedded-react": "^0.30.0",
     "example-device": "file:../../examples/device",
     "react": "18.3.1"
   },
