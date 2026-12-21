@@ -136,6 +136,11 @@ while the code that breaks it is still one line.
   it starts as one, it is set only to constants (an updater or a reducer may also keep it as it is), and its setter
   isn't passed on. A class field works the same when it is only set to constants. The read can be text, a number, a
   colour, a style or a field of one, `STYLES[mode].color`. A string the compiler can't narrow to the keys is refused.
+- A constant object or array can't be changed after it is declared: the package takes it as it is written there.
+  `LABELS.home = 'Start'`, `delete LABELS.home`, `Object.assign(LABELS, …)`, `NAMES.push('c')` and the other array
+  methods that change the array are refused at module level and in a component's body, through another name for the
+  constant too, for text, a style and a table of components alike. Put the value where the constant is declared, or
+  keep a value that changes in state. Module code can still fill an object no component reads.
 - A custom hook, a `use…` function of the app, is inlined where it is called, so each call (and each instance
   of a component that calls it) has state of its own. Call it at the top of a component or another hook, as React
   requires. It returns once, at its end, and can't call itself. Its result can be destructured,
@@ -716,6 +721,8 @@ can know the answer, and the app reports the rest at run time:
 | Live timers                                                   | 8                         | `ER_AOT_MAX_TIMERS`                                       | A `setTimeout` or `setInterval` past it never fires, and is reported.                                                                                                                                       |
 | Tape values in one `<Svg>`                                    | 1024                      | `ERUI_VECTOR_TAPE_MAX` and `ER_AOT_VECTOR_TAPE_MAX`       | A drawing past it fails the build. The compiler cannot see the firmware's value, so set `ER_AOT_VECTOR_TAPE_MAX` to the board's `ERUI_VECTOR_TAPE_MAX` when it differs.                                     |
 | Node properties one animated value drives at once             | 4                         | `ERUI_MAX_VALUE_BINDINGS` and `ER_AOT_MAX_VALUE_BINDINGS` | A value past it fails the build, naming it. Set `ER_AOT_MAX_VALUE_BINDINGS` to the board's `ERUI_MAX_VALUE_BINDINGS` when it differs; a package that needs more than the firmware holds is refused at load. |
+| Native methods a package imports                              | 32                        | `ERB_MAX_IMPORTS` and `ER_AOT_MAX_IMPORTS`                | An app past it fails the build. Raise both together: a firmware with a lower limit refuses the package when it loads.                                                                                       |
+| Native events a package lists                                 | 32                        | `ERB_MAX_NATIVE_EVENTS` and `ER_AOT_MAX_NATIVE_EVENTS`    | An app past it fails the build. Raise both together: a firmware with a lower limit refuses the package when it loads.                                                                                       |
 | Animation completion waits                                    | 8                         | Fixed in the compiler                                     | The run ends at once, as not finished, and is reported.                                                                                                                                                     |
 
 Every other string state, list field, and local is sized to the longest value that can reach it: its initial

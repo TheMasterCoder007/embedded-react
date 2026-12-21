@@ -128,7 +128,6 @@ import type {
   IrPressFade,
   NativeEvent,
 } from '../ir/functions.mts';
-import {MAX_NATIVE_EVENTS} from '../native-modules.mts';
 import type {IrPanResponder, IrPanRole} from '../ir/pan-responder.mts';
 import type {
   IrCallback,
@@ -376,6 +375,10 @@ const KEY_ICON_VALUES: Record<IrKeyIcon, string> = {
 
 /** The highlight layer that means "never highlighted". */
 const NEVER_HIGHLIGHTED = 255;
+
+const MORE_NATIVE_EVENTS_HINT =
+  'To allow more, set ER_AOT_MAX_NATIVE_EVENTS (the maxNativeEvents option) and build the firmware with ' +
+  'ERB_MAX_NATIVE_EVENTS to match.';
 
 /** A TextSpan's constant fields, in their ABI ids' order. */
 const SPAN_FIELDS = [
@@ -3649,7 +3652,7 @@ function debugStates(app: IrApp, slots: ProgramSlots): ProgramState[] {
  */
 export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
   const {screen} = options;
-  const tables = new ProgramTables();
+  const tables = new ProgramTables(options.caps.maxImports);
   const lowering: Lowering = {
     app,
     ...planSlots(app, tables, options.caps),
@@ -3711,12 +3714,13 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
   for (const timer of output.timerFunctions) {
     lowering.slots.timerFunctions.set(timer.name, next++);
   }
-  if (output.nativeEventHandlers.length > MAX_NATIVE_EVENTS) {
+  const {maxNativeEvents} = options.caps;
+  if (output.nativeEventHandlers.length > maxNativeEvents) {
     throw aotError(
       `AOT: the app subscribes to native events ${output.nativeEventHandlers.length} times, but a package holds ` +
-        `${MAX_NATIVE_EVENTS}`,
+        `${maxNativeEvents}`,
       'each useNativeEvent counts once, and once for each row of a list it is in: subscribe in the component ' +
-        'that holds the list instead.',
+        `that holds the list instead. ${MORE_NATIVE_EVENTS_HINT}`,
     );
   }
   // An optional module's methods and events are all listed, used or not, so that whether it is there agrees with
@@ -3743,10 +3747,10 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
       }
     }
   }
-  if (nativeEvents.length > MAX_NATIVE_EVENTS) {
+  if (nativeEvents.length > maxNativeEvents) {
     throw aotError(
-      `AOT: the app lists ${nativeEvents.length} native events, but a package holds ${MAX_NATIVE_EVENTS}`,
-      'an optional module counts every event its interface declares; declare fewer events.',
+      `AOT: the app lists ${nativeEvents.length} native events, but a package holds ${maxNativeEvents}`,
+      `an optional module counts every event its interface declares. ${MORE_NATIVE_EVENTS_HINT}`,
     );
   }
   lowering.effectFunctions = {

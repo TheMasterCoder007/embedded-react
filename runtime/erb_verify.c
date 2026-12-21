@@ -1921,9 +1921,13 @@ static bool check_imports(const ErbConfig* config, ErbProgram* program, ErbError
 {
     program->imports = program->table[ERB_TABLE_IMPORTS];
     program->import_count = program->table_length[ERB_TABLE_IMPORTS] / ERB_IMPORT_SIZE;
-    if (program->table_length[ERB_TABLE_IMPORTS] % ERB_IMPORT_SIZE || program->import_count > ERB_MAX_IMPORTS)
+    if (program->table_length[ERB_TABLE_IMPORTS] % ERB_IMPORT_SIZE)
     {
         return fail(error, ERB_ERROR_TABLE, "imports table");
+    }
+    if (program->import_count > ERB_MAX_IMPORTS)
+    {
+        return too_big(error, ERB_RESOURCE_IMPORTS, program->import_count, ERB_MAX_IMPORTS);
     }
     for (uint32_t index = 0; index < program->import_count; index++)
     {
@@ -1990,10 +1994,13 @@ static bool check_native_events(const ErbConfig* config, ErbProgram* program, Er
     program->native_events = program->table[ERB_TABLE_NATIVE_EVENTS];
     program->native_event_count = program->table_length[ERB_TABLE_NATIVE_EVENTS] / ERB_NATIVE_EVENT_SIZE;
     if (program->table_length[ERB_TABLE_NATIVE_EVENTS] % ERB_NATIVE_EVENT_SIZE
-        || program->native_event_count > ERB_MAX_NATIVE_EVENTS
         || (program->native_event_count && program->format_minor < ERB_FORMAT_MINOR_OPTIONAL))
     {
         return fail(error, ERB_ERROR_TABLE, "native events table");
+    }
+    if (program->native_event_count > ERB_MAX_NATIVE_EVENTS)
+    {
+        return too_big(error, ERB_RESOURCE_NATIVE_EVENTS, program->native_event_count, ERB_MAX_NATIVE_EVENTS);
     }
     for (uint32_t index = 0; index < program->native_event_count; index++)
     {

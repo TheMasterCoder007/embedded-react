@@ -338,7 +338,8 @@ values and calls the subscribed handlers as one batch.
 
 **Flow B.** Each event the app subscribes to is a handler in the package, which runs every `useNativeEvent` of it
 whose component is mounted: the conditions it is built under, and its list row being in use, read before any of
-them runs. A package holds 32 subscriptions, and one in a list row counts once for each row.
+them runs. A package holds 32 subscriptions, or what `ER_AOT_MAX_NATIVE_EVENTS` allows, and one in a list row
+counts once for each row.
 
 ## AppRegistry
 
