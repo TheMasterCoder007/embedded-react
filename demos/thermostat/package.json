@@ -16,7 +16,7 @@
     "format:check": "prettier --check \"**/*.{ts,tsx}\""
   },
   "dependencies": {
-    "embedded-react": "^0.30.0",
+    "embedded-react": "^0.31.0",
     "example-device": "file:../../examples/device",
     "react": "18.3.1"
   },

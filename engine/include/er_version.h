@@ -29,9 +29,9 @@
 #define ER_VERSION_H
 
 #define ER_VERSION_MAJOR 0
-#define ER_VERSION_MINOR 30
+#define ER_VERSION_MINOR 31
 #define ER_VERSION_PATCH 0
-#define ER_VERSION_STRING "0.30.0"
+#define ER_VERSION_STRING "0.31.0"
 
 /** @brief Packed integer version for easy comparisons: major*10000 + minor*100 + patch. */
 #define ER_VERSION_NUMBER (ER_VERSION_MAJOR * 10000 + ER_VERSION_MINOR * 100 + ER_VERSION_PATCH)

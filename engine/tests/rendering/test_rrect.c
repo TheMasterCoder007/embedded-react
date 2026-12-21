@@ -16,6 +16,7 @@
 
 #include "native_renderer.h"
 #include "rrect.h"
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,11 +43,34 @@ typedef struct
     int framebuffer_height; /**< Framebuffer height in pixels. */
     int fills;              /**< Total fill_rect calls received. */
     int out_of_bounds;      /**< fill_rect calls that fell outside the framebuffer. */
+    int pixels;             /**< Total pixels written. */
+    bool blend;             /**< Composite translucent fills over the framebuffer instead of overwriting. */
 } TestCtx;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
  ---------------------------------------------------------------------------------------------------------------------*/
+
+/**
+ * @brief Composites a straight-alpha color over an opaque-or-empty framebuffer pixel.
+ *
+ * @param[in] source       Straight-alpha ARGB8888 color.
+ * @param[in] destination  Pixel already in the framebuffer.
+ *
+ * @return The blended pixel, alpha kept as the larger of the two.
+ */
+static uint32_t over(uint32_t source, uint32_t destination)
+{
+    const uint32_t alpha = source >> 24;
+    uint32_t result = (alpha > (destination >> 24) ? alpha : (destination >> 24)) << 24;
+    for (int shift = 0; shift < 24; shift += 8)
+    {
+        const uint32_t source_channel = (source >> shift) & 0xFFU;
+        const uint32_t destination_channel = (destination >> shift) & 0xFFU;
+        result |= ((source_channel * alpha + destination_channel * (255U - alpha) + 127U) / 255U) << shift;
+    }
+    return result;
+}
 
 /**
  * @brief Backend fill_rect callback that writes pixels into a TestCtx framebuffer.
@@ -67,9 +91,13 @@ static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ct
         test_context->out_of_bounds++;
         return;
     }
+    test_context->pixels += width * height;
     for (int row = y; row < y + height; row++)
         for (int column = x; column < x + width; column++)
-            test_context->framebuffer[row * test_context->framebuffer_width + column] = argb;
+        {
+            uint32_t* pixel = &test_context->framebuffer[row * test_context->framebuffer_width + column];
+            *pixel = test_context->blend ? over(argb, *pixel) : argb;
+        }
 }
 
 /**
@@ -157,6 +185,7 @@ static void reset(TestCtx* test_context)
            (size_t)test_context->framebuffer_width * (size_t)test_context->framebuffer_height * sizeof(uint32_t));
     test_context->fills = 0;
     test_context->out_of_bounds = 0;
+    test_context->pixels = 0;
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -303,7 +332,7 @@ int main(void)
     /* --- border ring: correct colors in outer ring and inner background --- */
     /*                                                                         */
     /* er_rrect_fill_bordered(bg=blue, border=red, bw=3, 0,0, 30,30, r=6).   */
-    /* Outer (red) first; inner rect at (3,3,24,24,ir=3) overpainted blue.   */
+    /* Red band around the inner rect at (3,3,24,24,ir=3), which is blue.    */
     /*                                                                         */
     /* The middle strip starts at y=6 for both outer (r=6) and inner (r=3+y=3).  */
     /* At y=6: outer fills x=0..29 red; inner fills x=3..26 blue.            */
@@ -327,10 +356,97 @@ int main(void)
     if (px(&test_context, 2, 0) != 0)
         return fail("border ring: pixel outside outer arc should be empty");
 
-    /* The assertions above cover the OPAQUE background path, which still fills the whole shape in
-     * the border colour and paints the background back over the inset — the cheap route, and the
-     * one this file has always exercised. Everything below covers the ring the non-opaque cases
-     * take instead. */
+    /* --- opaque background: same pixels as border-then-background, written about once each --- */
+    {
+        static uint32_t expected[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+        const struct
+        {
+            int width, height, border_width, top_left, top_right, bottom_right, bottom_left;
+        } cases[] = {
+            {100, 80, 2, 12, 12, 12, 12},
+            {100, 80, 1, 0, 0, 0, 0},
+            {100, 80, 6, 4, 4, 4, 4},
+            {90, 90, 3, 200, 200, 200, 200},
+            {120, 40, 4, 20, 20, 20, 20},
+            {100, 80, 3, 24, 0, 8, 2},
+            {100, 80, 5, 60, 60, 10, 10},
+            {64, 100, 2, 1, 2, 3, 40},
+            {20, 20, 12, 6, 6, 6, 6},
+            {30, 9, 4, 4, 4, 4, 4},
+        };
+        const uint32_t border_colors[] = {0xFFFF0000U, 0x80FF0000U, 0x1100FF00U};
+        const uint32_t background_color = 0xFF0000FFU;
+        test_context.blend = true;
+        for (size_t case_index = 0; case_index < sizeof(cases) / sizeof(cases[0]); case_index++)
+            for (size_t color_index = 0; color_index < sizeof(border_colors) / sizeof(border_colors[0]); color_index++)
+            {
+                const int width = cases[case_index].width;
+                const int height = cases[case_index].height;
+                const int border_width = cases[case_index].border_width;
+                const int top_left = cases[case_index].top_left;
+                const int top_right = cases[case_index].top_right;
+                const int bottom_right = cases[case_index].bottom_right;
+                const int bottom_left = cases[case_index].bottom_left;
+                const uint32_t border_color = border_colors[color_index];
+                const bool uniform = top_left == top_right && top_right == bottom_right && bottom_right == bottom_left;
+                const int inner_width = width - 2 * border_width;
+                const int inner_height = height - 2 * border_width;
+
+                /* The page behind the box, so a translucent border has something to blend with. */
+                reset(&test_context);
+                er_rrect_fill(0xFF406080U, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT, 0);
+                er_rrect_fill_corners(
+                    border_color, 4, 4, width, height, top_left, top_right, bottom_right, bottom_left);
+                if (inner_width > 0 && inner_height > 0)
+                    er_rrect_fill_corners(background_color,
+                                          4 + border_width,
+                                          4 + border_width,
+                                          inner_width,
+                                          inner_height,
+                                          top_left > border_width ? top_left - border_width : 0,
+                                          top_right > border_width ? top_right - border_width : 0,
+                                          bottom_right > border_width ? bottom_right - border_width : 0,
+                                          bottom_left > border_width ? bottom_left - border_width : 0);
+                memcpy(expected, framebuffer, sizeof(expected));
+
+                reset(&test_context);
+                er_rrect_fill(0xFF406080U, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT, 0);
+                test_context.pixels = 0;
+                er_rrect_fill_bordered_corners(background_color,
+                                               border_color,
+                                               border_width,
+                                               4,
+                                               4,
+                                               width,
+                                               height,
+                                               top_left,
+                                               top_right,
+                                               bottom_right,
+                                               bottom_left);
+                if (memcmp(expected, framebuffer, sizeof(expected)) != 0)
+                    return fail("bordered, per-corner: pixels differ from border-then-background");
+                /* Only the background's anti-aliased edge is written twice. */
+                if (test_context.pixels > width * height + 4 * (width + height))
+                    return fail("bordered, per-corner: wrote far more pixels than the box holds");
+                if (test_context.out_of_bounds != 0)
+                    return fail("bordered, per-corner: produced out-of-bounds fills");
+
+                if (!uniform)
+                    continue;
+                reset(&test_context);
+                er_rrect_fill(0xFF406080U, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT, 0);
+                test_context.pixels = 0;
+                er_rrect_fill_bordered(background_color, border_color, border_width, 4, 4, width, height, top_left);
+                if (memcmp(expected, framebuffer, sizeof(expected)) != 0)
+                    return fail("bordered, uniform: pixels differ from border-then-background");
+                if (test_context.pixels > width * height + 4 * (width + height))
+                    return fail("bordered, uniform: wrote far more pixels than the box holds");
+            }
+        test_context.blend = false;
+    }
+
+    /* The assertions above cover the OPAQUE background path. Everything below covers the
+     * non-opaque cases, where the band is stroked on its own. */
 
     /* --- transparent background: a border must leave a RING, not a solid blob ---
      *

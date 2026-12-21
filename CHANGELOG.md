@@ -11,6 +11,13 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-21
+### Changed
+
+- The engine no longer paints a background that opaque views drawn over it cover, such as the root background under
+  full-screen pages in a `ScrollView`.
+- A view with a border and an opaque background is painted in one pass instead of two.
+
 ## [0.30.0] - 2026-12-21
 ### Added
 
@@ -41,6 +48,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Changed
 
+- The ESP32-P4 example draws through a new backend, `backends/esp32-dsi`, which draws RGB888 straight into the
+  MIPI-DSI panel's framebuffers. A full-screen frame takes about a quarter of the time.
 - Flow B starts a component again each time the branch it is in is shown, as React does: its state goes back to
   its first values, its mount effects run, and its cleanups run when it closes.
 - Flow B packages are now format minor 33. Firmware built before this version does not load them.
@@ -2114,7 +2123,8 @@ Initial public release.
 - Versioning foundation with a single source of truth propagated to every artifact.
 - The first publish to npm as embedded-react.
 
-[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.27.0...v0.28.0

@@ -1044,69 +1044,17 @@ static void render_view_bg(const ERViewProps* view_props, int box_x, int box_y, 
 
     if (has_border && uniform_width && uniform_color && view_props->border_style == 0 && (border_color_left >> 24))
     {
-        const int inner_x = box_x + border_width_left;
-        const int inner_y = box_y + border_width_top;
-        const int inner_width = width - border_width_left - border_width_right;
-        const int inner_height = height - border_width_top - border_width_bottom;
-        /* Inset radii: shrink each corner by the adjacent border width. */
-        const int inner_radius_top_left =
-            (radius_top_left > border_width_left) ? radius_top_left - border_width_left : 0;
-        const int inner_radius_top_right =
-            (radius_top_right > border_width_right) ? radius_top_right - border_width_right : 0;
-        const int inner_radius_bottom_right =
-            (radius_bottom_right > border_width_right) ? radius_bottom_right - border_width_right : 0;
-        const int inner_radius_bottom_left =
-            (radius_bottom_left > border_width_left) ? radius_bottom_left - border_width_left : 0;
-
-        if ((background_color >> 24) == 0xFFu)
-        {
-            /* Uniform solid border with per-corner radii, opaque background: outer → background
-             * inset. The background hides every border pixel it needs to. */
-            er_rrect_fill_corners(border_color_left,
-                                  box_x,
-                                  box_y,
-                                  width,
-                                  height,
-                                  radius_top_left,
-                                  radius_top_right,
-                                  radius_bottom_right,
-                                  radius_bottom_left);
-            if (inner_width > 0 && inner_height > 0)
-                er_rrect_fill_corners(background_color,
-                                      inner_x,
-                                      inner_y,
-                                      inner_width,
-                                      inner_height,
-                                      inner_radius_top_left,
-                                      inner_radius_top_right,
-                                      inner_radius_bottom_right,
-                                      inner_radius_bottom_left);
-        }
-        else
-        {
-            /* Transparent, translucent, or gradient-backed: a filled border shape would cover what
-             * is behind it (see er_rrect_fill_ring), so stroke the band only. */
-            er_rrect_fill_ring(border_color_left,
-                               box_x,
-                               box_y,
-                               width,
-                               height,
-                               radius_top_left,
-                               radius_top_right,
-                               radius_bottom_right,
-                               radius_bottom_left,
-                               border_width_left);
-            if ((background_color >> 24) != 0 && inner_width > 0 && inner_height > 0)
-                er_rrect_fill_corners(background_color,
-                                      inner_x,
-                                      inner_y,
-                                      inner_width,
-                                      inner_height,
-                                      inner_radius_top_left,
-                                      inner_radius_top_right,
-                                      inner_radius_bottom_right,
-                                      inner_radius_bottom_left);
-        }
+        er_rrect_fill_bordered_corners(background_color,
+                                       border_color_left,
+                                       border_width_left,
+                                       box_x,
+                                       box_y,
+                                       width,
+                                       height,
+                                       radius_top_left,
+                                       radius_top_right,
+                                       radius_bottom_right,
+                                       radius_bottom_left);
     }
     else
     {
@@ -2763,59 +2711,21 @@ static bool modal_backdrop_covers(const ERNode* modal, int rect_x, int rect_y, i
 }
 
 /**
- * @brief Whether a node's own background paints every pixel of a screen rect at full alpha.
+ * @brief The part of a View-family node's box that its own background fills at full alpha.
  *
- * The test the occlusion cull is built on: when this holds for a node painted LATER, everything
- * painted earlier inside that rect is overwritten and never needs to be drawn at all. It is
- * deliberately conservative — only the case it can prove pixel-for-pixel counts:
+ * The box is set in by the largest corner radius and by any partly opaque border, as node_covers_opaque()
+ * describes. The caller has already checked the node's type, visibility, transform and opacity.
  *
- *   - a View-family box (the only node types that flat-fill their whole rect),
- *   - untransformed, since a scaled/rotated box lands somewhere this rect arithmetic cannot describe,
- *   - fully opaque: node opacity 255 and a background colour with alpha 255 and no active gradient
- *     (a gradient replaces the flat fill and may carry translucent stops),
- *   - inset by the largest corner radius, because rounded corners — and the anti-aliased pixels along
- *     them — leave the corner squares showing whatever is underneath,
- *   - inset again, per edge, by the width of any border whose colour is only PARTLY opaque. An opaque
- *     background does not imply an opaque box: for a uniform solid border, render_view_bg fills the
- *     whole shape in the BORDER colour and paints the background back over the inset (see
- *     er_rrect_fill_bordered), so a translucent border leaves a blended ring around an opaque middle.
- *     A fully opaque or fully transparent border needs no inset — the first covers the ring itself,
- *     the second routes to the path that fills the background across the whole shape.
+ * @param[in]  node         View, ScrollView, Pressable or FlatList node.
+ * @param[in]  translate_x  Scroll translation in effect for node.
+ * @param[in]  translate_y  Vertical counterpart.
+ * @param[out] opaque_box   The filled box, in screen space.
  *
- * @param[in] node         Candidate occluder.
- * @param[in] translate_x  Scroll translation in effect for node (its parent's child translation).
- * @param[in] translate_y  Vertical counterpart.
- * @param[in] rect_x       Screen rect to test coverage of.
- * @param[in] rect_y       Screen rect top.
- * @param[in] rect_width   Screen rect width.
- * @param[in] rect_height  Screen rect height.
- *
- * @return true when the rect lies entirely inside node's opaque fill.
+ * @return false when the background is translucent, a gradient, or leaves no box.
  */
-static bool node_covers_opaque(
-    const ERNode* node, int translate_x, int translate_y, int rect_x, int rect_y, int rect_width, int rect_height)
+static bool view_opaque_box(const ERNode* node, int translate_x, int translate_y, ERRect* opaque_box)
 {
-    if (!node || rect_width <= 0 || rect_height <= 0)
-        return false;
-    if (node->layout.display == ER_DISPLAY_NONE || node->subtree_hidden || node->has_transform)
-        return false;
-
-    switch (node->type)
-    {
-        case ER_NODE_VIEW:
-        case ER_NODE_SCROLL_VIEW:
-        case ER_NODE_PRESSABLE:
-        case ER_NODE_FLAT_LIST:
-            break;
-        case ER_NODE_MODAL:
-            return modal_backdrop_covers(node, rect_x, rect_y, rect_width, rect_height); /* its backdrop, not its box */
-        default:
-            return false; /* Text/Image/Vector/Arc/Switch leave gaps. */
-    }
-
     const ERViewProps* view_props = &node->props.view;
-    if (view_props->opacity != ER_ALPHA_OPAQUE)
-        return false;
     if ((view_props->background_color >> 24) != 0xFFU)
         return false;
 #if ERUI_GRADIENT
@@ -2866,7 +2776,196 @@ static bool node_covers_opaque(
     const int right = node->animated.x - translate_x + node->animated.width - inset_right;
     const int bottom = node->animated.y - translate_y + node->animated.height - inset_bottom;
 
-    return rect_x >= left && rect_y >= top && (rect_x + rect_width) <= right && (rect_y + rect_height) <= bottom;
+    if (right <= left || bottom <= top)
+        return false;
+    opaque_box->x = left;
+    opaque_box->y = top;
+    opaque_box->width = right - left;
+    opaque_box->height = bottom - top;
+    return true;
+}
+
+/**
+ * @brief Whether a node's own background paints every pixel of a screen rect at full alpha.
+ *
+ * The test the occlusion cull is built on: when this holds for a node painted LATER, everything
+ * painted earlier inside that rect is overwritten and never needs to be drawn at all. It is
+ * deliberately conservative — only the case it can prove pixel-for-pixel counts:
+ *
+ *   - a View-family box (the only node types that flat-fill their whole rect),
+ *   - untransformed, since a scaled/rotated box lands somewhere this rect arithmetic cannot describe,
+ *   - fully opaque: node opacity 255 and a background colour with alpha 255 and no active gradient
+ *     (a gradient replaces the flat fill and may carry translucent stops),
+ *   - inset by the largest corner radius, because rounded corners — and the anti-aliased pixels along
+ *     them — leave the corner squares showing whatever is underneath,
+ *   - inset again, per edge, by the width of any border whose colour is only PARTLY opaque. An opaque
+ *     background does not imply an opaque box: for a uniform solid border, render_view_bg paints
+ *     the border as a band around the background (see er_rrect_fill_bordered), so a translucent
+ *     border leaves a blended ring around an opaque middle. A fully opaque or fully transparent
+ *     border needs no inset — the first covers the ring itself, the second routes to the path that
+ *     fills the background across the whole shape.
+ *
+ * @param[in] node         Candidate occluder.
+ * @param[in] translate_x  Scroll translation in effect for node (its parent's child translation).
+ * @param[in] translate_y  Vertical counterpart.
+ * @param[in] rect_x       Screen rect to test coverage of.
+ * @param[in] rect_y       Screen rect top.
+ * @param[in] rect_width   Screen rect width.
+ * @param[in] rect_height  Screen rect height.
+ *
+ * @return true when the rect lies entirely inside node's opaque fill.
+ */
+static bool node_covers_opaque(
+    const ERNode* node, int translate_x, int translate_y, int rect_x, int rect_y, int rect_width, int rect_height)
+{
+    if (!node || rect_width <= 0 || rect_height <= 0)
+        return false;
+    if (node->layout.display == ER_DISPLAY_NONE || node->subtree_hidden || node->has_transform)
+        return false;
+
+    switch (node->type)
+    {
+        case ER_NODE_VIEW:
+        case ER_NODE_SCROLL_VIEW:
+        case ER_NODE_PRESSABLE:
+        case ER_NODE_FLAT_LIST:
+            break;
+        case ER_NODE_MODAL:
+            return modal_backdrop_covers(node, rect_x, rect_y, rect_width, rect_height); /* its backdrop, not its box */
+        default:
+            return false; /* Text/Image/Vector/Arc/Switch leave gaps. */
+    }
+
+    ERRect opaque_box;
+    if (node->props.view.opacity != ER_ALPHA_OPAQUE || !view_opaque_box(node, translate_x, translate_y, &opaque_box))
+        return false;
+    return rect_x >= opaque_box.x && rect_y >= opaque_box.y && (rect_x + rect_width) <= opaque_box.x + opaque_box.width
+           && (rect_y + rect_height) <= opaque_box.y + opaque_box.height;
+}
+
+/** @brief How many levels below a child the occlusion cull looks for the nodes that cover the region. */
+#define OCCLUSION_SEARCH_DEPTH 4
+
+/**
+ * @brief Narrows a rect to the part inside another.
+ *
+ * @param[in,out] rect    Rect to narrow.
+ * @param[in]     bounds  Rect to stay inside.
+ *
+ * @return false when nothing is left.
+ */
+static bool rect_clip_to(ERRect* rect, const ERRect* bounds)
+{
+    const int left = rect->x > bounds->x ? rect->x : bounds->x;
+    const int top = rect->y > bounds->y ? rect->y : bounds->y;
+    const int rect_right = rect->x + rect->width, bounds_right = bounds->x + bounds->width;
+    const int rect_bottom = rect->y + rect->height, bounds_bottom = bounds->y + bounds->height;
+    const int right = rect_right < bounds_right ? rect_right : bounds_right;
+    const int bottom = rect_bottom < bounds_bottom ? rect_bottom : bounds_bottom;
+    if (right <= left || bottom <= top)
+        return false;
+    rect->x = left;
+    rect->y = top;
+    rect->width = right - left;
+    rect->height = bottom - top;
+    return true;
+}
+
+/**
+ * @brief Adds a covered piece to the rect covered so far, keeping one rect.
+ *
+ * Two pieces that share a pair of edges and touch or overlap join into one, as two pages side by side
+ * do. Otherwise the larger is kept, which only ever under-reports what is covered.
+ *
+ * @param[in,out] covered  Rect covered so far.
+ * @param[in]     piece    Rect covered by a later node.
+ */
+static void covered_rect_add(ERRect* covered, const ERRect* piece)
+{
+    const int covered_right = covered->x + covered->width, covered_bottom = covered->y + covered->height;
+    const int piece_right = piece->x + piece->width, piece_bottom = piece->y + piece->height;
+    if (piece->y == covered->y && piece->height == covered->height && piece->x <= covered_right
+        && covered->x <= piece_right)
+    {
+        const int left = piece->x < covered->x ? piece->x : covered->x;
+        covered->width = (piece_right > covered_right ? piece_right : covered_right) - left;
+        covered->x = left;
+    }
+    else if (piece->x == covered->x && piece->width == covered->width && piece->y <= covered_bottom
+             && covered->y <= piece_bottom)
+    {
+        const int top = piece->y < covered->y ? piece->y : covered->y;
+        covered->height = (piece_bottom > covered_bottom ? piece_bottom : covered_bottom) - top;
+        covered->y = top;
+    }
+    else if ((int32_t)piece->width * piece->height > (int32_t)covered->width * covered->height)
+    {
+        *covered = *piece;
+    }
+}
+
+/**
+ * @brief Finds the part of a region that a node's subtree paints at full alpha.
+ *
+ * The node's own background when it is opaque. Otherwise what its children cover between them, looked
+ * for only through View-family nodes that are shown, untransformed and fully opaque, with each clipping
+ * node's box narrowing the region. A Modal is left to node_covers_opaque(): its backdrop is not in its box.
+ *
+ * Each node is asked at most once per level searched, so the cull's cost per node stays fixed.
+ *
+ * @param[in]  node         Node to test, with its subtree.
+ * @param[in]  translate_x  Scroll translation in effect for node.
+ * @param[in]  translate_y  Vertical counterpart.
+ * @param[in]  region       Screen rect being repainted.
+ * @param[in]  depth        Levels of children left to look through.
+ * @param[out] covered      The covered rect, inside the region.
+ *
+ * @return false when the subtree is known to cover none of the region.
+ */
+static bool subtree_covered_rect(
+    const ERNode* node, int translate_x, int translate_y, const ERRect* region, int depth, ERRect* covered)
+{
+    if (node->layout.display == ER_DISPLAY_NONE || node->subtree_hidden || node->has_transform)
+        return false;
+    if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
+        && node->type != ER_NODE_FLAT_LIST)
+        return false;
+    if (node->props.view.opacity != ER_ALPHA_OPAQUE)
+        return false;
+
+    if (view_opaque_box(node, translate_x, translate_y, covered))
+        return rect_clip_to(covered, region);
+    if (depth <= 0)
+        return false;
+
+    ERRect child_region = *region;
+    if (node_clips_children(node))
+    {
+        const ERRect box = {node->animated.x - translate_x,
+                            node->animated.y - translate_y,
+                            node->animated.width,
+                            node->animated.height};
+        if (!rect_clip_to(&child_region, &box))
+            return false;
+    }
+    const bool is_scroller = (node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_FLAT_LIST);
+    const int child_translate_x = is_scroller ? translate_x + (int)node->scroll_offset_x : translate_x;
+    const int child_translate_y = is_scroller ? translate_y + (int)node->scroll_offset_y : translate_y;
+
+    bool found = false;
+    ERChildCursor cursor;
+    for (const ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor))
+    {
+        ERRect piece;
+        if (!subtree_covered_rect(child, child_translate_x, child_translate_y, &child_region, depth - 1, &piece))
+            continue;
+        if (found)
+            covered_rect_add(covered, &piece);
+        else
+            *covered = piece;
+        found = true;
+    }
+    return found;
 }
 
 /** @brief Whether @p byte is a UTF-8 continuation byte: part of the character before it. */
@@ -4201,8 +4300,15 @@ static void render_node_content(ERNode* node,
      * gates the burial too. A translated node can still be walked occluded inside a clipping container;
      * render_tree applies its offset there, so its record stays right.
      *
+     * A child covers with its own background or, through plain views and scrollers, with what its
+     * subtree paints: a page inside a ScrollView buries the root background under it. Children that cover
+     * the region only between them, as two pages do part way through a swipe, bury this node's own
+     * background and no sibling.
+     *
      * The children are scanned front to back (the cursor only walks forward), keeping the last match. */
     int occluder_index = -1;
+    /* Several children cover the region between them, though maybe none does alone. */
+    bool children_cover = false;
 #if ERUI_OCCLUSION_CULLING
     if (!occluded && er_child_first(&cursor, node) && er_get_draw_alpha() == ER_ALPHA_OPAQUE)
     {
@@ -4235,19 +4341,37 @@ static void render_node_content(ERNode* node,
             region_width = clipped_right - region_x;
             region_height = clipped_bottom - region_y;
         }
+        const ERRect region = {region_x, region_y, region_width, region_height};
+        ERRect covered = {0, 0, 0, 0};
         int child_index = 0;
-        for (const ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor), child_index++)
+        for (const ERNode* child = er_child_first(&cursor, node); region_width > 0 && region_height > 0 && child;
+             child = er_child_next(&cursor), child_index++)
         {
-            if (node_covers_opaque(
-                    child, child_translate_x, child_translate_y, region_x, region_y, region_width, region_height))
+            if (child->type == ER_NODE_MODAL)
+            {
+                if (node_covers_opaque(
+                        child, child_translate_x, child_translate_y, region_x, region_y, region_width, region_height))
+                    occluder_index = child_index;
+                continue;
+            }
+            ERRect piece;
+            if (!subtree_covered_rect(
+                    child, child_translate_x, child_translate_y, &region, OCCLUSION_SEARCH_DEPTH, &piece))
+                continue;
+            if (piece.width == region_width && piece.height == region_height)
                 occluder_index = child_index;
+            if (covered.width > 0)
+                covered_rect_add(&covered, &piece);
+            else
+                covered = piece;
         }
+        children_cover = covered.width == region_width && covered.height == region_height;
     }
 #endif
 
     /* A Modal's backdrop covers the whole root rather than this node's box, so a child covering the
      * box proves nothing about the pixels the scrim owns — never skip its own draw. */
-    const bool self_covered = (occluder_index >= 0) && (node->type != ER_NODE_MODAL);
+    const bool self_covered = (occluder_index >= 0 || children_cover) && (node->type != ER_NODE_MODAL);
     const bool should_render = needs_paint && !occluded && !self_covered;
 
     if (should_render)
