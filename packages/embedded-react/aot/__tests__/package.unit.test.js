@@ -3348,7 +3348,7 @@ describe('bytecode', () => {
 
   it('keeps the empty string register out of the pool', () => {
     const builder = new FunctionBuilder(FunctionKind.update, 'the update');
-    const tables = new ProgramTables();
+    const tables = new ProgramTables(32);
     const codegen = new Codegen(builder, {
       arena: new Arena(),
       tables,
