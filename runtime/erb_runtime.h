@@ -156,6 +156,8 @@ typedef enum
 #define ERB_RESOURCE_ARENA 0u
 #define ERB_RESOURCE_NODES 0x100u
 #define ERB_RESOURCE_SLOT 0x101u
+#define ERB_RESOURCE_IMPORTS 0x102u
+#define ERB_RESOURCE_NATIVE_EVENTS 0x103u
 
 /** @brief A failure, with what is known about it. */
 typedef struct

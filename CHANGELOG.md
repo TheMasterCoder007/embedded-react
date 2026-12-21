@@ -12,7 +12,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 ## [Unreleased]
 ### Added
 
-- Flow B calls function props and context functions from a handler, an effect or a timer, with arguments, and
+- Flow B calls function props and context functions from a handler, an effect, or a timer, with arguments, and
   through several components.
 - Flow B calls a function written in a handler where it is written.
 - Flow B passes a plain function a component writes as a prop or a context value, and takes a context value built
@@ -21,19 +21,21 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   without `useMemo`.
 - Flow B keeps a list of values in a class field, such as a todo store's todos, changed with `push`, `splice` and
   the other array methods and rendered with `map`.
-- Flow B keeps a state or a class field that starts as `null`, such as a picked id, an error message or a user, set
+- Flow B keeps a state or a class field that starts as `null`, such as a picked id, an error message, or a user, set
   and cleared and read with tests, comparisons, `??` and `?.`.
 - Flow B compiles TypeScript enums, in the app's own files or imported, as constants a state or a class field can
   start from.
 - Flow B reads a constant object by a string state that only holds its keys, such as `LABELS[mode]`.
-- Flow B picks a screen by state with an early return, a `switch` or a constant table of components, such as
+- Flow B picks a screen by state with an early return, a, or a constant table of components, such as
   `SCREENS[page]`.
-- Flow B starts a state from a class instance's field, getter or method, such as
+- Flow B starts a state from a class instance's field, getter, or method, such as
   `useState(settingsService.getThemeMode())`.
 - Flow B keeps state in a module-level `let`, and in a module-level object with methods, as it does in a class
   instance.
 - `savedData()` keeps an app's own settings through a power cycle in both flows, through a `storage` native module
   the firmware implements once. The ESP32-S3 and CYD examples keep them in NVS.
+- Flow B takes the native import and event limits at compile time, with `ER_AOT_MAX_IMPORTS` and
+  `ER_AOT_MAX_NATIVE_EVENTS`, to match firmware built with a larger `ERB_MAX_IMPORTS` or `ERB_MAX_NATIVE_EVENTS`.
 
 ### Changed
 
@@ -58,7 +60,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   and `extends`.
 - Flow B passes a class instance as a prop or through a context.
 - Flow B stores callbacks in a class field and calls them later: an array, a `Map` with constant keys, or a
-  single field. An event bus with subscribe, unsubscribe and publish compiles.
+  single field. An event bus with subscribe, unsubscribe, and publish compiles.
 - Flow B compiles `async` functions and `await` when nothing they reach waits. An `await` that would wait is
   refused.
 - Flow B compiles themes as React Native apps write them: a choice by state between constant palettes or styles, in a
@@ -85,7 +87,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   optional `wifi` native module.
 - `embedded-react flash` and `pack` take `--board esp32-p4`.
 - `er_set_reserved_rect()` leaves a screen rect to the host: commits that paint by damage rect don't draw there.
-- The thermostat demo's Flow B build has Wi-Fi, time zone and a network clock on boards with the example `wifi`
+- The thermostat demo's Flow B build has Wi-Fi, time zone, and a network clock on boards with the example `wifi`
   native module, as the ESP32-P4 example has.
 - Flow B hot reload sends only the program when the save didn't change the app's assets: it runs on the asset pack in
   the slot of the last package sent whole, or on one the firmware keeps (`ErbConfig::assets`). It survives a reset.
@@ -102,7 +104,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `embedded_renderer_key()` takes `ER_KEY_LEFT`, `ER_KEY_RIGHT`, `ER_KEY_HOME` and `ER_KEY_END`.
 - `TextInput` takes `keyboardType`, in both flows: `numeric` brings up a built-in number pad, and any other name a
   layout from `setKeyboardConfig`'s new `layouts`.
-- `setKeyboardConfig` keys take their own `color` and `labelColor`, and an `icon` (backspace, enter, shift or
+- `setKeyboardConfig` keys take their own `color` and `labelColor`, and an `icon` (backspace, enter, shift, or
   hide) in place of the label, in both flows. The config takes `fontFamily` for the labels.
 - A `setKeyboardConfig` layer key takes `oneShot`, in both flows: it switches for one character.
 - The on-screen keyboard slides in and out, in both flows, and the scene shift for a covered input moves with it.
@@ -147,7 +149,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   and `ER_BRIDGE_MAX_ANIM_COMPLETIONS` are gone.
 - `ERUI_VECTOR_EDGE_CACHE` is gone: `ERUI_VECTOR_CACHE_NODES=0` compiles the edge cache out.
 - Flow B hot reload erases the room a package takes up front, in 64 KB blocks, so a whole package lands sooner.
-- The ESP32-S3, ESP32-2432S028R and RP2040 examples read a package's chunks without a frame between them, and the
+- The ESP32-S3, ESP32-2432S028R, and RP2040 examples read a package's chunks without a frame between them, and the
   ESP32-2432S028R takes 4 KB chunks.
 - The ESP32-S3 example's `config` partition is gone, and its package slots are 5 MB each, at new addresses.
   Install your app again with `embedded-react flash` after flashing this firmware.
@@ -210,12 +212,12 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   Code extension's Live State view shows the state as it changes, both while the app runs. A board is read
   through OpenOCD without a halt where the chip allows it.
 - Flow B: the VS Code extension shows the app's node tree at a stop, with each node's rect and props. A click on a
-  node opens its element's line and outlines it on the panel, on an STM32 with an LTDC panel and in the simulator.
+  node opens its element's line and outlines it on the panel, on an STM32 with an LTDC panel, and in the simulator.
 - Flow B: an app debugs from an Eclipse-based IDE through LSP4E and from CLion through LSP4IJ, with a guide section
   for each.
 - The VS Code extension is on the Visual Studio Marketplace and Open VSX, published with each release, with a
   launch snippet for each board family.
-- The ESP32-S3 example builds, flashes and debugs its demo app on F5 in VS Code, with a preset for the firmware with
+- The ESP32-S3 example builds, flashes, and debugs its demo app on F5 in VS Code, with a preset for the firmware with
   the debugger's hook.
 - `create-embedded-react --board <name>` writes VS Code's launch configuration and tasks for a board.
 - `embedded-react flash --changed` writes nothing when the last flash wrote the same package.
@@ -588,7 +590,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 ### Changed
 
 - **Breaking:** abbreviated public names are spelled out. In C that covers functions, struct fields, constants, and
-  `ERUI_*` build flags: `ERRect::w` is now `width`, `er_anim_*` is `er_animation_*`, `ERB_ERR_*` is `ERB_ERROR_*`
+  `ERUI_*` build flags: `ERRect::w` is now `width`, `er_anim_*` is `er_animation_*`, `ERB_ERR_*` is ,`ERB_ERROR_*`
   and `ERUI_SCRATCH_W` is `ERUI_SCRATCH_WIDTH`, for example. In JS, the keyboard's `gridCols` is now `gridColumns`,
   and the SVG `fillGrad` and `strokeGrad` props are `fillGradient` and `strokeGradient`.
 - **Breaking:** the npm packages need Node 22.18 or later. Node 18 and 20 are past their end of life.
