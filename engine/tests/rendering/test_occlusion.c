@@ -28,7 +28,8 @@
  *     TRANSFORMED sibling is never buried at all (it has no box-shaped footprint to record),
  *   - a translated node buried inside a clipping container still records its translated box, and a
  *     rotated one keeps the container from being buried at all,
- *   - pixel equivalence: the culled frame is byte-identical to one rendered with everything drawn.
+ *   - pixel equivalence: the culled frame is byte-identical to one rendered with everything drawn,
+ *   - pages: a page inside a ScrollView hides the root's background, alone or with the page beside it.
  *
  * The assertions that a layer WAS skipped are the only ones gated on ERUI_OCCLUSION_CULLING; every
  * "must still paint" and "must look identical" check has to hold with the cull compiled out too.
@@ -764,6 +765,145 @@ static int check_pixel_equivalence(void)
     return EXIT_SUCCESS;
 }
 
+/** @brief Colours of the two pages the paging tests put side by side. */
+#define COLOR_PAGE_ONE 0xFF112233U
+#define COLOR_PAGE_TWO 0xFF445566U
+
+/**
+ * @brief Builds root → wrapper → horizontal ScrollView → [page one, page two], each page a full screen.
+ *
+ * The wrapper and the ScrollView have no background, so only the pages can hide the root's.
+ *
+ * @param[in]  second_page_height  Height of page two; less than SCREEN leaves a gap under it.
+ * @param[out] out_wrapper         The wrapper View.
+ * @param[out] out_scroller        The ScrollView.
+ */
+static void build_pages(int second_page_height, ERNode** out_wrapper, ERNode** out_scroller)
+{
+    er_reset();
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = box(0, 0, SCREEN, SCREEN, COLOR_ROOT);
+    root_props.position = ER_POSITION_RELATIVE;
+    er_node_set_props(root, &root_props);
+
+    ERNode* wrapper = er_node_create(ER_NODE_VIEW);
+    ERProps wrapper_props = box(0, 0, SCREEN, SCREEN, 0U);
+    er_node_set_props(wrapper, &wrapper_props);
+
+    ERNode* scroller = er_node_create(ER_NODE_SCROLL_VIEW);
+    ERProps scroller_props = box(0, 0, SCREEN, SCREEN, 0U);
+    er_node_set_props(scroller, &scroller_props);
+
+    ERNode* page_one = er_node_create(ER_NODE_VIEW);
+    ERProps page_one_props = box(0, 0, SCREEN, SCREEN, COLOR_PAGE_ONE);
+    er_node_set_props(page_one, &page_one_props);
+
+    ERNode* page_two = er_node_create(ER_NODE_VIEW);
+    ERProps page_two_props = box(SCREEN, 0, SCREEN, second_page_height, COLOR_PAGE_TWO);
+    er_node_set_props(page_two, &page_two_props);
+
+    er_tree_append_child(scroller, page_one);
+    er_tree_append_child(scroller, page_two);
+    er_tree_append_child(wrapper, scroller);
+    er_tree_append_child(root, wrapper);
+    er_tree_set_root(root);
+
+    if (out_wrapper)
+        *out_wrapper = wrapper;
+    if (out_scroller)
+        *out_scroller = scroller;
+}
+
+/* The root's background stays unpainted under pages that sit two levels down: one page at rest, and
+ * two pages sharing the screen part way through a swipe, where neither covers it alone. */
+static int check_pages_cull_root_background(void)
+{
+    ERNode* scroller = NULL;
+    build_pages(SCREEN, NULL, &scroller);
+    full_frame();
+#if ERUI_OCCLUSION_CULLING
+    if (drew(COLOR_ROOT))
+        return fail("root background drew under a page that covers it");
+#endif
+    if (!drew(COLOR_PAGE_ONE))
+        return fail("the covering page did not draw");
+
+    er_scroll_view_set_offset(scroller, 70, 0);
+    full_frame();
+#if ERUI_OCCLUSION_CULLING
+    if (drew(COLOR_ROOT))
+        return fail("root background drew under two pages that cover it between them");
+#endif
+    if ((s_framebuffer[100 * SCREEN + 100] & 0x00FFFFFFU) != (COLOR_PAGE_ONE & 0x00FFFFFFU))
+        return fail("page one is not where the swipe left it");
+    if ((s_framebuffer[100 * SCREEN + 150] & 0x00FFFFFFU) != (COLOR_PAGE_TWO & 0x00FFFFFFU))
+        return fail("page two is not where the swipe left it");
+
+    /* The swipe as an incremental commit matches a full repaint of the same scene. */
+    static uint32_t reference[SCREEN * SCREEN];
+    er_scroll_view_set_offset(scroller, 120, 0);
+    log_reset();
+    er_commit();
+#if ERUI_OCCLUSION_CULLING
+    if (drew(COLOR_ROOT))
+        return fail("root background drew in an incremental swipe step");
+#endif
+    memcpy(reference, s_framebuffer, sizeof(reference));
+    memset(s_framebuffer, 0, sizeof(s_framebuffer));
+    full_frame();
+    if (memcmp(reference, s_framebuffer, sizeof(reference)) != 0)
+        return fail("incremental swipe step differs from a full repaint");
+    return EXIT_SUCCESS;
+}
+
+/* Pages that leave part of the screen showing, or sit under a faded or moved wrapper, hide nothing. */
+static int check_pages_that_do_not_cover(void)
+{
+    ERNode* scroller = NULL;
+    ERNode* wrapper = NULL;
+
+    /* Page two is short: part way through the swipe the root shows under it. */
+    build_pages(SCREEN / 2, NULL, &scroller);
+    full_frame(); /* the content is measured before it can be scrolled */
+    er_scroll_view_set_offset(scroller, 70, 0);
+    full_frame();
+    if (!drew(COLOR_ROOT))
+        return fail("root background skipped where a short page leaves a gap");
+    if ((s_framebuffer[180 * SCREEN + 180] & 0x00FFFFFFU) != (COLOR_ROOT & 0x00FFFFFFU))
+        return fail("the gap under the short page is not the root's colour");
+
+    /* A faded wrapper blends its pages with the root. */
+    build_pages(SCREEN, &wrapper, NULL);
+    ERProps faded_props = box(0, 0, SCREEN, SCREEN, 0U);
+    faded_props.opacity = 128U;
+    er_node_set_props(wrapper, &faded_props);
+    full_frame();
+    if (!drew(COLOR_ROOT))
+        return fail("root background skipped under a faded wrapper");
+
+    /* A moved wrapper takes its pages off part of the screen. */
+    build_pages(SCREEN, &wrapper, NULL);
+    ERProps moved_props = box(0, 0, SCREEN, SCREEN, 0U);
+    moved_props.transform_translate_x = 40.0f;
+    er_node_set_props(wrapper, &moved_props);
+    full_frame();
+    if (!drew(COLOR_ROOT))
+        return fail("root background skipped under a translated wrapper");
+
+    /* A wrapper that clips to half the screen leaves the other half to the root. */
+    build_pages(SCREEN, &wrapper, NULL);
+    ERProps clipped_props = box(0, 0, SCREEN / 2, SCREEN, 0U);
+    clipped_props.overflow = ER_OVERFLOW_HIDDEN;
+    er_node_set_props(wrapper, &clipped_props);
+    full_frame();
+    if (!drew(COLOR_ROOT))
+        return fail("root background skipped beside a clipping wrapper");
+    if ((s_framebuffer[100 * SCREEN + 150] & 0x00FFFFFFU) != (COLOR_ROOT & 0x00FFFFFFU))
+        return fail("the half beside the clipping wrapper is not the root's colour");
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     static const EmbeddedRenderBackend k_backend = {.fill_rect = fb_fill, .copy_rect = fb_copy, .blend_rect = fb_blend};
@@ -788,6 +928,8 @@ int main(void)
 #endif
 #endif
         check_pixel_equivalence,
+        check_pages_cull_root_background,
+        check_pages_that_do_not_cover,
     };
 
     for (size_t case_index = 0; case_index < sizeof(cases) / sizeof(cases[0]); case_index++)

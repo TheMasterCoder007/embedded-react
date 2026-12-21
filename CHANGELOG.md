@@ -10,6 +10,10 @@ ESP-IDF Component Registry, PlatformIO) — a single version drives every artifa
 See [Releasing](https://embedded-react.dev/internals/releasing) for the release process.
 
 ## [Unreleased]
+### Changed
+
+- The engine no longer paints a background that opaque views drawn over it cover, such as the root background under
+  full-screen pages in a `ScrollView`.
 
 ## [0.30.0] - 2026-12-21
 ### Added
