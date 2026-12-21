@@ -48,6 +48,7 @@ const sidebars: SidebarsConfig = {
         'guides/hot-reload',
         'guides/aot-subset',
         'guides/native-modules',
+        'guides/saved-data',
         'guides/demos',
         'guides/performance',
         'guides/memory',

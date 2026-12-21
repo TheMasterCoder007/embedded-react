@@ -21,6 +21,7 @@
  * The native modules the CYD offers apps: the chip, with its name, free heap and a once-a-second event. It is the
  * device package's chip (examples/device), and the table is built from its generated header. The ESP32 has no
  * temperature sensor and the board no motion sensor, so the package's optional thermometer and motion aren't here.
+ * The storage module keeps an app's saved data in NVS (see storage_nvs.h).
  */
 
 #include "erb_native.h"
@@ -32,6 +33,9 @@ extern const ErbNative native_modules[];
 
 /** @brief How many entries it has. */
 extern const uint16_t native_module_count;
+
+/** @brief Starts storage. Call it before an app loads. */
+void native_modules_init(void);
 
 /**
  * @brief Posts the chip's second when it is due. Call it every frame, from the frame loop.

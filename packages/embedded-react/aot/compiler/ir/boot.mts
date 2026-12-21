@@ -44,6 +44,8 @@ export interface IrBootSlot {
   /** A bool, an int, a float, or a string. */
   type: IrType;
   initializer: IrBootInit;
+  /** It is loaded from storage, once: a resize leaves it as it is. */
+  saved?: boolean;
 }
 
 /**

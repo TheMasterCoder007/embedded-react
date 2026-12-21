@@ -26,6 +26,7 @@ import type {ComponentType} from 'react';
 import {createRoot} from '../renderer.mts';
 import {AlertHost} from './Alert.mts';
 import {onScreenSize} from './Dimensions.mts';
+import {endSavedDataDeclarations} from './savedData.mts';
 
 declare global {
   /** Set when an app registers, so the host can say when an entry never does. */
@@ -50,6 +51,7 @@ export const AppRegistry = {
     appKey: string,
     componentProvider: () => ComponentType,
   ): string {
+    endSavedDataDeclarations();
     registered = {appKey, Component: componentProvider()};
     globalThis.__erAppRegistered = true;
     AppRegistry.runApplication(appKey);

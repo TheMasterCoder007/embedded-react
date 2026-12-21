@@ -1188,6 +1188,7 @@ export function App() {
     ).toThrow('the app needs 66002 nodes, but a package holds 65535');
   });
 
+  // Compiles tens of thousands of fields, which a loaded CI runner takes longer than the default 5 s over.
   it('refuses more row fields than ROWGET and the rows table can name', () => {
     const item = count =>
       `{${Array.from({length: count}, (_, index) => `f${index}: ${index}`).join(', ')}}`;
@@ -3347,7 +3348,7 @@ describe('bytecode', () => {
 
   it('keeps the empty string register out of the pool', () => {
     const builder = new FunctionBuilder(FunctionKind.update, 'the update');
-    const tables = new ProgramTables();
+    const tables = new ProgramTables(32);
     const codegen = new Codegen(builder, {
       arena: new Arena(),
       tables,

@@ -62,7 +62,7 @@ add_subdirectory(
 # exe. This is the end-to-end "JSX on embedded" preview with only the backend swapped to SDL, and it
 # mirrors how the MCU loads a separately-uploaded config (peer to examples/esp32/esp32-s3).
 # ---------------------------------------------------------------------------
-add_executable(embedded-react-desktop main.c host.c desktop_natives.c)
+add_executable(embedded-react-desktop main.c host.c desktop_natives.c storage_ram.c)
 # The device package's generated headers.
 target_include_directories(embedded-react-desktop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../device/include)
 

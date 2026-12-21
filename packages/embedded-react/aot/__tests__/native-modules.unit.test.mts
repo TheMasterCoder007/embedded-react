@@ -24,7 +24,7 @@ import {
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {describe, it, expect} from 'vitest';
+import {describe, it, expect, vi} from 'vitest';
 import {compilePackage} from '../compile.mts';
 import {
   FunctionKind,
@@ -419,6 +419,35 @@ describe('native module calls it refuses', () => {
         "const Sensors = nativeModule<Sensors>('sensors', 2);\n",
     );
     expect(failure(source)).toMatch(/at most 32 native methods/);
+    try {
+      compile(source);
+    } catch (error) {
+      const hint = (error as {aotHint?: string}).aotHint;
+      expect(hint).toContain('ER_AOT_MAX_IMPORTS');
+      expect(hint).toContain('ERB_MAX_IMPORTS');
+    }
+  });
+
+  it('takes the import limit from maxImports or ER_AOT_MAX_IMPORTS', () => {
+    const methods = Array.from({length: 33}, (_, index) => `m${index}(): Int;`);
+    const calls = methods.map((_, index) => `Sensors.m${index}();`).join(' ');
+    const source = appOf(calls).replace(
+      SENSORS,
+      `interface Sensors { ${methods.join(' ')} }\n` +
+        "const Sensors = nativeModule<Sensors>('sensors', 2);\n",
+    );
+    expect(
+      readProgram(compile(source, {maxImports: 33}).program).imports,
+    ).toHaveLength(33);
+    expect(failure(source, {maxImports: 20})).toMatch(
+      /at most 20 native methods/,
+    );
+    vi.stubEnv('ER_AOT_MAX_IMPORTS', '33');
+    try {
+      expect(readProgram(compile(source).program).imports).toHaveLength(33);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -651,6 +680,30 @@ describe('native events it refuses', () => {
         {listCap: 33},
       ),
     ).toMatch(/subscribes to native events 33 times, but a package holds 32/);
+  });
+
+  it('takes the event limit from maxNativeEvents or ER_AOT_MAX_NATIVE_EVENTS', () => {
+    const source = eventsApp(
+      '',
+      '{items.map(item => <Ticker key={item}/>)}',
+      TICKER,
+    );
+    expect(() =>
+      compile(source, {listCap: 33, maxNativeEvents: 33}),
+    ).not.toThrow();
+    try {
+      compile(source, {listCap: 33});
+    } catch (error) {
+      const hint = (error as {aotHint?: string}).aotHint;
+      expect(hint).toContain('ER_AOT_MAX_NATIVE_EVENTS');
+      expect(hint).toContain('ERB_MAX_NATIVE_EVENTS');
+    }
+    vi.stubEnv('ER_AOT_MAX_NATIVE_EVENTS', '33');
+    try {
+      expect(() => compile(source, {listCap: 33})).not.toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

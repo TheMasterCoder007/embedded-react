@@ -62,6 +62,10 @@ export interface CompileOptions {
   maxVectorTape?: number;
   /** Node properties one animated value drives at once. */
   maxValueBindings?: number;
+  /** Native methods the package may import. */
+  maxImports?: number;
+  /** Native events the package may list, and useNativeEvent subscriptions it may have. */
+  maxNativeEvents?: number;
   /** Build the package for release: the debug flag clear, and the debug table left out of it. */
   release?: boolean;
 }
@@ -89,6 +93,9 @@ const MAX_TEXT_SPANS = 255;
 const MAX_TIMERS = 4096;
 const MAX_VECTOR_TAPE = 65535;
 const MAX_VALUE_BINDINGS = 255;
+// An import or event is named by a 16-bit index, with 0xFFFF kept for none.
+const MAX_IMPORTS = 65535;
+const MAX_NATIVE_EVENTS = 65535;
 
 // What each size or cap is when neither the options nor a variable set it.
 const DEFAULT_SCREEN_WIDTH = 800;
@@ -99,6 +106,8 @@ const DEFAULT_TEXT_SPANS = 4;
 const DEFAULT_TIMERS = 8;
 const DEFAULT_VECTOR_TAPE = 1024;
 const DEFAULT_VALUE_BINDINGS = 4;
+const DEFAULT_IMPORTS = 32;
+const DEFAULT_NATIVE_EVENTS = 32;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
@@ -153,10 +162,14 @@ function wholeInRange(
  *                                                  ERUI_VECTOR_TAPE_MAX.
  *   maxValueBindings ER_AOT_MAX_VALUE_BINDINGS 4   Node properties one animated value drives at once. Must
  *                                                  match the engine's ERUI_MAX_VALUE_BINDINGS.
+ *   maxImports    ER_AOT_MAX_IMPORTS      32       Native methods the package may import. Must be no more
+ *                                                  than the runtime's ERB_MAX_IMPORTS.
+ *   maxNativeEvents ER_AOT_MAX_NATIVE_EVENTS 32    Native events the package may list. Must be no more than
+ *                                                  the runtime's ERB_MAX_NATIVE_EVENTS.
  *
  * Each value must be a whole number from 1 up: to 32767 for the screen and the list caps, to 255 for
- * maxTextSpans and maxValueBindings, to 4096 for maxTimers, to 65535 for maxVectorTape. One that isn't, from the options or a variable, is an `AOT:` error
- * that names it.
+ * maxTextSpans and maxValueBindings, to 4096 for maxTimers, to 65535 for maxVectorTape, maxImports and
+ * maxNativeEvents. One that isn't, from the options or a variable, is an `AOT:` error that names it.
  *
  * @param options  The options the caller passed.
  *
@@ -240,6 +253,20 @@ export function resolveOptions(options: CompileOptions): ResolvedOptions {
         'ER_AOT_MAX_VALUE_BINDINGS',
         DEFAULT_VALUE_BINDINGS,
         MAX_VALUE_BINDINGS,
+      ),
+      maxImports: fromOption(
+        options.maxImports,
+        'maxImports',
+        'ER_AOT_MAX_IMPORTS',
+        DEFAULT_IMPORTS,
+        MAX_IMPORTS,
+      ),
+      maxNativeEvents: fromOption(
+        options.maxNativeEvents,
+        'maxNativeEvents',
+        'ER_AOT_MAX_NATIVE_EVENTS',
+        DEFAULT_NATIVE_EVENTS,
+        MAX_NATIVE_EVENTS,
       ),
     },
   };

@@ -113,6 +113,9 @@ A boot loop on `assert failed: vApplicationGetIdleTaskMemory` is the same shorta
 the watch face's clock. This ESP32 has no temperature sensor and no IMU, so the package's optional `thermometer` and
 `motion` modules aren't there, and the watch face shows `--` for them.
 
+The table also has the `storage` module, which keeps an app's [saved data](../saved-data.md) in NVS
+(`examples/esp32/common/storage_nvs.c`).
+
 The backend, `backends/esp32-spi-lcd`, works with any `esp_lcd` RGB565 SPI panel. The board brings
 the panel up (SPI bus, panel and IO handle, reset, inversion, orientation, backlight) and passes both
 handles to `er_esp32_spi_lcd_backend_init(panel, io, width, height)`; in banded mode there is nothing

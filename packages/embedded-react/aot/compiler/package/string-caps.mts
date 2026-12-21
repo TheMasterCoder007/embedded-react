@@ -359,14 +359,14 @@ export function stringCaps(
         ),
       );
     } else if (state.slotKind === 'string' && !interned.has(state)) {
-      states.set(
-        state,
-        newBuffer(
-          `state "${state.name}"`,
-          [String(state.initial)],
-          state.initialAt,
-        ),
+      const buffer = newBuffer(
+        `state "${state.name}"`,
+        [String(state.initial)],
+        state.initialAt,
       );
+      // One boot loads holds whatever was stored.
+      if (state.bootInitial) buffer.bound = UNKNOWN;
+      states.set(state, buffer);
     }
   }
 

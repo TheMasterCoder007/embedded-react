@@ -26,6 +26,7 @@
 #include "er_container.h"
 #include "erb_format.h"
 #include "erb_props.h"
+#include "erb_runtime.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -290,9 +291,9 @@ typedef struct
     uint32_t gradient_count;
     TStop stops[8];
     uint32_t stop_count;
-    TImport imports[8];
+    TImport imports[ERB_MAX_IMPORTS + 1u]; /**< One past the limit, for the refusal. */
     uint32_t import_count;
-    TNativeEvent native_events[4];
+    TNativeEvent native_events[ERB_MAX_NATIVE_EVENTS + 1u];
     uint32_t native_event_count;
     TInput inputs[4];
     uint32_t input_count;

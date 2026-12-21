@@ -97,9 +97,6 @@ export interface NativeModule {
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
 
-/** Native methods a package may import: the runtime's ERB_MAX_IMPORTS. */
-export const MAX_IMPORTS = 32;
-
 const MAX_VERSION = 0xffff;
 
 /** Values a native method may take, and return, a record's fields counted one by one: ERB_NATIVE_MAX_PARAMETERS. */
@@ -151,13 +148,10 @@ const DECLARATION_HINT =
   "declare it at module level: const Sensors = nativeModule<Sensors>('sensors', 1)";
 
 /** Optional modules a package may have: the runtime's ERB_MAX_OPTIONAL_MODULES. */
-const MAX_OPTIONAL_MODULES = 32;
+export const MAX_OPTIONAL_MODULES = 32;
 
 const EVENTS_HINT =
   'declare the events as an object of methods that return void: events: {reading(celsius: number): void};';
-
-/** useNativeEvents a package may have, counting each list row; so no more events than the runtime's ERB_MAX_NATIVE_EVENTS. */
-export const MAX_NATIVE_EVENTS = 32;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation

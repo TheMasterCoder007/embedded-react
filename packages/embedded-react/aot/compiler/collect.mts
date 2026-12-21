@@ -420,7 +420,12 @@ function bootNumberOf(
 
   if (!isBoot(value) || !value.lowerable) return null;
   const built = buildValueOf(value);
-  return typeof built === 'number' || typeof built === 'boolean' ? value : null;
+  // A saved string is loaded at boot too: it is not one of a closed set.
+  return typeof built === 'number' ||
+    typeof built === 'boolean' ||
+    (value.saved && typeof built === 'string')
+    ? value
+    : null;
 }
 
 /**
@@ -1248,7 +1253,7 @@ export function collectState(
           scalar.presence = presence;
         }
         const heldStrings =
-          isHost || presence
+          isHost || presence || bootValue
             ? null
             : heldStringsOf(
                 name,
