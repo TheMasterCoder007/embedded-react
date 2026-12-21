@@ -4,9 +4,11 @@ idf_component_register(
     SRCS "main.c" "board.c" "native_modules.c"
          # shared with the other ESP32 example: records a panic for the next boot
          "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common/fault_record.c"
+         # keeps an app's saved data in NVS
+         "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common/storage_nvs.c"
     INCLUDE_DIRS "." "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common"
                  "${EMBEDDED_REACT_SRC_DIR}/examples/device/include" # the device package's generated headers
-    REQUIRES engine erb-runtime esp32-spi-lcd-backend esp_lcd driver esp_driver_uart esp_timer
+    REQUIRES engine erb-runtime esp32-spi-lcd-backend esp_lcd driver esp_driver_uart esp_timer nvs_flash
 )
 
 # fault_record.c's panic handler runs ahead of ESP-IDF's, which it then calls.

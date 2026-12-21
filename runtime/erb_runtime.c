@@ -274,6 +274,10 @@ static const char* resource_name(uint16_t resource)
             return "nodes";
         case ERB_RESOURCE_SLOT:
             return "package slot";
+        case ERB_RESOURCE_IMPORTS:
+            return "native imports (ERB_MAX_IMPORTS)";
+        case ERB_RESOURCE_NATIVE_EVENTS:
+            return "native events (ERB_MAX_NATIVE_EVENTS)";
         case ERB_RESOURCE_VECTOR_NODES:
             return "vector nodes";
         case ERB_RESOURCE_ANIMATION_VALUES:

@@ -19,7 +19,7 @@
  * running it. It renders through the software backend into a framebuffer in RAM, runs scripted taps, and writes the
  * final frame, so packages/embedded-react/test/erb-frames/erb-frames.mts can compare it with a golden image.
  *
- *   erb-frames <out.raw> <width> <height> <package.erpkg | app.js> [taps [settle_ms]]
+ *   erb-frames <out.raw> <width> <height> <package.erpkg | app.js> [taps [settle_ms [no-storage]]]
  *
  * taps is "x,y x,y ...": each is a press and release, with a 16 ms tick after each half. "x,y>x2,y2" is a drag
  * instead: a press at x,y, DRAG_STEPS moves to x2,y2 with a tick after each, and a release there. "x,y>x2,y2/N"
@@ -31,7 +31,8 @@
  * height ARGB8888 words, little-endian, after the taps and a settle of settle_ms (SETTLE_MS when it is left out), so a
  * scenario can take its frame in the middle of an animation. Both flows get the same probe native module, which the
  * native-calls and native-events scenarios call. Its events are posted at the start of a frame, as a board's frame loop
- * posts them.
+ * posts them. Both also get the storage module an app's saved data is kept in, here in RAM, unless "no-storage" is
+ * given. "!restart" loads the app again, as a power cycle does: what is stored stays.
  */
 
 #include "er_perf.h"
@@ -41,6 +42,7 @@
 #include "native_renderer.h"
 #include "probe_module.h"
 #include "software_backend.h"
+#include "storage_ram.h"
 #include "vector.h"
 
 #include <stdio.h>
@@ -85,6 +87,16 @@ static int s_height;
 
 /** @brief An "@WxH" the app didn't take. */
 static bool s_resize_refused;
+
+/** @brief The app, kept for a "!restart". */
+static const uint32_t* s_app;
+static size_t s_app_bytes;
+
+/** @brief The firmware has no storage module. */
+static bool s_no_storage;
+
+/** @brief A "!restart" that didn't load the app again. */
+static bool s_restart_failed;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - The probe module, which the native-calls, native-events, native-strings and native-records scenarios call. It packs
@@ -323,6 +335,7 @@ static bool probe_locate(const int32_t* arguments, int32_t* result, void* contex
     return true;
 }
 
+/* The storage module is last, so that a firmware without it leaves its entries off. */
 static const ErbNative s_natives[] = {
     {PROBE_ADD_ENTRY, probe_add},
     {PROBE_HALF_ENTRY, probe_half},
@@ -344,7 +357,14 @@ static const ErbNative s_natives[] = {
     {PROBE_FIX_ENTRY, probe_fix},
     {PROBE_LOCATE_ENTRY, probe_locate},
     [PROBE_LOCATED] = {PROBE_LOCATED_ENTRY, NULL},
+    STORAGE_RAM_NATIVES,
 };
+
+/** @brief How many natives the firmware has. */
+static size_t native_count(void)
+{
+    return sizeof(s_natives) / sizeof(s_natives[0]) - (s_no_storage ? STORAGE_RAM_NATIVE_COUNT : 0u);
+}
 
 static void log_line(const char* line, void* context)
 {
@@ -441,8 +461,10 @@ static void set_clock(void)
     frame();
 }
 
-/** @brief Runs the taps, drags, holds, resizes, counts and clock sets in @p taps ("x,y x,y>x2,y2 x,y_ @WxH !clock
- * ..."). */
+static void restart(void);
+
+/** @brief Runs the taps, drags, holds, resizes, counts, clock sets and restarts in @p taps ("x,y x,y>x2,y2 x,y_ @WxH
+ * !clock !restart ..."). */
 static void run_taps(const char* taps)
 {
     const char* cursor = taps;
@@ -488,6 +510,13 @@ static void run_taps(const char* taps)
             cursor += characters_read;
             s_layout_counted = true;
             s_layout_passes_before = er_layout_pass_count();
+            continue;
+        }
+        characters_read = 0;
+        if (sscanf(cursor, " !restart%n", &characters_read) == 0 && characters_read)
+        {
+            cursor += characters_read;
+            restart();
             continue;
         }
         characters_read = 0;
@@ -549,27 +578,75 @@ static void settle(uint32_t settle_ms)
     }
 }
 
-/** @brief Loads a Flow B package and runs it. @return 0, or an exit code. */
-static int
-run_flow_b(const uint32_t* package, size_t package_bytes, int width, int height, const char* taps, uint32_t settle_ms)
+/** @brief Loads the Flow B package. @return 0, or an exit code. */
+static int load_flow_b(void)
 {
     erb_set_wall_clock(WALL_CLOCK_MS);
     const ErbConfig config = {
         .arena = s_arena,
         .arena_bytes = sizeof(s_arena),
-        .screen_width = (uint16_t)width,
-        .screen_height = (uint16_t)height,
+        .screen_width = (uint16_t)s_width,
+        .screen_height = (uint16_t)s_height,
         .natives = s_natives,
-        .native_count = sizeof(s_natives) / sizeof(s_natives[0]),
+        .native_count = native_count(),
         .log = log_line,
     };
     ErbError error;
-    if (!erb_load(package, package_bytes, &config, &error))
+    if (!erb_load(s_app, s_app_bytes, &config, &error))
     {
         char message[ERROR_MESSAGE_BYTES];
         erb_error_message(&error, message, sizeof(message));
         fprintf(stderr, "the package didn't load: %s\n", message);
         return EXIT_APP_FAILED;
+    }
+    return 0;
+}
+
+/** @brief Loads the Flow A bundle into the runtime. @return 0, or an exit code. */
+static int load_flow_a(void)
+{
+    er_runtime_set_wall_clock(WALL_CLOCK_MS);
+    if (!er_runtime_load_source((const char*)s_app, s_app_bytes, "app.js"))
+    {
+        fprintf(stderr, "the bundle didn't load: %s\n", er_runtime_last_error());
+        return EXIT_APP_FAILED;
+    }
+    if (!er_runtime_check_app_registered())
+    {
+        fprintf(stderr, "the bundle registered no app\n");
+        return EXIT_APP_FAILED;
+    }
+    return 0;
+}
+
+/** @brief Loads the app again, as a power cycle does. What the storage module holds stays. */
+static void restart(void)
+{
+    bool loaded;
+    if (s_flow_a)
+    {
+        loaded = er_runtime_reset() && load_flow_a() == 0;
+    }
+    else
+    {
+        erb_unload();
+        loaded = load_flow_b() == 0;
+    }
+    if (!loaded)
+    {
+        s_restart_failed = true;
+        return;
+    }
+    frame();
+}
+
+/** @brief Loads a Flow B package and runs it. @return 0, or an exit code. */
+static int run_flow_b(const char* taps, uint32_t settle_ms)
+{
+    const int status = load_flow_b();
+    if (status != 0)
+    {
+        return status;
     }
 
     er_commit();
@@ -586,30 +663,23 @@ run_flow_b(const uint32_t* package, size_t package_bytes, int width, int height,
 }
 
 /** @brief Runs a Flow A bundle. @return 0, or an exit code. */
-static int
-run_flow_a(const uint32_t* bundle, size_t bundle_bytes, int width, int height, const char* taps, uint32_t settle_ms)
+static int run_flow_a(const char* taps, uint32_t settle_ms)
 {
     const ErRuntimeConfig config = {
-        .screen_width = width,
-        .screen_height = height,
+        .screen_width = s_width,
+        .screen_height = s_height,
         .natives = s_natives,
-        .native_count = sizeof(s_natives) / sizeof(s_natives[0]),
+        .native_count = native_count(),
     };
     if (!er_runtime_init(&config))
     {
         fprintf(stderr, "can't start QuickJS\n");
         return EXIT_HOST_FAILED;
     }
-    er_runtime_set_wall_clock(WALL_CLOCK_MS);
-    if (!er_runtime_load_source((const char*)bundle, bundle_bytes, "app.js"))
+    const int status = load_flow_a();
+    if (status != 0)
     {
-        fprintf(stderr, "the bundle didn't load: %s\n", er_runtime_last_error());
-        return EXIT_APP_FAILED;
-    }
-    if (!er_runtime_check_app_registered())
-    {
-        fprintf(stderr, "the bundle registered no app\n");
-        return EXIT_APP_FAILED;
+        return status;
     }
 
     er_commit();
@@ -627,7 +697,9 @@ int main(int argc, char** argv)
 {
     if (argc < 5)
     {
-        fprintf(stderr, "usage: %s <out.raw> <width> <height> <package | app.js> [taps [settle_ms]]\n", argv[0]);
+        fprintf(stderr,
+                "usage: %s <out.raw> <width> <height> <package | app.js> [taps [settle_ms [no-storage]]]\n",
+                argv[0]);
         return EXIT_HOST_FAILED;
     }
     const char* frame_path = argv[1];
@@ -635,6 +707,7 @@ int main(int argc, char** argv)
     const int height = atoi(argv[3]);
     const char* taps = argc > 5 ? argv[5] : "";
     const uint32_t settle_ms = argc > 6 ? (uint32_t)atoi(argv[6]) : SETTLE_MS;
+    s_no_storage = argc > 7 && strcmp(argv[7], "no-storage") == 0;
     if (!er_software_backend_init(width, height))
     {
         fprintf(stderr, "can't make a %dx%d framebuffer\n", width, height);
@@ -652,8 +725,9 @@ int main(int argc, char** argv)
     s_flow_a = path_length > 3 && strcmp(argv[4] + path_length - 3, ".js") == 0;
     s_width = width;
     s_height = height;
-    const int status = s_flow_a ? run_flow_a(package, package_bytes, width, height, taps, settle_ms)
-                                : run_flow_b(package, package_bytes, width, height, taps, settle_ms);
+    s_app = package;
+    s_app_bytes = package_bytes;
+    const int status = s_flow_a ? run_flow_a(taps, settle_ms) : run_flow_b(taps, settle_ms);
     if (status == EXIT_HOST_FAILED)
     {
         return status;
@@ -661,6 +735,11 @@ int main(int argc, char** argv)
     if (status == 0 && s_resize_refused)
     {
         fprintf(stderr, "the app didn't take a new size\n");
+        return EXIT_APP_FAILED;
+    }
+    if (status == 0 && s_restart_failed)
+    {
+        fprintf(stderr, "the app didn't load again\n");
         return EXIT_APP_FAILED;
     }
 

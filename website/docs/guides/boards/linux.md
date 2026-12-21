@@ -82,6 +82,10 @@ Both desktop hosts register the watch face demo's `chip` [native module](../nati
 `examples/linux/desktop_natives.c`, so its package loads and the parity harness can compare the two flows. The [CYD](./esp32-cyd.md) and [RP2040](./rp2040.md) firmware
 follow the same shape.
 
+They also register the `storage` module an app's [saved data](../saved-data.md) is kept in
+(`examples/linux/storage_ram.c`). It keeps the values in memory, so they last through a reload and are gone when the
+host closes.
+
 ## Why keep a desktop host
 
 - **It runs under a debugger.** The SDL simulator (`npm run sim`) is the maintainers' engine-debug

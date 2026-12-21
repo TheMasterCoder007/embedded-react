@@ -41,8 +41,11 @@ if (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wshadow)
 endif ()
 
-add_executable(erb-frames host.c ${CMAKE_CURRENT_SOURCE_DIR}/../../backends/software/renderer_backend.c)
-target_include_directories(erb-frames PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../backends/software)
+# storage_ram.c is the desktop hosts' storage module, where an app's saved data is kept.
+add_executable(erb-frames host.c ${CMAKE_CURRENT_SOURCE_DIR}/../../backends/software/renderer_backend.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../examples/linux/storage_ram.c)
+target_include_directories(erb-frames PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../backends/software
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../examples/linux)
 # vector.h, a private engine header, for the vector cache's counts, and the er_diagnostics.h it pulls in.
 target_include_directories(erb-frames PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../engine/rendering
         ${CMAKE_CURRENT_SOURCE_DIR}/../../engine/core)

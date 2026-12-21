@@ -23,7 +23,6 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 import {aotError} from '../diagnostics.mts';
-import {MAX_IMPORTS} from '../native-modules.mts';
 import {NONE} from './format.mts';
 import type {NativeImport} from '../ir/expressions.mts';
 import type {ProgramImport, ProgramPropEntry} from './writer.mts';
@@ -48,6 +47,15 @@ export class ProgramTables {
   private readonly const32Index = new Map<number, number>();
   private readonly const64Index = new Map<bigint, number>();
   private readonly propSetIndex = new Map<string, number>();
+
+  private readonly maxImports: number;
+
+  /**
+   * @param maxImports  Native methods the package may import.
+   */
+  constructor(maxImports: number) {
+    this.maxImports = maxImports;
+  }
 
   /**
    * A string's index, adding it the first time.
@@ -91,11 +99,11 @@ export class ProgramTables {
    */
   nativeImport(nativeImport: NativeImport): number {
     const key = `${nativeImport.name} ${nativeImport.version} ${nativeImport.signature}`;
-    if (!this.importIndex.has(key) && this.imports.length === MAX_IMPORTS) {
+    if (!this.importIndex.has(key) && this.imports.length === this.maxImports) {
       throw aotError(
-        `AOT: an app may call at most ${MAX_IMPORTS} native methods`,
-        'call fewer native methods, or have one method do more. An optional module counts every method its ' +
-          'interface declares.',
+        `AOT: an app may call at most ${this.maxImports} native methods`,
+        'an optional module counts every method its interface declares. To allow more, set ER_AOT_MAX_IMPORTS ' +
+          '(the maxImports option) and build the firmware with ERB_MAX_IMPORTS to match.',
       );
     }
     return intern(

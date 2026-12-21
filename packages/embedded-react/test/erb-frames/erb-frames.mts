@@ -69,7 +69,7 @@ interface Scenario {
   /** Build with no sizes named. */
   everySize?: boolean;
   listCap?: number;
-  /** Taps, drags and holds (`x,y`, `x,y>x2,y2`, `x,y>x2,y2/steps`, `x,y_`), waits (`~ms`), resizes (`@WxH`), wall clock sets (`!clock`) and the start of the damage count (`#`), of the vector cache's counts (`%`) and of the layout pass count (`^`), in order. */
+  /** Taps, drags and holds (`x,y`, `x,y>x2,y2`, `x,y>x2,y2/steps`, `x,y_`), waits (`~ms`), resizes (`@WxH`), wall clock sets (`!clock`), restarts that keep what is stored (`!restart`) and the start of the damage count (`#`), of the vector cache's counts (`%`) and of the layout pass count (`^`), in order. */
   taps?: string;
   /** The most pixels the app may repaint from the `#` in its taps to its final frame. */
   damage?: number;
@@ -91,6 +91,8 @@ interface Scenario {
   mocks?: boolean;
   /** The message the app must stop with; its frame is then the error screen. */
   fault?: string;
+  /** Run on a firmware without the storage module that saved data is kept in. */
+  noStorage?: boolean;
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -849,6 +851,37 @@ const SCENARIOS: Scenario[] = [
     taps: '84,48 84,48 136,48 ~250',
     flowA: true,
   },
+  // Setters that read their value twice. Buttons: flip, add, next, for an object and then a class instance.
+  {
+    name: 'setter-arguments',
+    file: fixture('setter-arguments'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The object flipped on, then the instance: each setter sees true both times, so last is 1.
+  {
+    name: 'setter-arguments-flip',
+    file: fixture('setter-arguments'),
+    screen: PORTRAIT,
+    taps: '32,20 32,48',
+    flowA: true,
+  },
+  // 2 added twice to the object and once to the instance: last is twice the total.
+  {
+    name: 'setter-arguments-add',
+    file: fixture('setter-arguments'),
+    screen: PORTRAIT,
+    taps: '84,20 84,20 84,48',
+    flowA: true,
+  },
+  // The total set from a method that counts its calls: one step a press.
+  {
+    name: 'setter-arguments-next',
+    file: fixture('setter-arguments'),
+    screen: PORTRAIT,
+    taps: '136,20 136,48 136,48',
+    flowA: true,
+  },
   // States that start from a settings service's fields, getter and methods, as a prop, through a context and directly.
   {
     name: 'state-from-instance',
@@ -1402,6 +1435,50 @@ const SCENARIOS: Scenario[] = [
     taps: '32,20 32,20',
     flowA: true,
     mocks: true,
+  },
+  // Saved data, with nothing stored yet: every field is its default.
+  {
+    name: 'saved-data',
+    file: fixture('saved-data'),
+    screen: PORTRAIT,
+    flowA: true,
+    mocks: true,
+  },
+  // Buttons: dim, warm, name, unit, clear. Each field is written, twice for the temperature.
+  {
+    name: 'saved-data-writes',
+    file: fixture('saved-data'),
+    screen: PORTRAIT,
+    taps: '28,20 72,20 72,20 116,20 160,20',
+    flowA: true,
+    mocks: true,
+  },
+  // The same writes, then a restart: the fields load what was stored, and the states start from them.
+  {
+    name: 'saved-data-restart',
+    file: fixture('saved-data'),
+    screen: PORTRAIT,
+    taps: '28,20 72,20 72,20 116,20 160,20 !restart',
+    flowA: true,
+  },
+  // Written, cleared, then restarted: nothing is stored, so every field is its default again.
+  {
+    name: 'saved-data-cleared',
+    file: fixture('saved-data'),
+    screen: PORTRAIT,
+    taps: '28,20 72,20 116,20 160,20 204,20 !restart',
+    sameAs: 'saved-data',
+    flowA: true,
+  },
+  // A firmware without the storage module: the app loads, and a write changes the field until the restart.
+  {
+    name: 'saved-data-no-storage',
+    file: fixture('saved-data'),
+    screen: PORTRAIT,
+    taps: '28,20 72,20 116,20 160,20 !restart',
+    sameAs: 'saved-data',
+    noStorage: true,
+    flowA: true,
   },
   // Buttons: next, start, from the probe-device package. Nothing is done yet, and no pass has the radio.
   {
@@ -2654,6 +2731,7 @@ function compareScenario(
     appPath,
     scenario.taps || '',
     String(scenario.settle ?? 500),
+    ...(scenario.noStorage ? ['no-storage'] : []),
   ];
   if (scenario.fault === undefined) {
     const {stdout} = run(host(), hostArgs);

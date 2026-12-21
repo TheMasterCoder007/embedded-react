@@ -1641,6 +1641,20 @@ static void test_native_events(void)
     subscribe(base(), ERB_TYPE_INT, ERB_TYPE_BOOL);
     s_package_spec.native_events[0].signature = STRING_SIGNATURE;
     EXPECT(ERB_ERROR_FUNCTION, "an event signature that returns a value");
+
+    subscribe(base(), ERB_TYPE_INT, ERB_TYPE_BOOL);
+    while (s_package_spec.native_event_count <= ERB_MAX_NATIVE_EVENTS)
+    {
+        s_package_spec.native_events[s_package_spec.native_event_count++] = s_package_spec.native_events[0];
+    }
+    {
+        const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
+        bool ok;
+        const ErbError error = verify_bytes(s_package, length, &ok);
+        CHECK(!ok && error.status == ERB_ERROR_TOO_BIG && error.resource == ERB_RESOURCE_NATIVE_EVENTS
+                  && error.needed == ERB_MAX_NATIVE_EVENTS + 1u && error.available == ERB_MAX_NATIVE_EVENTS,
+              "more events than the firmware holds, with the amounts");
+    }
 }
 
 /** @brief A package with the natives test_native_values() checks: text.greet ("s:s") as import 1, clock.shift
@@ -1845,6 +1859,19 @@ static void test_imports_and_inputs(void)
     EXPECT(ERB_ERROR_IMPORT, "a native of another version");
     base()->imports[0].signature = STRING_HELLO;
     EXPECT(ERB_ERROR_IMPORT, "a native with another signature");
+    base();
+    while (s_package_spec.import_count <= ERB_MAX_IMPORTS)
+    {
+        s_package_spec.imports[s_package_spec.import_count++] = s_package_spec.imports[0];
+    }
+    {
+        const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
+        bool ok;
+        const ErbError error = verify_bytes(s_package, length, &ok);
+        CHECK(!ok && error.status == ERB_ERROR_TOO_BIG && error.resource == ERB_RESOURCE_IMPORTS
+                  && error.needed == ERB_MAX_IMPORTS + 1u && error.available == ERB_MAX_IMPORTS,
+              "more imports than the firmware holds, with the amounts");
+    }
 
     base()->inputs[0].slot = SLOT_ITEMS;
     EXPECT(ERB_ERROR_INPUT, "an input on a list");

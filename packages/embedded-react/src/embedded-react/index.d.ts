@@ -1291,6 +1291,17 @@ export const nativeModule: {
   optional<T>(name: string, version: number): OptionalNativeModule<T>;
 };
 
+/**
+ * The values an app keeps through a power cycle, declared once at module level with a default for each field:
+ * `const Saved = savedData<AppData>({brightness: 80, vesselName: ''})`. A field is an Int, a number, a boolean or a
+ * string. Read and write them by name: a write that changes a field is stored at once, through the firmware's
+ * `storage` native module. On a firmware without it the fields hold their defaults.
+ */
+export function savedData<T extends object>(defaults: T): T;
+
+/** Removes every field of the saved data from storage, and puts each back to its default. */
+export function clearSavedData(data: object): void;
+
 /** The events a native module's interface declares. */
 export type NativeEvents<T> = T extends {events: infer E} ? E : {};
 

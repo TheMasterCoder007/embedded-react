@@ -20,6 +20,9 @@ the fourth:
 | `motion`      | The IMU's step count and the level's tilt, optional                          | No  | No  | No  | Yes    |
 | `wifi`        | Scan, join and forget networks, the time zone and the network time, optional | No  | Yes | No  | No     |
 
+An app's saved settings need no module of the app's own: the firmware implements the standard `storage` module
+once, and [saved data](./saved-data.md) reads and writes it for any app.
+
 The package is in [`examples/device`](https://github.com/TheMasterCoder007/embedded-react/tree/master/examples/device),
 the apps in [`demos/watch-face`](https://github.com/TheMasterCoder007/embedded-react/tree/master/demos/watch-face)
 and [`demos/thermostat`](https://github.com/TheMasterCoder007/embedded-react/tree/master/demos/thermostat), and each
@@ -73,7 +76,7 @@ modules it uses:
 
 ```json title="package.json"
 "dependencies": {
-  "embedded-react": "^0.29.0",
+  "embedded-react": "^0.30.0",
   "example-device": "file:./device"
 }
 ```
@@ -328,8 +331,13 @@ That suits an app written for one firmware. `native-header` reads the app's file
   slow work in a call and post an event when it is done.
 - **Values, not callbacks.** A method takes and returns values; it can't take a function. Long-running work reports
   back by an event.
-- **Sizes.** A method or event takes up to 16 values and returns up to 16, a record's fields counted one by one. A
-  package has up to 32 imports and 32 event subscriptions, and Flow B copies a returned string into a 255-byte buffer.
+- **Sizes.** A method or event takes up to 16 values and returns up to 16, a record's fields counted one by one.
+  Flow B copies a returned string into a 255-byte buffer.
+- **Imports and events.** A Flow B package has up to 32 imports and 32 events. An optional module counts every
+  method and event its interface declares, used or not. To allow more, set `ER_AOT_MAX_IMPORTS` and
+  `ER_AOT_MAX_NATIVE_EVENTS` when the app is compiled, and build the firmware with `ERB_MAX_IMPORTS` and
+  `ERB_MAX_NATIVE_EVENTS` at least as large. Each import or event costs the firmware 2 bytes of RAM. A firmware
+  with lower limits refuses the package when it loads, naming the limit.
 - **Strings by reference.** A string argument is read in place, so copy it to keep it past the call. Flow B builds
   text only where it is kept, so build a string in a const before passing it.
 - **No lists.** A method can't return a list. Post an event for each row instead.

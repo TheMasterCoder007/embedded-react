@@ -72,5 +72,6 @@ export {PanResponder} from './PanResponder.mts';
 export {usePersistentState} from './usePersistentState.mts';
 export {useHostValue} from './useHostValue.mts';
 export {nativeModule, useNativeEvent} from './nativeModule.mts';
+export {savedData, clearSavedData} from './savedData.mts';
 export {Easing} from './Easing.mts';
 export {LayoutAnimation} from './LayoutAnimation.mts';

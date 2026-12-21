@@ -128,7 +128,6 @@ import type {
   IrPressFade,
   NativeEvent,
 } from '../ir/functions.mts';
-import {MAX_NATIVE_EVENTS} from '../native-modules.mts';
 import type {IrPanResponder, IrPanRole} from '../ir/pan-responder.mts';
 import type {
   IrCallback,
@@ -376,6 +375,10 @@ const KEY_ICON_VALUES: Record<IrKeyIcon, string> = {
 
 /** The highlight layer that means "never highlighted". */
 const NEVER_HIGHLIGHTED = 255;
+
+const MORE_NATIVE_EVENTS_HINT =
+  'To allow more, set ER_AOT_MAX_NATIVE_EVENTS (the maxNativeEvents option) and build the firmware with ' +
+  'ERB_MAX_NATIVE_EVENTS to match.';
 
 /** A TextSpan's constant fields, in their ABI ids' order. */
 const SPAN_FIELDS = [
@@ -912,7 +915,11 @@ function planSlots(
     }
     const interned = slots.enums.get(state);
     // One the boot function sets starts at 0, so nothing of the build's panel is left in the package.
-    const initial = state.bootInitial ? 0 : state.initial;
+    const initial = state.bootInitial
+      ? state.slotKind === 'string'
+        ? ''
+        : 0
+      : state.initial;
     const slot = state.callbacks
       ? functionSlot(state.callbacks, slots)
       : interned
@@ -1055,6 +1062,20 @@ function planSlots(
 
   // Boot values: a fraction is kept as a double.
   for (const bootSlot of app.boot.slots) {
+    // A saved string is loaded straight into its field, which is the only thing that reads it.
+    const savedField =
+      bootSlot.saved && bootSlot.type.kind === 'string'
+        ? app.state.find(
+            state =>
+              state.kind === 'scalar' &&
+              state.field &&
+              state.bootInitial === bootSlot,
+          )
+        : undefined;
+    if (savedField) {
+      slots.boot.set(bootSlot, slots.states.get(savedField as ScalarState)!);
+      continue;
+    }
     const slot =
       bootSlot.type.kind === 'float'
         ? arena.slot(ValueType.double)
@@ -1142,6 +1163,10 @@ function planSlots(
   // another, as CALLNS names the first.
   const nativeCalls = new Set<IrNativeCall>();
   stringNativeCalls(bodies(app), nativeCalls);
+  stringNativeCalls(
+    app.boot.slots.map(bootSlot => bootSlot.initializer),
+    nativeCalls,
+  );
   for (const call of nativeCalls) {
     const buffers = call.import.results
       .filter(type => type === 'string')
@@ -3452,7 +3477,7 @@ function resizeFunction(
   const builder = new FunctionBuilder(FunctionKind.resize, 'the screen size');
   const codegen = new Codegen(builder, lowering.slots, {inDoubles: true});
   for (const bootSlot of bootSlots) {
-    if (bootSlot.initializer.kind !== 'native') {
+    if (bootSlot.initializer.kind !== 'native' && !bootSlot.saved) {
       setBootValue(bootSlot, codegen, lowering);
     }
   }
@@ -3499,6 +3524,12 @@ function bootFunction(
   for (const state of lowering.app.state) {
     if (state.kind !== 'scalar' || !state.bootInitial) continue;
     const {bootInitial} = state;
+    // A saved string was loaded into the state itself.
+    if (
+      lowering.slots.boot.get(bootInitial) === lowering.slots.states.get(state)
+    ) {
+      continue;
+    }
     codegen.scoped(() =>
       codegen.set(
         lowering.slots.states.get(state)!,
@@ -3621,7 +3652,7 @@ function debugStates(app: IrApp, slots: ProgramSlots): ProgramState[] {
  */
 export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
   const {screen} = options;
-  const tables = new ProgramTables();
+  const tables = new ProgramTables(options.caps.maxImports);
   const lowering: Lowering = {
     app,
     ...planSlots(app, tables, options.caps),
@@ -3683,12 +3714,13 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
   for (const timer of output.timerFunctions) {
     lowering.slots.timerFunctions.set(timer.name, next++);
   }
-  if (output.nativeEventHandlers.length > MAX_NATIVE_EVENTS) {
+  const {maxNativeEvents} = options.caps;
+  if (output.nativeEventHandlers.length > maxNativeEvents) {
     throw aotError(
       `AOT: the app subscribes to native events ${output.nativeEventHandlers.length} times, but a package holds ` +
-        `${MAX_NATIVE_EVENTS}`,
+        `${maxNativeEvents}`,
       'each useNativeEvent counts once, and once for each row of a list it is in: subscribe in the component ' +
-        'that holds the list instead.',
+        `that holds the list instead. ${MORE_NATIVE_EVENTS_HINT}`,
     );
   }
   // An optional module's methods and events are all listed, used or not, so that whether it is there agrees with
@@ -3715,10 +3747,10 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
       }
     }
   }
-  if (nativeEvents.length > MAX_NATIVE_EVENTS) {
+  if (nativeEvents.length > maxNativeEvents) {
     throw aotError(
-      `AOT: the app lists ${nativeEvents.length} native events, but a package holds ${MAX_NATIVE_EVENTS}`,
-      'an optional module counts every event its interface declares; declare fewer events.',
+      `AOT: the app lists ${nativeEvents.length} native events, but a package holds ${maxNativeEvents}`,
+      `an optional module counts every event its interface declares. ${MORE_NATIVE_EVENTS_HINT}`,
     );
   }
   lowering.effectFunctions = {

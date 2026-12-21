@@ -312,6 +312,8 @@ export interface Caps {
   maxTimers: number;
   maxVectorTape: number;
   maxValueBindings: number;
+  maxImports: number;
+  maxNativeEvents: number;
 }
 
 /**

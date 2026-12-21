@@ -97,6 +97,9 @@ clock, and the chip's temperature sensor, read when the app asks and posted from
 `chip` and `thermometer` of the boards' device package (`examples/device`), and the table is built from its
 generated headers.
 
+The same table has the `storage` module, which keeps an app's [saved data](../saved-data.md) in NVS
+(`examples/esp32/common/storage_nvs.c`), in both flows.
+
 ## Hot reload over USB
 
 A firmware built with `idf.py -DER_HOTRELOAD=1 build flash` accepts a fresh app over the board's
