@@ -10,6 +10,8 @@ ESP-IDF Component Registry, PlatformIO) — a single version drives every artifa
 See [Releasing](https://embedded-react.dev/internals/releasing) for the release process.
 
 ## [Unreleased]
+
+## [0.30.0] - 2026-12-21
 ### Added
 
 - Flow B calls function props and context functions from a handler, an effect, or a timer, with arguments, and
@@ -2112,7 +2114,8 @@ Initial public release.
 - Versioning foundation with a single source of truth propagated to every artifact.
 - The first publish to npm as embedded-react.
 
-[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/TheMasterCoder007/embedded-react/compare/v0.26.0...v0.27.0
