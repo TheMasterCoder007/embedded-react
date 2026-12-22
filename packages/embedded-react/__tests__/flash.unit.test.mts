@@ -373,6 +373,24 @@ describe('flashing', () => {
     );
   });
 
+  it.each([
+    ['esp32-p4', true],
+    ['esp32-s3', false],
+  ])('ends every command on the %s with a watchdog reset: %s', (name, does) => {
+    const board = fakeBoard({0x8000: partitionTable(espSlots)});
+    flashSlot({
+      packageBytes: packageBytes(),
+      board: BOARDS[name],
+      port: '/dev/cu.test',
+      run: board.run,
+    });
+    expect(board.writes).toHaveLength(2);
+    for (const call of board.calls) {
+      const after = call.indexOf('--after');
+      expect(after >= 0 && call[after + 1] === 'watchdog-reset').toBe(does);
+    }
+  });
+
   it('never leaves the newest sequence on a partial package', () => {
     const board = fakeBoard({0x8000: partitionTable(espSlots)});
     const run = (command, args, inherit) => {

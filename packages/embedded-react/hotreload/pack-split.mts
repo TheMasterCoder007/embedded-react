@@ -38,6 +38,7 @@ import {pathToFileURL} from 'node:url';
 import {basename, dirname, resolve, relative} from 'node:path';
 import {existsSync, statSync} from 'node:fs';
 import type {BuildOptions, Plugin} from 'esbuild';
+import type {Locate} from '../assets/bundle-positions.mts';
 import type {AssetsReference} from '../assets/emit-container.mts';
 import type {AssetsConfig} from '../assets/font-config.mts';
 
@@ -222,7 +223,11 @@ export async function bundleAppSource({
   source: string;
   images: AssetPaths;
   fonts: AssetPaths;
+  /** Names the app's own file and line a position in the source came from. */
+  locate: Locate;
 }> {
+  const {POSITION_MAP, bundleLocator} =
+    await import('../assets/bundle-positions.mts');
   const esbuild = loadEsbuild();
   const images: AssetPaths = new Map();
   const fonts: AssetPaths = new Map();
@@ -232,8 +237,17 @@ export async function bundleAppSource({
     entryPoints: [entry],
     external: VENDOR_EXTERNALS,
     plugins: [makeAssetPlugin({images, fonts, persist, projectRoot})],
+    outfile: resolve(projectRoot, 'app.bundle.js'), // nothing is written; the map's paths are relative to it
+    ...POSITION_MAP,
   });
-  return {source: result.outputFiles[0].text, images, fonts};
+  const output = (suffix: string) =>
+    result.outputFiles.find(file => file.path.endsWith(suffix))!.text;
+  return {
+    source: output('.js'),
+    images,
+    fonts,
+    locate: bundleLocator(output('.map'), projectRoot),
+  };
 }
 
 /** Bake the discovered images/fonts into an ERPK asset pack (or null if there are none). */
@@ -241,11 +255,13 @@ async function bakeAssets({
   images,
   fonts,
   source,
+  locate,
   projectRoot,
 }: {
   images: AssetPaths;
   fonts: AssetPaths;
   source: string;
+  locate: Locate;
   projectRoot: string;
 }): Promise<Buffer | null> {
   const {bakeImage} = await import('../assets/bake-image.mts');
@@ -256,7 +272,7 @@ async function bakeAssets({
   const {warnMissingGlyphs} = await import('../assets/glyph-coverage.mts');
   const {emitAssetPack} = await import('../assets/emit-pack.mts');
 
-  const usedSizes = analyzeFontSizes(source);
+  const usedSizes = analyzeFontSizes(source, locate);
 
   let config: AssetsConfig = {};
   const configPath = resolve(projectRoot, 'assets.config.js');
@@ -319,14 +335,20 @@ export async function packApp({
   assetsLen: number;
 }> {
   const {compileToBytecode} = await import('../qjsc-wasm.mts');
-  const {source, images, fonts} = await bundleAppSource({
+  const {source, images, fonts, locate} = await bundleAppSource({
     entry,
     projectRoot,
     nodePaths,
     persist,
   });
   const bytecode = await compileToBytecode(source, simDir, {strip});
-  const assetPack = await bakeAssets({images, fonts, source, projectRoot});
+  const assetPack = await bakeAssets({
+    images,
+    fonts,
+    source,
+    locate,
+    projectRoot,
+  });
   return {
     bytecode,
     assetPack,

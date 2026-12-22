@@ -116,7 +116,13 @@ export interface Slot {
 }
 
 export type Board = (
-  | {tool: 'esptool'; chip: string; slots: Slot[]}
+  | {
+      tool: 'esptool';
+      chip: string;
+      slots: Slot[];
+      /** How esptool resets the board after a command, when its default reset won't do. */
+      resetAfter?: string;
+    }
   | {tool: 'picotool'; slots: Slot[]}
 ) & {
   /** Its example also builds a Flow A firmware, which boots a Flow A container from the same slots. */
@@ -183,9 +189,11 @@ export const BOARDS: Record<string, Board> = {
   'esp32-p4': {
     tool: 'esptool',
     chip: 'esp32p4',
+    // esptool's default reset can leave the chip's boot ROM crashed until the next watchdog reset or power cycle.
+    resetAfter: 'watchdog-reset',
     slots: [
-      {address: 0x410000, bytes: 0x400000},
-      {address: 0x810000, bytes: 0x400000},
+      {address: 0x410000, bytes: 0xdf0000},
+      {address: 0x1200000, bytes: 0xdf0000},
     ],
   },
   'rp2040-touch-lcd-1.69': {
@@ -532,11 +540,13 @@ const defaultRun: RunTool = (command, args, inherit, timeoutMs) =>
 
 const espAccess = ({
   chip,
+  resetAfter,
   port,
   run,
   sleep,
 }: {
   chip: string;
+  resetAfter?: string;
   port?: string;
   run: RunTool;
   sleep: (ms: number) => unknown;
@@ -544,7 +554,12 @@ const espAccess = ({
   const names = process.env.ESPTOOL
     ? [process.env.ESPTOOL]
     : ['esptool', 'esptool.py'];
-  const common = ['--chip', chip, ...(port ? ['--port', port] : [])];
+  const common = [
+    '--chip',
+    chip,
+    ...(port ? ['--port', port] : []),
+    ...(resetAfter ? ['--after', resetAfter] : []),
+  ];
   const options = {
     run,
     install: 'Export ESP-IDF first (. $IDF_PATH/export.sh), or set ESPTOOL.',
@@ -732,7 +747,13 @@ export function flashSlot({
   const access =
     board.tool === 'picotool'
       ? picoAccess({board, run, sleep})
-      : espAccess({chip: board.chip, port, run, sleep});
+      : espAccess({
+          chip: board.chip,
+          resetAfter: board.resetAfter,
+          port,
+          run,
+          sleep,
+        });
   const scratchDir = mkdtempSync(join(tmpdir(), 'er-flash-'));
   let begun = false;
   try {

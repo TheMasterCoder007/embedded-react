@@ -39,6 +39,8 @@ import type {
   VariableDeclarator,
 } from '@babel/types';
 import {BUILTIN_SIZES} from './bake-font.mts';
+import {FONT_SIZE_MAX} from './font-limits.mts';
+import type {Locate} from './bundle-positions.mts';
 import {BUILTIN_FAMILY} from './glyph-coverage.mts';
 
 /** A `fontSize` expression that could not be resolved at build time, and how often it appears. */
@@ -47,11 +49,21 @@ export interface DynamicSize {
   count: number;
 }
 
+/** A `fontSize` past the largest the engine draws. */
+export interface OversizedSize {
+  size: number;
+  expr: string;
+  /** Where it is, as `src/App.tsx:12:5`; null when that isn't known. */
+  position: string | null;
+}
+
 /** The sizes an app's text renders at. */
 export interface FontSizeUsage {
   /** Ascending, de-duplicated. */
   sizes: number[];
   dynamic: DynamicSize[];
+  /** In source order. Each renders at FONT_SIZE_MAX, which `sizes` has for it. */
+  oversized: OversizedSize[];
 }
 
 /** A font, as far as the size check reads one: a bakeFont() result, or the job that produced it. */
@@ -93,13 +105,12 @@ interface FoldScope {
 /** Sizes one family may register before the engine starts dropping them (FONT_FAMILY_MAX_SIZES). */
 export const MAX_BAKED_SIZES = 16;
 
-/** Bounds of the engine's uint8 BitmapFont.pixel_size — a folded value outside them isn't a size. */
+/** A folded value below this isn't a size. */
 const MIN_PX = 1;
-const MAX_PX = 255;
 
 /** The range er_text_measure()/er_text_draw() clamp a requested size into before resolving a font. */
 const RENDER_MIN_PX = 8;
-const RENDER_MAX_PX = 96;
+const RENDER_MAX_PX = FONT_SIZE_MAX;
 
 // A responsive scale multiplies out (two ternary arms times two more, …). Both limits keep a
 // pathological expression from turning discovery into a combinatorial walk; the cost of clipping is
@@ -474,14 +485,10 @@ function buildScope(ast: File): FoldScope {
 
 /*--- Discovery ----------------------------------------------------------------------------------*/
 
-/** Rounds a folded value to a bakeable pixel size, or null when it isn't one. */
+/** Rounds a folded value to a pixel size, or null when it isn't one. It may be past FONT_SIZE_MAX. */
 function toPixelSize(value: number): number | null {
   const pixelSize = Math.round(value);
-  return Number.isFinite(pixelSize) &&
-    pixelSize >= MIN_PX &&
-    pixelSize <= MAX_PX
-    ? pixelSize
-    : null;
+  return Number.isFinite(pixelSize) && pixelSize >= MIN_PX ? pixelSize : null;
 }
 
 /** One-line, length-capped rendering of the expression behind an unresolved fontSize. */
@@ -493,13 +500,27 @@ function snippet(source: string, node: Node): string {
 }
 
 /** Literal-only discovery, for a source the parser rejected. */
-function scanLiterals(source: string): FontSizeUsage {
+function scanLiterals(source: string, locate: Locate): FontSizeUsage {
   const sizes = new Set<number>();
+  const oversized: OversizedSize[] = [];
   for (const match of source.matchAll(LITERAL_SIZE)) {
     const pixelSize = toPixelSize(Number(match[1]));
-    if (pixelSize !== null) sizes.add(pixelSize);
+    if (pixelSize === null) continue;
+    sizes.add(Math.min(pixelSize, FONT_SIZE_MAX));
+    if (pixelSize > FONT_SIZE_MAX) {
+      const before = source.slice(0, match.index).split('\n');
+      oversized.push({
+        size: pixelSize,
+        expr: match[1],
+        position: locate(before.length, before.at(-1)!.length),
+      });
+    }
   }
-  return {sizes: [...sizes].sort((left, right) => left - right), dynamic: []};
+  return {
+    sizes: [...sizes].sort((left, right) => left - right),
+    dynamic: [],
+    oversized,
+  };
 }
 
 /**
@@ -507,29 +528,42 @@ function scanLiterals(source: string): FontSizeUsage {
  * discovered rather than missed.
  *
  * @param source  JS/JSX/TSX source: a bundle, a chunk, or a single app entry.
- * @returns The sizes, plus the `fontSize` expressions that could not be resolved at build time.
+ * @param locate  Names the place a position in `source` stands for, for the sizes past the limit.
+ * @returns The sizes, plus the `fontSize` expressions that could not be resolved at build time and the sizes
+ *          past the limit.
  */
-export function analyzeFontSizes(source: string): FontSizeUsage {
-  if (!source) return {sizes: [], dynamic: []};
+export function analyzeFontSizes(
+  source: string,
+  locate: Locate = () => null,
+): FontSizeUsage {
+  if (!source) return {sizes: [], dynamic: [], oversized: []};
   let ast;
   try {
     ast = parse(source, PARSER_OPTIONS);
   } catch {
-    return scanLiterals(source); // never worse than the literal scan this replaced
+    return scanLiterals(source, locate); // never worse than the literal scan this replaced
   }
 
   const scope = buildScope(ast);
   const sizes = new Set<number>();
   const dynamic = new Map<string, number>(); // expression text → occurrences
+  const oversized: OversizedSize[] = [];
   walk(ast.program, node => {
     if (node.type !== 'ObjectProperty' || keyName(node) !== 'fontSize') return;
-    // A value that resolves but can't be baked (0, negative, past the engine's uint8 pixel_size) is
-    // an authoring slip, not a discovery failure: leave it out of the bake and out of the report.
+    // A value that resolves but isn't a size (0, negative) is an authoring slip, not a discovery failure:
+    // leave it out of the bake and out of the report. One past the limit bakes at it, and is reported.
     const resolved = numbers(evaluate(node.value, scope));
     if (resolved.length) {
       for (const value of resolved) {
         const pixelSize = toPixelSize(value);
-        if (pixelSize !== null) sizes.add(pixelSize);
+        if (pixelSize === null) continue;
+        sizes.add(Math.min(pixelSize, FONT_SIZE_MAX));
+        if (pixelSize > FONT_SIZE_MAX)
+          oversized.push({
+            size: pixelSize,
+            expr: snippet(source, node.value),
+            position: locate(node.loc!.start.line, node.loc!.start.column),
+          });
       }
       return;
     }
@@ -545,6 +579,7 @@ export function analyzeFontSizes(source: string): FontSizeUsage {
         (left, right) =>
           right.count - left.count || left.expr.localeCompare(right.expr),
       ),
+    oversized,
   };
 }
 
@@ -558,13 +593,17 @@ export function analyzeFontSizes(source: string): FontSizeUsage {
  * for a runtime value changes what is reported without changing what is baked.
  *
  * @param used  analyzeFontSizes() result.
- * @returns Sizes and unresolved expressions, joined.
+ * @returns Sizes, unresolved expressions and sizes past the limit, joined.
  */
 export function fontSizeSignature(
   used: Partial<FontSizeUsage> | null | undefined,
 ): string {
-  const {sizes = [], dynamic = []} = used ?? {};
-  return `${sizes.join(',')}|${dynamic.map(entry => entry.expr).join('\u0000')}`;
+  const {sizes = [], dynamic = [], oversized = []} = used ?? {};
+  return [
+    sizes.join(','),
+    dynamic.map(entry => entry.expr).join('\u0000'),
+    oversized.map(entry => entry.size).join(','),
+  ].join('|');
 }
 
 /*--- Coverage check -----------------------------------------------------------------------------*/
@@ -679,6 +718,7 @@ export function formatFontSizeReport({
   gaps = [],
   dropped = [],
   dynamic = [],
+  oversized = [],
   fonts = [],
 }: {
   /** From findSizeGaps(). */
@@ -687,10 +727,26 @@ export function formatFontSizeReport({
   dropped?: DroppedSizes[];
   /** From analyzeFontSizes(). */
   dynamic?: DynamicSize[];
+  /** From analyzeFontSizes(). */
+  oversized?: OversizedSize[];
   /** The same fonts, for the suggested config line. */
   fonts?: SizedFont[];
 }): string {
   const blocks: string[] = [];
+
+  if (oversized.length) {
+    const lines = oversized.slice(0, MAX_LISTED).map(entry => {
+      const place = entry.position ? `${entry.position}  ` : '';
+      const value = entry.expr === `${entry.size}` ? '' : ` (${entry.size}px)`;
+      return `  ${place}fontSize: ${entry.expr}${value}`;
+    });
+    if (oversized.length > MAX_LISTED)
+      lines.push(`  … and ${oversized.length - MAX_LISTED} more`);
+    blocks.push(
+      `embedded-react: ${oversized.length} font size(s) are past the ${FONT_SIZE_MAX}px limit and will render at ` +
+        `${FONT_SIZE_MAX}px:\n${lines.join('\n')}\n  fix: use ${FONT_SIZE_MAX} or less`,
+    );
+  }
 
   if (gaps.length) {
     const lines = gaps
@@ -787,9 +843,15 @@ export function warnFontSizes({
   /** Sink for the warning. */
   log?: (text: string) => void;
 }): {gaps: SizeGap[]; dropped: DroppedSizes[]} {
-  const {sizes = [], dynamic = []} = used ?? {};
+  const {sizes = [], dynamic = [], oversized = []} = used ?? {};
   const {gaps, dropped} = findSizeGaps({sizes, fonts, usedBy});
-  const text = formatFontSizeReport({gaps, dropped, dynamic, fonts});
+  const text = formatFontSizeReport({
+    gaps,
+    dropped,
+    dynamic,
+    oversized,
+    fonts,
+  });
   if (text && text !== lastWarning) log(text);
   lastWarning = text || null;
   return {gaps, dropped};

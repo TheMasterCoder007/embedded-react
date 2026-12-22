@@ -41,9 +41,9 @@
 #endif
 
 /* The pack's glyph records are these structs: see emit-pack.mts. */
-_Static_assert(sizeof(GlyphInfo) == 12 && offsetof(GlyphInfo, width) == 4 && offsetof(GlyphInfo, advance) == 8,
+_Static_assert(sizeof(GlyphInfo) == 16 && offsetof(GlyphInfo, width) == 4 && offsetof(GlyphInfo, advance) == 12,
                "GlyphInfo changed: change the pack's glyph record with it");
-_Static_assert(sizeof(ExtraGlyph) == 16 && offsetof(ExtraGlyph, info) == 4,
+_Static_assert(sizeof(ExtraGlyph) == 20 && offsetof(ExtraGlyph, info) == 4,
                "ExtraGlyph changed: change the pack's extra-glyph record with it");
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -141,7 +141,7 @@ static void rd_align(Cur* cursor, const uint8_t* source)
 #define PACK_MAGIC_SIZE 4
 
 /** @brief The one version read: glyph tables in the engine's own layout, on a 4-byte boundary. */
-#define PACK_VERSION 3u
+#define PACK_VERSION 4u
 
 /** @brief An image's pixel format, and its bytes per pixel. */
 #define PIXEL_FORMAT_ARGB8888 0u
@@ -174,6 +174,7 @@ static bool glyph_fits(const GlyphInfo* glyph, uint8_t format, uint32_t bitmap_l
     {
         return true; /* nothing drawn */
     }
+    /* At most a byte a pixel, so two 16-bit sizes can't overflow. */
     const uint32_t bytes = glyph_row_bytes(format, glyph->width) * glyph->height;
     return glyph->bitmap_offset <= bitmap_length && bytes <= bitmap_length - glyph->bitmap_offset;
 }
@@ -291,9 +292,9 @@ bool er_assets_walk(const uint8_t* source, size_t length, ErAssetsWalk* walk)
         rd_name(&cursor, name, sizeof(name));
         BitmapFont header;
         memset(&header, 0, sizeof(header));
-        header.pixel_size = rd_u8(&cursor);
-        header.line_height = rd_u8(&cursor);
-        header.baseline = rd_u8(&cursor);
+        header.pixel_size = rd_u16(&cursor);
+        header.line_height = rd_u16(&cursor);
+        header.baseline = rd_u16(&cursor);
         header.format = rd_u8(&cursor);
         header.first = rd_u16(&cursor);
         header.last = rd_u16(&cursor);

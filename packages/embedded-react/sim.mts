@@ -31,6 +31,7 @@ import {existsSync, readFileSync, statSync} from 'node:fs';
 import {bakeAssetPack} from './assets/index.mts';
 import {resolveFontJobs} from './assets/font-config.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
+import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes, fontSizeSignature} from './assets/font-sizes.mts';
 import {textSignature} from './assets/glyph-coverage.mts';
 import {imageAssetName, registerSvgVectorLoader} from './assets/svg-loader.mts';
@@ -94,7 +95,10 @@ let lastAssetSignature: string | null = null; // skip re-baking the pack on pure
 async function bakePack() {
   // Font sizes: bake exactly the sizes the bundle uses, constants folded (engine has no rasterizer).
   const bundleSource = readFileSync(bundlePath, 'utf8');
-  const usedSizes = analyzeFontSizes(bundleSource);
+  const usedSizes = analyzeFontSizes(
+    bundleSource,
+    readBundleLocator(bundlePath),
+  );
 
   let assetsConfig: AssetsConfig = {};
   const assetsConfigPath = resolve(demoDir, 'assets.config.js');
@@ -229,6 +233,7 @@ const buildContext = await context({
   define: {'process.env.NODE_ENV': '"production"'},
   legalComments: 'none',
   logLevel: 'silent',
+  ...POSITION_MAP,
 });
 
 await buildContext.rebuild(); // initial build → bundle + pack

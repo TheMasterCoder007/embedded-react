@@ -1066,7 +1066,7 @@ void er_text_render(const ERTextRenderParams* params)
     if (!span_mode && !params->text)
         return;
 
-    const uint8_t clamped_size = er_text_clamp_font_size(params->font_size);
+    const uint16_t clamped_size = er_text_clamp_font_size(params->font_size);
 
     const BitmapFont* font = font_registry_get(params->font_family, clamped_size);
     if (!font)
@@ -1079,7 +1079,7 @@ void er_text_render(const ERTextRenderParams* params)
 }
 
 void er_text_measure(const char* text,
-                     uint8_t font_size,
+                     uint16_t font_size,
                      const char* font_family,
                      int16_t letter_spacing,
                      uint8_t font_weight,
@@ -1126,7 +1126,7 @@ void er_text_measure(const char* text,
 
 void er_text_measure_spans(const ERTextSpan* spans,
                            uint8_t span_count,
-                           uint8_t font_size,
+                           uint16_t font_size,
                            const char* font_family,
                            int16_t base_letter_spacing,
                            uint8_t base_font_weight,

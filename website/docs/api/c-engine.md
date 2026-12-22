@@ -156,7 +156,7 @@ easing and spring constants): `er_layout_animation_configure_next(&cfg)` arms it
 
 `er_image_load(name, argb, w, h)` and `er_image_load_rgb565(name, rgb565, w, h)` register an image
 under a name; `er_font_register(family, font)` registers one baked size of a font (a `BitmapFont`,
-which carries its pixel size). These reference the bytes in place, so flash-resident assets cost no
+which carries its pixel size, up to `ER_FONT_SIZE_MAX`, 500). These reference the bytes in place, so flash-resident assets cost no
 RAM; `er_font_load(name, buf, len)` instead copies a font blob into the `ERUI_FONT_POOL_BYTES` pool.
 A Flow B package and a Flow A container register their packs on load.
 

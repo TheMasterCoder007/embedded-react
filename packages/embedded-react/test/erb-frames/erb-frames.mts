@@ -19,7 +19,8 @@
 // Each scenario is compiled to a package. tools/erb-frames builds a headless host around the Flow B runtime, which
 // runs the scenario's taps through the engine and the software backend, and its last frame must match the scenario's
 // golden image in golden/, as `npm run erb:frames:record [filter]` last recorded it. A scenario marked `flowA` is also
-// bundled for Flow A, which the host runs on QuickJS, and that frame must match the same golden image. One marked
+// bundled for Flow A, which the host runs on QuickJS, and that frame must match the same golden image. Both take the
+// app's imported fonts. One marked
 // `mocks` is bundled again on its native modules' mocks, as the simulators run it, and must match too. Each channel
 // may be off by one: an image is recorded on one machine and checked on others, whose float rounding differs. Each
 // package's resource report is printed as it is built.
@@ -54,6 +55,10 @@ import {
   resourceReport,
 } from '../../aot/compile.mts';
 import {bakeAssetPackBytes} from '../../assets/index.mts';
+import {resolveFontJobs} from '../../assets/font-config.mts';
+import {analyzeFontSizes} from '../../assets/font-sizes.mts';
+import type {FontJob} from '../../assets/bake-font.mts';
+import type {PackageResult} from '../../aot/compiler/package/assemble.mts';
 import type {Screen} from '../../aot/compiler/options.mts';
 
 /** A panel size, in pixels. */
@@ -107,6 +112,8 @@ const GOLDEN_TOLERANCE = 1;
 const EXE_SUFFIX = process.platform === 'win32' ? '.exe' : '';
 // The panel most scenarios run at.
 const PORTRAIT: Size = [240, 320];
+// A panel large text fits.
+const LARGE: Size = [1024, 600];
 // Opaque black, what a golden pixel's color is ORed into, since a PNG here keeps no alpha.
 const OPAQUE_BLACK = 0xff000000;
 // Magenta, marking a differing pixel in a diff frame.
@@ -136,6 +143,20 @@ const SCENARIOS: Scenario[] = [
   ]),
   {name: 'layout', file: fixture('layout'), screen: PORTRAIT},
   {name: 'text', file: fixture('text'), screen: PORTRAIT},
+  // Glyphs wider and taller than 255 px, then the press: a digit more in one text, other digits in both.
+  {
+    name: 'large-text',
+    file: fixture('large-text'),
+    screen: LARGE,
+    flowA: true,
+  },
+  {
+    name: 'large-text-pressed',
+    file: fixture('large-text'),
+    screen: LARGE,
+    taps: '500,300',
+    flowA: true,
+  },
   {name: 'strings', file: fixture('strings'), screen: PORTRAIT},
   // + twice to 22.5, then - to 22.25: halves that toFixed rounds up, in text, a local and the list.
   {
@@ -2617,6 +2638,14 @@ function diffFrames(
   return {differing, marks};
 }
 
+/** A compiled scenario's imported fonts, each at the sizes its text is drawn at. */
+const fontJobs = (packaged: PackageResult, directory: string): FontJob[] =>
+  packaged.fonts.flatMap(({family, importPath, sizes}) =>
+    importPath === null
+      ? []
+      : [{family, path: resolve(directory, importPath), sizes}],
+  );
+
 /**
  * Compiles a scenario to a package.
  *
@@ -2641,9 +2670,12 @@ async function compileScenario(
     name: image.name,
     path: resolve(sourceDirectory, image.importPath),
   }));
+  const fonts = fontJobs(packaged, sourceDirectory);
   const file = packPackage(
     packaged,
-    images.length ? bakeAssetPackBytes({images}) : undefined,
+    images.length || fonts.length
+      ? bakeAssetPackBytes({images, fonts})
+      : undefined,
   );
   const packagePath = join(BUILD_DIR, `${scenario.name}.erpkg`);
   writeFileSync(packagePath, file.bytes);
@@ -2666,6 +2698,7 @@ async function bundleScenario(
     `${scenario.name}${mocks ? '.mocks' : ''}.js`,
   );
   const fixtures = dirname(scenario.file);
+  const fonts = new Map<string, string>();
   await build({
     stdin: {
       contents:
@@ -2688,6 +2721,14 @@ async function bundleScenario(
       {
         name: 'app-files',
         setup(pluginBuild) {
+          pluginBuild.onLoad({filter: /\.ttf$/}, args => {
+            const family = basename(args.path, '.ttf');
+            fonts.set(family, args.path);
+            return {
+              contents: `module.exports = ${JSON.stringify(family)};`,
+              loader: 'js',
+            };
+          });
           // As the CLI does: the fixture package in fixtures/node_modules is a dependency.
           pluginBuild.onLoad({filter: /\.tsx?$/}, args =>
             args.path.startsWith(fixtures) &&
@@ -2699,6 +2740,16 @@ async function bundleScenario(
       },
     ],
   });
+  // The host loads the pack beside the bundle.
+  const packPath = `${bundlePath}.pack`;
+  rmSync(packPath, {force: true});
+  if (fonts.size) {
+    const {sizes} = analyzeFontSizes(readFileSync(bundlePath, 'utf8'));
+    writeFileSync(
+      packPath,
+      bakeAssetPackBytes({fonts: resolveFontJobs(fonts, {}, sizes)}),
+    );
+  }
   return bundlePath;
 }
 

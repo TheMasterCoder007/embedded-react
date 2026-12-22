@@ -545,6 +545,22 @@ static int clamp_u8(int value)
 }
 
 /**
+ * @brief Clamps an integer to the uint16_t range.
+ *
+ * @param[in] value  Value to clamp.
+ *
+ * @return value clamped to [0, 65535].
+ */
+static uint16_t clamp_u16(int32_t value)
+{
+    if (value < 0)
+    {
+        return 0;
+    }
+    return value > UINT16_MAX ? UINT16_MAX : (uint16_t)value;
+}
+
+/**
  * @brief Parses a CSS hex color body (the text after '#') into straight-alpha ARGB8888.
  *
  * Accepts #rgb, #rrggbb, and #rrggbbaa forms. Three- and six-digit forms imply full alpha.
@@ -1659,6 +1675,20 @@ static bool enum_from_slot(JSContext* ctx, JSValueConst value, PropId id, uint8_
         }                                                                                                              \
     } while (0)
 
+#define ER_U16(id, field)                                                                                              \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        JSValueConst _value = s_prop_slots[id];                                                                        \
+        if (!JS_IsUndefined(_value))                                                                                   \
+        {                                                                                                              \
+            int32_t _number;                                                                                           \
+            if (JS_ToInt32(ctx, &_number, _value) == 0)                                                                \
+            {                                                                                                          \
+                props.field = clamp_u16(_number);                                                                      \
+            }                                                                                                          \
+        }                                                                                                              \
+    } while (0)
+
 #define ER_F32(id, field)                                                                                              \
     do                                                                                                                 \
     {                                                                                                                  \
@@ -2441,7 +2471,7 @@ static void apply_props(JSContext* ctx, int32_t slot, JSValueConst object)
     props.text = text;
     props.font_family = font_family;
     ER_COL(PROP_COLOR, color);
-    ER_U8(PROP_FONT_SIZE, font_size);
+    ER_U16(PROP_FONT_SIZE, font_size);
     apply_font_weight(ctx, s_prop_slots[PROP_FONT_WEIGHT], &props);
     ER_ENUM(PROP_FONT_STYLE, font_style, map_font_style);
     ER_ENUM(PROP_TEXT_ALIGN, text_align, map_text_align);
@@ -2554,6 +2584,7 @@ static void apply_props(JSContext* ctx, int32_t slot, JSValueConst object)
 #undef ER_COL
 #undef ER_ENUM
 #undef ER_U8
+#undef ER_U16
 #undef ER_STR
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -3684,7 +3715,7 @@ ER_BRIDGE_MARSHAL_FN(js_set_text_spans)
             int32_t font_size = 0;
             if (JS_ToInt32(ctx, &font_size, value) == 0 && font_size > 0)
             {
-                span->font_size = (uint8_t)(font_size > UINT8_MAX ? UINT8_MAX : font_size);
+                span->font_size = clamp_u16(font_size);
             }
             JS_FreeValue(ctx, value);
         }
@@ -3984,7 +4015,7 @@ static JSValue js_set_keyboard_config(JSContext* ctx, JSValueConst this_val, int
     kbd_color(ctx, config_object, "labelColor", &config->label_color);
     config->font_family = kbd_intern_prop(ctx, config_object, "fontFamily");
     if (kbd_int(ctx, config_object, "fontSize", &number))
-        config->font_size_px = (uint8_t)number;
+        config->font_size_px = clamp_u16(number);
     if (kbd_int(ctx, config_object, "rowHeight", &number))
         config->row_height_px = (uint16_t)number;
     if (kbd_int(ctx, config_object, "keyGap", &number))

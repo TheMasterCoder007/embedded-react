@@ -92,6 +92,18 @@ static bool s_resize_refused;
 static const uint32_t* s_app;
 static size_t s_app_bytes;
 
+/** @brief A Flow A bundle's asset pack, "<app>.pack" beside it, or NULL when it has none. */
+static uint32_t* s_asset_pack;
+static size_t s_asset_pack_bytes;
+
+/** @brief Room for a path. */
+#define PATH_BYTES 1024
+
+/** @brief The fonts one app may import: a font at one size each. */
+#define APP_FONTS 8u
+static BitmapFont s_fonts[APP_FONTS];
+static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = APP_FONTS};
+
 /** @brief The firmware has no storage module. */
 static bool s_no_storage;
 
@@ -589,6 +601,7 @@ static int load_flow_b(void)
         .screen_height = (uint16_t)s_height,
         .natives = s_natives,
         .native_count = native_count(),
+        .fonts = &s_font_storage,
         .log = log_line,
     };
     ErbError error;
@@ -606,6 +619,11 @@ static int load_flow_b(void)
 static int load_flow_a(void)
 {
     er_runtime_set_wall_clock(WALL_CLOCK_MS);
+    if (s_asset_pack && !er_assets_load_pack(s_asset_pack, s_asset_pack_bytes))
+    {
+        fprintf(stderr, "the asset pack didn't load\n");
+        return EXIT_APP_FAILED;
+    }
     if (!er_runtime_load_source((const char*)s_app, s_app_bytes, "app.js"))
     {
         fprintf(stderr, "the bundle didn't load: %s\n", er_runtime_last_error());
@@ -723,6 +741,12 @@ int main(int argc, char** argv)
     }
     const size_t path_length = strlen(argv[4]);
     s_flow_a = path_length > 3 && strcmp(argv[4] + path_length - 3, ".js") == 0;
+    if (s_flow_a)
+    {
+        char pack_path[PATH_BYTES];
+        snprintf(pack_path, sizeof(pack_path), "%s.pack", argv[4]);
+        s_asset_pack = read_package(pack_path, &s_asset_pack_bytes);
+    }
     s_width = width;
     s_height = height;
     s_app = package;

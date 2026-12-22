@@ -192,7 +192,8 @@ typedef struct
 typedef struct
 {
     uint16_t row_height;
-    uint8_t grid_columns, key_gap, key_radius, font_size;
+    uint8_t grid_columns, key_gap, key_radius;
+    uint16_t font_size;      /**< One byte before minor 34. */
     uint32_t colors[5];      /**< Panel, key, active key, label and, since minor 23, pressed key. */
     uint16_t key_repeat[2];  /**< Delay and interval, since minor 24. */
     bool has_font_family;    /**< Since minor 26. */
@@ -717,7 +718,8 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
             tb_u8(buffer, keyboard->grid_columns);
             tb_u8(buffer, keyboard->key_gap);
             tb_u8(buffer, keyboard->key_radius);
-            tb_u8(buffer, keyboard->font_size);
+            const bool has_wide_font_size = package->minor >= ERB_FORMAT_MINOR_KEYBOARD_FONT_SIZE;
+            tb_u8(buffer, has_wide_font_size ? 0u : (uint8_t)keyboard->font_size);
             const int color_count = package->minor >= ERB_FORMAT_MINOR_KEY_PRESSED ? 5 : 4;
             for (int color = 0; color < color_count; color++)
                 tb_u32(buffer, keyboard->colors[color]);
@@ -731,6 +733,11 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
                 {
                     tb_u16(buffer, keyboard->has_font_family ? keyboard->font_family : ERB_NONE);
                     tb_u16(buffer, package->minor >= ERB_FORMAT_MINOR_KEYBOARD_SLIDE ? keyboard->slide_duration : 0);
+                    if (has_wide_font_size)
+                    {
+                        tb_u16(buffer, keyboard->font_size);
+                        tb_u16(buffer, 0u);
+                    }
                 }
                 for (uint32_t index = 0; index < keyboard->layout_count; index++)
                 {
@@ -1307,9 +1314,9 @@ static void tpkg_base(TPkg* package)
     package->debug_strings[0] = "App.jsx";
     package->debug_string_count = 1;
 
-    /* An ERPK v3 pack with one 1x1 ARGB image named "img": format byte, then a pad so the pixels sit at 32. */
+    /* An ERPK v4 pack with one 1x1 ARGB image named "img": format byte, then a pad so the pixels sit at 32. */
     static const uint8_t assets[] = {
-        'E', 'R', 'P', 'K', 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,    0,    3,    0,
+        'E', 'R', 'P', 'K', 4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,    0,    3,    0,
         'i', 'm', 'g', 1,   0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF,
     };
     memcpy(package->assets, assets, sizeof(assets));

@@ -290,7 +290,7 @@ void er_web_demo_scene(void)
     props_init(&props);
     props.text = "embedded-react";
     props.color = DEMO_TITLE_COLOR;
-    props.font_size = (uint8_t)title_size;
+    props.font_size = (uint16_t)title_size;
     props.font_weight = 0; /* normal: the built-in font measures bold with normal metrics, clipping the last glyph */
     props.text_align = ER_TEXT_ALIGN_CENTER;
     er_node_set_props(title, &props);
@@ -304,7 +304,7 @@ void er_web_demo_scene(void)
     snprintf(subtitle_text, sizeof subtitle_text, "%dx%d  -  WASM simulator", s_width, s_height);
     props.text = subtitle_text;
     props.color = DEMO_SUBTITLE_COLOR;
-    props.font_size = (uint8_t)subtitle_size;
+    props.font_size = (uint16_t)subtitle_size;
     props.margin_top = (int16_t)clampi(title_size / 2, 6, 14);
     props.text_align = ER_TEXT_ALIGN_CENTER;
     er_node_set_props(subtitle, &props);

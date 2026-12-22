@@ -39,7 +39,7 @@ DEBUG_FILE_FORMAT = 3
 ERB_DEBUG_MAGIC = 0x44425245
 ERB_DEBUG_VERSION = 5
 ER_DEBUG_MAGIC = 0x45445245
-ER_DEBUG_VERSION = 5
+ER_DEBUG_VERSION = 6
 
 NO_FUNCTION = 0xFFFF
 NO_TAG = 0xFFFF
@@ -335,7 +335,7 @@ NODE_PROPS = [
     ("TEXT_TEXT", "text", "string", "text"),
     ("TEXT_COLOR", "color", "color", "text"),
     ("TEXT_FONT_FAMILY", "fontFamily", "string", "text"),
-    ("TEXT_FONT_SIZE", "fontSize", "u8z", "text"),
+    ("TEXT_FONT_SIZE", "fontSize", "u16z", "text"),
     ("TEXT_FONT_WEIGHT", "fontWeight", (None, "bold"), "text"),
     ("TEXT_FONT_STYLE", "fontStyle", (None, "italic"), "text"),
     ("TEXT_TEXT_ALIGN", "textAlign", (None, "center", "right"), "text"),
@@ -352,7 +352,7 @@ NODE_PROPS = [
     ("INPUT_PLACEHOLDER", "placeholder", "text", "text_input"),
     ("INPUT_COLOR", "color", "color", "text_input"),
     ("INPUT_FONT_FAMILY", "fontFamily", "text", "text_input"),
-    ("INPUT_FONT_SIZE", "fontSize", "u8z", "text_input"),
+    ("INPUT_FONT_SIZE", "fontSize", "u16z", "text_input"),
     ("INPUT_BACKGROUND_COLOR", "backgroundColor", "color", "text_input"),
     ("INPUT_BORDER_COLOR", "borderColor", "color", "text_input"),
     ("INPUT_BORDER_WIDTH", "borderWidth", "i16z", "text_input"),
@@ -2654,8 +2654,8 @@ def prop_text(engine, kind, record, at):
     if kind in ("i16", "i16z"):
         value = unpack("h", record, at)
         return None if value == NO_LENGTH or (kind == "i16z" and value == 0) else str(value)
-    if kind in ("u8z", "bool", "opacity"):
-        value = record[at]
+    if kind in ("u8z", "u16z", "bool", "opacity"):
+        value = unpack("H", record, at) if kind == "u16z" else record[at]
         if kind == "opacity":
             return None if value == 255 else number_text(round(value / 255, 2))
         if value == 0:

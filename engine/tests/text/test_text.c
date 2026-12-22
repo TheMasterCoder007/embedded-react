@@ -806,5 +806,50 @@ int main(void)
             return fail("centered letter-spaced span was not placed at its drawn width");
     }
 
+    /* ---- A glyph larger than a byte's worth of pixels: its last row and column draw in place ---- */
+    {
+        enum
+        {
+            GLYPH_WIDTH = 300,
+            GLYPH_HEIGHT = 400,
+            ROW_BYTES = (GLYPH_WIDTH + 7) / 8
+        };
+        static uint8_t bitmap[ROW_BYTES * GLYPH_HEIGHT]; /* one pixel set: the bottom right one */
+        bitmap[sizeof(bitmap) - 1] = (uint8_t)(0x80U >> ((GLYPH_WIDTH - 1) & 7));
+        static const GlyphInfo glyphs[1] = {
+            {.width = GLYPH_WIDTH, .height = GLYPH_HEIGHT, .x_offset = 5, .y_offset = -200, .advance = 310}};
+        const BitmapFont large_font = {.bitmap = bitmap,
+                                       .glyphs = glyphs,
+                                       .first = 'A',
+                                       .last = 'A',
+                                       .pixel_size = 500,
+                                       .line_height = 605,
+                                       .baseline = 480,
+                                       .format = ERUI_FONT_FORMAT_1BIT};
+        ctx_reset(&test_context);
+        backend.context = &test_context;
+        embedded_renderer_set_backend(&backend);
+        er_font_register("Large", &large_font);
+
+        er_text_measure("A", 500, "Large", 0, 0, &width, &height);
+        if (width != 310 || height != 605)
+            return fail("a 500 px font did not measure at its own metrics");
+        er_text_measure("A", 9000, "Large", 0, 0, &width, &height);
+        if (width != 310 || height != 605)
+            return fail("a size past the maximum did not measure as the maximum");
+
+        memset(&params, 0, sizeof(params));
+        params.text = "A";
+        params.clip = (ERRect){0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
+        params.color = 0xFFFFFFFFU;
+        params.font_size = 500;
+        params.font_family = "Large";
+        er_text_render(&params);
+        if (test_context.pixels_drawn != 1 || test_context.min_x != 5 + GLYPH_WIDTH - 1
+            || test_context.min_y != GLYPH_HEIGHT - 200 - 1)
+            return fail("a large glyph's last pixel was not drawn in place");
+        er_font_clear();
+    }
+
     return EXIT_SUCCESS;
 }

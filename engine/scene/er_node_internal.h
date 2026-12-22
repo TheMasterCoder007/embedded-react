@@ -249,7 +249,7 @@ typedef struct
     const char* text;        /**< The caller's string, read in place; never NULL. */
     const char* font_family; /**< The caller's string, read in place; never NULL. */
     uint32_t color;          /**< ARGB8888. */
-    uint8_t font_size;
+    uint16_t font_size;
     uint8_t font_weight; /**< 0 = normal, 1 = bold. */
     uint8_t font_style;  /**< ERFontStyle — 0 = normal, 1 = italic. */
     uint8_t text_align;  /**< ERTextAlign. */
@@ -345,7 +345,7 @@ typedef struct
     int16_t border_radius;
     uint8_t opacity;
     uint32_t color; /**< Text color. */
-    uint8_t font_size;
+    uint16_t font_size;
     char font_family[ER_FONT_FAMILY_MAX + 1];
     char placeholder[ER_PLACEHOLDER_MAX + 1];
     uint32_t placeholder_color;

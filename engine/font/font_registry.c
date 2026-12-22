@@ -66,7 +66,7 @@ static bool s_initialised = false;
  *
  * @return Pointer to the best-matching BitmapFont.
  */
-static const BitmapFont* pick_closest(const BitmapFont* const* candidates, size_t count, uint8_t target_pixels)
+static const BitmapFont* pick_closest(const BitmapFont* const* candidates, size_t count, uint16_t target_pixels)
 {
     const BitmapFont* best = candidates[0];
     int best_distance = abs((int)target_pixels - (int)best->pixel_size);
@@ -150,7 +150,7 @@ bool font_registry_add(const char* name, const BitmapFont* font)
     return true;
 }
 
-const BitmapFont* font_registry_get_exact(const char* name, uint8_t pixel_size)
+const BitmapFont* font_registry_get_exact(const char* name, uint16_t pixel_size)
 {
     if (!s_initialised || !name || name[0] == '\0')
         return NULL;
@@ -171,7 +171,7 @@ const BitmapFont* font_registry_get_exact(const char* name, uint8_t pixel_size)
     return NULL;
 }
 
-const BitmapFont* font_registry_get(const char* name, uint8_t pixel_size)
+const BitmapFont* font_registry_get(const char* name, uint16_t pixel_size)
 {
     if (pixel_size == 0U)
         pixel_size = FONT_DEFAULT_PIXEL_SIZE;

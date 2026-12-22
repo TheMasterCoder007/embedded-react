@@ -3015,9 +3015,9 @@ static size_t utf8_next(const char* text, size_t offset)
  * @param[out] dot_size   Receives the dot's diameter.
  * @param[out] dot_gap    Receives the gap between two dots.
  */
-static void masked_dot_metrics(uint8_t font_size, int* dot_size, int* dot_gap)
+static void masked_dot_metrics(uint16_t font_size, int* dot_size, int* dot_gap)
 {
-    const uint8_t size = er_text_clamp_font_size(font_size);
+    const uint16_t size = er_text_clamp_font_size(font_size);
     *dot_size = (size * 3 + 4) / 8; /* 6 px at 16 px */
     *dot_gap = (size / 4 > 2) ? size / 4 : 2;
 }
@@ -3032,7 +3032,7 @@ static void masked_dot_metrics(uint8_t font_size, int* dot_size, int* dot_gap)
  */
 static void paint_masked_text(const char* text, const ERTextRenderParams* params)
 {
-    const uint8_t size = er_text_clamp_font_size(params->font_size);
+    const uint16_t size = er_text_clamp_font_size(params->font_size);
     int line_height = 0;
     er_text_measure("", size, params->font_family, 0, 0, NULL, &line_height);
     int dot_size = 0;
@@ -3879,7 +3879,7 @@ bool er_text_input_drag(ERNode* node, int delta_y)
 static int input_cursor_x(const ERNode* node, size_t offset)
 {
     const ERTextInputProps* input_props = &node->props.text_input;
-    const uint8_t font_size = input_props->font_size ? input_props->font_size : ER_INPUT_FONT_SIZE;
+    const uint16_t font_size = input_props->font_size ? input_props->font_size : ER_INPUT_FONT_SIZE;
     if (input_props->secure)
     {
         int dot_size = 0;
@@ -7140,7 +7140,7 @@ static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
             for (; label_size > ER_KEYBOARD_RETURN_FONT_SIZE_MIN; label_size--)
             {
                 int label_width = 0;
-                er_text_measure(label, (uint8_t)label_size, params.font_family, 0, 0, &label_width, NULL);
+                er_text_measure(label, (uint16_t)label_size, params.font_family, 0, 0, &label_width, NULL);
                 if (label_width <= hit->width)
                     break;
             }

@@ -26,10 +26,10 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 export const FORMAT_MAJOR = 1;
-export const FORMAT_MINOR = 33;
+export const FORMAT_MINOR = 34;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
-export const ENGINE_ABI = 12;
+export const ENGINE_ABI = 13;
 
 export const PACKAGE_TAG = 'erb';
 
@@ -71,7 +71,7 @@ export const TAPE_HEADER_SIZE = 16;
 export const PAINT_SIZE = 24;
 export const GRADIENT_SIZE = 24;
 export const STOP_SIZE = 8;
-export const KEYBOARD_HEADER_SIZE = 44;
+export const KEYBOARD_HEADER_SIZE = 48;
 export const KEYBOARD_GROUP_SIZE = 4;
 export const KEYBOARD_KEY_SIZE = 20;
 
@@ -611,7 +611,7 @@ const PROPS_IN_ORDER: [field: string, kind: PropKindName, max?: number][] = [
   ['text', 'string'],
   ['font_family', 'string'],
   ['color', 'color'],
-  ['font_size', 'u8'],
+  ['font_size', 'u16'],
   ['font_weight', 'enum', 1],
   ['font_style', 'enum', 1],
   ['text_align', 'enum', 2],
@@ -705,7 +705,7 @@ export const MAX_SPANS = 4;
 /** A span's fields, in its ids. */
 const SPAN_FIELDS: [field: string, kind: PropKindName][] = [
   ['color', 'color'],
-  ['font_size', 'u8'],
+  ['font_size', 'u16'],
   ['font_weight', 'u8'],
   ['font_style', 'u8'],
   ['text_decoration', 'u8'],

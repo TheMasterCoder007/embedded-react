@@ -107,6 +107,7 @@ import type {
   PanelProgram,
 } from './compiler/package/assemble.mts';
 import type {LayoutCheck} from './compiler/package/checks.mts';
+import type {Locate} from '../assets/bundle-positions.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Constants
@@ -344,10 +345,11 @@ if (
 
   // Compile the app, reading its files and baking its .svg imports first so the compile itself stays pure (no I/O).
   let text: string;
+  let locate: Locate;
   let result: PackageResult;
   try {
     const app = await readApp(appPath);
-    text = app.text;
+    ({text, locate} = app);
     result = compilePackage(app.source, demo, {
       ...app.options,
       screen: screens?.[0],
@@ -373,6 +375,7 @@ if (
       text,
       resolve(demosDirectory, demo),
       assetsConfig,
+      locate,
     ));
   } catch (error: any) {
     console.error(error?.message || String(error));

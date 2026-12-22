@@ -32,6 +32,7 @@ import {
 } from '../assets/font-sizes.mts';
 import {BUILTIN_FAMILY, warnMissingGlyphs} from '../assets/glyph-coverage.mts';
 import type {FontJob} from '../assets/bake-font.mts';
+import type {Locate} from '../assets/bundle-positions.mts';
 import type {ImageJob} from '../assets/bake-image.mts';
 import type {AssetsConfig} from '../assets/font-config.mts';
 import type {PackageResult} from './compiler/package/assemble.mts';
@@ -67,6 +68,7 @@ const MAX_FAMILIES = 8;
  * @param source  The app's source, which the glyph check reads.
  * @param appDirectory  The directory the app's imports are relative to.
  * @param assetsConfig  The app's assets.config.js.
+ * @param locate  Names the file and line a position in `source` stands for.
  *
  * @returns The pack, and what went into it.
  */
@@ -75,6 +77,7 @@ export function bakePackageAssets(
   source: string,
   appDirectory: string,
   assetsConfig: AssetsConfig = {},
+  locate?: Locate,
 ): PackageAssets {
   const imageJobs: ImageJob[] = result.images.map(image => ({
     name: image.name,
@@ -90,7 +93,7 @@ export function bakePackageAssets(
   }
 
   // A size state drives isn't known to the compiler, so such a family takes every size the source names too.
-  const used = analyzeFontSizes(source);
+  const used = analyzeFontSizes(source, locate);
   const usedBy = new Map<string, number[]>();
   const fontJobs: FontJob[] = [];
   for (const font of result.fonts) {
@@ -138,7 +141,7 @@ export function bakePackageAssets(
     withBuiltin: usedBy.has(BUILTIN_FAMILY),
   });
   warnFontSizes({
-    used: {sizes: [], dynamic: used.dynamic},
+    used: {...used, sizes: []},
     fonts: bakedFonts,
     usedBy,
   });

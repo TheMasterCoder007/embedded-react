@@ -970,6 +970,11 @@ static void test_keyboard(void)
     keyboard();
     base()->minor = ERB_FORMAT_MINOR_KEY_LOOK - 1u;
     EXPECT(ERB_OK, "a keyboard from before a key's own look");
+    keyboard()->font_size = 250u;
+    base()->minor = ERB_FORMAT_MINOR_KEYBOARD_FONT_SIZE - 1u;
+    EXPECT(ERB_OK, "a keyboard from before a 16-bit label size");
+    keyboard()->font_size = 500u;
+    EXPECT(ERB_OK, "a keyboard with labels past 255 px");
     TKeyboard* layout = keyboard();
     layout->has_font_family = true;
     layout->font_family = STRING_ON;
@@ -2047,9 +2052,10 @@ static void test_assets(void)
     EXPECT(ERB_ERROR_ASSETS, "a truncated asset pack");
     base()->assets[4] = 9u;
     EXPECT(ERB_ERROR_ASSETS, "an asset pack of an unknown version");
-    /* A font, with no room for it. The pack is 36 bytes, so one byte of padding puts its glyph table on a word. */
+    /* A font, with no room for it. The pack is 36 bytes, so two bytes of padding put its glyph table on a word. */
     static const uint8_t font[] = {
-        1, 0, 'f', 16, 18, 14, 1, 'A', 0, 'A', 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0xFF,
+        1, 0, 'f', 16, 0, 18, 0, 14, 0, 1, 'A', 0, 'A', 0, 1, 0, 0, 0, 1, 0,    0,
+        0, 0, 0,   0,  0, 0,  0, 1,  0, 1, 0,   0, 0,   0, 0, 1, 0, 0, 0, 0xFF,
     };
     base();
     s_package_spec.assets[TEST_FONT_COUNT_AT] = 1u;
@@ -2077,12 +2083,12 @@ static void test_assets(void)
 typedef struct
 {
     const char* family;
-    uint8_t pixel_size;
+    uint16_t pixel_size;
     uint8_t format;
     uint16_t first;
     uint16_t last;
     uint16_t glyph_count;
-    uint8_t glyph_width;
+    uint16_t glyph_width;
     uint32_t bitmap_offset;
     uint32_t bitmap_length;
     uint16_t extras_count;
@@ -2090,7 +2096,7 @@ typedef struct
 } TestFont;
 
 /** @brief A font that passes every check: 'A' only, one 1-bit pixel. */
-static TestFont good_font(const char* family, uint8_t pixel_size)
+static TestFont good_font(const char* family, uint16_t pixel_size)
 {
     return (TestFont){family, pixel_size, ERUI_FONT_FORMAT_1BIT, 'A', 'A', 1u, 1u, 0u, 1u, 0u, {0u, 0u}};
 }
@@ -2115,14 +2121,12 @@ static void put_u32(uint32_t value)
 static void put_glyph(const TestFont* font)
 {
     put_u32(font->bitmap_offset);
-    put_u8(font->glyph_width);
-    put_u8(1u); /* height */
-    put_u8(0u);
-    put_u8(0u);
-    put_u8(font->glyph_width); /* advance */
-    put_u8(0u);
-    put_u8(0u);
-    put_u8(0u);
+    put_u16(font->glyph_width);
+    put_u16(1u); /* height */
+    put_u16(0u);
+    put_u16(0u);
+    put_u16(font->glyph_width); /* advance */
+    put_u16(0u);
 }
 
 /** @brief Appends @p font to the baseline pack and counts it in the pack's header. */
@@ -2133,9 +2137,9 @@ static void add_font(const TestFont* font)
     put_u16((uint32_t)name_length);
     memcpy(s_package_spec.assets + s_package_spec.assets_length, font->family, name_length);
     s_package_spec.assets_length += (uint32_t)name_length;
-    put_u8(font->pixel_size);
-    put_u8(font->pixel_size + 2u); /* line height */
-    put_u8(font->pixel_size - 2u); /* baseline */
+    put_u16(font->pixel_size);
+    put_u16(font->pixel_size + 2u); /* line height */
+    put_u16(font->pixel_size - 2u); /* baseline */
     put_u8(font->format);
     put_u16(font->first);
     put_u16(font->last);
@@ -2263,6 +2267,12 @@ static void test_fonts(void)
     expect_font(&font, ERB_ERROR_ASSETS, "extra glyphs out of codepoint order", __LINE__);
     font.extra_codepoints[1] = 400u;
     expect_font(&font, ERB_OK, "extra glyphs in order", __LINE__);
+    font = good_font("f", 500u);
+    font.glyph_width = 300u;
+    font.bitmap_length = 38u; /* 300 pixels at 1 bit */
+    expect_font(&font, ERB_OK, "a 500 px font with a glyph wider than a byte holds", __LINE__);
+    font.bitmap_length = 37u;
+    expect_font(&font, ERB_ERROR_ASSETS, "a wide glyph that runs past its font's bitmap", __LINE__);
 
     ERPoolLimits limits;
     er_pool_limits(&limits);
@@ -2303,11 +2313,11 @@ static void test_fonts(void)
     give_font_storage();
     for (uint32_t size_index = 0; size_index < limits.font_sizes; size_index++)
     {
-        font = good_font("f", (uint8_t)(8u + size_index));
+        font = good_font("f", (uint16_t)(8u + size_index));
         add_font(&font);
     }
     EXPECT(ERB_OK, "as many sizes of one family as the registry holds");
-    font = good_font("f", (uint8_t)(8u + limits.font_sizes));
+    font = good_font("f", (uint16_t)(8u + limits.font_sizes));
     add_font(&font);
     EXPECT(ERB_ERROR_ASSETS, "one size more than the registry holds");
 }

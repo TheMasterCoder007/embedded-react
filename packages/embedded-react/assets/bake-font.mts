@@ -26,6 +26,7 @@
 //   bpp 8 → 1 byte/px, raw coverage
 import fs from 'node:fs';
 import opentype from 'opentype.js';
+import {FONT_SIZE_MAX} from './font-limits.mts';
 import {rasterize} from './rasterize.mts';
 
 /** Codepoints as a config spells them: a number, the characters themselves, or a list of either. */
@@ -74,7 +75,7 @@ export interface BakedFontSize {
   bpp: number;
   dense: GlyphInfo[];
   extras: ExtraGlyph[];
-  bitmap: number[];
+  bitmap: Uint8Array;
 }
 
 /** A baked font, ready for the emitters. */
@@ -93,7 +94,6 @@ const MAX_CODEPOINT = 0x10ffff;
 const SUPPORTED_BPP = [1, 2, 4, 8];
 const DEFAULT_BPP = 4;
 const BITS_PER_BYTE = 8;
-const UINT8_MAX = 255;
 const COVERAGE_MAX = 255;
 const COVERAGE_THRESHOLD_1BPP = 128;
 const SUPERSAMPLE = 4;
@@ -252,16 +252,12 @@ function packCoverage(
   width: number,
   height: number,
   bpp: number,
-): number[] {
-  const packed: number[] = [];
-  if (bpp === BITS_PER_BYTE) {
-    for (let pixel = 0; pixel < width * height; pixel++)
-      packed.push(coverage[pixel]);
-    return packed;
-  }
+): Uint8Array {
+  if (bpp === BITS_PER_BYTE) return coverage;
   const maxLevel = (1 << bpp) - 1;
   const pixelsPerByte = BITS_PER_BYTE / bpp;
   const rowBytes = Math.ceil(width / pixelsPerByte);
+  const packed = new Uint8Array(rowBytes * height);
   for (let row = 0; row < height; row++) {
     for (let byteIndex = 0; byteIndex < rowBytes; byteIndex++) {
       let byte = 0;
@@ -277,7 +273,7 @@ function packCoverage(
             : Math.round((sample * maxLevel) / COVERAGE_MAX);
         byte |= level << (BITS_PER_BYTE - bpp - slot * bpp); // first pixel in the high bits
       }
-      packed.push(byte);
+      packed[row * rowBytes + byteIndex] = byte;
     }
   }
   return packed;
@@ -295,7 +291,7 @@ function bakeGlyph(
   baseline: number,
   scale: number,
   bpp: number,
-): {glyph: GlyphInfo; bytes: number[]} | null {
+): {glyph: GlyphInfo; bytes: Uint8Array} | null {
   if (
     font.charToGlyphIndex(String.fromCodePoint(codepoint)) === 0 &&
     codepoint !== SPACE_CODEPOINT
@@ -313,23 +309,18 @@ function bakeGlyph(
     steps,
   });
 
-  if (raster.width > UINT8_MAX || raster.height > UINT8_MAX) {
-    throw new Error(
-      `glyph U+${codepoint.toString(16)} is ${raster.width}x${raster.height}px — exceeds the uint8 glyph limit`,
-    );
-  }
   const glyphRecord: GlyphInfo = {
     bitmapOffset: 0, // filled in by the caller once the running offset is known
     width: raster.width,
     height: raster.height,
     xOffset: raster.xOffset,
     yOffset: raster.yOffset,
-    advance: Math.min(advance, UINT8_MAX),
+    advance,
   };
   const bytes =
     raster.width > 0 && raster.height > 0
       ? packCoverage(raster.coverage, raster.width, raster.height, bpp)
-      : [];
+      : new Uint8Array(0);
   return {glyph: glyphRecord, bytes};
 }
 
@@ -349,6 +340,11 @@ export function bakeFont({
 }: FontJob): BakedFont {
   if (!SUPPORTED_BPP.includes(bpp))
     throw new Error(`bpp must be 1, 2, 4, or 8 (got ${bpp})`);
+  const oversized = sizes.find(size => size > FONT_SIZE_MAX);
+  if (oversized !== undefined)
+    throw new Error(
+      `font "${family}" can't be baked at ${oversized}px: the largest font size is ${FONT_SIZE_MAX}px`,
+    );
   const font = opentype.parse(fs.readFileSync(path).buffer);
   const extraCodepoints = resolveExtras(glyphs, extraGlyphs);
 
@@ -358,7 +354,15 @@ export function bakeFont({
     const baseline = Math.round(font.ascender * scale);
     const lineHeight = baseline + Math.round(-font.descender * scale);
 
-    const bitmap: number[] = [];
+    const bitmaps: Uint8Array[] = [];
+    let bitmapLength = 0;
+    /** Adds a glyph's bytes to the bitmap and points the glyph at them. */
+    const append = (glyph: GlyphInfo, bytes: Uint8Array): GlyphInfo => {
+      glyph.bitmapOffset = bytes.length > 0 ? bitmapLength : 0;
+      bitmaps.push(bytes);
+      bitmapLength += bytes.length;
+      return glyph;
+    };
     const dense: GlyphInfo[] = [];
     for (let codepoint = ASCII_FIRST; codepoint <= ASCII_LAST; codepoint++) {
       const bakedGlyph = bakeGlyph(
@@ -377,12 +381,9 @@ export function bakeFont({
           yOffset: 0,
           advance: Math.round(pixelSize / 2),
         },
-        bytes: [],
+        bytes: new Uint8Array(0),
       };
-      bakedGlyph.glyph.bitmapOffset =
-        bakedGlyph.bytes.length > 0 ? bitmap.length : 0;
-      bitmap.push(...bakedGlyph.bytes);
-      dense.push(bakedGlyph.glyph);
+      dense.push(append(bakedGlyph.glyph, bakedGlyph.bytes));
     }
 
     const extras: ExtraGlyph[] = [];
@@ -396,22 +397,22 @@ export function bakeFont({
         bpp,
       );
       if (!bakedGlyph) continue; // font has no such glyph
-      bakedGlyph.glyph.bitmapOffset =
-        bakedGlyph.bytes.length > 0 ? bitmap.length : 0;
-      bitmap.push(...bakedGlyph.bytes);
-      extras.push({codepoint, info: bakedGlyph.glyph});
+      extras.push({
+        codepoint,
+        info: append(bakedGlyph.glyph, bakedGlyph.bytes),
+      });
     }
 
     bakedSizes.push({
       pixelSize,
-      lineHeight: Math.min(lineHeight, UINT8_MAX),
-      baseline: Math.min(baseline, UINT8_MAX),
+      lineHeight,
+      baseline,
       first: ASCII_FIRST,
       last: ASCII_LAST,
       bpp,
       dense,
       extras,
-      bitmap,
+      bitmap: Buffer.concat(bitmaps),
     });
   }
   return {family, path, sizes: bakedSizes};

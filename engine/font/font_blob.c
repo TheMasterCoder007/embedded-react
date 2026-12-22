@@ -183,9 +183,9 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
 
     const uint8_t first = blob[FONT_BLOB_FIRST_AT];
     const uint8_t last = blob[FONT_BLOB_LAST_AT];
-    const uint8_t pixel_size = blob[FONT_BLOB_PIXEL_SIZE_AT];
-    const uint8_t line_height = blob[FONT_BLOB_LINE_HEIGHT_AT];
-    const uint8_t baseline = blob[FONT_BLOB_BASELINE_AT];
+    const uint16_t pixel_size = read_u16_le(&blob[FONT_BLOB_PIXEL_SIZE_AT]);
+    const uint16_t line_height = read_u16_le(&blob[FONT_BLOB_LINE_HEIGHT_AT]);
+    const uint16_t baseline = read_u16_le(&blob[FONT_BLOB_BASELINE_AT]);
     const uint8_t format = blob[FONT_BLOB_FORMAT_AT];
     const uint16_t glyph_count = read_u16_le(&blob[FONT_BLOB_GLYPH_COUNT_AT]);
     const uint32_t bitmap_size = read_u32_le(&blob[FONT_BLOB_BITMAP_SIZE_AT]);
@@ -193,13 +193,10 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
     if (last < first || glyph_count != (uint16_t)(last - first + 1U))
         return FONT_BLOB_ERR_BAD_RANGE;
 
-    /* Wire format packs each GlyphInfo as 8 bytes (bitmap_offset as uint16_t, no padding).
-     * The in-memory GlyphInfo uses uint32_t for bitmap_offset + 3 pad bytes = 12 bytes.
-     * Parse field-by-field, zero-extending the 2-byte wire offset to 4 bytes and zeroing pad. */
     const uint32_t glyph_wire_bytes = (uint32_t)glyph_count * FONT_BLOB_GLYPH_BYTES;
     const uint32_t glyph_mem_bytes = (uint32_t)glyph_count * sizeof(GlyphInfo);
-    const uint32_t expected_size = FONT_BLOB_HEADER_SIZE + glyph_wire_bytes + bitmap_size;
-    if (blob_size < expected_size)
+    const uint32_t tables_size = FONT_BLOB_HEADER_SIZE + glyph_wire_bytes;
+    if (blob_size < tables_size || blob_size - tables_size < bitmap_size)
         return FONT_BLOB_ERR_SIZE_MISMATCH;
 
     /* Reuse path: when re-registering the same (family, size) and the new blob fits within
@@ -242,13 +239,13 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
         for (uint16_t glyph_index = 0; glyph_index < glyph_count;
              glyph_index++, wire_glyph += FONT_BLOB_GLYPH_BYTES, glyph++)
         {
-            glyph->bitmap_offset = read_u16_le(wire_glyph);
-            glyph->width = wire_glyph[FONT_BLOB_GLYPH_WIDTH_AT];
-            glyph->height = wire_glyph[FONT_BLOB_GLYPH_HEIGHT_AT];
-            glyph->x_offset = (int8_t)wire_glyph[FONT_BLOB_GLYPH_X_OFFSET_AT];
-            glyph->y_offset = (int8_t)wire_glyph[FONT_BLOB_GLYPH_Y_OFFSET_AT];
-            glyph->advance = wire_glyph[FONT_BLOB_GLYPH_ADVANCE_AT];
-            glyph->_pad[0] = glyph->_pad[1] = glyph->_pad[2] = 0;
+            glyph->bitmap_offset = read_u32_le(wire_glyph);
+            glyph->width = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_WIDTH_AT]);
+            glyph->height = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_HEIGHT_AT]);
+            glyph->x_offset = (int16_t)read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_X_OFFSET_AT]);
+            glyph->y_offset = (int16_t)read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_Y_OFFSET_AT]);
+            glyph->advance = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_ADVANCE_AT]);
+            glyph->reserved = 0;
         }
     }
     if (bitmap_size > 0U)

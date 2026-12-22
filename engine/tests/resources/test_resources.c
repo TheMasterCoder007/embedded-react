@@ -68,7 +68,7 @@ static void put_u32_le(uint8_t* destination, uint32_t value)
 /**
  * @brief Builds a minimal valid FONT wire-format blob into destination.
  *
- * Produces a single-glyph (or multi-glyph) version-2 font with a solid bitmap so the blob
+ * Produces a single-glyph (or multi-glyph) font with a solid bitmap so the blob
  * passes font_blob_register()'s validation. The total size is returned via out_size.
  *
  * @param[out] destination  Destination buffer (must be large enough).
@@ -77,7 +77,7 @@ static void put_u32_le(uint8_t* destination, uint32_t value)
  * @param[in]  pixel_size   Nominal pixel size.
  * @param[out] out_size     Receives the total blob size in bytes.
  */
-static void build_blob(uint8_t* destination, uint8_t first, uint8_t last, uint8_t pixel_size, uint32_t* out_size)
+static void build_blob(uint8_t* destination, uint8_t first, uint8_t last, uint16_t pixel_size, uint32_t* out_size)
 {
     const uint16_t glyph_count = (uint16_t)(last - first + 1U);
     const uint32_t bitmap_size = 4U;
@@ -89,9 +89,9 @@ static void build_blob(uint8_t* destination, uint8_t first, uint8_t last, uint8_
     destination[FONT_BLOB_VERSION_AT] = FONT_BLOB_VERSION;
     destination[FONT_BLOB_FIRST_AT] = first;
     destination[FONT_BLOB_LAST_AT] = last;
-    destination[FONT_BLOB_PIXEL_SIZE_AT] = pixel_size;
-    destination[FONT_BLOB_LINE_HEIGHT_AT] = 18U;
-    destination[FONT_BLOB_BASELINE_AT] = 14U;
+    put_u16_le(&destination[FONT_BLOB_PIXEL_SIZE_AT], pixel_size);
+    put_u16_le(&destination[FONT_BLOB_LINE_HEIGHT_AT], (uint16_t)(pixel_size + 2U));
+    put_u16_le(&destination[FONT_BLOB_BASELINE_AT], (uint16_t)(pixel_size - 2U));
     destination[FONT_BLOB_FORMAT_AT] = 0U;
     put_u16_le(&destination[FONT_BLOB_GLYPH_COUNT_AT], glyph_count);
     put_u32_le(&destination[FONT_BLOB_BITMAP_SIZE_AT], bitmap_size);
@@ -99,13 +99,13 @@ static void build_blob(uint8_t* destination, uint8_t first, uint8_t last, uint8_
     uint8_t* glyph_record = &destination[FONT_BLOB_HEADER_SIZE];
     for (uint16_t glyph_index = 0; glyph_index < glyph_count; glyph_index++)
     {
-        put_u16_le(&glyph_record[0], 0U); /* bitmap_offset */
-        glyph_record[FONT_BLOB_GLYPH_WIDTH_AT] = 2U;
-        glyph_record[FONT_BLOB_GLYPH_HEIGHT_AT] = 2U;
-        glyph_record[FONT_BLOB_GLYPH_X_OFFSET_AT] = 0U;
-        glyph_record[FONT_BLOB_GLYPH_Y_OFFSET_AT] = 0U;
-        glyph_record[FONT_BLOB_GLYPH_ADVANCE_AT] = 3U;
-        glyph_record[7] = 0U; /* unused */
+        put_u32_le(&glyph_record[0], 0U); /* bitmap_offset */
+        put_u16_le(&glyph_record[FONT_BLOB_GLYPH_WIDTH_AT], 2U);
+        put_u16_le(&glyph_record[FONT_BLOB_GLYPH_HEIGHT_AT], 2U);
+        put_u16_le(&glyph_record[FONT_BLOB_GLYPH_X_OFFSET_AT], 0U);
+        put_u16_le(&glyph_record[FONT_BLOB_GLYPH_Y_OFFSET_AT], 0U);
+        put_u16_le(&glyph_record[FONT_BLOB_GLYPH_ADVANCE_AT], (uint16_t)(pixel_size / 2U));
+        put_u16_le(&glyph_record[FONT_BLOB_GLYPH_ADVANCE_AT + 2U], 0U); /* reserved */
         glyph_record += FONT_BLOB_GLYPH_BYTES;
     }
     for (uint32_t byte_index = 0; byte_index < bitmap_size; byte_index++)
@@ -332,8 +332,8 @@ static int test_font_blob_reuse(void)
     font_registry_init();
     font_blob_init(0U);
 
-    /* Large enough for the biggest blob built below: 17 header + 49*8 glyph + 4 bitmap = 413. */
-    uint8_t blob[512];
+    /* Large enough for the biggest blob built below: 20 header + 49*16 glyph + 4 bitmap = 808. */
+    uint8_t blob[1024];
     uint32_t size = 0;
     build_blob(blob, 32U, 33U, 16U, &size); /* 2 glyphs at size 16 */
 
@@ -365,6 +365,15 @@ static int test_font_blob_reuse(void)
     CHECK(font_blob_register("ReuseFont", blob, big_size) == FONT_BLOB_OK, "blob: larger re-register succeeds");
     CHECK(font_blob_used_bytes() > used1, "blob: larger re-register allocates fresh bytes");
     CHECK(font_registry_get_exact("ReuseFont", 16U) != NULL, "blob: font retrievable after fresh alloc");
+
+    /* A size and its metrics past what a byte holds. */
+    uint32_t large_size = 0;
+    build_blob(blob, 32U, 33U, 500U, &large_size);
+    CHECK(font_blob_register("ReuseFont", blob, large_size) == FONT_BLOB_OK, "blob: a 500 px font registers");
+    const BitmapFont* large_font = font_registry_get_exact("ReuseFont", 500U);
+    CHECK(large_font != NULL && large_font->line_height == 502U && large_font->baseline == 498U
+              && large_font->glyphs[1].advance == 250U,
+          "blob: a 500 px font keeps its metrics");
 
     return s_fail;
 }

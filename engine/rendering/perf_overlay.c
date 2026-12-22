@@ -67,7 +67,7 @@ static void draw_line(const ERRect* panel, const char* line, int line_index, int
     params.clip.width = panel->width - ER_PERF_PADDING * 2;
     params.clip.height = line_height;
     params.color = ER_PERF_FOREGROUND;
-    params.font_size = (uint8_t)ER_PERF_FONT_SIZE;
+    params.font_size = (uint16_t)ER_PERF_FONT_SIZE;
     params.font_family = NULL;
     er_text_render(&params);
 }
@@ -222,7 +222,7 @@ void er_perf_overlay_draw(int screen_width,
         }
         int width = 0;
         int height = 0;
-        er_text_measure(lines[line_index], (uint8_t)ER_PERF_FONT_SIZE, NULL, 0, 0, &width, &height);
+        er_text_measure(lines[line_index], (uint16_t)ER_PERF_FONT_SIZE, NULL, 0, 0, &width, &height);
         if (width > max_width)
         {
             max_width = width;
