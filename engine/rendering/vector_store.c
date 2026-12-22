@@ -38,7 +38,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /* ERUI_MAX_VECTOR_NODES is in vector.h, since the edge cache sizes by it too.
- * ERUI_MAX_VECTOR_TAPE / _PAINTS_MAX / _GRADS_MAX are declared in er_scene.h (via vector.h): callers
+ * ERUI_MAX_VECTOR_TAPE / _PAINTS / _GRADIENTS are declared in er_scene.h (via vector.h): callers
  * marshal into them, so they are published rather than private to this pool. */
 
 /*----------------------------------------------------------------------------------------------------------------------
