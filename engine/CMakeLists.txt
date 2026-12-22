@@ -57,6 +57,7 @@ set(EMBEDDED_REACT_SOURCES
 # The consumer picks a profile (include/er_pools.h) and any pool overrides from their own project build, e.g. in
 # the app's CMakeLists.txt:
 #     idf_build_set_property(COMPILE_DEFINITIONS "ERUI_PROFILE_MCU_PSRAM=1;ERUI_MAX_NODES=256" APPEND)
+# and the built-in font sizes past 16 px the same way, e.g. ERUI_FONT_INTER_24=1.
 # libm is part of the IDF toolchain, so no extra link is needed here.
 # ---------------------------------------------------------------------------
 if (ESP_PLATFORM)
@@ -98,6 +99,17 @@ option(ERUI_GRADIENT_CONIC "Enable conic/angular vector gradients (requires ERUI
 option(ERUI_ONSCREEN_KEYBOARD "Built-in on-screen software keyboard for TextInput (touch-only devices)" OFF)
 option(ERUI_LAYOUT_VERIFY "Tests: check every subtree layout pass against a whole one, and stop on a difference" OFF)
 option(ERUI_PERF_STATS "Force-enable per-frame timing split + resource counters (otherwise follows ER_PERF_OVERLAY)" OFF)
+
+# Built-in font sizes, one option each. Text at a size that is not built draws at the nearest one that is.
+set(ERUI_FONT_INTER_SIZES 8 10 12 14 16 18 20 22 24 26 28 30 32 34 36 38 40 42 44 46 48)
+foreach (size IN LISTS ERUI_FONT_INTER_SIZES)
+    if (size EQUAL 16)
+        set(size_default ON)
+    else ()
+        set(size_default OFF)
+    endif ()
+    option(ERUI_FONT_INTER_${size} "Build the built-in font at ${size} px" ${size_default})
+endforeach ()
 
 # TRANSLATE_ONLY: pure-integer pixel shifts, no scratch buffers needed for transforms.
 # FULL: full 2D affine (scale/rotate/shear) via scratch-buffer back-projection.
@@ -222,12 +234,30 @@ target_compile_definitions(embedded-react PRIVATE
         ERUI_ARC_MAX_RADIUS=${ERUI_ARC_MAX_RADIUS}
 )
 
+foreach (size IN LISTS ERUI_FONT_INTER_SIZES)
+    target_compile_definitions(embedded-react PRIVATE
+            ERUI_FONT_INTER_${size}=$<BOOL:${ERUI_FONT_INTER_${size}}>)
+endforeach ()
+
 target_link_libraries(embedded-react PUBLIC m)
 
 # ---------------------------------------------------------------------------
 # Tests (host-side, no MCU toolchain required)
 # ---------------------------------------------------------------------------
 if (BUILD_TESTING AND CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
+    # Gives one test its own built-in font sizes: its font_data.c is linked in place of the engine's. With no
+    # sizes listed, none are built.
+    function(erui_test_font_sizes test_target)
+        target_sources(${test_target} PRIVATE ${PROJECT_SOURCE_DIR}/font/font_data.c)
+        foreach (size IN LISTS ERUI_FONT_INTER_SIZES)
+            if (size IN_LIST ARGN)
+                target_compile_definitions(${test_target} PRIVATE ERUI_FONT_INTER_${size}=1)
+            else ()
+                target_compile_definitions(${test_target} PRIVATE ERUI_FONT_INTER_${size}=0)
+            endif ()
+        endforeach ()
+    endfunction()
+
     add_subdirectory(tests/animation)
     add_subdirectory(tests/input)
     add_subdirectory(tests/layout)

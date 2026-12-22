@@ -32,6 +32,11 @@ set(ERUI_GRADIENT_CONIC  ON     CACHE BOOL   "" FORCE)
 set(ERUI_ONSCREEN_KEYBOARD ON   CACHE BOOL   "" FORCE)
 set(ERUI_TRANSFORMS      "FULL" CACHE STRING "" FORCE)
 
+# Every size of the built-in font.
+foreach (size RANGE 8 48 2)
+    set(ERUI_FONT_INTER_${size} ON CACHE BOOL "" FORCE)
+endforeach ()
+
 # The desktop profile, with pools raised past it so large screens and busy UIs render fully.
 set(ERUI_PROFILE              "DESKTOP" CACHE STRING "" FORCE)
 set(ERUI_MAX_NODES            "4096"    CACHE STRING "" FORCE)

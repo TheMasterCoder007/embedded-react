@@ -24,7 +24,7 @@ import {resolve} from 'node:path';
 import {bakeFont} from '../assets/bake-font.mts';
 import {bakeImage} from '../assets/bake-image.mts';
 import {emitAssetPack} from '../assets/emit-pack.mts';
-import {resolveFontJobs} from '../assets/font-config.mts';
+import {resolveBuiltinSizes, resolveFontJobs} from '../assets/font-config.mts';
 import {
   analyzeFontSizes,
   MAX_BAKED_SIZES,
@@ -144,6 +144,7 @@ export function bakePackageAssets(
     used: {...used, sizes: []},
     fonts: bakedFonts,
     usedBy,
+    builtinSizes: resolveBuiltinSizes(assetsConfig),
   });
 
   return {

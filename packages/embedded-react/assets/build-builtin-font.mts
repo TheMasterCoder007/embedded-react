@@ -26,7 +26,12 @@
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {writeFileSync} from 'node:fs';
-import {bakeFont, BUILTIN_EXTRAS, BUILTIN_SIZES} from './bake-font.mts';
+import {
+  bakeFont,
+  BUILTIN_DEFAULT_SIZES,
+  BUILTIN_EXTRAS,
+  BUILTIN_SIZES,
+} from './bake-font.mts';
 import {emitBuiltinFont} from './emit-c.mts';
 
 const here = dirname(fileURLToPath(import.meta.url)); // packages/embedded-react/assets
@@ -44,13 +49,18 @@ const SIZES = BUILTIN_SIZES;
 const font = bakeFont({
   path: FONT_PATH,
   family: 'Inter',
-  sizes: SIZES,
+  sizes: [...SIZES],
   bpp: BITS_PER_PIXEL,
   glyphs: BUILTIN_EXTRAS,
 });
 writeFileSync(
   OUTPUT_PATH,
-  emitBuiltinFont({font, symbol: 'inter', sourceName: 'Inter-Regular.ttf'}),
+  emitBuiltinFont({
+    font,
+    symbol: 'inter',
+    sourceName: 'Inter-Regular.ttf',
+    defaultSizes: BUILTIN_DEFAULT_SIZES,
+  }),
 );
 
 const bitmapBytes = font.sizes.reduce(

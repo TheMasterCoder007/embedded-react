@@ -14,10 +14,15 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 - Text draws at sizes up to 500 px in both flows, from an imported font.
 - The build warns about a font size past 500 px, with the file and line.
+- The built-in font comes in every even size from 8 to 48 px, with a build flag for each: `ERUI_FONT_INTER_24=1`.
+- `assets.config.js` takes `builtinFont: {sizes: [...]}`, the built-in sizes your firmware has, for the build's font size
+  warning.
 
 ### Changed
 
 - The ESP32-P4 example's package slots grow from 4 MB to 13.9 MB each. Flash the whole firmware again to use them.
+- Firmware has the built-in font at 16 px only, unless its build turns on more sizes. Text at another size draws at the
+  nearest one built.
 - Fonts are stored compressed: Inter at 250 px takes 149 KB instead of 867 KB, and large text draws faster.
 - The asset pack, font blob and package formats changed to hold large and compressed glyphs, so firmware and apps need
   rebuilding together.

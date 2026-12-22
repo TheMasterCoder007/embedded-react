@@ -86,6 +86,16 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
         # ER_PROF=1                # uncomment for on-device compositor phase profiling (prints ERPROF lines)
 )
 
+# The built-in font sizes the demos and the starter use, beside 16 px, which is on by default.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+        ERUI_FONT_INTER_10=1
+        ERUI_FONT_INTER_12=1
+        ERUI_FONT_INTER_20=1
+        ERUI_FONT_INTER_24=1
+        ERUI_FONT_INTER_32=1
+        ERUI_FONT_INTER_48=1
+)
+
 # Performance overlay (FPS/CPU/memory, bottom-right)
 if (NOT DEFINED ER_PERF_OVERLAY)
     set(ER_PERF_OVERLAY 0)

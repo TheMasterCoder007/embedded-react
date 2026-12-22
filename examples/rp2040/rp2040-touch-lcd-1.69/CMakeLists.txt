@@ -101,6 +101,15 @@ target_compile_definitions(er_engine PUBLIC
     ERUI_MAX_NODES=88  # two-page pager (watch face + level page) is 38 nodes; each node is ~0.7 KB of .bss
                        # (plus per-node layout work-arrays), so keep this trimmed to fit beside the framebuffer
 )
+# The built-in font sizes the watch face uses, beside 16 px, which is on by default.
+target_compile_definitions(er_engine PRIVATE
+    ERUI_FONT_INTER_10=1
+    ERUI_FONT_INTER_12=1
+    ERUI_FONT_INTER_20=1
+    ERUI_FONT_INTER_24=1
+    ERUI_FONT_INTER_48=1
+)
+
 # Vector rasterizer pools (internal to vector.c → PRIVATE), below the profile's. The current digital watch
 # face uses NO <Svg>, so these are sized to the floor — just enough that the pools exist. Bump them if a demo
 # brings back vector art (e.g. an analog dial): the edge pool + its three edge-sized work arrays are the

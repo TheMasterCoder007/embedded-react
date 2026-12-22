@@ -29,7 +29,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {dirname, resolve, basename, relative} from 'node:path';
 import {existsSync, readFileSync, statSync} from 'node:fs';
 import {bakeAssetPack} from './assets/index.mts';
-import {resolveFontJobs} from './assets/font-config.mts';
+import {resolveBuiltinSizes, resolveFontJobs} from './assets/font-config.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
 import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes, fontSizeSignature} from './assets/font-sizes.mts';
@@ -110,6 +110,7 @@ async function bakePack() {
         )
       ).default || {};
   const fontConfig = assetsConfig.fonts || {};
+  const builtinSizes = resolveBuiltinSizes(assetsConfig);
   const imageConfig = assetsConfig.images || {};
 
   const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
@@ -125,6 +126,7 @@ async function bakePack() {
   const assetSignature = JSON.stringify({
     text: textSignature(bundleSource),
     fontSizes: fontSizeSignature(usedSizes),
+    builtinSizes,
     images: imageJobs
       .map(job => [job.name, job.path, mtime(job.path), job.format])
       .sort(),
@@ -150,6 +152,7 @@ async function bakePack() {
       outPath: packPath,
       source: bundleSource,
       usedSizes,
+      builtinSizes,
     });
     console.log(
       `  assets → ${summary.images} image(s), ${summary.fonts} font size(s), ${summary.bytes} B → dist/assets.pack`,

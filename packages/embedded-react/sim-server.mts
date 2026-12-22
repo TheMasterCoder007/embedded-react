@@ -39,7 +39,8 @@ const HERE = dirname(
 const require = createRequire(import.meta.url);
 const esbuild: typeof import('esbuild') = require('esbuild');
 const {bakeAssetPack} = await import('./assets/index.mts');
-const {resolveFontJobs} = await import('./assets/font-config.mts');
+const {resolveBuiltinSizes, resolveFontJobs} =
+  await import('./assets/font-config.mts');
 const {POSITION_MAP, positionMapPath, readBundleLocator} =
   await import('./assets/bundle-positions.mts');
 const {analyzeFontSizes, fontSizeSignature, warnFontSizes} =
@@ -129,6 +130,7 @@ function createBundle({
           )
         ).default || {};
     const fontConfig = assetsConfig.fonts || {};
+    const builtinSizes = resolveBuiltinSizes(assetsConfig);
     const imageConfig = assetsConfig.images || {};
 
     const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
@@ -143,6 +145,7 @@ function createBundle({
     const assetSignature = JSON.stringify({
       text: textSignature(bundleSource),
       fontSizes: fontSizeSignature(usedSizes),
+      builtinSizes,
       images: imageJobs
         .map(job => [job.name, job.path, mtime(job.path), job.format])
         .sort(),
@@ -163,7 +166,7 @@ function createBundle({
     if (!imageJobs.length && !fontJobs.length) {
       // Built-in font only → no pack, but its glyph and size coverage still bind.
       warnMissingGlyphs({source: bundleSource});
-      warnFontSizes({used: usedSizes});
+      warnFontSizes({used: usedSizes, builtinSizes});
       return;
     }
 
@@ -174,6 +177,7 @@ function createBundle({
         outPath: packPath,
         source: bundleSource,
         usedSizes,
+        builtinSizes,
       });
       console.log(
         `  assets → ${summary.images} image(s), ${summary.fonts} font size(s), ${summary.bytes} B`,

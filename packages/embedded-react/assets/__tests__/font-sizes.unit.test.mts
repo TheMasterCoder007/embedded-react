@@ -18,7 +18,8 @@
 // (a literal, a token scale, a responsive ternary, a scale handed down as a prop), which are
 // honestly reported as unreadable, and what the coverage check says about the sizes that are.
 import {describe, it, expect, vi} from 'vitest';
-import {BUILTIN_SIZES} from '../bake-font.mts';
+import {BUILTIN_DEFAULT_SIZES, BUILTIN_SIZES} from '../bake-font.mts';
+import {resolveBuiltinSizes} from '../font-config.mts';
 import {BUILTIN_FAMILY} from '../glyph-coverage.mts';
 import {
   analyzeFontSizes,
@@ -197,6 +198,7 @@ describe('analyzeFontSizes — what it cannot see', () => {
   it('handles an empty source', () => {
     expect(analyzeFontSizes('')).toEqual({
       sizes: [],
+      defaultFamilySizes: [],
       dynamic: [],
       oversized: [],
     });
@@ -213,6 +215,7 @@ const b = {fontSize: TYPE.huge};
 const c = {color: 'red', fontSize: wide ? 700.4 : 48};`;
     expect(analyzeFontSizes(source, locate)).toEqual({
       sizes: [48, 500],
+      defaultFamilySizes: [],
       dynamic: [],
       oversized: [
         {size: 600, expr: 'TYPE.huge', position: 'App.tsx:3:12'},
@@ -226,6 +229,7 @@ const c = {color: 'red', fontSize: wide ? 700.4 : 48};`;
       analyzeFontSizes(`@@@ not js @@@\nconst s = {fontSize: 900};`, locate),
     ).toEqual({
       sizes: [500],
+      defaultFamilySizes: [],
       dynamic: [],
       oversized: [{size: 900, expr: '900', position: 'App.tsx:2:12'}],
     });
@@ -282,15 +286,129 @@ describe('fontSizeSignature', () => {
 });
 
 describe('pickBakedSize', () => {
+  const baked = [10, 12, 16, 20, 24, 32, 48];
+
   it('picks the nearest baked size, ties going to the larger', () => {
-    expect(pickBakedSize(BUILTIN_SIZES, 22)).toBe(24); // equidistant from 20 and 24
-    expect(pickBakedSize(BUILTIN_SIZES, 14)).toBe(16);
-    expect(pickBakedSize(BUILTIN_SIZES, 36)).toBe(32);
+    expect(pickBakedSize(baked, 22)).toBe(24); // equidistant from 20 and 24
+    expect(pickBakedSize(baked, 14)).toBe(16);
+    expect(pickBakedSize(baked, 36)).toBe(32);
   });
 
   it('applies the clamp the text renderer applies before resolving a font', () => {
-    expect(pickBakedSize(BUILTIN_SIZES, 4)).toBe(10); // clamped to 8, then nearest
-    expect(pickBakedSize(BUILTIN_SIZES, 200)).toBe(48); // clamped to 96
+    expect(pickBakedSize(baked, 4)).toBe(10); // clamped to 8, then nearest
+    expect(pickBakedSize(baked, 200)).toBe(48); // clamped to 96
+  });
+});
+
+describe('analyzeFontSizes — text in the default family', () => {
+  // What a bundler leaves of an app, with the library bundled in and with it external.
+  const bundled = `
+    var Text = "Text";
+    var TextInput = "TextInput";
+    var Animated = {Text: createAnimatedComponent("Text")};
+    var TYPE = {big: 48};
+    var FONT = {fontFamily: "Inter"};
+    var styles = StyleSheet.create({
+      named: {fontFamily: "Inter", fontSize: 40},
+      plain: {fontSize: TYPE.big},
+      small: {fontSize: 12},
+    });
+    var spread = {...FONT, title: {fontSize: 30}, ...others};
+    var changed = {title: {fontSize: 32}};
+    changed.title = named;
+  `;
+  const text = (props: string, type = 'Text') =>
+    `(0, import_jsx_runtime.jsx)(${type}, {${props}})`;
+  const defaultSizes = (element: string) =>
+    analyzeFontSizes(`${bundled}\nvar element = ${element};`)
+      .defaultFamilySizes;
+
+  it.each([
+    ['an inline style', text('style: {fontSize: 20}'), [20]],
+    ['a stylesheet entry', text('style: styles.plain'), [48]],
+    ['a style array', text('style: [styles.plain, {color: "red"}]'), [48]],
+    [
+      'the last size of an array',
+      text('style: [styles.plain, styles.small]'),
+      [12],
+    ],
+    ['a spread style', text('style: {...styles.plain, color: "red"}'), [48]],
+    ['either arm', text('style: big ? styles.plain : styles.small'), [12, 48]],
+    [
+      'a style added by a condition',
+      text('style: [styles.small, big && styles.plain]'),
+      [12, 48],
+    ],
+    ['a fractional size', text('style: {fontSize: 20.4}'), [20]],
+    [
+      'the external library',
+      text('style: styles.plain', 'import_embedded_react.Text'),
+      [48],
+    ],
+    ['animated text', text('style: styles.plain', 'Animated.Text'), [48]],
+    ['a text input', text('style: styles.plain', 'TextInput'), [48]],
+    ['createElement', `React.createElement(Text, {style: styles.plain})`, [48]],
+    [
+      'text nested in unstyled text',
+      text(`children: ${text('style: styles.plain')}`),
+      [48],
+    ],
+  ])('counts %s', (_name, element, expected) => {
+    expect(defaultSizes(element)).toEqual(expected);
+  });
+
+  it.each([
+    ['a style that names a family', text('style: styles.named')],
+    [
+      'a family earlier in an array',
+      text('style: [styles.named, styles.plain]'),
+    ],
+    ['a family later in an array', text('style: [styles.plain, FONT]')],
+    ['a family spread in', text('style: {...FONT, fontSize: 20}')],
+    ['a family in one arm', text('style: big ? styles.named : styles.plain')],
+    ['a style from a prop', text('style: [styles.plain, style]')],
+    ['a style from a call', text('style: useStyles().plain')],
+    ['a computed entry', text('style: styles[variant]')],
+    ['props spread over the style', text('style: styles.plain, ...rest')],
+    ['an entry a spread may replace', text('style: spread.title')],
+    ['a stylesheet written to later', text('style: changed.title')],
+    ['another component', text('style: styles.plain', 'Label')],
+    ["an app's own Text", text('style: styles.plain', 'ui.Text')],
+    [
+      'text nested in named text',
+      text(`style: styles.named, children: ${text('style: styles.plain')}`),
+    ],
+    [
+      'text nested in text that may be named',
+      text(`style, children: ${text('style: styles.plain')}`),
+    ],
+  ])('leaves out %s', (_name, element) => {
+    expect(defaultSizes(element)).toEqual([]);
+  });
+
+  it('counts a text input with no size at the size the engine draws it', () => {
+    expect(defaultSizes(text('value', 'TextInput'))).toEqual([16]);
+    expect(
+      defaultSizes(text('style: big && styles.plain', 'TextInput')),
+    ).toEqual([16, 48]);
+    expect(defaultSizes(text('style: FONT', 'TextInput'))).toEqual([]);
+    expect(defaultSizes(text('style: {fontSize: size}', 'TextInput'))).toEqual(
+      [],
+    );
+  });
+
+  it('leaves out text with no size, which takes the smallest there is', () => {
+    expect(defaultSizes(text('children: "a"'))).toEqual([]);
+  });
+
+  it('re-checks when only the family changes', () => {
+    const signature = (style: string) =>
+      fontSizeSignature(
+        analyzeFontSizes(`${bundled}\n${text(`style: ${style}`)}`),
+      );
+    expect(signature('{fontSize: 48}')).not.toBe(
+      signature('{fontSize: 48, fontFamily: "Inter"}'),
+    );
   });
 });
 
@@ -302,9 +420,21 @@ describe('findSizeGaps', () => {
         size: 14,
         family: BUILTIN_FAMILY,
         snapsTo: 16,
-        baked: [...BUILTIN_SIZES],
+        baked: [...BUILTIN_DEFAULT_SIZES],
       },
     ]);
+  });
+
+  it('checks against the built-in sizes the firmware has', () => {
+    const found = findSizeGaps({sizes: [14, 24], builtinSizes: [16, 24]});
+    expect(found.gaps).toEqual([
+      {size: 14, family: BUILTIN_FAMILY, snapsTo: 16, baked: [16, 24]},
+    ]);
+    // The per-family limit is for registered fonts.
+    expect(findSizeGaps({sizes: [48], builtinSizes: BUILTIN_SIZES})).toEqual({
+      gaps: [],
+      dropped: [],
+    });
   });
 
   it('checks against each imported font, taking jobs or baked results', () => {
@@ -349,9 +479,32 @@ describe('findSizeGaps', () => {
         size: 14,
         family: BUILTIN_FAMILY,
         snapsTo: 16,
-        baked: [...BUILTIN_SIZES],
+        baked: [...BUILTIN_DEFAULT_SIZES],
       },
       {size: 72, family: 'Inter', snapsTo: 64, baked: [64]},
+    ]);
+  });
+
+  it("checks a text input's own size when the app imports no font", () => {
+    const {gaps} = findSizeGaps({
+      sizes: [24],
+      defaultFamilySizes: [16, 24],
+      builtinSizes: [24],
+    });
+    expect(gaps).toEqual([
+      {size: 16, family: BUILTIN_FAMILY, snapsTo: 24, baked: [24]},
+    ]);
+  });
+
+  it('checks the built-in font beside imported ones for text in the default family', () => {
+    const {gaps} = findSizeGaps({
+      sizes: [20, 48],
+      defaultFamilySizes: [48],
+      fonts: [{family: 'Inter', sizes: [20, 48]}],
+      builtinSizes: [16, 24],
+    });
+    expect(gaps).toEqual([
+      {size: 48, family: BUILTIN_FAMILY, snapsTo: 24, baked: [16, 24]},
     ]);
   });
 
@@ -393,11 +546,17 @@ describe('formatFontSizeReport', () => {
     expect(text).toContain(`fonts: {"Inter-Regular": {sizes: [12, 16, 29]}}`);
   });
 
-  it('points an app with no imported font at the sizes the built-in has', () => {
-    const text = formatFontSizeReport(findSizeGaps({sizes: [14]}));
-    expect(text).toContain(
-      `the built-in font is baked at [${BUILTIN_SIZES.join(', ')}]`,
-    );
+  it('names the build flag and the config line for a built-in size', () => {
+    const text = formatFontSizeReport(findSizeGaps({sizes: [12, 24]}));
+    expect(text).toContain('ERUI_FONT_INTER_12=1, ERUI_FONT_INTER_24=1');
+    expect(text).toContain('builtinFont: {sizes: [12, 16, 24]}');
+  });
+
+  it('suggests an imported font for a size the built-in font does not come in', () => {
+    const text = formatFontSizeReport(findSizeGaps({sizes: [15]}));
+    expect(text).toContain('comes in even sizes from 8 to 48');
+    expect(text).toContain('fonts: {<Family>: {sizes: [15]}}');
+    expect(text).not.toContain('ERUI_FONT_INTER');
   });
 
   it('lists unreadable sizes with their counts', () => {
@@ -422,7 +581,7 @@ describe('formatFontSizeReport — both kinds of font', () => {
       }),
       fonts,
     });
-    expect(text).toContain('the built-in font is baked at');
+    expect(text).toContain('ERUI_FONT_INTER_14=1');
     expect(text).toContain('fonts: {Inter: {sizes: [64, 72]}}');
   });
 });
@@ -443,10 +602,26 @@ describe('warnFontSizes', () => {
   it('says nothing when coverage is complete, and reports what it found', () => {
     const log = vi.fn();
     const found = warnFontSizes({
-      used: {sizes: [...BUILTIN_SIZES], dynamic: []},
+      used: {sizes: [16, 24], dynamic: []},
+      builtinSizes: [16, 24],
       log,
     });
     expect(log).not.toHaveBeenCalled();
     expect(found).toEqual({gaps: [], dropped: []});
+  });
+});
+
+describe('resolveBuiltinSizes', () => {
+  it('takes the sizes the config lists, or 16 px alone', () => {
+    expect(resolveBuiltinSizes({})).toEqual([16]);
+    expect(resolveBuiltinSizes({builtinFont: {sizes: [24, 12]}})).toEqual([
+      12, 24,
+    ]);
+  });
+
+  it('refuses a size the built-in font does not come in', () => {
+    expect(() => resolveBuiltinSizes({builtinFont: {sizes: [15, 16]}})).toThrow(
+      /no size 15/,
+    );
   });
 });

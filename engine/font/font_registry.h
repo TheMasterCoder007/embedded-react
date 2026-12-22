@@ -80,7 +80,8 @@ const BitmapFont* font_registry_get_exact(const char* name, uint16_t pixel_size)
  * @brief Retrieves the best-matching BitmapFont for a given family name and pixel size.
  *
  * If the name is NULL or empty, or no matching family is found, it falls back to the
- * built-in Inter Regular font at the closest available size.
+ * built-in Inter Regular font at the closest size the firmware builds. A firmware that builds none
+ * falls back to the first registered family, or to a font that draws nothing when there is none.
  *
  * @param[in] name        Null-terminated font family name, or NULL for the default.
  * @param[in] pixel_size  Desired font size in pixels (0 defaults to 16).

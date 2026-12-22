@@ -51,6 +51,20 @@ const ERDebugPool er_debug_font_pool = ER_DEBUG_POOL(s_entries, FONT_REGISTRY_MA
 
 static bool s_initialised = false;
 
+/** @brief Drawn for every character of s_blank_font: nothing, and no advance. */
+static const GlyphInfo s_blank_glyph = {0};
+
+/** @brief Stands in when no built-in size is built and no font is registered. */
+static const BitmapFont s_blank_font = {
+    .glyphs = &s_blank_glyph,
+    .first = ' ',
+    .last = ' ',
+    .pixel_size = FONT_DEFAULT_PIXEL_SIZE,
+    .line_height = FONT_DEFAULT_PIXEL_SIZE,
+    .baseline = FONT_DEFAULT_PIXEL_SIZE,
+    .format = ERUI_FONT_FORMAT_1BIT,
+};
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -82,6 +96,30 @@ static const BitmapFont* pick_closest(const BitmapFont* const* candidates, size_
         }
     }
     return best;
+}
+
+/**
+ * @brief Picks the font for text whose family is not registered.
+ *
+ * @param[in] pixel_size  Desired pixel size.
+ *
+ * @return The nearest built-in size, else the nearest size of the first registered family, else the blank font.
+ */
+static const BitmapFont* fallback_font(uint16_t pixel_size)
+{
+    if (g_inter_sizes_count > 0U)
+        return pick_closest(g_inter_sizes, g_inter_sizes_count, pixel_size);
+
+    if (s_initialised)
+    {
+        for (int family_index = 0; family_index < (int)FONT_REGISTRY_MAX; family_index++)
+        {
+            const RegistryEntry* entry = &s_entries[family_index];
+            if (entry->in_use && entry->size_count > 0U)
+                return pick_closest(entry->sizes, entry->size_count, pixel_size);
+        }
+    }
+    return &s_blank_font;
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -188,7 +226,7 @@ const BitmapFont* font_registry_get(const char* name, uint16_t pixel_size)
         }
     }
 
-    return pick_closest(g_inter_sizes, g_inter_sizes_count, pixel_size);
+    return fallback_font(pixel_size);
 }
 
 const char* er_font_family_name(const char* name)

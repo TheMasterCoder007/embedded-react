@@ -129,7 +129,7 @@ export function emitAssetsC({
     lines.push(
       `/* font "${font.family}" — ${font.sizes.map(size => `${size.pixelSize}px`).join(', ')} */`,
     );
-    emitFontSizes(lines, font, familyIdentifier, 'static const '); // file-local: only er_register_assets refers to these
+    emitFontSizes(lines, font, familyIdentifier);
     for (const size of font.sizes) {
       fontRegistrations.push(
         `    er_font_register(${JSON.stringify(font.family)}, &g_font_${familyIdentifier}_${size.pixelSize});`,
@@ -157,13 +157,8 @@ export function emitAssetsC({
   return {c: lines.join('\n'), h: header};
 }
 
-/** Emits the per-size BitmapFont blocks (bitmap + glyphs + extras + struct) for one font. */
-function emitFontSizes(
-  lines: string[],
-  font: BakedFont,
-  symbol: string,
-  fontStorage: string,
-): void {
+/** Emits the per-size, file-local BitmapFont blocks (bitmap + glyphs + extras + struct) for one font. */
+function emitFontSizes(lines: string[], font: BakedFont, symbol: string): void {
   for (const size of font.sizes) {
     const prefix = `s_${symbol}_${size.pixelSize}`;
     const hex = Array.from(
@@ -201,7 +196,7 @@ function emitFontSizes(
     }
 
     lines.push(
-      `${fontStorage}BitmapFont g_font_${symbol}_${size.pixelSize} = {`,
+      `static const BitmapFont g_font_${symbol}_${size.pixelSize} = {`,
     );
     lines.push(`    .bitmap       = ${prefix}_bitmap,`);
     lines.push(`    .glyphs       = ${prefix}_glyphs,`);
@@ -224,10 +219,15 @@ function emitFontSizes(
   }
 }
 
+/** The build flag that puts one size of the built-in font in the engine. */
+const builtinSizeFlag = (symbol: string, pixelSize: number) =>
+  `ERUI_FONT_${symbol.toUpperCase()}_${pixelSize}`;
+
 /**
  * Emits the engine's built-in font translation unit (font_data.c format): the per-size BitmapFont
- * structs plus the `g_<symbol>_sizes[]` array + `_count` that font_registry.c falls back to. Depends
- * only on font_bitmap.h. Symbol must be 'inter' to satisfy the extern decls in font_bitmap.h.
+ * structs plus the `g_<symbol>_sizes[]` array + `_count` that font_registry.c falls back to. Each size
+ * sits behind its own build flag, so a firmware pays for the sizes it turns on. Depends only on
+ * font_bitmap.h. Symbol must be 'inter' to satisfy the extern decls in font_bitmap.h.
  *
  * @returns The .c source text.
  */
@@ -235,12 +235,15 @@ export function emitBuiltinFont({
   font,
   symbol = 'inter',
   sourceName = '',
+  defaultSizes,
 }: {
   font: BakedFont;
   /** C symbol prefix. */
   symbol?: string;
   /** Source font filename, for the header comment. */
   sourceName?: string;
+  /** Sizes built when their flag is not set. */
+  defaultSizes: readonly number[];
 }): string {
   const sizeList = font.sizes.map(size => size.pixelSize).join(',');
   const bpp = font.sizes[0] ? font.sizes[0].bpp : DEFAULT_BPP;
@@ -258,14 +261,32 @@ export function emitBuiltinFont({
   lines.push(`#include <stddef.h>`);
   lines.push(``);
 
-  emitFontSizes(lines, font, symbol, 'const '); // file-scope const: referenced by g_<symbol>_sizes
+  lines.push(`/* Which sizes are built: 1 builds a size, 0 leaves it out. */`);
+  for (const {pixelSize} of font.sizes) {
+    const flag = builtinSizeFlag(symbol, pixelSize);
+    lines.push(`#ifndef ${flag}`);
+    lines.push(`#define ${flag} ${defaultSizes.includes(pixelSize) ? 1 : 0}`);
+    lines.push(`#endif`);
+  }
+  lines.push(``);
+
+  for (const size of font.sizes) {
+    lines.push(`#if ${builtinSizeFlag(symbol, size.pixelSize)}`);
+    emitFontSizes(lines, {...font, sizes: [size]}, symbol);
+    lines.push(`#endif`);
+    lines.push(``);
+  }
 
   lines.push(`const BitmapFont *const g_${symbol}_sizes[] = {`);
-  for (const size of font.sizes)
-    lines.push(`    &g_font_${symbol}_${size.pixelSize},`);
+  for (const {pixelSize} of font.sizes) {
+    lines.push(`#if ${builtinSizeFlag(symbol, pixelSize)}`);
+    lines.push(`    &g_font_${symbol}_${pixelSize},`);
+    lines.push(`#endif`);
+  }
+  lines.push(`    NULL, /* C has no empty arrays */`);
   lines.push(`};`);
   lines.push(
-    `const size_t g_${symbol}_sizes_count = sizeof(g_${symbol}_sizes) / sizeof(g_${symbol}_sizes[0]);`,
+    `const size_t g_${symbol}_sizes_count = sizeof(g_${symbol}_sizes) / sizeof(g_${symbol}_sizes[0]) - 1;`,
   );
   lines.push(``);
   return lines.join('\n');

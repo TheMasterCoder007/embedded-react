@@ -123,7 +123,7 @@ export const DIAL_GEOMETRY = {
   handleOuterRadius: DIAL_HANDLE_OUTER_RADIUS,
 };
 
-// Font sizes snap to the engine's baked Inter set (10/12/16/20/24/32/48), so pick from that list.
+// Pick from the sizes in assets.config.js: text at any other snaps to the nearest one the firmware has.
 export const FONT_SIZES = SOLO
   ? {big: 32, dual: 20, small: 10, room: 10, mode: 10}
   : {big: 48, dual: 32, small: 12, room: 12, mode: 12};

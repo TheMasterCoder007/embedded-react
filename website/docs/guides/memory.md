@@ -73,6 +73,26 @@ side, since the app is that wide in one of its two orientations.
 Turn the perf overlay on and its `VEC n/8 IMG n/128` line shows the pools filling; a screen missing an
 asset reads as a full image pool.
 
+## The built-in font
+
+The [built-in font](../concepts/assets.md#the-built-in-font) takes flash, not RAM. Each size has its own flag,
+`ERUI_FONT_INTER_8` to `ERUI_FONT_INTER_48` in steps of 2: 1 builds the size, 0 leaves it out. Only
+`ERUI_FONT_INTER_16` is on by default, and a size left out costs nothing.
+
+| Size  | Flash   | Size  | Flash   | Size  | Flash   |
+| ----- | ------- | ----- | ------- | ----- | ------- |
+| 8 px  | 4.7 KB  | 22 px | 14.6 KB | 36 px | 29.1 KB |
+| 10 px | 5.7 KB  | 24 px | 16.2 KB | 38 px | 31.4 KB |
+| 12 px | 6.7 KB  | 26 px | 18.1 KB | 40 px | 33.3 KB |
+| 14 px | 8.1 KB  | 28 px | 20.3 KB | 42 px | 35.7 KB |
+| 16 px | 9.4 KB  | 30 px | 22.4 KB | 44 px | 38.2 KB |
+| 18 px | 11.1 KB | 32 px | 24.7 KB | 46 px | 40.1 KB |
+| 20 px | 12.8 KB | 34 px | 26.8 KB | 48 px | 42.2 KB |
+
+Text at a size that is not built draws at the nearest one that is, and so do the error screen and the on-screen
+keyboard. A firmware that registers its own fonts can set `ERUI_FONT_INTER_16=0` too. Text with no `fontFamily` then
+draws in the first family it registered, and until one is registered no text draws, the error screen's included.
+
 ## The framebuffer
 
 The biggest single number on most boards, and the backend's to choose:
@@ -124,6 +144,7 @@ are 22 KB, which sit in PSRAM at no measurable cost. Flow B has none of this.
 | Node pool          | 512, the profile's                 | 42, the thermostat and a spare                        | 46, the watch face pages            |
 | Flow B arena       | 32 KB in its Flow B build          | 2 KB                                                  | 4 KB                                |
 | Animation pools    | the profile's                      | the profile's                                         | the profile's                       |
+| Built-in font      | 10, 12, 16, 20, 24, 32, 48         | 10, 12, 16, 20, 24, 32                                | 10, 12, 16, 20, 24, 48              |
 | Image registry     | the profile's                      | 16                                                    | 8, the profile's                    |
 | Damage rectangles  | 16                                 | 4                                                     | 4                                   |
 | Stack              | 64 KB main task (36 KB with Wi-Fi) | 20 KB main task                                       | 8 KB, both scratch banks, guarded   |
@@ -143,6 +164,7 @@ The CYD logs free RAM at boot and again after start-up, the ESP32-S3 once after 
 | JS "stack overflow", or an RTOS stack-overflow panic                 | The host task's stack is too small for the reconciler's recursion                                                                                                            |
 | The RP2040 reboots and logs `rebooted by the watchdog`               | A frame or a driver hung, or the stack overflowed into its guard; a debug `stack=` heartbeat near 8192 points at the stack                                                   |
 | Free heap falls a few KB per re-render and never recovers (Flow A)   | The custom allocator's `js_malloc_usable_size` returns 0, so the collector never runs                                                                                        |
+| Text has the wrong size on the board but not in the simulator        | The firmware does not build that size of the built-in font: turn on its `ERUI_FONT_INTER_<size>` flag                                                                        |
 | An animated node stays where it was laid out                         | Its value drives more node properties than `ERUI_MAX_VALUE_BINDINGS`; a debug build warns once, naming the flag                                                              |
 | A long list stops adding rows                                        | The node pool is full (`ERUI_MAX_NODES`), or in Flow B the list is past `ER_AOT_LIST_CAP`                                                                                    |
 | A Flow B package is refused: `needs more than the firmware reserves` | The app needs more of the arena or a pool than the firmware gives it. `erb error` through a probe names what ran out and by how much: [Debugging on a board](./debugging.md) |

@@ -44,6 +44,7 @@ board guides.
 index.jsx     entry — registers <App/>
 App.jsx       your UI: View / Text / Pressable / Image / Animated, styled with StyleSheet
 assets/       images & fonts — import them in code and they're baked automatically
+assets.config.js  the built-in font sizes your firmware has, and per-asset bake settings
 ```
 
 ## On real hardware

@@ -22,6 +22,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {compilePackage, readApp, readNativeFiles} from '../compile.mts';
 import {demoFile} from '../demo-file.mts';
+import {resolveBuiltinSizes} from '../../assets/font-config.mts';
 import {analyzeFontSizes, findSizeGaps} from '../../assets/font-sizes.mts';
 
 // Regression guard: the demos must keep compiling end-to-end (no thrown "AOT: …"). This is the cheap counterpart to
@@ -66,7 +67,7 @@ describe('AOT demo compile smoke', () => {
 });
 
 // The scaffolder's default starters are a newcomer's first build, in either flow — so they must compile
-// ahead of time for a no-PSRAM board and use only the font sizes the built-in font is baked at.
+// ahead of time for a no-PSRAM board and use only the font sizes their assets.config.js lists.
 describe('create-embedded-react starters build clean', () => {
   const starters = ['template/App.jsx', 'template-typescript/App.tsx'].map(
     relativePath => [
@@ -89,11 +90,23 @@ describe('create-embedded-react starters build clean', () => {
     },
   );
 
-  it.each(starters)('%s uses only baked font sizes', (relativePath, source) => {
-    const used = analyzeFontSizes(source);
-    expect(used.dynamic).toEqual([]);
-    expect(findSizeGaps({sizes: used.sizes}).gaps).toEqual([]);
-  });
+  it.each(starters)(
+    '%s uses only the font sizes its config lists',
+    async (relativePath, source) => {
+      const used = analyzeFontSizes(source);
+      expect(used.dynamic).toEqual([]);
+      const {default: config} = await import(
+        resolve(
+          demosDirectory,
+          '../create-embedded-react',
+          dirname(relativePath),
+          'assets.config.js',
+        )
+      );
+      const builtinSizes = resolveBuiltinSizes(config);
+      expect(findSizeGaps({sizes: used.sizes, builtinSizes}).gaps).toEqual([]);
+    },
+  );
 });
 
 describe('embedded-react build --aot', () => {
@@ -111,6 +124,7 @@ describe('embedded-react build --aot', () => {
         {cwd: demoDirectory, encoding: 'utf8'},
       );
       expect(built.status).toBe(0);
+      expect(built.stderr).not.toContain('font size(s)');
       expect(existsSync(join(outputDirectory, 'app.erpkg'))).toBe(true);
     } finally {
       rmSync(outputDirectory, {recursive: true, force: true});

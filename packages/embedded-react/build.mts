@@ -32,7 +32,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {dirname, resolve, basename} from 'node:path';
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {bakeAssets} from './assets/index.mts';
-import {resolveFontJobs} from './assets/font-config.mts';
+import {resolveBuiltinSizes, resolveFontJobs} from './assets/font-config.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
 import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes} from './assets/font-sizes.mts';
@@ -150,6 +150,7 @@ if (existsSync(configPath)) {
   config = (await import(pathToFileURL(configPath).href)).default || {};
 }
 const fontConfig = config.fonts || {};
+const builtinSizes = resolveBuiltinSizes(config);
 const imageConfig = config.images || {};
 
 const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
@@ -165,6 +166,7 @@ const summary = bakeAssets({
   outDir: distDir,
   source: bundleSource,
   usedSizes,
+  builtinSizes,
 });
 const fontDescription = fontJobs.length
   ? fontJobs

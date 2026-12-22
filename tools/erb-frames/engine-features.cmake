@@ -14,3 +14,7 @@ set(ERUI_PROFILE      "DESKTOP" CACHE STRING "" FORCE)
 # with many shapes. Gradients stay at 8 so a vector node's storage stays under 64 KB.
 set(ERUI_VECTOR_PAINTS_MAX    "1024" CACHE STRING "" FORCE)
 set(ERUI_VECTOR_GRADIENTS_MAX "8"    CACHE STRING "" FORCE)
+# The golden images are drawn with these sizes of the built-in font.
+foreach (size 10 12 16 20 24 32 48)
+    set(ERUI_FONT_INTER_${size} ON CACHE BOOL "" FORCE)
+endforeach ()
