@@ -23,9 +23,17 @@ import type {Int} from 'embedded-react';
 /*----------------------------------------------------------------------------------------------------------------------
  - Service Class
  ---------------------------------------------------------------------------------------------------------------------*/
+/**
+ * @brief Settings service. The one source of truth for all the settings data and logic.
+ */
 export class SettingsService {
   private eventBus: EventBus;
 
+  /**
+   * @brief Constructor for the settings service.
+   *
+   * @param eventBus - Global event bus.
+   */
   constructor(eventBus: EventBus) {
     this.eventBus = eventBus;
   }
@@ -34,10 +42,20 @@ export class SettingsService {
    - Methods: Theme
    -------------------------------------------------------------------------------------------------------------------*/
 
+  /**
+   * @brief Get current theme mode.
+   *
+   * @returns Current theme mode.
+   */
   getThemeMode(): ThemeMode {
     return Saved.theme;
   }
 
+  /**
+   * @brief Set current theme mode.
+   *
+   * @param themeMode - New theme mode.
+   */
   async setThemeMode(themeMode: ThemeMode): Promise<void> {
     Saved.theme = themeMode;
     await this.eventBus.publish(Events.ThemeChanged, themeMode);
@@ -47,14 +65,31 @@ export class SettingsService {
    - Methods: Screen Brightness
    -------------------------------------------------------------------------------------------------------------------*/
 
+  /**
+   * @brief Check if the given brightness level is valid.
+   *
+   * @param level - Brightness level to check.
+   * @returns True if the level is valid, false otherwise.
+   * @private
+   */
   private brightnessIsValid(level: Int): boolean {
     return level >= 0 && level <= 100;
   }
 
+  /**
+   * @brief Get current screen brightness level.
+   *
+   * @returns Current screen brightness level.
+   */
   getBrightness(): Int {
     return Saved.brightness;
   }
 
+  /**
+   * @brief Change screen brightness level.
+   *
+   * @param level - New brightness level.
+   */
   async changeBrightness(level: Int): Promise<void> {
     if (ScreenBrightness.available) {
       ScreenBrightness.setBrightness(level);
@@ -62,6 +97,11 @@ export class SettingsService {
     }
   }
 
+  /**
+   * @brief Save current screen brightness level.
+   *
+   * @param level - New brightness level.
+   */
   async saveBrightness(level: Int): Promise<void> {
     if (!this.brightnessIsValid(level)) {
       return;
@@ -71,6 +111,9 @@ export class SettingsService {
     Saved.brightness = level;
   }
 
+  /**
+   * @brief Apply saved screen brightness level.
+   */
   applyBrightness(): void {
     if (ScreenBrightness.available) {
       ScreenBrightness.setBrightness(Saved.brightness);

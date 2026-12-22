@@ -1,3 +1,19 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import {useEffect, useRef, useState} from 'react';
 import type {SettingsService} from '../domain/settings/settings.service';
 import {type Int, PanResponder, StyleSheet, View} from 'embedded-react';
@@ -6,15 +22,30 @@ import {useTheme} from '../providers/theme-provider';
 import {darkThemeColors, lightThemeColors, type Theme} from '../styles/colors';
 import {ThemeMode} from '../domain/settings/settings.types';
 
+/*----------------------------------------------------------------------------------------------------------------------
+ - Constants
+ ---------------------------------------------------------------------------------------------------------------------*/
+
 const TRACK_WIDTH = 300;
 const MIN_LEVEL = 10;
 const MAX_LEVEL = 100;
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Component: Brightness Slider
+ ---------------------------------------------------------------------------------------------------------------------*/
 
 interface BrightnessSliderProps {
   eventBus: EventBus;
   settingsService: SettingsService;
 }
 
+/**
+ * @brief Brightness slider component.
+ *
+ * @param eventBus - Global event bus.
+ * @param settingsService - Settings service.
+ * @returns Brightness slider component.
+ */
 export function BrightnessSlider({
   eventBus,
   settingsService,
@@ -77,6 +108,10 @@ export function BrightnessSlider({
     </View>
   );
 }
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Style Sheet
+ ---------------------------------------------------------------------------------------------------------------------*/
 
 const styles = StyleSheet.create({
   track: {

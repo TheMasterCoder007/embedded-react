@@ -14,75 +14,63 @@
  * limitations under the License.
  */
 
-import {Pressable, StyleSheet, Text, View} from 'embedded-react';
-import {type ReactNode, useEffect} from 'react';
-import {useTheme} from '../providers/theme-provider';
-import {ThemeMode} from '../domain/settings/settings.types';
-import {darkThemeColors, lightThemeColors, type Theme} from '../styles/colors';
+import {StyleSheet, View} from 'embedded-react';
+import {type ReactNode} from 'react';
 import type {SettingsService} from '../domain/settings/settings.service';
-import {BrightnessSlider} from '../components/brightness-slider';
 import type EventBus from '../infrastructure/events/event-bus';
 import {Pager} from '../components/pager';
+import {HomePage} from '../pages/home-page';
+import {ClimatePage} from '../pages/climate-page';
+import {WeatherPage} from '../pages/weather-page';
+import {SchedulePage} from '../pages/schedule-page';
+import {SettingsPage} from '../pages/settings-page';
+import {useTheme} from '../providers/theme-provider';
+import {ThemeMode} from '../domain/settings/settings.types';
+import {darkThemeColors, lightThemeColors} from '../styles/colors';
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Layout: App Layout
+ ---------------------------------------------------------------------------------------------------------------------*/
 
 interface AppLayoutProps {
   eventBus: EventBus;
   settingsService: SettingsService;
 }
 
+/**
+ * @brief AppLayout is the main layout of the app.
+ *
+ * @param eventBus - Global event bus
+ * @param settingsService - Settings service
+ * @constructor
+ */
 export function AppLayout({
   eventBus,
   settingsService,
 }: AppLayoutProps): ReactNode {
-  const {themeMode, setThemeMode} = useTheme();
-  const theme: Theme =
+  const {themeMode} = useTheme();
+  const theme =
     themeMode === ThemeMode.dark ? darkThemeColors : lightThemeColors;
-
-  useEffect(() => {
-    settingsService.applyBrightness();
-  }, []);
 
   return (
     <View style={[styles.root, {backgroundColor: theme.background}]}>
       <Pager>
-        <View style={styles.page}>
-          <Pressable
-            style={styles.button}
-            onPress={() => {
-              setThemeMode(
-                themeMode === ThemeMode.dark ? ThemeMode.light : ThemeMode.dark,
-              );
-            }}>
-            <Text style={{color: 'white', fontSize: 24}}>Toggle Theme</Text>
-          </Pressable>
-        </View>
-        <View style={styles.page}>
-          <BrightnessSlider
-            eventBus={eventBus}
-            settingsService={settingsService}
-          />
-        </View>
+        <HomePage />
+        <ClimatePage />
+        <WeatherPage />
+        <SchedulePage />
+        <SettingsPage eventBus={eventBus} settingsService={settingsService} />
       </Pager>
     </View>
   );
 }
 
+/*----------------------------------------------------------------------------------------------------------------------
+ - Style Sheets
+ ---------------------------------------------------------------------------------------------------------------------*/
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-  },
-  button: {
-    width: 200,
-    height: 75,
-    borderRadius: 10,
-    backgroundColor: 'orange',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  page: {
-    width: screen.width,
-    height: screen.height - 72,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
   },
 });

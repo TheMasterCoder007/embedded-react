@@ -42,7 +42,7 @@ const ThemeContext = createContext<ThemeContextValue>({
 });
 
 /**
- * App Theme Provider
+ * @brief App Theme Provider
  *
  * @param eventBus - Event bus for theme change events
  * @param settingsService - Settings service for theme mode
@@ -82,9 +82,9 @@ export function ThemeProvider({
 }
 
 /**
- * Hook to access the current theme mode
+ * @brief Hook to access the current theme mode
  *
- * @returns The current theme mode
+ * @returns The current theme context
  */
 export function useTheme(): ThemeContextValue {
   return useContext(ThemeContext);

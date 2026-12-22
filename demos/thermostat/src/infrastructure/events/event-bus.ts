@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
+import type {ThemeMode} from '../../domain/settings/settings.types';
+import type {Int} from 'embedded-react';
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Types : Interfaces : Enums
  ---------------------------------------------------------------------------------------------------------------------*/
-
-import type {ThemeMode} from '../../domain/settings/settings.types';
-import type {Int} from 'embedded-react';
 
 type EventHandler<E extends Events> = (
   payload: EventPayloads[E],
@@ -44,18 +44,29 @@ interface EventPayloads {
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * EventBus is a simple event bus that allows components to subscribe to events and publish events.
- * @class - EventBus
+ * @brief EventBus is a simple event bus that allows components to subscribe to events and publish events.
  */
 class EventBus {
   private listeners: Map<Events, StoredEventHandler[]> = new Map();
 
+  /**
+   * @brief Subscribe to an event.
+   *
+   * @param event - Event to subscribe to.
+   * @param handler - Handler to call when the event is published.
+   */
   public subscribe<E extends Events>(event: E, handler: EventHandler<E>) {
     const handlers = this.listeners.get(event) || [];
     handlers.push(handler as StoredEventHandler);
     this.listeners.set(event, handlers);
   }
 
+  /**
+   * @brief Unsubscribe from an event.
+   *
+   * @param event - Event to unsubscribe from.
+   * @param handler - Handler to unsubscribe.
+   */
   public unsubscribe<E extends Events>(event: E, handler: EventHandler<E>) {
     const handlers = this.listeners.get(event) || [];
     const index = handlers.indexOf(handler as StoredEventHandler);
@@ -65,6 +76,12 @@ class EventBus {
     }
   }
 
+  /**
+   * @brief Publish an event.
+   *
+   * @param event - Event to publish.
+   * @param data - Data to pass to the event handlers.
+   */
   public async publish<E extends Events>(event: E, data: EventPayloads[E]) {
     const handlers = this.listeners.get(event) || [];
     for (const handler of handlers) {

@@ -23,6 +23,11 @@ import {AppLayout} from './src/layouts/app-layout';
 const eventBus: EventBus = new EventBus();
 const settingsService: SettingsService = new SettingsService(eventBus);
 
+/**
+ * @brief The main application
+ *
+ * @returns The main application
+ */
 export function App(): React.JSX.Element {
   return (
     <ThemeProvider eventBus={eventBus} settingsService={settingsService}>

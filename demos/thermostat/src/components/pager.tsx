@@ -33,6 +33,12 @@ interface PagerProps {
   children: ReactNode;
 }
 
+/**
+ * @brief Pager component.
+ *
+ * @param children - Pager children.
+ * @returns Pager component.
+ */
 export function Pager({children}: PagerProps) {
   const pager = useRef(null);
   const [page, setPage] = useState<Int>(0);
