@@ -50,6 +50,9 @@ idf_component_register(
 
 # Feature flags, the MCU_PSRAM profile (engine/include/er_pools.h) and the pools this board's 1024x600 panel
 # sizes past it — PUBLIC so dependents (bridge, main) agree on struct layout.
+if (NOT DEFINED ER_BOARD_PERF_DETAIL)
+    set(ER_BOARD_PERF_DETAIL 0)
+endif ()
 include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
 er_engine_flags(${COMPONENT_LIB}
         ERUI_SHADOWS=1
@@ -87,13 +90,9 @@ er_engine_flags(${COMPONENT_LIB}
 
         # Performance overlay (FPS/CPU/memory, bottom-right)
         ERUI_PERF_OVERLAY=0
+        # Engine frame instrumentation (perf_stats.c + the compositor's layout/raster marks)
+        ERUI_PERF_STATS=${ER_BOARD_PERF_DETAIL}
 )
-
-# Engine frame instrumentation (perf_stats.c + the compositor's layout/raster marks)
-if (NOT DEFINED ER_BOARD_PERF_DETAIL)
-    set(ER_BOARD_PERF_DETAIL 0)
-endif ()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ERUI_PERF_STATS=${ER_BOARD_PERF_DETAIL})
 
 # The engine is platform-neutral C99 developed against desktop GCC; the xtensa GCC 14 toolchain is
 # stricter and IDF builds with -Werror. Don't let IDF's policy fail the build on the engine's

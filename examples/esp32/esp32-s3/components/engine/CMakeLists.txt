@@ -59,6 +59,9 @@ idf_component_register(
 # ERUI_TRANSFORMS=FULL enables the 2D affine path (scale/rotate) the starter's
 # Animated.timing(scale) logo pulse needs; under TRANSLATE_ONLY that pulse silently does
 # nothing.
+if(NOT DEFINED ER_BOARD_PERF_DETAIL)
+    set(ER_BOARD_PERF_DETAIL 0)
+endif()
 include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
 er_engine_flags(${COMPONENT_LIB}
     ERUI_SHADOWS=0
@@ -95,19 +98,13 @@ er_engine_flags(${COMPONENT_LIB}
     # Performance overlay (FPS/CPU/memory, bottom-right): `idf.py -DERUI_PERF_OVERLAY=0` compiles it out.
     # main.c gathers the host-side metrics on the same switch.
     ERUI_PERF_OVERLAY=1
+    # Engine frame instrumentation (perf_stats.c, and the compositor's and bridge's marks). Left to itself
+    # it would follow ERUI_PERF_OVERLAY (see er_perf.h); the board keys it off ER_BOARD_PERF_DETAIL instead, so
+    # the everyday overlay carries no per-frame instrumentation cost. `idf.py -DER_BOARD_PERF_DETAIL=1` turns it
+    # on with main.c's extra overlay lines, and `-DERUI_PERF_STATS=1` turns it on alone.
+    ERUI_PERF_STATS=${ER_BOARD_PERF_DETAIL}
 )
 # target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PROF=1) # on-device compositor phase profiling (ERPROF lines)
-
-# Engine frame instrumentation (perf_stats.c + the compositor's layout/raster marks). Left to itself
-# ERUI_PERF_STATS would follow ERUI_PERF_OVERLAY (see er_perf.h); key it off ER_BOARD_PERF_DETAIL instead so the
-# everyday overlay carries no per-frame instrumentation cost and shows no engine diagnostic lines —
-# just FPS / CPU / PSRAM / IRAM. Build with `idf.py -DER_BOARD_PERF_DETAIL=1` when debugging a spike;
-# main/CMakeLists.txt passes the same switch to main.c, which appends the engine's overlay lines
-# (FRM/PK split, PKDRT, VEC/IMG slots) only then.
-if(NOT DEFINED ER_BOARD_PERF_DETAIL)
-    set(ER_BOARD_PERF_DETAIL 0)
-endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ERUI_PERF_STATS=${ER_BOARD_PERF_DETAIL})
 
 # The engine is platform-neutral C99 developed against desktop GCC; the xtensa GCC 14 toolchain is
 # stricter and IDF builds with -Werror. Don't let IDF's policy fail the build on the engine's

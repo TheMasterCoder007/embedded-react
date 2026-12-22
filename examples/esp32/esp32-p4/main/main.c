@@ -71,8 +71,10 @@
 
 // embedded-react arena and storage
 static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
+#if ER_BOARD_FONT_COUNT > 0
 static BitmapFont s_fonts[ER_BOARD_FONT_COUNT];
 static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
+#endif
 
 // hot reload receiver
 #if ER_BOARD_HOTRELOAD
@@ -202,7 +204,9 @@ static void load_package(esp_lcd_touch_handle_t touch)
     const ErbConfig config = {
         .arena = s_arena,
         .arena_bytes = sizeof(s_arena),
+#if ER_BOARD_FONT_COUNT > 0
         .fonts = &s_font_storage,
+#endif
         .log = host_log,
         .natives = native_modules,
         .native_count = native_module_count,

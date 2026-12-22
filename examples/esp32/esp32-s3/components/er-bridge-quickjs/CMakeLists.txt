@@ -47,14 +47,8 @@ idf_component_register(
 # (warning-level) diagnostics under the stricter xtensa GCC 14.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error)
 
-# The bridge marks the JS phase's own split (dispatch / reconcile / marshalling / commit, er_perf.h),
-# and those marks compile out unless ERUI_PERF_STATS reaches THIS component too — the engine component
-# sets it only on itself. Same ER_BOARD_PERF_DETAIL switch, so `idf.py -DER_BOARD_PERF_DETAIL=1` lights up the
-# whole frame split at once and the default build carries none of it.
-if(NOT DEFINED ER_BOARD_PERF_DETAIL)
-    set(ER_BOARD_PERF_DETAIL 0)
-endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ERUI_PERF_STATS=${ER_BOARD_PERF_DETAIL})
+# The bridge marks the JS phase's own split (dispatch / reconcile / marshalling / commit, er_perf.h) when
+# ERUI_PERF_STATS is on, which the engine component sets for everything that requires it.
 
 # The bridge's own flags, as bridges/quickjs/CMakeLists.txt takes them.
 include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
