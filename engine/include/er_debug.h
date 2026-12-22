@@ -239,7 +239,7 @@ extern "C"
         const ERDebugPool* pools[ER_DEBUG_POOL_COUNT_];
         ERDebugNodeFields node;
         const uint16_t* root_tag; /**< The root node's tag. */
-        volatile bool* halted;    /**< Set by a debugger when the board halts: the next embedded_renderer_tick() counts
+        volatile bool* halted;    /**< Set by a debugger when the board halts: the next er_tick() counts
                                        no time. */
         const ERDebugScreen* screen;
     } ERDebug;

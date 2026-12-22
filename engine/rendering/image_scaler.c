@@ -1000,32 +1000,32 @@ static ER_NOINLINE void sample_inside(const ImageEntry* image,
 
 void er_image_load(const char* name, const void* argb_pixels, int width, int height)
 {
-    image_registry_store(name, argb_pixels, width, height, ER_IMAGE_ARGB8888);
+    er_image_registry_store(name, argb_pixels, width, height, ER_IMAGE_ARGB8888);
 }
 
 void er_image_load_rgb565(const char* name, const void* rgb565_pixels, int width, int height)
 {
-    image_registry_store(name, rgb565_pixels, width, height, ER_IMAGE_RGB565);
+    er_image_registry_store(name, rgb565_pixels, width, height, ER_IMAGE_RGB565);
 }
 
 void er_image_load_argb8888(const char* name, const void* argb_pixels, int width, int height, bool opaque)
 {
-    image_registry_store_known(name, argb_pixels, width, height, ER_IMAGE_ARGB8888, opaque);
+    er_image_registry_store_known(name, argb_pixels, width, height, ER_IMAGE_ARGB8888, opaque);
 }
 
 bool er_image_unload(const char* name)
 {
-    return image_registry_remove(name);
+    return er_image_registry_remove(name);
 }
 
 bool er_image_exists(const char* name)
 {
-    return name && image_registry_get(name) != NULL;
+    return name && er_image_registry_get(name) != NULL;
 }
 
 void er_image_clear(void)
 {
-    image_registry_init();
+    er_image_registry_init();
 }
 
 void er_image_render(const ERImageProps* props, int x, int y, int width, int height, const ERRect* box)
@@ -1033,7 +1033,7 @@ void er_image_render(const ERImageProps* props, int x, int y, int width, int hei
     if (!props || width <= 0 || height <= 0)
         return;
 
-    const ImageEntry* image = image_registry_get(props->image_name);
+    const ImageEntry* image = er_image_registry_get(props->image_name);
     if (!image || image->width <= 0 || image->height <= 0)
         return;
 
@@ -1113,7 +1113,7 @@ void er_image_render_transformed(const ERImageProps* props,
     if (!props || width <= 0 || height <= 0)
         return;
 
-    const ImageEntry* image = image_registry_get(props->image_name);
+    const ImageEntry* image = er_image_registry_get(props->image_name);
     if (!image || image->width <= 0 || image->height <= 0)
         return;
 

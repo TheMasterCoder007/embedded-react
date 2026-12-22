@@ -21,10 +21,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The baked bitmap-font format (BitmapFont / GlyphInfo). This is a public contract: the build-time
- * font converter emits BitmapFont structs and er_font_register() hands them to the engine — the font
+/* The baked bitmap-font format (ERBitmapFont / ERGlyphInfo). This is a public contract: the build-time
+ * font converter emits ERBitmapFont structs and er_font_register() hands them to the engine — the font
  * analog of the premultiplied-ARGB8888 buffer er_image_load() takes. */
-#include "font_bitmap.h"
+#include "er_font.h"
 
 /* The pool sizes: ERUI_MAX_NODES, ERUI_MAX_DAMAGE_RECTS and the per-node vector storage caps below among them. */
 #include "er_pools.h"
@@ -1303,7 +1303,7 @@ extern "C"
      * between presents. After init, er_reset(), a backend swap, or any event that forces a full repaint, every
      * buffer owes a full frame, so each repaints the whole screen the next time it is rendered.
      *
-     * A backend that can read its buffers sets EmbeddedRenderBackend.buffer_sync. The engine then has it copy
+     * A backend that can read its buffers sets ERBackend.buffer_sync. The engine then has it copy
      * the debt from the buffer presented last and renders only the commit's own damage, so a change is
      * rendered once, not once per buffer. A commit that changes nothing still copies, and paints nothing.
      * er_get_dirty_rect() and er_get_dirty_rects() report the commit's own damage, not what was copied.
@@ -1353,7 +1353,7 @@ extern "C"
      * Call once at init, before the backend comes up. The app's (logical) size is the panel's size, swapped at
      * 90 and 270: a 480×1280 panel mounted at 90 runs a 1280×480 app. With it set:
      *  - er_get_display_size() returns the logical size, for `screen` and `Dimensions`;
-     *  - embedded_renderer_touch() takes panel coordinates and turns them into logical ones;
+     *  - er_touch() takes panel coordinates and turns them into logical ones;
      *  - er_get_dirty_rect() and er_get_dirty_rects() report panel coordinates;
      *  - er_rotate_copy() copies a panel rect out of a logical-shape buffer, turned.
      * The engine still draws in logical coordinates, so a backend renders into a logical-shape buffer and
@@ -1464,11 +1464,11 @@ extern "C"
     uint32_t er_text_measure_count(void);
 
     /**
-     * @brief Returns the number of milliseconds elapsed since embedded_renderer_set_backend() was called.
+     * @brief Returns the number of milliseconds elapsed since er_set_backend() was called.
      *
      * Wraps back to zero after ~49.7 days of uptime; er_now_ms64() does not.
      *
-     * @return Monotonic timestamp in milliseconds, accumulated from embedded_renderer_tick() calls.
+     * @return Monotonic timestamp in milliseconds, accumulated from er_tick() calls.
      */
     uint32_t er_now_ms(void);
 
@@ -1476,7 +1476,7 @@ extern "C"
      * @brief er_now_ms() as 64 bits, so it keeps counting past the 32-bit wrap. `performance.now()` and
      *        `Date.now()` read it in both flows.
      *
-     * @return Monotonic timestamp in milliseconds, accumulated from embedded_renderer_tick() calls.
+     * @return Monotonic timestamp in milliseconds, accumulated from er_tick() calls.
      */
     uint64_t er_now_ms64(void);
 
@@ -1509,20 +1509,20 @@ extern "C"
     /**
      * @brief Registers a baked bitmap font (one pixel size) under a family name for Text nodes.
      *
-     * Unlike er_font_load(), the BitmapFont is referenced by pointer and never copied — it must point
+     * Unlike er_font_load(), the ERBitmapFont is referenced by pointer and never copied — it must point
      * at storage that stays live for the program's lifetime (typically a flash-resident `const` struct
      * emitted by the font converter), so this needs no font pool (works with ERUI_FONT_POOL_BYTES = 0)
      * and costs zero RAM. This is the primary, build-time path for adding custom fonts.
      *
      * Call once per (family, pixel_size). Registering the same family with a new pixel_size adds that
      * size; registering an existing (family, pixel_size) replaces it in place. Text nodes select the
-     * registered size closest to their fontSize (see font_registry_get). A NULL family or font, or a
+     * registered size closest to their fontSize (see er_font_registry_get). A NULL family or font, or a
      * full registry, is a no-op.
      *
      * @param[in] family  Null-terminated font family name (e.g. "Roboto").
-     * @param[in] font    Pointer to the baked BitmapFont (caller-owned, must outlive all uses).
+     * @param[in] font    Pointer to the baked ERBitmapFont (caller-owned, must outlive all uses).
      */
-    void er_font_register(const char* family, const BitmapFont* font);
+    void er_font_register(const char* family, const ERBitmapFont* font);
 
     /**
      * @brief Registers a premultiplied ARGB8888 image under a name for use by Image nodes.

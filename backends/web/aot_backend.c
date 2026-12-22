@@ -22,9 +22,9 @@
 
 #include "aot_backend.h"
 
+#include "er_host.h"
 #include "erb_debug.h"
 #include "erb_runtime.h"
-#include "native_renderer.h"
 #include "software_backend.h"
 
 #include <stdio.h>
@@ -72,7 +72,7 @@ typedef struct KeptPackage
 } KeptPackage;
 
 static uint32_t s_arena[ARENA_BYTES / sizeof(uint32_t)];
-static BitmapFont s_fonts[FONT_COUNT];
+static ERBitmapFont s_fonts[FONT_COUNT];
 static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = FONT_COUNT};
 
 static uint8_t* s_rgba;  /**< The panel as RGBA bytes, for a canvas. */
@@ -343,7 +343,7 @@ EMSCRIPTEN_KEEPALIVE
 int er_web_aot_pump(int delta_ms)
 {
     const uint32_t elapsed_ms = delta_ms > 0 ? (uint32_t)delta_ms : 0U;
-    embedded_renderer_tick(elapsed_ms);
+    er_tick(elapsed_ms);
     erb_tick(elapsed_ms);
     er_commit();
     present();
@@ -369,7 +369,7 @@ void er_web_aot_touch(int phase, int x, int y)
             touch_phase = ER_TOUCH_CANCEL;
             break;
     }
-    embedded_renderer_touch(0, touch_phase, x, y);
+    er_touch(0, touch_phase, x, y);
 }
 
 EMSCRIPTEN_KEEPALIVE

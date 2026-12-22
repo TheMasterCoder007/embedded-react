@@ -41,8 +41,8 @@
  * the bottom of this file.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -3445,8 +3445,8 @@ static void fixture_wrap_auto_height_flexed(void)
  */
 int main(void)
 {
-    static const EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     fixture_column_stack();
     fixture_row_flex_even();

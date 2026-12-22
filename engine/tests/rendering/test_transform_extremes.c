@@ -25,8 +25,8 @@
  * -fsanitize=float-cast-overflow, a cast that still sees such a value fails the run.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "transform.h" /* the matrix helpers, exercised directly */
 
 #include <math.h>
@@ -359,8 +359,8 @@ static int oversized_dirty_top(void)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     int x, y, width, height;
 

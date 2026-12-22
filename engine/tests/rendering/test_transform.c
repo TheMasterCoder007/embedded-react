@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -288,8 +288,8 @@ int main(void)
 {
     static uint32_t framebuffer[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     TestCtx test_context = {framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     /* -------------------------------------------------------------------
      * Translate-only: red 8×8 child with translateX=10 at origin.
@@ -374,15 +374,15 @@ int main(void)
         er_event_set(child, ER_EVENT_PRESS, press_cb, NULL);
 
         /* Touch inside transformed position */
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 14, 3);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 14, 3);
+        er_touch(0, ER_TOUCH_DOWN, 14, 3);
+        er_touch(0, ER_TOUCH_UP, 14, 3);
         hit_inside = (s_hit_count > 0);
 
         s_hit_count = 0;
 
         /* Touch at the original (untransformed) position — should miss */
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 3, 3);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 3, 3);
+        er_touch(0, ER_TOUCH_DOWN, 3, 3);
+        er_touch(0, ER_TOUCH_UP, 3, 3);
         hit_outside = (s_hit_count > 0);
 
         if (!hit_inside)
@@ -496,8 +496,8 @@ int main(void)
         er_commit();
 
         /* Touch at exact centre — must hit the child. */
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, center_x, center_y);
-        embedded_renderer_touch(0, ER_TOUCH_UP, center_x, center_y);
+        er_touch(0, ER_TOUCH_DOWN, center_x, center_y);
+        er_touch(0, ER_TOUCH_UP, center_x, center_y);
         if (s_3d_hits == 0)
             return fail("3D hit-test: touch at projected centre should hit the child");
 
@@ -598,16 +598,16 @@ int main(void)
         er_commit();
 
         /* Touch inside scaled area at (6,6): layout = (3,3) inside the 4×4 source. */
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 6, 6);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 6, 6);
+        er_touch(0, ER_TOUCH_DOWN, 6, 6);
+        er_touch(0, ER_TOUCH_UP, 6, 6);
         if (s_scale_hits == 0)
             return fail("scale hit-test: touch at (6,6) should hit the scaled child");
 
         s_scale_hits = 0;
 
         /* Touch outside scaled area at (9,9): maps to layout (4.5,4.5) outside 4×4 source. */
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 9, 9);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 9, 9);
+        er_touch(0, ER_TOUCH_DOWN, 9, 9);
+        er_touch(0, ER_TOUCH_UP, 9, 9);
         if (s_scale_hits != 0)
             return fail("scale hit-test: touch at (9,9) should miss the scaled child");
 

@@ -33,8 +33,8 @@
  *     cascade-merging toward the whole-grid bounding box (the saturation the rect budget bounds).
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint — the reference frame for pixel equivalence */
 
 #include <stdint.h>
@@ -576,14 +576,14 @@ static int check_api_contract(void)
 
 int main(void)
 {
-    static const EmbeddedRenderBackend k_backend = {
+    static const ERBackend k_backend = {
         .fill_rect = fb_fill,
         .copy_rect = fb_copy,
         .blend_rect = fb_blend,
     };
     memset(s_framebuffer, 0, sizeof(s_framebuffer));
     touched_reset();
-    embedded_renderer_set_backend(&k_backend);
+    er_set_backend(&k_backend);
 
     int result = check_corner_isolation();
     if (result != EXIT_SUCCESS)

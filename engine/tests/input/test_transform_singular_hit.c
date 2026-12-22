@@ -46,9 +46,9 @@
  * scenario would pass on a gate the build compiled out.
  */
 
+#include "er_host.h"
 #include "er_node_internal.h" /* last_paint_untransformed / arc_drag_finger — asserts the stale window */
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "transform.h" /* er_transform_is_invertible / _source_fits — asserts the path each state takes */
 
 #include <stdint.h>
@@ -162,8 +162,8 @@ static int fail(const char* message)
 static bool tap_hits(int x, int y)
 {
     const int before = s_press_count;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, x, y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, x, y);
+    er_touch(0, ER_TOUCH_DOWN, x, y);
+    er_touch(0, ER_TOUCH_UP, x, y);
     return s_press_count != before;
 }
 
@@ -403,10 +403,10 @@ static int test_singular_arc_still_drags(void)
      * 270-degree sweep from 135. */
     const int ring_x = NODE_CENTER_X, ring_y = NODE_CENTER_Y - 42;
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, ring_x, ring_y);
+    er_touch(0, ER_TOUCH_DOWN, ring_x, ring_y);
     if (s_change_count != 1 || arc->arc_drag_finger < 0)
         return fail("a touch on a settled dial's ring did not start a native drag");
-    embedded_renderer_touch(0, ER_TOUCH_UP, ring_x, ring_y);
+    er_touch(0, ER_TOUCH_UP, ring_x, ring_y);
 
     /* Collapse it, without committing. Every other prop is re-supplied as it was. */
     arc_props.transform_scale_x = 0.0005f;
@@ -419,10 +419,10 @@ static int test_singular_arc_still_drags(void)
     if (arc->last_paint_untransformed)
         return fail("the dial's fallback flag already retired — no stale window left to test");
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, ring_x, ring_y);
+    er_touch(0, ER_TOUCH_DOWN, ring_x, ring_y);
     if (s_change_count != 1 || arc->arc_drag_finger < 0)
         return fail("a touch on the painted ring of a just-collapsed dial did not start a drag");
-    embedded_renderer_touch(0, ER_TOUCH_UP, ring_x, ring_y);
+    er_touch(0, ER_TOUCH_UP, ring_x, ring_y);
 
     printf("arc rot 90 -> scale .0005 (singular): ring still dragged through the stale window\n");
     return EXIT_SUCCESS;
@@ -437,11 +437,11 @@ static int test_singular_arc_still_drags(void)
  */
 int main(void)
 {
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
 #if ERUI_TRANSFORMS_FULL
     /* Vacuous unless the settled state really captures, which needs the node to fit the scratch. */

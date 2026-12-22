@@ -95,7 +95,7 @@ extern "C"
     void er_sdl_set_show_dirty_rect(bool enable, float scale);
 
     /**
-     * @brief Turns a point in the window into the panel point under it, for embedded_renderer_touch().
+     * @brief Turns a point in the window into the panel point under it, for er_touch().
      *
      * The window shows the panel as it is mounted, so a mouse point is turned into the panel's own
      * coordinates, as a touch controller on the glass reports them. Unchanged at 0 degrees.

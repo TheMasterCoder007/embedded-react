@@ -33,9 +33,9 @@
 #define SDL_MAIN_HANDLED
 
 #include "desktop_natives.h"
+#include "er_host.h"
 #include "er_scene.h"
 #include "erb_runtime.h"
-#include "native_renderer.h"
 #include "sdl_backend.h"
 
 #include <SDL2/SDL.h>
@@ -81,7 +81,7 @@
 static uint32_t s_arena[ARENA_BYTES / sizeof(uint32_t)];
 
 /** @brief The fonts a package brings. Their glyph tables and bitmaps stay in the package. */
-static BitmapFont s_fonts[FONT_COUNT];
+static ERBitmapFont s_fonts[FONT_COUNT];
 static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = FONT_COUNT};
 
 /** @brief Reads a file into a 4-aligned buffer, as a board places a package. NULL when it can't be read. */
@@ -154,7 +154,7 @@ static void mouse_touch(ERTouchPhase phase, int window_x, int window_y, float sc
     int x = to_px(window_x, scale);
     int y = to_px(window_y, scale);
     er_sdl_window_point_to_panel(&x, &y);
-    embedded_renderer_touch(0, phase, x, y);
+    er_touch(0, phase, x, y);
 }
 
 /**
@@ -362,12 +362,12 @@ int main(int argc, char** argv)
         er_commit(); /* compute layout + hit areas before injecting taps so the first one lands */
         for (int click = 0; click < clicks; click++)
         {
-            embedded_renderer_touch(0, ER_TOUCH_DOWN, panel_click_x, panel_click_y);
+            er_touch(0, ER_TOUCH_DOWN, panel_click_x, panel_click_y);
             er_commit();
-            embedded_renderer_tick(FRAME_MS);
-            embedded_renderer_touch(0, ER_TOUCH_UP, panel_click_x, panel_click_y);
+            er_tick(FRAME_MS);
+            er_touch(0, ER_TOUCH_UP, panel_click_x, panel_click_y);
             er_commit();
-            embedded_renderer_tick(FRAME_MS);
+            er_tick(FRAME_MS);
         }
         if (clicks > 0)
         {
@@ -376,7 +376,7 @@ int main(int argc, char** argv)
             for (int elapsed = 0; elapsed < TAP_SETTLE_MS; elapsed += FRAME_MS)
             {
                 er_commit();
-                embedded_renderer_tick(FRAME_MS);
+                er_tick(FRAME_MS);
                 erb_tick(FRAME_MS);
             }
         }
@@ -408,12 +408,12 @@ int main(int argc, char** argv)
                     char* comma = SDL_strchr(cursor, ',');
                     int tap_y = comma ? SDL_atoi(comma + 1) : 0;
                     er_sdl_window_point_to_panel(&tap_x, &tap_y);
-                    embedded_renderer_touch(0, ER_TOUCH_DOWN, tap_x, tap_y);
+                    er_touch(0, ER_TOUCH_DOWN, tap_x, tap_y);
                     er_commit();
-                    embedded_renderer_tick(FRAME_MS);
-                    embedded_renderer_touch(0, ER_TOUCH_UP, tap_x, tap_y);
+                    er_tick(FRAME_MS);
+                    er_touch(0, ER_TOUCH_UP, tap_x, tap_y);
                     er_commit();
-                    embedded_renderer_tick(FRAME_MS);
+                    er_tick(FRAME_MS);
                     while (*cursor && *cursor != ' ')
                     {
                         cursor++;
@@ -432,9 +432,9 @@ int main(int argc, char** argv)
                 for (const char* character = typed_text; *character; character++)
                 {
                     char key_text[2] = {*character, '\0'};
-                    embedded_renderer_key(0, key_text);
+                    er_key(0, key_text);
                     er_commit();
-                    embedded_renderer_tick(FRAME_MS);
+                    er_tick(FRAME_MS);
                     erb_tick(FRAME_MS);
                 }
                 SDL_Log("typed \"%s\"", typed_text);
@@ -454,11 +454,11 @@ int main(int argc, char** argv)
         }
         if (hold_ms > 0)
         {
-            embedded_renderer_touch(0, ER_TOUCH_DOWN, panel_click_x, panel_click_y);
+            er_touch(0, ER_TOUCH_DOWN, panel_click_x, panel_click_y);
             for (int elapsed = 0; elapsed < hold_ms; elapsed += FRAME_MS)
             {
                 er_commit();
-                embedded_renderer_tick(FRAME_MS);
+                er_tick(FRAME_MS);
                 erb_tick(FRAME_MS); /* let app timers (setInterval/setTimeout) fire during the hold */
             }
             SDL_Log("held press at %d,%d for %d ms", click_x, click_y, hold_ms);
@@ -541,7 +541,7 @@ int main(int argc, char** argv)
 
         const uint32_t now = SDL_GetTicks();
         const uint32_t delta_ms = now - previous_ticks;
-        embedded_renderer_tick(delta_ms);
+        er_tick(delta_ms);
         erb_tick(delta_ms); /* advance app timers (setInterval/setTimeout); no-op if the app has none */
         desktop_natives_frame(now - start_ticks, erb_native_post);
         previous_ticks = now;

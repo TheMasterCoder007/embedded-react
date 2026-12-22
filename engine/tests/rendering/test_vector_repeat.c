@@ -16,9 +16,9 @@
 
 /* Repeated tiles in the vector rasterizer (ER_VECTOR_OP_REPEAT). */
 
+#include "er_host.h"
 #include "er_limits.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "vector.h"
 
 #include <math.h>
@@ -592,8 +592,8 @@ static int check_crowded_rows(void)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     if (check_merged(s_square_lattice, "copies differ from the same shapes merged") != EXIT_SUCCESS
         || check_merged(s_sheared_lattice, "sheared copies differ from the same shapes merged") != EXIT_SUCCESS

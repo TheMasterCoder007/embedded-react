@@ -3,7 +3,7 @@
  * Sizes  : 8,10,12,14,16,18,20,22,24,26,28,30,32,34,36,38,40,42,44,46,48  (bpp 4, family "Inter")
  * Regenerate: cd packages/embedded-react && npm run build:builtin-font
  */
-#include "font_bitmap.h"
+#include "er_font.h"
 #include <stddef.h>
 
 /* Which sizes are built: 1 builds a size, 0 leaves it out. */
@@ -219,7 +219,7 @@ static const uint8_t s_inter_8_bitmap[2303] = {
     0x33, 0x03, 0x30, 0x1B, 0x6B, 0x10, 0x04, 0xF4, 0x00, 0x3B, 0x2B, 0x30, 0x11, 0x01, 0x10,
 };
 
-static const GlyphInfo s_inter_8_glyphs[95] = {
+static const ERGlyphInfo s_inter_8_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 2, .encoding = 0 },
     { .bitmap_offset = 0, .width = 2, .height = 7, .x_offset = 0, .y_offset = 2, .advance = 2, .encoding = 0 },
     { .bitmap_offset = 7, .width = 3, .height = 3, .x_offset = 0, .y_offset = 2, .advance = 4, .encoding = 0 },
@@ -317,7 +317,7 @@ static const GlyphInfo s_inter_8_glyphs[95] = {
     { .bitmap_offset = 1480, .width = 5, .height = 3, .x_offset = 0, .y_offset = 4, .advance = 5, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_8_extras[47] = {
+static const ERExtraGlyph s_inter_8_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 1489, .width = 5, .height = 6, .x_offset = 0, .y_offset = 2, .advance = 5, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 1507, .width = 5, .height = 6, .x_offset = 0, .y_offset = 2, .advance = 5, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 1525, .width = 5, .height = 6, .x_offset = 0, .y_offset = 2, .advance = 4, .encoding = 0 } },
@@ -367,7 +367,7 @@ static const ExtraGlyph s_inter_8_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 2288, .width = 5, .height = 5, .x_offset = 1, .y_offset = 3, .advance = 7, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_8 = {
+static const ERBitmapFont g_font_inter_8 = {
     .bitmap       = s_inter_8_bitmap,
     .glyphs       = s_inter_8_glyphs,
     .extras       = s_inter_8_extras,
@@ -594,7 +594,7 @@ static const uint8_t s_inter_10_bitmap[3317] = {
     0x30, 0x69, 0x00, 0x00, 0x00,
 };
 
-static const GlyphInfo s_inter_10_glyphs[95] = {
+static const ERGlyphInfo s_inter_10_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 3, .encoding = 0 },
     { .bitmap_offset = 0, .width = 3, .height = 9, .x_offset = 0, .y_offset = 2, .advance = 3, .encoding = 0 },
     { .bitmap_offset = 18, .width = 4, .height = 4, .x_offset = 0, .y_offset = 2, .advance = 5, .encoding = 0 },
@@ -692,7 +692,7 @@ static const GlyphInfo s_inter_10_glyphs[95] = {
     { .bitmap_offset = 2120, .width = 6, .height = 3, .x_offset = 0, .y_offset = 6, .advance = 7, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_10_extras[47] = {
+static const ERExtraGlyph s_inter_10_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 2129, .width = 6, .height = 8, .x_offset = 0, .y_offset = 2, .advance = 6, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 2153, .width = 6, .height = 8, .x_offset = 0, .y_offset = 2, .advance = 6, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 2177, .width = 6, .height = 8, .x_offset = 0, .y_offset = 2, .advance = 5, .encoding = 0 } },
@@ -742,7 +742,7 @@ static const ExtraGlyph s_inter_10_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 3299, .width = 6, .height = 6, .x_offset = 1, .y_offset = 4, .advance = 9, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_10 = {
+static const ERBitmapFont g_font_inter_10 = {
     .bitmap       = s_inter_10_bitmap,
     .glyphs       = s_inter_10_glyphs,
     .extras       = s_inter_10_extras,
@@ -1035,7 +1035,7 @@ static const uint8_t s_inter_12_bitmap[4384] = {
     0x01, 0xCD, 0x60, 0x00, 0x01, 0xCD, 0x60, 0x00, 0x1C, 0x61, 0xC6, 0x00, 0x56, 0x00, 0x1B, 0x10,
 };
 
-static const GlyphInfo s_inter_12_glyphs[95] = {
+static const ERGlyphInfo s_inter_12_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 3, .encoding = 0 },
     { .bitmap_offset = 0, .width = 3, .height = 10, .x_offset = 0, .y_offset = 3, .advance = 3, .encoding = 0 },
     { .bitmap_offset = 20, .width = 4, .height = 4, .x_offset = 1, .y_offset = 3, .advance = 5, .encoding = 0 },
@@ -1133,7 +1133,7 @@ static const GlyphInfo s_inter_12_glyphs[95] = {
     { .bitmap_offset = 2870, .width = 7, .height = 3, .x_offset = 0, .y_offset = 7, .advance = 8, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_12_extras[47] = {
+static const ERExtraGlyph s_inter_12_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 2882, .width = 7, .height = 9, .x_offset = 0, .y_offset = 3, .advance = 7, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 2918, .width = 7, .height = 9, .x_offset = 0, .y_offset = 3, .advance = 7, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 2954, .width = 7, .height = 9, .x_offset = 0, .y_offset = 3, .advance = 7, .encoding = 0 } },
@@ -1183,7 +1183,7 @@ static const ExtraGlyph s_inter_12_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 4360, .width = 7, .height = 6, .x_offset = 2, .y_offset = 5, .advance = 11, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_12 = {
+static const ERBitmapFont g_font_inter_12 = {
     .bitmap       = s_inter_12_bitmap,
     .glyphs       = s_inter_12_glyphs,
     .extras       = s_inter_12_extras,
@@ -1562,7 +1562,7 @@ static const uint8_t s_inter_14_bitmap[5759] = {
     0x1E, 0xF4, 0x00, 0x01, 0xCC, 0x8E, 0x30, 0x1C, 0xC1, 0x06, 0xE3, 0x19, 0x10, 0x00, 0x63,
 };
 
-static const GlyphInfo s_inter_14_glyphs[95] = {
+static const ERGlyphInfo s_inter_14_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 4, .encoding = 0 },
     { .bitmap_offset = 0, .width = 2, .height = 12, .x_offset = 1, .y_offset = 3, .advance = 4, .encoding = 0 },
     { .bitmap_offset = 12, .width = 4, .height = 5, .x_offset = 1, .y_offset = 3, .advance = 6, .encoding = 0 },
@@ -1660,7 +1660,7 @@ static const GlyphInfo s_inter_14_glyphs[95] = {
     { .bitmap_offset = 3683, .width = 8, .height = 4, .x_offset = 1, .y_offset = 8, .advance = 9, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_14_extras[47] = {
+static const ERExtraGlyph s_inter_14_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 3699, .width = 8, .height = 11, .x_offset = 0, .y_offset = 3, .advance = 8, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 3743, .width = 8, .height = 11, .x_offset = 0, .y_offset = 3, .advance = 8, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 3787, .width = 8, .height = 11, .x_offset = 0, .y_offset = 3, .advance = 8, .encoding = 0 } },
@@ -1710,7 +1710,7 @@ static const ExtraGlyph s_inter_14_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 5727, .width = 8, .height = 8, .x_offset = 2, .y_offset = 5, .advance = 12, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_14 = {
+static const ERBitmapFont g_font_inter_14 = {
     .bitmap       = s_inter_14_bitmap,
     .glyphs       = s_inter_14_glyphs,
     .extras       = s_inter_14_extras,
@@ -2177,7 +2177,7 @@ static const uint8_t s_inter_16_bitmap[7154] = {
     0x33, 0x00,
 };
 
-static const GlyphInfo s_inter_16_glyphs[95] = {
+static const ERGlyphInfo s_inter_16_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 4, .encoding = 0 },
     { .bitmap_offset = 0, .width = 3, .height = 13, .x_offset = 1, .y_offset = 4, .advance = 4, .encoding = 0 },
     { .bitmap_offset = 26, .width = 5, .height = 5, .x_offset = 1, .y_offset = 4, .advance = 7, .encoding = 0 },
@@ -2275,7 +2275,7 @@ static const GlyphInfo s_inter_16_glyphs[95] = {
     { .bitmap_offset = 4548, .width = 9, .height = 4, .x_offset = 1, .y_offset = 9, .advance = 10, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_16_extras[47] = {
+static const ERExtraGlyph s_inter_16_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 4568, .width = 9, .height = 12, .x_offset = 0, .y_offset = 4, .advance = 9, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 4628, .width = 9, .height = 12, .x_offset = 0, .y_offset = 4, .advance = 10, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 4688, .width = 9, .height = 12, .x_offset = 0, .y_offset = 4, .advance = 9, .encoding = 0 } },
@@ -2325,7 +2325,7 @@ static const ExtraGlyph s_inter_16_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 7109, .width = 9, .height = 9, .x_offset = 3, .y_offset = 6, .advance = 14, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_16 = {
+static const ERBitmapFont g_font_inter_16 = {
     .bitmap       = s_inter_16_bitmap,
     .glyphs       = s_inter_16_glyphs,
     .extras       = s_inter_16_extras,
@@ -2896,7 +2896,7 @@ static const uint8_t s_inter_18_bitmap[8828] = {
     0x9F, 0x60, 0x4F, 0x60, 0x00, 0x09, 0xF2, 0x02, 0x00, 0x00, 0x00, 0x40,
 };
 
-static const GlyphInfo s_inter_18_glyphs[95] = {
+static const ERGlyphInfo s_inter_18_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 5, .encoding = 0 },
     { .bitmap_offset = 0, .width = 3, .height = 15, .x_offset = 1, .y_offset = 3, .advance = 5, .encoding = 0 },
     { .bitmap_offset = 30, .width = 6, .height = 6, .x_offset = 1, .y_offset = 3, .advance = 8, .encoding = 0 },
@@ -2994,7 +2994,7 @@ static const GlyphInfo s_inter_18_glyphs[95] = {
     { .bitmap_offset = 5608, .width = 10, .height = 4, .x_offset = 1, .y_offset = 10, .advance = 12, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_18_extras[47] = {
+static const ERExtraGlyph s_inter_18_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 5628, .width = 10, .height = 14, .x_offset = 0, .y_offset = 3, .advance = 10, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 5698, .width = 10, .height = 14, .x_offset = 0, .y_offset = 3, .advance = 11, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 5768, .width = 10, .height = 14, .x_offset = 0, .y_offset = 3, .advance = 10, .encoding = 0 } },
@@ -3044,7 +3044,7 @@ static const ExtraGlyph s_inter_18_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 8778, .width = 10, .height = 10, .x_offset = 3, .y_offset = 6, .advance = 16, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_18 = {
+static const ERBitmapFont g_font_inter_18 = {
     .bitmap       = s_inter_18_bitmap,
     .glyphs       = s_inter_18_glyphs,
     .extras       = s_inter_18_extras,
@@ -3725,7 +3725,7 @@ static const uint8_t s_inter_20_bitmap[10591] = {
     0x03, 0xEE, 0x30, 0x1C, 0xC1, 0x00, 0x00, 0x3E, 0x60, 0x01, 0x10, 0x00, 0x00, 0x01, 0x00,
 };
 
-static const GlyphInfo s_inter_20_glyphs[95] = {
+static const ERGlyphInfo s_inter_20_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 6, .encoding = 0 },
     { .bitmap_offset = 0, .width = 4, .height = 16, .x_offset = 1, .y_offset = 4, .advance = 6, .encoding = 0 },
     { .bitmap_offset = 32, .width = 7, .height = 6, .x_offset = 1, .y_offset = 4, .advance = 9, .encoding = 0 },
@@ -3823,7 +3823,7 @@ static const GlyphInfo s_inter_20_glyphs[95] = {
     { .bitmap_offset = 6803, .width = 11, .height = 5, .x_offset = 1, .y_offset = 11, .advance = 13, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_20_extras[47] = {
+static const ERExtraGlyph s_inter_20_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 6833, .width = 11, .height = 15, .x_offset = 0, .y_offset = 4, .advance = 11, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 6923, .width = 11, .height = 15, .x_offset = 1, .y_offset = 4, .advance = 12, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 7013, .width = 11, .height = 15, .x_offset = 0, .y_offset = 4, .advance = 11, .encoding = 0 } },
@@ -3873,7 +3873,7 @@ static const ExtraGlyph s_inter_20_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 10525, .width = 11, .height = 11, .x_offset = 3, .y_offset = 7, .advance = 18, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_20 = {
+static const ERBitmapFont g_font_inter_20 = {
     .bitmap       = s_inter_20_bitmap,
     .glyphs       = s_inter_20_glyphs,
     .extras       = s_inter_20_extras,
@@ -4669,7 +4669,7 @@ static const uint8_t s_inter_22_bitmap[12423] = {
     0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
-static const GlyphInfo s_inter_22_glyphs[95] = {
+static const ERGlyphInfo s_inter_22_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 6, .encoding = 0 },
     { .bitmap_offset = 0, .width = 4, .height = 18, .x_offset = 1, .y_offset = 4, .advance = 6, .encoding = 0 },
     { .bitmap_offset = 36, .width = 6, .height = 7, .x_offset = 2, .y_offset = 4, .advance = 10, .encoding = 0 },
@@ -4767,7 +4767,7 @@ static const GlyphInfo s_inter_22_glyphs[95] = {
     { .bitmap_offset = 7987, .width = 12, .height = 5, .x_offset = 1, .y_offset = 12, .advance = 14, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_22_extras[47] = {
+static const ERExtraGlyph s_inter_22_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 8017, .width = 11, .height = 17, .x_offset = 1, .y_offset = 4, .advance = 12, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 8119, .width = 12, .height = 17, .x_offset = 1, .y_offset = 4, .advance = 13, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 8221, .width = 12, .height = 17, .x_offset = 0, .y_offset = 4, .advance = 12, .encoding = 0 } },
@@ -4817,7 +4817,7 @@ static const ExtraGlyph s_inter_22_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 12351, .width = 12, .height = 12, .x_offset = 4, .y_offset = 8, .advance = 19, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_22 = {
+static const ERBitmapFont g_font_inter_22 = {
     .bitmap       = s_inter_22_bitmap,
     .glyphs       = s_inter_22_glyphs,
     .extras       = s_inter_22_extras,
@@ -5720,7 +5720,7 @@ static const uint8_t s_inter_24_bitmap[14130] = {
     0x69, 0x00,
 };
 
-static const GlyphInfo s_inter_24_glyphs[95] = {
+static const ERGlyphInfo s_inter_24_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 7, .encoding = 0 },
     { .bitmap_offset = 0, .width = 4, .height = 19, .x_offset = 1, .y_offset = 5, .advance = 7, .encoding = 0 },
     { .bitmap_offset = 38, .width = 7, .height = 8, .x_offset = 2, .y_offset = 5, .advance = 11, .encoding = 0 },
@@ -5818,7 +5818,7 @@ static const GlyphInfo s_inter_24_glyphs[95] = {
     { .bitmap_offset = 9060, .width = 13, .height = 6, .x_offset = 1, .y_offset = 13, .advance = 16, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_24_extras[47] = {
+static const ERExtraGlyph s_inter_24_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 9102, .width = 12, .height = 18, .x_offset = 1, .y_offset = 5, .advance = 14, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 9210, .width = 13, .height = 18, .x_offset = 1, .y_offset = 5, .advance = 15, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 9336, .width = 13, .height = 18, .x_offset = 0, .y_offset = 5, .advance = 13, .encoding = 0 } },
@@ -5868,7 +5868,7 @@ static const ExtraGlyph s_inter_24_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 14046, .width = 13, .height = 12, .x_offset = 4, .y_offset = 9, .advance = 21, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_24 = {
+static const ERBitmapFont g_font_inter_24 = {
     .bitmap       = s_inter_24_bitmap,
     .glyphs       = s_inter_24_glyphs,
     .extras       = s_inter_24_extras,
@@ -6892,7 +6892,7 @@ static const uint8_t s_inter_26_bitmap[16075] = {
     0x00, 0x00, 0x1C, 0xF8, 0x01, 0x91, 0x00, 0x00, 0x00, 0x01, 0x80,
 };
 
-static const GlyphInfo s_inter_26_glyphs[95] = {
+static const ERGlyphInfo s_inter_26_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 7, .encoding = 0 },
     { .bitmap_offset = 0, .width = 5, .height = 20, .x_offset = 1, .y_offset = 6, .advance = 7, .encoding = 0 },
     { .bitmap_offset = 60, .width = 8, .height = 8, .x_offset = 2, .y_offset = 6, .advance = 12, .encoding = 0 },
@@ -6990,7 +6990,7 @@ static const GlyphInfo s_inter_26_glyphs[95] = {
     { .bitmap_offset = 10518, .width = 13, .height = 5, .x_offset = 2, .y_offset = 15, .advance = 17, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_26_extras[47] = {
+static const ERExtraGlyph s_inter_26_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 10553, .width = 13, .height = 19, .x_offset = 1, .y_offset = 6, .advance = 15, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 10686, .width = 14, .height = 20, .x_offset = 1, .y_offset = 5, .advance = 16, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 10826, .width = 14, .height = 19, .x_offset = 0, .y_offset = 6, .advance = 14, .encoding = 0 } },
@@ -7040,7 +7040,7 @@ static const ExtraGlyph s_inter_26_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 15977, .width = 14, .height = 14, .x_offset = 4, .y_offset = 9, .advance = 23, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_26 = {
+static const ERBitmapFont g_font_inter_26 = {
     .bitmap       = s_inter_26_bitmap,
     .glyphs       = s_inter_26_glyphs,
     .extras       = s_inter_26_extras,
@@ -8200,7 +8200,7 @@ static const uint8_t s_inter_28_bitmap[18248] = {
     0x03, 0x30, 0x00, 0x00, 0x00, 0x00, 0x51, 0x00,
 };
 
-static const GlyphInfo s_inter_28_glyphs[95] = {
+static const ERGlyphInfo s_inter_28_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 8, .encoding = 0 },
     { .bitmap_offset = 0, .width = 4, .height = 22, .x_offset = 2, .y_offset = 6, .advance = 8, .encoding = 0 },
     { .bitmap_offset = 44, .width = 8, .height = 9, .x_offset = 2, .y_offset = 6, .advance = 13, .encoding = 0 },
@@ -8298,7 +8298,7 @@ static const GlyphInfo s_inter_28_glyphs[95] = {
     { .bitmap_offset = 12009, .width = 15, .height = 6, .x_offset = 2, .y_offset = 16, .advance = 18, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_28_extras[47] = {
+static const ERExtraGlyph s_inter_28_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 12057, .width = 14, .height = 21, .x_offset = 1, .y_offset = 6, .advance = 16, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 12204, .width = 15, .height = 21, .x_offset = 1, .y_offset = 6, .advance = 17, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 12372, .width = 15, .height = 21, .x_offset = 0, .y_offset = 6, .advance = 15, .encoding = 0 } },
@@ -8348,7 +8348,7 @@ static const ExtraGlyph s_inter_28_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 18128, .width = 15, .height = 15, .x_offset = 5, .y_offset = 10, .advance = 25, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_28 = {
+static const ERBitmapFont g_font_inter_28 = {
     .bitmap       = s_inter_28_bitmap,
     .glyphs       = s_inter_28_glyphs,
     .extras       = s_inter_28_extras,
@@ -9647,7 +9647,7 @@ static const uint8_t s_inter_30_bitmap[20472] = {
     0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x03, 0x10,
 };
 
-static const GlyphInfo s_inter_30_glyphs[95] = {
+static const ERGlyphInfo s_inter_30_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 8, .encoding = 0 },
     { .bitmap_offset = 0, .width = 5, .height = 23, .x_offset = 2, .y_offset = 7, .advance = 8, .encoding = 0 },
     { .bitmap_offset = 69, .width = 9, .height = 9, .x_offset = 2, .y_offset = 7, .advance = 14, .encoding = 0 },
@@ -9745,7 +9745,7 @@ static const GlyphInfo s_inter_30_glyphs[95] = {
     { .bitmap_offset = 13608, .width = 16, .height = 7, .x_offset = 2, .y_offset = 17, .advance = 20, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_30_extras[47] = {
+static const ERExtraGlyph s_inter_30_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 13664, .width = 15, .height = 22, .x_offset = 1, .y_offset = 7, .advance = 17, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 13840, .width = 16, .height = 23, .x_offset = 1, .y_offset = 6, .advance = 18, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 14024, .width = 16, .height = 22, .x_offset = 0, .y_offset = 7, .advance = 16, .encoding = 0 } },
@@ -9795,7 +9795,7 @@ static const ExtraGlyph s_inter_30_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 20344, .width = 16, .height = 16, .x_offset = 5, .y_offset = 11, .advance = 26, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_30 = {
+static const ERBitmapFont g_font_inter_30 = {
     .bitmap       = s_inter_30_bitmap,
     .glyphs       = s_inter_30_glyphs,
     .extras       = s_inter_30_extras,
@@ -11237,7 +11237,7 @@ static const uint8_t s_inter_32_bitmap[22754] = {
     0x10, 0x00,
 };
 
-static const GlyphInfo s_inter_32_glyphs[95] = {
+static const ERGlyphInfo s_inter_32_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 9, .encoding = 0 },
     { .bitmap_offset = 0, .width = 5, .height = 25, .x_offset = 2, .y_offset = 7, .advance = 9, .encoding = 0 },
     { .bitmap_offset = 75, .width = 9, .height = 10, .x_offset = 3, .y_offset = 7, .advance = 15, .encoding = 0 },
@@ -11335,7 +11335,7 @@ static const GlyphInfo s_inter_32_glyphs[95] = {
     { .bitmap_offset = 15146, .width = 17, .height = 7, .x_offset = 2, .y_offset = 18, .advance = 21, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_32_extras[47] = {
+static const ERExtraGlyph s_inter_32_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 15209, .width = 16, .height = 24, .x_offset = 1, .y_offset = 7, .advance = 18, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 15401, .width = 17, .height = 24, .x_offset = 1, .y_offset = 7, .advance = 19, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 15617, .width = 18, .height = 24, .x_offset = 0, .y_offset = 7, .advance = 17, .encoding = 0 } },
@@ -11385,7 +11385,7 @@ static const ExtraGlyph s_inter_32_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 22601, .width = 17, .height = 17, .x_offset = 6, .y_offset = 12, .advance = 28, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_32 = {
+static const ERBitmapFont g_font_inter_32 = {
     .bitmap       = s_inter_32_bitmap,
     .glyphs       = s_inter_32_glyphs,
     .extras       = s_inter_32_extras,
@@ -12963,7 +12963,7 @@ static const uint8_t s_inter_34_bitmap[24931] = {
     0x00, 0x00, 0x00,
 };
 
-static const GlyphInfo s_inter_34_glyphs[95] = {
+static const ERGlyphInfo s_inter_34_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 9, .encoding = 0 },
     { .bitmap_offset = 0, .width = 5, .height = 26, .x_offset = 2, .y_offset = 8, .advance = 9, .encoding = 0 },
     { .bitmap_offset = 78, .width = 10, .height = 10, .x_offset = 3, .y_offset = 8, .advance = 15, .encoding = 0 },
@@ -13061,7 +13061,7 @@ static const GlyphInfo s_inter_34_glyphs[95] = {
     { .bitmap_offset = 16743, .width = 18, .height = 7, .x_offset = 2, .y_offset = 20, .advance = 22, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_34_extras[47] = {
+static const ERExtraGlyph s_inter_34_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 16806, .width = 17, .height = 25, .x_offset = 1, .y_offset = 8, .advance = 19, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 17031, .width = 18, .height = 26, .x_offset = 1, .y_offset = 7, .advance = 21, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 17265, .width = 19, .height = 25, .x_offset = 0, .y_offset = 8, .advance = 19, .encoding = 0 } },
@@ -13111,7 +13111,7 @@ static const ExtraGlyph s_inter_34_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 24769, .width = 18, .height = 18, .x_offset = 6, .y_offset = 13, .advance = 30, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_34 = {
+static const ERBitmapFont g_font_inter_34 = {
     .bitmap       = s_inter_34_bitmap,
     .glyphs       = s_inter_34_glyphs,
     .extras       = s_inter_34_extras,
@@ -14838,7 +14838,7 @@ static const uint8_t s_inter_36_bitmap[27318] = {
     0x00, 0x00, 0x00, 0x01, 0xB3, 0x00,
 };
 
-static const GlyphInfo s_inter_36_glyphs[95] = {
+static const ERGlyphInfo s_inter_36_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 10, .encoding = 0 },
     { .bitmap_offset = 0, .width = 6, .height = 28, .x_offset = 2, .y_offset = 8, .advance = 10, .encoding = 0 },
     { .bitmap_offset = 84, .width = 10, .height = 11, .x_offset = 3, .y_offset = 8, .advance = 16, .encoding = 0 },
@@ -14936,7 +14936,7 @@ static const GlyphInfo s_inter_36_glyphs[95] = {
     { .bitmap_offset = 18463, .width = 19, .height = 7, .x_offset = 2, .y_offset = 21, .advance = 24, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_36_extras[47] = {
+static const ERExtraGlyph s_inter_36_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 18533, .width = 18, .height = 27, .x_offset = 1, .y_offset = 8, .advance = 20, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 18776, .width = 19, .height = 27, .x_offset = 1, .y_offset = 8, .advance = 22, .encoding = 0 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 19046, .width = 20, .height = 27, .x_offset = 0, .y_offset = 8, .advance = 20, .encoding = 0 } },
@@ -14986,7 +14986,7 @@ static const ExtraGlyph s_inter_36_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 27138, .width = 19, .height = 18, .x_offset = 6, .y_offset = 14, .advance = 32, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_36 = {
+static const ERBitmapFont g_font_inter_36 = {
     .bitmap       = s_inter_36_bitmap,
     .glyphs       = s_inter_36_glyphs,
     .extras       = s_inter_36_extras,
@@ -16857,7 +16857,7 @@ static const uint8_t s_inter_38_bitmap[29628] = {
     0xFE, 0x30, 0x01, 0x91, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x63, 0x00,
 };
 
-static const GlyphInfo s_inter_38_glyphs[95] = {
+static const ERGlyphInfo s_inter_38_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 10, .encoding = 0 },
     { .bitmap_offset = 0, .width = 6, .height = 29, .x_offset = 2, .y_offset = 9, .advance = 11, .encoding = 0 },
     { .bitmap_offset = 87, .width = 11, .height = 11, .x_offset = 3, .y_offset = 9, .advance = 17, .encoding = 0 },
@@ -16955,7 +16955,7 @@ static const GlyphInfo s_inter_38_glyphs[95] = {
     { .bitmap_offset = 20114, .width = 19, .height = 8, .x_offset = 3, .y_offset = 22, .advance = 25, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_38_extras[47] = {
+static const ERExtraGlyph s_inter_38_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 20194, .width = 19, .height = 28, .x_offset = 1, .y_offset = 9, .advance = 21, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 20474, .width = 21, .height = 29, .x_offset = 1, .y_offset = 8, .advance = 23, .encoding = 1 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 20733, .width = 21, .height = 28, .x_offset = 0, .y_offset = 9, .advance = 21, .encoding = 1 } },
@@ -17005,7 +17005,7 @@ static const ExtraGlyph s_inter_38_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 29428, .width = 20, .height = 20, .x_offset = 7, .y_offset = 14, .advance = 33, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_38 = {
+static const ERBitmapFont g_font_inter_38 = {
     .bitmap       = s_inter_38_bitmap,
     .glyphs       = s_inter_38_glyphs,
     .extras       = s_inter_38_extras,
@@ -19002,7 +19002,7 @@ static const uint8_t s_inter_40_bitmap[31635] = {
     0x01, 0x50, 0x00,
 };
 
-static const GlyphInfo s_inter_40_glyphs[95] = {
+static const ERGlyphInfo s_inter_40_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 11, .encoding = 0 },
     { .bitmap_offset = 0, .width = 7, .height = 31, .x_offset = 2, .y_offset = 9, .advance = 11, .encoding = 0 },
     { .bitmap_offset = 124, .width = 12, .height = 12, .x_offset = 3, .y_offset = 9, .advance = 18, .encoding = 0 },
@@ -19100,7 +19100,7 @@ static const GlyphInfo s_inter_40_glyphs[95] = {
     { .bitmap_offset = 21574, .width = 21, .height = 9, .x_offset = 3, .y_offset = 23, .advance = 26, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_40_extras[47] = {
+static const ERExtraGlyph s_inter_40_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 21673, .width = 20, .height = 30, .x_offset = 1, .y_offset = 9, .advance = 23, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 21973, .width = 21, .height = 30, .x_offset = 2, .y_offset = 9, .advance = 24, .encoding = 1 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 22233, .width = 22, .height = 30, .x_offset = 0, .y_offset = 9, .advance = 22, .encoding = 1 } },
@@ -19150,7 +19150,7 @@ static const ExtraGlyph s_inter_40_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 31404, .width = 21, .height = 21, .x_offset = 7, .y_offset = 15, .advance = 35, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_40 = {
+static const ERBitmapFont g_font_inter_40 = {
     .bitmap       = s_inter_40_bitmap,
     .glyphs       = s_inter_40_glyphs,
     .extras       = s_inter_40_extras,
@@ -21300,7 +21300,7 @@ static const uint8_t s_inter_42_bitmap[34082] = {
     0x20, 0x00,
 };
 
-static const GlyphInfo s_inter_42_glyphs[95] = {
+static const ERGlyphInfo s_inter_42_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 12, .encoding = 0 },
     { .bitmap_offset = 0, .width = 6, .height = 32, .x_offset = 3, .y_offset = 10, .advance = 12, .encoding = 0 },
     { .bitmap_offset = 96, .width = 11, .height = 12, .x_offset = 4, .y_offset = 10, .advance = 19, .encoding = 0 },
@@ -21398,7 +21398,7 @@ static const GlyphInfo s_inter_42_glyphs[95] = {
     { .bitmap_offset = 23306, .width = 22, .height = 8, .x_offset = 3, .y_offset = 25, .advance = 28, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_42_extras[47] = {
+static const ERExtraGlyph s_inter_42_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 23394, .width = 20, .height = 31, .x_offset = 2, .y_offset = 10, .advance = 24, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 23704, .width = 22, .height = 31, .x_offset = 2, .y_offset = 10, .advance = 25, .encoding = 1 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 23998, .width = 23, .height = 31, .x_offset = 0, .y_offset = 10, .advance = 23, .encoding = 1 } },
@@ -21448,7 +21448,7 @@ static const ExtraGlyph s_inter_42_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 33840, .width = 21, .height = 22, .x_offset = 8, .y_offset = 16, .advance = 37, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_42 = {
+static const ERBitmapFont g_font_inter_42 = {
     .bitmap       = s_inter_42_bitmap,
     .glyphs       = s_inter_42_glyphs,
     .extras       = s_inter_42_extras,
@@ -23755,7 +23755,7 @@ static const uint8_t s_inter_44_bitmap[36607] = {
     0x3E, 0x60, 0x00, 0x00, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
 };
 
-static const GlyphInfo s_inter_44_glyphs[95] = {
+static const ERGlyphInfo s_inter_44_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 12, .encoding = 0 },
     { .bitmap_offset = 0, .width = 6, .height = 34, .x_offset = 3, .y_offset = 10, .advance = 12, .encoding = 0 },
     { .bitmap_offset = 102, .width = 12, .height = 13, .x_offset = 4, .y_offset = 10, .advance = 20, .encoding = 0 },
@@ -23853,7 +23853,7 @@ static const GlyphInfo s_inter_44_glyphs[95] = {
     { .bitmap_offset = 24932, .width = 23, .height = 9, .x_offset = 3, .y_offset = 26, .advance = 29, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_44_extras[47] = {
+static const ERExtraGlyph s_inter_44_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 25040, .width = 21, .height = 33, .x_offset = 2, .y_offset = 10, .advance = 25, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 25403, .width = 23, .height = 33, .x_offset = 2, .y_offset = 10, .advance = 27, .encoding = 1 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 25723, .width = 24, .height = 33, .x_offset = 0, .y_offset = 10, .advance = 24, .encoding = 1 } },
@@ -23903,7 +23903,7 @@ static const ExtraGlyph s_inter_44_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 36331, .width = 23, .height = 23, .x_offset = 8, .y_offset = 17, .advance = 39, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_44 = {
+static const ERBitmapFont g_font_inter_44 = {
     .bitmap       = s_inter_44_bitmap,
     .glyphs       = s_inter_44_glyphs,
     .extras       = s_inter_44_extras,
@@ -26332,7 +26332,7 @@ static const uint8_t s_inter_46_bitmap[38548] = {
     0x00, 0x00, 0x00, 0x00,
 };
 
-static const GlyphInfo s_inter_46_glyphs[95] = {
+static const ERGlyphInfo s_inter_46_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 13, .encoding = 0 },
     { .bitmap_offset = 0, .width = 7, .height = 35, .x_offset = 3, .y_offset = 11, .advance = 13, .encoding = 0 },
     { .bitmap_offset = 140, .width = 13, .height = 14, .x_offset = 4, .y_offset = 11, .advance = 21, .encoding = 1 },
@@ -26430,7 +26430,7 @@ static const GlyphInfo s_inter_46_glyphs[95] = {
     { .bitmap_offset = 26173, .width = 24, .height = 10, .x_offset = 3, .y_offset = 27, .advance = 30, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_46_extras[47] = {
+static const ERExtraGlyph s_inter_46_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 26293, .width = 22, .height = 34, .x_offset = 2, .y_offset = 11, .advance = 26, .encoding = 0 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 26667, .width = 24, .height = 34, .x_offset = 2, .y_offset = 11, .advance = 28, .encoding = 1 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 26981, .width = 25, .height = 34, .x_offset = 0, .y_offset = 11, .advance = 25, .encoding = 1 } },
@@ -26480,7 +26480,7 @@ static const ExtraGlyph s_inter_46_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 38260, .width = 24, .height = 24, .x_offset = 8, .y_offset = 18, .advance = 40, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_46 = {
+static const ERBitmapFont g_font_inter_46 = {
     .bitmap       = s_inter_46_bitmap,
     .glyphs       = s_inter_46_glyphs,
     .extras       = s_inter_46_extras,
@@ -29044,7 +29044,7 @@ static const uint8_t s_inter_48_bitmap[40714] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x00, 0x00,
 };
 
-static const GlyphInfo s_inter_48_glyphs[95] = {
+static const ERGlyphInfo s_inter_48_glyphs[95] = {
     { .bitmap_offset = 0, .width = 0, .height = 0, .x_offset = 0, .y_offset = 0, .advance = 13, .encoding = 0 },
     { .bitmap_offset = 0, .width = 7, .height = 36, .x_offset = 3, .y_offset = 12, .advance = 13, .encoding = 0 },
     { .bitmap_offset = 144, .width = 14, .height = 14, .x_offset = 4, .y_offset = 12, .advance = 22, .encoding = 0 },
@@ -29142,7 +29142,7 @@ static const GlyphInfo s_inter_48_glyphs[95] = {
     { .bitmap_offset = 27555, .width = 25, .height = 10, .x_offset = 3, .y_offset = 28, .advance = 31, .encoding = 0 },
 };
 
-static const ExtraGlyph s_inter_48_extras[47] = {
+static const ERExtraGlyph s_inter_48_extras[47] = {
     { .codepoint = 0xA2, .info = { .bitmap_offset = 27685, .width = 23, .height = 35, .x_offset = 2, .y_offset = 12, .advance = 27, .encoding = 1 } },
     { .codepoint = 0xA3, .info = { .bitmap_offset = 28033, .width = 25, .height = 36, .x_offset = 2, .y_offset = 11, .advance = 29, .encoding = 1 } },
     { .codepoint = 0xA5, .info = { .bitmap_offset = 28368, .width = 26, .height = 35, .x_offset = 0, .y_offset = 12, .advance = 26, .encoding = 1 } },
@@ -29192,7 +29192,7 @@ static const ExtraGlyph s_inter_48_extras[47] = {
     { .codepoint = 0x2717, .info = { .bitmap_offset = 40402, .width = 25, .height = 24, .x_offset = 9, .y_offset = 19, .advance = 42, .encoding = 0 } },
 };
 
-static const BitmapFont g_font_inter_48 = {
+static const ERBitmapFont g_font_inter_48 = {
     .bitmap       = s_inter_48_bitmap,
     .glyphs       = s_inter_48_glyphs,
     .extras       = s_inter_48_extras,
@@ -29207,7 +29207,7 @@ static const BitmapFont g_font_inter_48 = {
 
 #endif
 
-const BitmapFont *const g_inter_sizes[] = {
+const ERBitmapFont *const er_font_inter_sizes[] = {
 #if ERUI_FONT_INTER_8
     &g_font_inter_8,
 #endif
@@ -29273,4 +29273,4 @@ const BitmapFont *const g_inter_sizes[] = {
 #endif
     NULL, /* C has no empty arrays */
 };
-const size_t g_inter_sizes_count = sizeof(g_inter_sizes) / sizeof(g_inter_sizes[0]) - 1;
+const size_t er_font_inter_sizes_count = sizeof(er_font_inter_sizes) / sizeof(er_font_inter_sizes[0]) - 1;

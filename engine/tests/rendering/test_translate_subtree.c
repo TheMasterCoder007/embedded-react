@@ -19,8 +19,8 @@
  * and each incremental frame matches a full repaint.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint */
 
 #include <stdint.h>
@@ -356,8 +356,8 @@ static int check_inner_move_under_translate(void)
 
 int main(void)
 {
-    static const EmbeddedRenderBackend k_backend = {.fill_rect = fb_fill, .blend_rect = fb_blend};
-    embedded_renderer_set_backend(&k_backend);
+    static const ERBackend k_backend = {.fill_rect = fb_fill, .blend_rect = fb_blend};
+    er_set_backend(&k_backend);
 
     static const int k_lifts[] = {64, HEADER_HEIGHT, 400};
     for (size_t lift_index = 0; lift_index < sizeof(k_lifts) / sizeof(k_lifts[0]); lift_index++)

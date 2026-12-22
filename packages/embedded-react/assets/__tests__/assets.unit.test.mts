@@ -15,7 +15,7 @@
  */
 
 // Unit tests for the build-time asset bakers (images + fonts) and the C emitter. These lock the
-// output format the engine consumes (premultiplied ARGB8888 images, BitmapFont glyph data) and the
+// output format the engine consumes (premultiplied ARGB8888 images, ERBitmapFont glyph data) and the
 // er_register_assets() entry point. The font fixture is the repo's Inter-Regular.ttf.
 import {describe, it, expect} from 'vitest';
 import {PNG} from 'pngjs';
@@ -343,7 +343,7 @@ function readPack(pack) {
     font.bitmapLength = u32();
     offset += (4 - (offset % 4)) % 4; // the glyph tables are read in place too
     font.glyphOffset = offset;
-    // A glyph is the engine's 16-byte GlyphInfo.
+    // A glyph is the engine's 16-byte ERGlyphInfo.
     const glyph = () => {
       const record = {
         bitmapOffset: u32(),
@@ -476,7 +476,7 @@ describe('emitAssetPack', () => {
   });
 
   it("writes glyph tables in the engine's layout, on a 4-byte boundary", () => {
-    // The engine reads the tables in place: a glyph is its 16-byte GlyphInfo, an extra its 20-byte ExtraGlyph.
+    // The engine reads the tables in place: a glyph is its 16-byte ERGlyphInfo, an extra its 20-byte ERExtraGlyph.
     for (const family of ['F', 'Fo', 'Fon', 'Font']) {
       const font = bakeFont({
         path: INTER,
@@ -548,8 +548,8 @@ describe('emitAssetsC', () => {
     expect(header).toContain('void er_register_assets(void);');
     expect(cSource).toContain('#include "er_scene.h"');
     expect(cSource).toContain('static const uint32_t logo_px[]');
-    expect(cSource).toContain('static const BitmapFont g_font_Inter_16');
-    expect(cSource).toContain('static const GlyphInfo s_Inter_16_glyphs');
+    expect(cSource).toContain('static const ERBitmapFont g_font_Inter_16');
+    expect(cSource).toContain('static const ERGlyphInfo s_Inter_16_glyphs');
     expect(cSource).toContain('.format       = 4,');
     expect(cSource).toContain('void er_register_assets(void)');
     expect(cSource).toContain('er_image_load("logo", logo_px, 1, 1);');

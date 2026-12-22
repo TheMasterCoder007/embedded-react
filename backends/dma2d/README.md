@@ -1,6 +1,6 @@
 # backends/dma2d
 
-STM32 DMA2D (Chrom-ART) hardware-blitter backend: the accelerator behind the `EmbeddedRenderBackend`
+STM32 DMA2D (Chrom-ART) hardware-blitter backend: the accelerator behind the `ERBackend`
 callbacks, with a CPU compositor for the operations the peripheral cannot express (translucent
 sources, because DMA2D blends straight alpha and the engine emits premultiplied). Works on any STM32
 with DMA2D (F4 / F7 / H7 / U5), SDK-free: it carries its own register map and takes the peripheral
@@ -120,7 +120,7 @@ The second LTDC framebuffer can be the render buffer when it holds 480 rows of t
 which a tightly packed one always does. The LTDC then scans `fb0` alone, so the copy lands in the
 buffer on screen and can tear; leave the buffer count at 1.
 
-Either way, touch drivers pass panel points to `embedded_renderer_touch()` as they read them.
+Either way, touch drivers pass panel points to `er_touch()` as they read them.
 
 ## Build
 

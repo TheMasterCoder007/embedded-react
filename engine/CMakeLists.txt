@@ -271,6 +271,12 @@ if (BUILD_TESTING AND CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
         endforeach ()
     endfunction()
 
+    add_test(NAME api_public_names
+            COMMAND ${CMAKE_COMMAND}
+            -DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include
+            -DLIBRARY=$<TARGET_FILE:embedded-react>
+            -DNM=${CMAKE_NM}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/check_public_names.cmake)
     add_subdirectory(tests/animation)
     add_subdirectory(tests/input)
     add_subdirectory(tests/layout)

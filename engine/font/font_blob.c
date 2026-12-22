@@ -40,7 +40,7 @@ static uint8_t s_pool[ERUI_FONT_POOL_BYTES];
  */
 typedef struct
 {
-    const BitmapFont* font; /**< Registered font whose pool region this describes. */
+    const ERBitmapFont* font; /**< Registered font whose pool region this describes. */
     uint32_t capacity;      /**< Total reserved bytes of the contiguous region at font. */
 } BlobRecord;
 
@@ -118,9 +118,9 @@ static uint32_t read_u32_le(const uint8_t* bytes)
  *
  * @return The glyph.
  */
-static GlyphInfo read_glyph(const uint8_t* wire_glyph)
+static ERGlyphInfo read_glyph(const uint8_t* wire_glyph)
 {
-    return (GlyphInfo){
+    return (ERGlyphInfo){
         .bitmap_offset = read_u32_le(wire_glyph),
         .width = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_WIDTH_AT]),
         .height = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_HEIGHT_AT]),
@@ -150,7 +150,7 @@ static uint32_t align4(uint32_t byte_count)
  *
  * @return Pointer to the matching record, or NULL if none is tracked.
  */
-static BlobRecord* find_record(const BitmapFont* font)
+static BlobRecord* find_record(const ERBitmapFont* font)
 {
     for (uint16_t record_index = 0; record_index < s_record_count; record_index++)
     {
@@ -166,7 +166,7 @@ static BlobRecord* find_record(const BitmapFont* font)
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-void font_blob_init(uint32_t reserve_offset)
+void er_font_blob_init(uint32_t reserve_offset)
 {
 #if ERUI_FONT_POOL_BYTES > 0
     s_record_count = 0;
@@ -178,12 +178,12 @@ void font_blob_init(uint32_t reserve_offset)
 #endif
 }
 
-uint32_t font_blob_used_bytes(void)
+uint32_t er_font_blob_used_bytes(void)
 {
     return s_used;
 }
 
-FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_t blob_size)
+FontBlobStatus er_font_blob_register(const char* name, const uint8_t* blob, uint32_t blob_size)
 {
 #if ERUI_FONT_POOL_BYTES <= 0
     (void)name;
@@ -214,20 +214,20 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
         return FONT_BLOB_ERR_BAD_RANGE;
 
     const uint32_t glyph_wire_bytes = (uint32_t)glyph_count * FONT_BLOB_GLYPH_BYTES;
-    const uint32_t glyph_mem_bytes = (uint32_t)glyph_count * sizeof(GlyphInfo);
+    const uint32_t glyph_mem_bytes = (uint32_t)glyph_count * sizeof(ERGlyphInfo);
     const uint32_t tables_size = FONT_BLOB_HEADER_SIZE + glyph_wire_bytes;
     if (blob_size < tables_size || blob_size - tables_size < bitmap_size)
         return FONT_BLOB_ERR_SIZE_MISMATCH;
 
     /* Checked before the pool is touched, so a bad blob leaves a font it would replace as it was. */
-    const uint8_t drawn_format = format ? format : ERUI_FONT_FORMAT_1BIT;
-    if (font_row_bytes(drawn_format, 1U) == 0U)
+    const uint8_t drawn_format = format ? format : ER_FONT_FORMAT_1BIT;
+    if (er_font_row_bytes(drawn_format, 1U) == 0U)
         return FONT_BLOB_ERR_BAD_GLYPH;
     for (uint16_t glyph_index = 0; glyph_index < glyph_count; glyph_index++)
     {
-        const GlyphInfo glyph =
+        const ERGlyphInfo glyph =
             read_glyph(blob + FONT_BLOB_HEADER_SIZE + (uint32_t)glyph_index * FONT_BLOB_GLYPH_BYTES);
-        if (!font_glyph_fits(&glyph, drawn_format, blob + tables_size, bitmap_size))
+        if (!er_font_glyph_fits(&glyph, drawn_format, blob + tables_size, bitmap_size))
             return FONT_BLOB_ERR_BAD_GLYPH;
     }
 
@@ -235,15 +235,15 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
      * the byte footprint reserved by the prior registration, repack into that same region
      * so no fresh pool bytes are consumed. Otherwise allocate fresh from the bump pool — in
      * which case the prior region's bytes are NOT reclaimed (see header documentation). */
-    const uint32_t need_font = align4((uint32_t)sizeof(BitmapFont));
+    const uint32_t need_font = align4((uint32_t)sizeof(ERBitmapFont));
     const uint32_t need_glyph = align4(glyph_mem_bytes);
     const uint32_t need_bitmap = align4(bitmap_size);
     const uint32_t need_total = need_font + need_glyph + need_bitmap;
 
-    const BitmapFont* existing = font_registry_get_exact(name, pixel_size);
+    const ERBitmapFont* existing = er_font_registry_get_exact(name, pixel_size);
     BlobRecord* record = existing ? find_record(existing) : NULL;
 
-    BitmapFont* font_destination;
+    ERBitmapFont* font_destination;
     uint8_t* glyph_destination;
     uint8_t* bitmap_destination;
     bool reused = false;
@@ -251,14 +251,14 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
     if (record && record->capacity >= need_total)
     {
         uint8_t* base = (uint8_t*)(uintptr_t)existing;
-        font_destination = (BitmapFont*)(void*)base;
+        font_destination = (ERBitmapFont*)(void*)base;
         glyph_destination = base + need_font;
         bitmap_destination = base + need_font + need_glyph;
         reused = true;
     }
     else
     {
-        font_destination = (void*)blob_alloc(sizeof(BitmapFont));
+        font_destination = (void*)blob_alloc(sizeof(ERBitmapFont));
         glyph_destination = blob_alloc(glyph_mem_bytes);
         bitmap_destination = blob_alloc(bitmap_size);
         if (!font_destination || !glyph_destination || (bitmap_size > 0U && !bitmap_destination))
@@ -267,7 +267,7 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
 
     {
         const uint8_t* wire_glyph = blob + FONT_BLOB_HEADER_SIZE;
-        GlyphInfo* glyph = (GlyphInfo*)(void*)glyph_destination;
+        ERGlyphInfo* glyph = (ERGlyphInfo*)(void*)glyph_destination;
         for (uint16_t glyph_index = 0; glyph_index < glyph_count;
              glyph_index++, wire_glyph += FONT_BLOB_GLYPH_BYTES, glyph++)
         {
@@ -278,7 +278,7 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
         memcpy(bitmap_destination, blob + FONT_BLOB_HEADER_SIZE + glyph_wire_bytes, bitmap_size);
 
     font_destination->bitmap = bitmap_destination;
-    font_destination->glyphs = (const GlyphInfo*)(void*)glyph_destination;
+    font_destination->glyphs = (const ERGlyphInfo*)(void*)glyph_destination;
     font_destination->extras = NULL;
     font_destination->extras_count = 0;
     font_destination->pixel_size = pixel_size;
@@ -306,7 +306,7 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
         }
     }
 
-    if (!font_registry_add(name, font_destination))
+    if (!er_font_registry_add(name, font_destination))
         return FONT_BLOB_ERR_REGISTRY_FULL;
 
     return FONT_BLOB_OK;

@@ -33,8 +33,8 @@
 //                        bitmap (bitmap_len bytes)
 //
 // The engine reads image pixels, glyph tables and glyph bitmaps in place, so a pack must sit on a 4-byte
-// boundary in memory. A glyph record is the engine's GlyphInfo and an extra its ExtraGlyph, byte for byte
-// (engine/include/font_bitmap.h): change one and the other, with the version.
+// boundary in memory. A glyph record is the engine's ERGlyphInfo and an extra its ERExtraGlyph, byte for byte
+// (engine/include/er_font.h): change one and the other, with the version.
 
 import type {BakedFont, GlyphInfo} from './bake-font.mts';
 import type {BakedImage} from './bake-image.mts';
@@ -89,7 +89,7 @@ class Writer {
   }
 }
 
-/** Writes one glyph record (16 bytes, the engine's GlyphInfo). */
+/** Writes one glyph record (16 bytes, the engine's ERGlyphInfo). */
 function writeGlyph(writer: Writer, glyph: GlyphInfo): void {
   writer.u32(glyph.bitmapOffset);
   writer.u16(glyph.width);

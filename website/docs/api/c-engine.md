@@ -1,6 +1,6 @@
 ---
 title: 'C engine'
-description: "er_scene.h: the engine's public API for nodes, props, commit, events, animation and assets, plus the backend struct."
+description: "The engine's public headers: er_scene.h for nodes, props, commit, events, animation and assets, and er_host.h for the backend and input."
 ---
 
 `er_scene.h` is the API both flows end at. Flow A reaches it through the bridge; Flow B's runtime
@@ -8,13 +8,30 @@ calls it directly; a firmware author calls a handful of it from the host loop. T
 of the header, not a replacement for it: the header's doc comments are the reference for each
 function's exact contract.
 
+## Public headers
+
+Everything in `engine/include` is public, and nothing else in the engine is. Every function starts with
+`er_`, every type with `ER` and every constant with `ER_`; build flags start with `ERUI_`.
+
+| Header                | Holds                                                                         |
+| --------------------- | ----------------------------------------------------------------------------- |
+| `er_scene.h`          | Nodes, props, commit, events, animation, images and fonts                     |
+| `er_host.h`           | What a host gives the engine: the backend, render workers, the tick and input |
+| `er_font.h`           | The baked font format, `ERBitmapFont`. `er_scene.h` includes it               |
+| `er_pools.h`          | Pool sizes and the `ERUI_PROFILE` sets. `er_scene.h` includes it              |
+| `er_perf.h`           | Frame timing, pool counters and the perf overlay                              |
+| `er_error_screen.h`   | The error screen and the fault record                                         |
+| `er_fault_cortex_m.h` | The Cortex-M fault handler                                                    |
+| `er_debug.h`          | The descriptor a debugger reads from a halted board                           |
+| `er_version.h`        | The engine's version                                                          |
+
 ## A host in miniature
 
 ```c
 #include "er_scene.h"
-#include "native_renderer.h"
+#include "er_host.h"
 
-embedded_renderer_set_backend(&my_backend);   /* fill/copy/blend/wait/frame_ready */
+er_set_backend(&my_backend);   /* fill/copy/blend/wait/frame_ready */
 
 ERNode* root = er_node_create(ER_NODE_VIEW);
 ERProps p;
@@ -24,10 +41,10 @@ er_node_set_props(root, &p);
 er_tree_set_root(root);
 
 for (;;) {
-    embedded_renderer_touch(id, phase, x, y);  /* from the panel driver */
+    er_touch(id, phase, x, y);  /* from the panel driver */
     er_commit();                               /* layout + paint the dirty region */
     my_backend_present();                      /* flush it */
-    embedded_renderer_tick(dt_ms);             /* advance the clock, run animations */
+    er_tick(dt_ms);             /* advance the clock, run animations */
 }
 ```
 
@@ -115,11 +132,11 @@ side.
 long press, press in/out, touch start/move/end/cancel, the responder lifecycle, layout, scroll,
 value change (`Switch`, `Dial`), text input events. `er_responder_query_set(node, ...)` registers
 the should-set predicate the engine asks during gesture negotiation. Touches arrive from the host
-through `embedded_renderer_touch(id, phase, x, y)`; `er_touch_active_count()` reports fingers down.
+through `er_touch(id, phase, x, y)`; `er_touch_active_count()` reports fingers down.
 Moves are coalesced to the newest one per finger per frame;
-`embedded_renderer_set_touch_coalescing(false)` dispatches every sample instead, and `embedded_renderer_flush_touch()` /
-`embedded_renderer_has_pending_touch()` let a host dispatch them before its own commit. A physical
-keyboard feeds the focused text input through `embedded_renderer_key(keycode, utf8)`: a character goes in at
+`er_set_touch_coalescing(false)` dispatches every sample instead, and `er_flush_touch()` /
+`er_has_pending_touch()` let a host dispatch them before its own commit. A physical
+keyboard feeds the focused text input through `er_key(keycode, utf8)`: a character goes in at
 the cursor, `ER_KEY_BACKSPACE` and `ER_KEY_DELETE` remove the character before and after it, and `ER_KEY_LEFT`,
 `ER_KEY_RIGHT`, `ER_KEY_HOME` and `ER_KEY_END` move it.
 `er_scroll_view_set_offset` scrolls programmatically; `er_text_input_focus`/`blur`/`get_text`/
@@ -155,7 +172,7 @@ easing and spring constants): `er_layout_animation_configure_next(&cfg)` arms it
 ## Assets
 
 `er_image_load(name, argb, w, h)` and `er_image_load_rgb565(name, rgb565, w, h)` register an image
-under a name; `er_font_register(family, font)` registers one baked size of a font (a `BitmapFont`,
+under a name; `er_font_register(family, font)` registers one baked size of a font (a `ERBitmapFont`,
 which carries its pixel size, up to `ER_FONT_SIZE_MAX`, 500). These reference the bytes in place, so flash-resident assets cost no
 RAM; `er_font_load(name, buf, len)` instead copies a font blob into the `ERUI_FONT_POOL_BYTES` pool.
 A Flow B package and a Flow A container register their packs on load.
@@ -167,17 +184,17 @@ scanning every pixel. `er_image_unload(name)` frees the slot, after which the pi
 
 ## Time
 
-The engine has one clock, advanced by the host: `embedded_renderer_tick(dt_ms)` moves it and runs
+The engine has one clock, advanced by the host: `er_tick(dt_ms)` moves it and runs
 due animations. `er_now_ms()` and `er_now_ms64()` read it; JavaScript's `performance.now()` and
 `Date.now()` are the 64-bit one.
 
 ## The backend struct
 
-`native_renderer.h` declares `EmbeddedRenderBackend`: `fill_rect`, `copy_rect`, `blend_rect`,
+`er_host.h` declares `ERBackend`: `fill_rect`, `copy_rect`, `blend_rect`,
 `wait`, `frame_ready` and a `context` pointer, plus the optional banded rendering (`band_height` or
 `band_pixels`, `band_begin`, `band_flush`), format-aware copy (`copy_rect_format`) and page-flip copy
 (`buffer_sync`) extensions. A multicore host
-also passes its render threads with `embedded_renderer_set_workers()` and calls
+also passes its render threads with `er_set_workers()` and calls
 `er_render_worker_execute(k)` on worker `k` when dispatched (only with `ERUI_RENDER_WORKERS` above 1).
 [Engine and backends](../concepts/engine-and-backends.md) explains the contract and
 [Writing a backend](../internals/writing-a-backend.md) the conventions.
@@ -185,7 +202,7 @@ also passes its render threads with `embedded_renderer_set_workers()` and calls
 ## Instrumentation
 
 `er_perf.h` times each frame's layout and raster phases, keeps the worst frame seen with its full
-split, and counts repainted pixels and pool usage; `perf_overlay.h` draws it on the panel. The
+split, and counts repainted pixels and pool usage; its `er_perf_overlay_draw()` draws it on the panel. The
 [Performance](../guides/performance.md#measuring-on-the-device) guide shows how to read it.
 
 ## The error screen

@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
 #include "font_registry.h"
-#include "native_renderer.h"
 #include "text_renderer.h"
 
 #include <stdint.h>
@@ -113,7 +113,7 @@ static void test_one_size(void)
 {
     static const uint16_t asked[] = {0, 8, 15, 16, 24, 48, 500};
 
-    CHECK(g_inter_sizes_count == 1U, "one size: only that size is built");
+    CHECK(er_font_inter_sizes_count == 1U, "one size: only that size is built");
 
     int built_width = 0;
     int built_height = 0;
@@ -125,7 +125,7 @@ static void test_one_size(void)
     {
         int width = 0;
         int height = 0;
-        CHECK(font_registry_get(NULL, asked[index])->pixel_size == BUILT_SIZE, "one size: every lookup gives it");
+        CHECK(er_font_registry_get(NULL, asked[index])->pixel_size == BUILT_SIZE, "one size: every lookup gives it");
         er_text_measure("Hello", asked[index], NULL, 0, 0, &width, &height);
         CHECK(width == built_width && height == built_height, "one size: every size measures as it");
         CHECK(draw("Hello", NULL, asked[index]) == built_pixels, "one size: every size draws as it");
@@ -135,7 +135,7 @@ static void test_one_size(void)
 /** @brief With no built-in size, text draws in the fonts the firmware registers. */
 static void test_no_sizes(void)
 {
-    CHECK(g_inter_sizes_count == 0U, "no sizes: none is built");
+    CHECK(er_font_inter_sizes_count == 0U, "no sizes: none is built");
 
     int width = -1;
     int height = 0;
@@ -145,12 +145,12 @@ static void test_no_sizes(void)
 
     /* One solid glyph, 'A'. */
     static const uint8_t bitmap[OWN_GLYPH_SIZE] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-    static const GlyphInfo glyph = {
+    static const ERGlyphInfo glyph = {
         .width = OWN_GLYPH_SIZE,
         .height = OWN_GLYPH_SIZE,
         .advance = OWN_ADVANCE,
     };
-    BitmapFont small = {
+    ERBitmapFont small = {
         .bitmap = bitmap,
         .glyphs = &glyph,
         .first = 'A',
@@ -158,9 +158,9 @@ static void test_no_sizes(void)
         .pixel_size = 14,
         .line_height = 14,
         .baseline = 14,
-        .format = ERUI_FONT_FORMAT_1BIT,
+        .format = ER_FONT_FORMAT_1BIT,
     };
-    BitmapFont large = small;
+    ERBitmapFont large = small;
     large.pixel_size = 30;
     large.line_height = 30;
     er_font_register("Own", &small);
@@ -169,8 +169,8 @@ static void test_no_sizes(void)
     const int own_pixels = 2 * OWN_GLYPH_SIZE * OWN_GLYPH_SIZE;
     CHECK(draw("AA", "Own", 14) == own_pixels, "no sizes: a registered font draws");
     CHECK(draw("AA", NULL, 14) == own_pixels, "no sizes: text with no family draws in the registered font");
-    CHECK(font_registry_get(NULL, 16) == &small, "no sizes: no family takes the registered font's nearest size");
-    CHECK(font_registry_get("Unknown", 28) == &large, "no sizes: so does a family that is not registered");
+    CHECK(er_font_registry_get(NULL, 16) == &small, "no sizes: no family takes the registered font's nearest size");
+    CHECK(er_font_registry_get("Unknown", 28) == &large, "no sizes: so does a family that is not registered");
     er_text_measure("AA", 14, NULL, 0, 0, &width, &height);
     CHECK(width == 2 * OWN_ADVANCE && height == 14, "no sizes: it measures as the registered font");
 
@@ -190,12 +190,12 @@ static void test_no_sizes(void)
  */
 int main(void)
 {
-    static const EmbeddedRenderBackend backend = {
+    static const ERBackend backend = {
         .fill_rect = count_fill,
         .copy_rect = count_copy,
         .blend_rect = count_blend,
     };
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     er_font_clear();
 
 #if BUILT_SIZE > 0

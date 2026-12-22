@@ -60,10 +60,10 @@ er_runtime_init(&cfg);
 er_runtime_load_container(bytes, len);  /* app.erpkg: verifies CRC + QuickJS version, registers assets */
 
 for (;;) {
-    poll_touch();                        /* embedded_renderer_touch(...) */
+    poll_touch();                        /* er_touch(...) */
     er_runtime_pump();                   /* timers, promises, effects, React's render → er_commit() */
     present();                           /* backend flush of the dirty region */
-    embedded_renderer_tick(dt_ms);       /* advance the engine clock */
+    er_tick(dt_ms);       /* advance the engine clock */
 }
 ```
 

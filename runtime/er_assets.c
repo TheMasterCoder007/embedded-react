@@ -19,18 +19,18 @@
  *
  * Reads a pack from a caller-owned memory buffer and registers its images and fonts via the public
  * engine API (er_image_load / er_font_register). Image pixels, glyph tables and glyph bitmaps are referenced
- * by pointer into the buffer (the caller must keep it live); only the BitmapFont structs, which hold those
+ * by pointer into the buffer (the caller must keep it live); only the ERBitmapFont structs, which hold those
  * pointers, are taken from caller storage here (er_assets_load_pack_into), or from the heap in
  * er_assets_heap.c.
  *
  * The pack is little-endian, and its image pixels and glyph tables are read in place: a glyph record is a
- * GlyphInfo and an extra an ExtraGlyph, byte for byte. So the host must be little-endian (desktop x86 and ARM,
+ * ERGlyphInfo and an extra an ERExtraGlyph, byte for byte. So the host must be little-endian (desktop x86 and ARM,
  * ESP32, RP2040, STM32), and a pack with fonts must sit on a 4-byte boundary.
  */
 
 #include "er_assets_internal.h"
 
-#include "er_scene.h" /* er_image_load, er_font_register, BitmapFont, GlyphInfo, ExtraGlyph */
+#include "er_scene.h" /* er_image_load, er_font_register, ERBitmapFont, ERGlyphInfo, ERExtraGlyph */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -41,10 +41,10 @@
 #endif
 
 /* The pack's glyph records are these structs: see emit-pack.mts. */
-_Static_assert(sizeof(GlyphInfo) == 16 && offsetof(GlyphInfo, width) == 4 && offsetof(GlyphInfo, encoding) == 14,
-               "GlyphInfo changed: change the pack's glyph record with it");
-_Static_assert(sizeof(ExtraGlyph) == 20 && offsetof(ExtraGlyph, info) == 4,
-               "ExtraGlyph changed: change the pack's extra-glyph record with it");
+_Static_assert(sizeof(ERGlyphInfo) == 16 && offsetof(ERGlyphInfo, width) == 4 && offsetof(ERGlyphInfo, encoding) == 14,
+               "ERGlyphInfo changed: change the pack's glyph record with it");
+_Static_assert(sizeof(ERExtraGlyph) == 20 && offsetof(ERExtraGlyph, info) == 4,
+               "ERExtraGlyph changed: change the pack's extra-glyph record with it");
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Bounds-checked little-endian cursor
@@ -260,7 +260,7 @@ bool er_assets_walk(const uint8_t* source, size_t length, ErAssetsWalk* walk)
     {
         const uint8_t* name_record = cursor.next;
         rd_name(&cursor, name, sizeof(name));
-        BitmapFont header;
+        ERBitmapFont header;
         memset(&header, 0, sizeof(header));
         header.pixel_size = rd_u16(&cursor);
         header.line_height = rd_u16(&cursor);
@@ -277,7 +277,7 @@ bool er_assets_walk(const uint8_t* source, size_t length, ErAssetsWalk* walk)
         }
         /* The engine draws only these formats, indexes glyphs[codepoint - first] for the whole range, and
          * falls back to glyphs[0]. */
-        if (font_row_bytes(header.format, 1u) == 0u || header.first > header.last
+        if (er_font_row_bytes(header.format, 1u) == 0u || header.first > header.last
             || glyph_count != (uint32_t)header.last - header.first + 1u)
         {
             return false;
@@ -290,8 +290,8 @@ bool er_assets_walk(const uint8_t* source, size_t length, ErAssetsWalk* walk)
 
         /* The tables are read where they are, so they have to sit on a word in memory too. */
         rd_align(&cursor, source);
-        const uint8_t* tables = rd_bytes(&cursor, (size_t)glyph_count * sizeof(GlyphInfo));
-        const uint8_t* extra_tables = rd_bytes(&cursor, (size_t)extras_count * sizeof(ExtraGlyph));
+        const uint8_t* tables = rd_bytes(&cursor, (size_t)glyph_count * sizeof(ERGlyphInfo));
+        const uint8_t* extra_tables = rd_bytes(&cursor, (size_t)extras_count * sizeof(ERExtraGlyph));
         const uint8_t* bitmap = rd_bytes(&cursor, bitmap_length);
         if (!cursor.ok)
         {
@@ -302,16 +302,16 @@ bool er_assets_walk(const uint8_t* source, size_t length, ErAssetsWalk* walk)
         uint32_t previous_codepoint = 0u;
         for (uint16_t glyph_index = 0; glyph_index < glyph_count && drawable; glyph_index++)
         {
-            GlyphInfo glyph;
+            ERGlyphInfo glyph;
             memcpy(&glyph, tables + (size_t)glyph_index * sizeof(glyph), sizeof(glyph));
-            drawable = font_glyph_fits(&glyph, header.format, bitmap, bitmap_length);
+            drawable = er_font_glyph_fits(&glyph, header.format, bitmap, bitmap_length);
         }
         for (uint16_t extra_index = 0; extra_index < extras_count && drawable; extra_index++)
         {
             /* Extras are binary searched, so their codepoints must climb. */
-            ExtraGlyph extra;
+            ERExtraGlyph extra;
             memcpy(&extra, extra_tables + (size_t)extra_index * sizeof(extra), sizeof(extra));
-            drawable = font_glyph_fits(&extra.info, header.format, bitmap, bitmap_length)
+            drawable = er_font_glyph_fits(&extra.info, header.format, bitmap, bitmap_length)
                        && (extra_index == 0u || extra.codepoint > previous_codepoint);
             previous_codepoint = extra.codepoint;
         }
@@ -328,14 +328,14 @@ bool er_assets_walk(const uint8_t* source, size_t length, ErAssetsWalk* walk)
             {
                 return false;
             }
-            const GlyphInfo* glyphs = (const GlyphInfo*)(const void*)tables;
-            const ExtraGlyph* extras = (const ExtraGlyph*)(const void*)extra_tables;
+            const ERGlyphInfo* glyphs = (const ERGlyphInfo*)(const void*)tables;
+            const ERExtraGlyph* extras = (const ERExtraGlyph*)(const void*)extra_tables;
             ErAssetsStorage* storage = walk->storage;
             if (!storage->fonts || storage->fonts_used >= storage->font_count)
             {
                 return false;
             }
-            BitmapFont* font = &storage->fonts[storage->fonts_used++];
+            ERBitmapFont* font = &storage->fonts[storage->fonts_used++];
             *font = header;
             font->glyphs = glyphs;
             font->extras = extras_count ? extras : NULL;

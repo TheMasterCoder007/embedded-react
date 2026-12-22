@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "native_renderer.h"
+#include "er_host.h"
 #include "rrect.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -211,8 +211,8 @@ int main(void)
 {
     static uint32_t framebuffer[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     TestCtx test_context = {framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT, 0, 0};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     /* --- er_rrect_clamp_radii is total: no input produces a negative radius ---
      *

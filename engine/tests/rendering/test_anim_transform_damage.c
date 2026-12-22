@@ -27,9 +27,9 @@
  * test_opacity_equiv.c asserts for static prop mutations, here for an animated transform.
  */
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -323,7 +323,7 @@ static int run_slide(TestCtx* test_context, bool with_fade)
 
     for (int frame_index = 0; frame_index < FRAMES; frame_index++)
     {
-        embedded_renderer_tick(FRAME_MS);
+        er_tick(FRAME_MS);
         er_commit();
         memcpy(incremental, test_context->framebuffer, sizeof(incremental));
 
@@ -447,7 +447,7 @@ static int run_lift(TestCtx* test_context)
         er_animation_value_animate(lift_y, k_targets[target_index], &config);
         for (int frame_index = 0; frame_index < FRAMES; frame_index++)
         {
-            embedded_renderer_tick(FRAME_MS);
+            er_tick(FRAME_MS);
             er_commit();
             if (!matches_full_repaint(test_context))
             {
@@ -492,8 +492,8 @@ int main(void)
 {
     static uint32_t framebuffer[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     TestCtx test_context = {framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     if (run_slide(&test_context, false) != EXIT_SUCCESS)
         return EXIT_FAILURE;

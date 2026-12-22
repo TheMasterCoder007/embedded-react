@@ -16,7 +16,7 @@
 
 /*
  * Render-worker fork-join (multi-core plan, Phase 1). The engine owns the job model; the HOST
- * owns the threads — installed as an EmbeddedRenderWorkers hook set (dispatch/sync/worker_id).
+ * owns the threads — installed as an ERWorkers hook set (dispatch/sync/worker_id).
  * With the default ERUI_RENDER_WORKERS == 1 build, or with no workers installed, everything in
  * here collapses to a plain inline call on the render thread: no locks, no signalling, no
  * behavioral difference from the single-core engine.
@@ -24,10 +24,10 @@
  * Memory-ordering note (the engine is C99 and has no atomics): the pending-job fields are
  * written by the render thread BEFORE dispatch() and read by workers only AFTER their wake-up —
  * the host's dispatch/sync primitives are required to order memory like a semaphore (see the
- * EmbeddedRenderWorkers contract), which is what makes that hand-off safe.
+ * ERWorkers contract), which is what makes that hand-off safe.
  */
 
-#include "native_renderer.h"
+#include "er_host.h"
 #include "renderer_internal.h"
 
 #include <stddef.h>
@@ -37,8 +37,8 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 #if ERUI_RENDER_WORKERS > 1
-static EmbeddedRenderWorkers s_workers; /* copied at install; count == 0 → none installed */
-static ERParallelFn s_job = NULL;       /* pending forked job (valid between dispatch and sync) */
+static ERWorkers s_workers;       /* copied at install; count == 0 → none installed */
+static ERParallelFn s_job = NULL; /* pending forked job (valid between dispatch and sync) */
 static void* s_job_argument = NULL;
 static bool s_forking = false; /* true while a fork-join is in flight (re-entrancy guard) */
 #endif
@@ -47,7 +47,7 @@ static bool s_forking = false; /* true while a fork-join is in flight (re-entran
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-void embedded_renderer_set_workers(const EmbeddedRenderWorkers* workers)
+void er_set_workers(const ERWorkers* workers)
 {
 #if ERUI_RENDER_WORKERS > 1
     if (!workers || workers->count <= 1 || !workers->dispatch || !workers->sync || !workers->worker_id)

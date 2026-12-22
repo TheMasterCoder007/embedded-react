@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "perf_overlay.h"
+#include "er_perf.h"
 
 #if ERUI_PERF_OVERLAY
 
@@ -124,7 +124,7 @@ static void draw_area_on_screen(const ERRect* area,
                                 int screen_width,
                                 int screen_height)
 {
-    const EmbeddedRenderBackend* backend = er_backend();
+    const ERBackend* backend = er_backend();
     if (!er_backend_bands_by_pixels(backend))
     {
         draw_area(area, panel, lines, line_count, line_index, line_height);

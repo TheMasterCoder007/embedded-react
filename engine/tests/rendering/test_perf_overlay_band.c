@@ -25,8 +25,8 @@
  */
 
 #include "er_scene.h"
-#include "native_renderer.h"
-#include "perf_overlay.h"
+#include "er_host.h"
+#include "er_perf.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -199,7 +199,7 @@ static void band_flush(void* context)
  */
 static void draw_overlay(bool banded, const char* const* lines, bool whole)
 {
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = fill_rect;
     backend.copy_rect = copy_rect;
@@ -224,7 +224,7 @@ static void draw_overlay(bool banded, const char* const* lines, bool whole)
     s_surface_width = banded ? 0 : SCREEN_WIDTH;
     s_surface_height = banded ? 0 : SCREEN_HEIGHT;
 
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     er_perf_overlay_draw(SCREEN_WIDTH, SCREEN_HEIGHT, lines, LINE_COUNT, &s_panel, &s_drawn);
 }
 

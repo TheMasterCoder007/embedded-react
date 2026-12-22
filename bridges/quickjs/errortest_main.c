@@ -20,9 +20,9 @@
  */
 
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_runtime.h"
 #include "host_harness.h"
-#include "native_renderer.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -83,7 +83,7 @@ static void test_uncaught_timer(void)
 {
     CHECK(load("setTimeout(() => { throw new Error('tick failed'); }, 100);"), "a timer app loads");
     CHECK(!er_error_screen_active(), "with no error up");
-    embedded_renderer_tick(TIMER_MS);
+    er_tick(TIMER_MS);
     er_runtime_pump();
     CHECK(er_error_screen_active(), "the throwing timer shows the error screen");
     CHECK(strstr(er_runtime_last_error(), "tick failed") != NULL, "with its message");
@@ -106,8 +106,8 @@ static void test_message(void)
 
 int main(void)
 {
-    static const EmbeddedRenderBackend backend = ER_HOST_NOOP_BACKEND;
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = ER_HOST_NOOP_BACKEND;
+    er_set_backend(&backend);
     ErRuntimeConfig config = {0};
     config.screen_width = TEST_SCREEN_WIDTH;
     config.screen_height = TEST_SCREEN_HEIGHT;

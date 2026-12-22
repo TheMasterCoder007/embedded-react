@@ -40,9 +40,9 @@
  * the host that creates the panel.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
 #include "esp32_dsi_backend.h"
-#include "native_renderer.h"
 
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -1029,14 +1029,14 @@ bool er_esp32_dsi_backend_init(esp_lcd_panel_handle_t panel)
     ppa_start();
 #endif
 
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.copy_rect_format = copy_format_cb;
     backend.blend_rect = blend_cb;
     backend.buffer_sync = (s_dsi.framebuffer_count > 1 && ER_BACKEND_BUFFER_SYNC) ? buffer_sync_cb : NULL;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     er_set_display_buffer_count(s_dsi.framebuffer_count);
 
     ESP_LOGI(TAG,

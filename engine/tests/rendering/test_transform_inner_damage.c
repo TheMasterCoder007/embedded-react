@@ -38,8 +38,8 @@
  * direction, where the two wrong-but-equal rects cancel out.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint — the reference frame */
 #include "transform.h"         /* er_transform_source_fits — asserts the outer really captures */
 
@@ -537,11 +537,11 @@ static int check_noninvertible_outer(int screen)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
 #if ERUI_TRANSFORMS_FULL
     /* Vacuous unless the outer node really takes the capture path. */

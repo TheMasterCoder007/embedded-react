@@ -34,6 +34,7 @@
  */
 
 #include "board.h"
+#include "er_host.h"
 #include "er_perf.h" /* per-frame timing split + resource counters (feeds the overlay) */
 #include "er_runtime.h"
 #include "er_scene.h"
@@ -42,9 +43,7 @@
 #include "esp32_lcd_backend.h"
 #include "host_common.h"
 #include "native_modules.h" /* chip and thermometer, for the watch face */
-#include "native_renderer.h"
-#include "perf_overlay.h"
-#include "quickjs.h" /* JSMallocFunctions (PSRAM JS heap) */
+#include "quickjs.h"        /* JSMallocFunctions (PSRAM JS heap) */
 
 #if ER_BOARD_HOTRELOAD
 #include "hotreload_usb.h" /* USB-Serial-JTAG receiver shim (this example's transport) */
@@ -209,7 +208,7 @@ static void noop_blend(const void* source, int stride, uint8_t alpha, int x, int
 }
 
 /* Headless: nothing to blit into, so every other hook stays NULL. */
-static const EmbeddedRenderBackend k_noop_backend = {
+static const ERBackend k_noop_backend = {
     .fill_rect = noop_fill,
     .copy_rect = noop_copy,
     .blend_rect = noop_blend,
@@ -348,7 +347,7 @@ static void run_app(void)
     else
     {
         ESP_LOGW(TAG, "display init failed — falling back to no-op backend (headless)");
-        embedded_renderer_set_backend(&k_noop_backend);
+        er_set_backend(&k_noop_backend);
         if (panel_up)
         {
             /* The panel came up and the backend refused it. The panel object owns the internal DMA
@@ -526,14 +525,14 @@ static void run_app(void)
             {
                 if (pressed)
                 {
-                    embedded_renderer_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
+                    er_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
                     touch_down = true;
                     last_touch_x = touch_x;
                     last_touch_y = touch_y;
                 }
                 else if (touch_down)
                 {
-                    embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
+                    er_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                     touch_down = false;
                 }
             }
@@ -592,7 +591,7 @@ static void run_app(void)
         const int64_t present_end_us = esp_timer_get_time();
 
         const uint32_t now = now_ms();
-        embedded_renderer_tick(now - previous_ms);
+        er_tick(now - previous_ms);
         previous_ms = now;
 
         /* Close the frame BEFORE the pacing sleep, so frame_us is work time — the same basis as the

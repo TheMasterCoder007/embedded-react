@@ -22,8 +22,8 @@
 
 #include "er_error_screen.h"
 #include "er_fault_cortex_m.h"
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -152,7 +152,7 @@ static void on_touch_move(ERNode* node, const EREventData* data, void* user_data
 
 static void use_backend(int band_rows)
 {
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = record_fill;
     backend.copy_rect = record_copy;
@@ -163,7 +163,7 @@ static void use_backend(int band_rows)
         backend.band_begin = record_band_begin;
         backend.band_flush = record_band_flush;
     }
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 }
 
 /** @brief A full-screen opaque view that counts touches. */
@@ -220,16 +220,16 @@ static void test_paints_over_the_scene(void)
     commit();
     CHECK(s_recorded.operation_count == 0, "a second commit paints nothing");
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_UP, 10, 10);
     CHECK(s_touch_starts == 0, "the app gets no touches");
 
     er_error_screen_hide();
     CHECK(!er_error_screen_active(), "the screen is down");
     commit();
     CHECK(s_recorded.scene_fills > 0 && s_recorded.full_screen_error_fills == 0, "the scene repaints after it");
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_UP, 10, 10);
     CHECK(s_touch_starts == 1, "and gets touches again");
 }
 
@@ -238,8 +238,8 @@ static void test_ends_a_gesture_in_progress(void)
     use_backend(0);
     build_scene();
     commit();
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 30, 30);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_MOVE, 30, 30);
     CHECK(er_touch_active_count() == 1, "a finger is down with a move parked");
 
     er_error_screen_show(SCREEN_WIDTH, SCREEN_HEIGHT, &s_screen);

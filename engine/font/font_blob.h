@@ -17,7 +17,7 @@
 #ifndef EMBEDDED_REACT_FONT_BLOB_H
 #define EMBEDDED_REACT_FONT_BLOB_H
 
-#include "font_bitmap.h"
+#include "er_font.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -57,7 +57,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * @brief Result codes returned by font_blob_register().
+ * @brief Result codes returned by er_font_blob_register().
  */
 typedef enum
 {
@@ -84,20 +84,20 @@ typedef enum
  *
  * @param[in] reserve_offset  Number of bytes at the start of the pool to reserve.
  */
-void font_blob_init(uint32_t reserve_offset);
+void er_font_blob_init(uint32_t reserve_offset);
 
 /**
  * @brief Returns the number of bytes consumed from the font pool.
  *
  * @return Bytes used so far by all registered font blobs.
  */
-uint32_t font_blob_used_bytes(void);
+uint32_t er_font_blob_used_bytes(void);
 
 /**
  * @brief Parses a FONT wire-format blob and registers it in the font registry.
  *
  * The blob data is copied into the static font pool (if ERUI_FONT_POOL_BYTES > 0),
- * and a BitmapFont entry is added to the registry under the given name. Every glyph is
+ * and a ERBitmapFont entry is added to the registry under the given name. Every glyph is
  * checked first, and a blob with one that can't be drawn changes nothing.
  *
  * Re-registration of the same family name with a new pixel size simply appends another
@@ -106,7 +106,7 @@ uint32_t font_blob_used_bytes(void);
  * byte footprint reserved by the prior registration it is repacked into the same pool
  * region (no extra bytes consumed); when it does not fit, fresh pool bytes are allocated
  * and the prior region's bytes are NOT reclaimed (the bump allocator has no free list).
- * Call font_blob_init() (alongside font_registry_init()) to reclaim the entire pool at once.
+ * Call er_font_blob_init() (alongside er_font_registry_init()) to reclaim the entire pool at once.
  *
  * @param[in] name       Null-terminated font family name.
  * @param[in] blob       Pointer to the FONT wire-format data.
@@ -114,6 +114,6 @@ uint32_t font_blob_used_bytes(void);
  *
  * @return FONT_BLOB_OK on success, or a FontBlobStatus error code on failure.
  */
-FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_t blob_size);
+FontBlobStatus er_font_blob_register(const char* name, const uint8_t* blob, uint32_t blob_size);
 
 #endif

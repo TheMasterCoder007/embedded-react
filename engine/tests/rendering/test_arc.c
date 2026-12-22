@@ -34,9 +34,9 @@
 
 #include "arc.h"
 #include "arc_widget.h" /* er_arc_apply_value_start — drive one end the way a drag does */
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint — the reference frame for pixel equivalence */
 #include "vector.h"            /* er_vector_analytic_arc_count — which route a shape took */
 
@@ -459,7 +459,7 @@ static void test_native_animation(void)
     float last = 0.0f;
     for (int tick_index = 0; tick_index < 10; tick_index++)
     {
-        embedded_renderer_tick(40U); /* advances the animation clock */
+        er_tick(40U); /* advances the animation clock */
         er_commit();
         ERRect dirty;
         if (er_get_dirty_rect(&dirty))
@@ -525,7 +525,7 @@ static void test_drag(void)
 
     /* Touch on the ring at 270° (top) → (270 - 135) / 270 = 50%. */
     const int touch_x = 120, touch_y = 120 - 92;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, touch_x, touch_y);
+    er_touch(0, ER_TOUCH_DOWN, touch_x, touch_y);
     CHECK(s_change_count == 1, "touch-down on the ring fires one value change");
     CHECK(s_change_last == 50.0f, "touch at the top of the dial = 50%%");
     CHECK(arc->arc_value == 50.0f, "node value updated natively");
@@ -533,8 +533,7 @@ static void test_drag(void)
     /* Move to 315° → 66.67% → quantized to 65. */
     {
         const float angle = 315.0f * ER_DEG2RAD;
-        embedded_renderer_touch(
-            0, ER_TOUCH_MOVE, (int)(120.0f + 92.0f * cosf(angle)), (int)(120.0f + 92.0f * sinf(angle)));
+        er_touch(0, ER_TOUCH_MOVE, (int)(120.0f + 92.0f * cosf(angle)), (int)(120.0f + 92.0f * sinf(angle)));
         er_input_flush_moves();
         CHECK(s_change_last == 65.0f, "move quantizes to the 5-step grid");
     }
@@ -545,13 +544,13 @@ static void test_drag(void)
     CHECK(near_color(polar_px(120, 120, 92.0f, 300.0f), 0x00A0FFU, 2), "indicator follows the finger");
 
     /* Drag on past the max end into the unswept gap: pins at max, and crossing to the min side does not wrap. */
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 120 + 30, 120 + 92); /* ~72°: in the gap, nearer 45° (max) */
+    er_touch(0, ER_TOUCH_MOVE, 120 + 30, 120 + 92); /* ~72°: in the gap, nearer 45° (max) */
     er_input_flush_moves();
     CHECK(s_change_last == 100.0f, "past the end pins at max");
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 120 - 30, 120 + 92); /* ~108°: gap, nearer 135° (min) */
+    er_touch(0, ER_TOUCH_MOVE, 120 - 30, 120 + 92); /* ~108°: gap, nearer 135° (min) */
     er_input_flush_moves();
     CHECK(arc->arc_value == 100.0f, "crossing the gap does not wrap to min");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120 - 30, 120 + 92);
+    er_touch(0, ER_TOUCH_UP, 120 - 30, 120 + 92);
     CHECK(arc->arc_drag_finger < 0, "drag released");
 
     /* After release, props own the value again. */
@@ -575,12 +574,12 @@ static void test_drag(void)
         er_tree_append_child(arc, readout);
         er_commit();
         s_change_count = 0;
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, touch_x, touch_y); /* on the ring, over nothing */
+        er_touch(0, ER_TOUCH_DOWN, touch_x, touch_y); /* on the ring, over nothing */
         CHECK(s_change_count == 1, "a dial with a centre readout still drags from the ring");
-        embedded_renderer_touch(0, ER_TOUCH_UP, touch_x, touch_y);
+        er_touch(0, ER_TOUCH_UP, touch_x, touch_y);
         s_change_count = 0;
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120); /* on the readout, in the hole */
-        embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120);
+        er_touch(0, ER_TOUCH_DOWN, 120, 120); /* on the readout, in the hole */
+        er_touch(0, ER_TOUCH_UP, 120, 120);
         CHECK(s_change_count == 0, "touching the readout in the hole does not drag");
         er_tree_remove_child(arc, readout);
         er_node_destroy(readout);
@@ -590,38 +589,38 @@ static void test_drag(void)
     /* Multi-touch: a dial has ONE value, so the first finger down owns it. A second finger must not
      * re-latch the end, and lifting it must not end the first finger's drag. */
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, touch_x, touch_y); /* finger 0 grabs the ring */
+    er_touch(0, ER_TOUCH_DOWN, touch_x, touch_y); /* finger 0 grabs the ring */
     CHECK(arc->arc_drag_finger == 0, "finger 0 owns the drag");
     {
         const float angle = 200.0f * ER_DEG2RAD; /* a different point on the ring */
         const int pixel_x = (int)(120.0f + 92.0f * cosf(angle)), pixel_y = (int)(120.0f + 92.0f * sinf(angle));
-        embedded_renderer_touch(1, ER_TOUCH_DOWN, pixel_x, pixel_y); /* finger 1 lands on the same dial */
+        er_touch(1, ER_TOUCH_DOWN, pixel_x, pixel_y); /* finger 1 lands on the same dial */
         CHECK(arc->arc_drag_finger == 0, "a second finger does not take over the drag");
-        embedded_renderer_touch(1, ER_TOUCH_UP, pixel_x, pixel_y);
+        er_touch(1, ER_TOUCH_UP, pixel_x, pixel_y);
         CHECK(arc->arc_drag_finger == 0, "lifting the second finger does not end the first's drag");
     }
-    embedded_renderer_touch(0, ER_TOUCH_UP, touch_x, touch_y);
+    er_touch(0, ER_TOUCH_UP, touch_x, touch_y);
     CHECK(arc->arc_drag_finger < 0, "the owning finger ends it");
 
     /* The hole is transparent: a tap at the centre reaches the Pressable behind the ring. */
     s_press_count = 0;
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120);
+    er_touch(0, ER_TOUCH_DOWN, 120, 120);
+    er_touch(0, ER_TOUCH_UP, 120, 120);
     CHECK(s_press_count == 1, "tap in the hole hits the child Pressable");
     CHECK(s_change_count == 0, "tap in the hole does not change the value");
 
     /* The unswept gap is transparent too. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120 + 92);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120 + 92);
+    er_touch(0, ER_TOUCH_DOWN, 120, 120 + 92);
+    er_touch(0, ER_TOUCH_UP, 120, 120 + 92);
     CHECK(s_change_count == 0, "tap in the unswept gap does not change the value");
 
     /* Not adjustable: touches on the ring do nothing. */
     props.arc_adjustable = 0;
     er_node_set_props(arc, &props);
     er_commit();
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, touch_x, touch_y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, touch_x, touch_y);
+    er_touch(0, ER_TOUCH_DOWN, touch_x, touch_y);
+    er_touch(0, ER_TOUCH_UP, touch_x, touch_y);
     CHECK(s_change_count == 0, "non-adjustable arc ignores ring touches");
 }
 
@@ -642,17 +641,17 @@ static void test_drag_pointer_events_and_transform(void)
     er_event_set(arc, ER_EVENT_VALUE_CHANGE, on_change, NULL);
     er_commit();
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120 - 92);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120 - 92);
+    er_touch(0, ER_TOUCH_DOWN, 120, 120 - 92);
+    er_touch(0, ER_TOUCH_UP, 120, 120 - 92);
     CHECK(s_change_count == 0, "a box-none arc does not take the gesture");
 
     props.pointer_events = ER_POINTER_EVENTS_AUTO;
     er_node_set_props(arc, &props);
     er_commit();
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120 - 92);
+    er_touch(0, ER_TOUCH_DOWN, 120, 120 - 92);
     CHECK(s_change_count == 1, "the same arc drags once pointer-events allows it");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120 - 92);
+    er_touch(0, ER_TOUCH_UP, 120, 120 - 92);
 
     /* A TRANSLATED arc: the ordinary hit test inverse-maps the transform, so the native drag has to use
      * the same conversion or the dial is visibly under the finger and never becomes the drag target. */
@@ -671,15 +670,15 @@ static void test_drag_pointer_events_and_transform(void)
     er_commit();
 
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120 - 92); /* where it WOULD be untransformed */
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120 - 92);
+    er_touch(0, ER_TOUCH_DOWN, 120, 120 - 92); /* where it WOULD be untransformed */
+    er_touch(0, ER_TOUCH_UP, 120, 120 - 92);
     CHECK(s_change_count == 0, "a translated arc ignores a touch at its untransformed position");
 
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 190, 120 - 92); /* where it is actually drawn */
+    er_touch(0, ER_TOUCH_DOWN, 190, 120 - 92); /* where it is actually drawn */
     CHECK(s_change_count == 1, "a translated arc drags from where it is drawn");
     CHECK(s_change_last == 50.0f, "and resolves the same value as an untransformed one");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 190, 120 - 92);
+    er_touch(0, ER_TOUCH_UP, 190, 120 - 92);
 }
 
 /** @brief ER_ARC_KNOB_CHILD: the first child is centred on the value point, and follows the value. */
@@ -1196,11 +1195,10 @@ static void test_range(void)
     s_change_count = 0;
     {
         const float low_angle = 210.0f * ER_DEG2RAD;
-        embedded_renderer_touch(
-            0, ER_TOUCH_DOWN, (int)(120.0f + 92.0f * cosf(low_angle)), (int)(120.0f + 92.0f * sinf(low_angle)));
+        er_touch(0, ER_TOUCH_DOWN, (int)(120.0f + 92.0f * cosf(low_angle)), (int)(120.0f + 92.0f * sinf(low_angle)));
         CHECK(arc->arc_drag_low, "a touch near the low end latches the low end");
         const float dragged_angle = 240.0f * ER_DEG2RAD; /* (240-135)/270 = 38.9% -> step 5 -> 40 */
-        embedded_renderer_touch(
+        er_touch(
             0, ER_TOUCH_MOVE, (int)(120.0f + 92.0f * cosf(dragged_angle)), (int)(120.0f + 92.0f * sinf(dragged_angle)));
         er_input_flush_moves();
         CHECK(arc->arc_value_start == 40.0f, "dragging the low end moves value_start");
@@ -1210,16 +1208,16 @@ static void test_range(void)
     /* Dragging the low end PAST the high end clamps instead of inverting the band. */
     {
         const float past_high_angle = 380.0f * ER_DEG2RAD;
-        embedded_renderer_touch(0,
-                                ER_TOUCH_MOVE,
-                                (int)(120.0f + 92.0f * cosf(past_high_angle)),
-                                (int)(120.0f + 92.0f * sinf(past_high_angle)));
+        er_touch(0,
+                 ER_TOUCH_MOVE,
+                 (int)(120.0f + 92.0f * cosf(past_high_angle)),
+                 (int)(120.0f + 92.0f * sinf(past_high_angle)));
         er_input_flush_moves();
         CHECK(arc->arc_value_start == 75.0f, "the low end clamps at the high end (no inverted band)");
         CHECK(arc->arc_value == 75.0f, "the high end still did not move");
         CHECK(arc->arc_drag_low, "the latch holds even when the ends meet");
     }
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120);
+    er_touch(0, ER_TOUCH_UP, 120, 120);
     CHECK(!arc->arc_drag_low, "the latch clears on release");
 
     /* Grab nearer the HIGH end: only value moves. */
@@ -1228,11 +1226,10 @@ static void test_range(void)
     er_commit();
     {
         const float high_angle = 330.0f * ER_DEG2RAD;
-        embedded_renderer_touch(
-            0, ER_TOUCH_DOWN, (int)(120.0f + 92.0f * cosf(high_angle)), (int)(120.0f + 92.0f * sinf(high_angle)));
+        er_touch(0, ER_TOUCH_DOWN, (int)(120.0f + 92.0f * cosf(high_angle)), (int)(120.0f + 92.0f * sinf(high_angle)));
         CHECK(!arc->arc_drag_low, "a touch near the high end latches the high end");
         CHECK(arc->arc_value_start == 25.0f, "the low end is untouched by a high-end drag");
-        embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120);
+        er_touch(0, ER_TOUCH_UP, 120, 120);
     }
 
     /* A range value change still damages only a sliver. */
@@ -1561,12 +1558,12 @@ static void test_grid_damage(void)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = fb_fill;
     backend.copy_rect = fb_copy;
     backend.blend_rect = fb_blend;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     test_geometry();
     test_showcase();

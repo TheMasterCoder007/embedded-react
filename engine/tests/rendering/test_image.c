@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -268,8 +268,8 @@ int main(void)
 {
     static uint32_t framebuffer[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     TestCtx test_context = {framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT, 0, 0, 0, -1};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     /* 2×2 test image: TL=red, TR=green, BL=blue, BR=yellow (all opaque, premultiplied). */
     static const uint32_t image_2x2[4] = {
@@ -769,9 +769,9 @@ int main(void)
      * native format as ONE whole-rect call (the DMA2D M2M_PFC path) — never
      * row-expanded on the CPU, never per-pixel scanned via copy_rect.
      * ======================================================================= */
-    EmbeddedRenderBackend format_backend = backend;
+    ERBackend format_backend = backend;
     format_backend.copy_rect_format = copy_fmt_cb;
-    embedded_renderer_set_backend(&format_backend); /* resets the image registry: re-register below */
+    er_set_backend(&format_backend); /* resets the image registry: re-register below */
 
     static const uint16_t image_565b[4] = {0xF800, 0x07E0, 0x001F, 0xFFFF};
     static const uint32_t translucent_format_image[4] = {0xFFFF0000, 0x8000FF00, 0xFF0000FF, 0xFFFFFF00};
@@ -922,7 +922,7 @@ int main(void)
     {
         /* No copy_rect_format, so RGB565 1:1 expands on the CPU. Setting the backend resets the image
          * registry, so the images load after it. */
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
         er_image_load("test2x2", image_2x2, 2, 2);
         static uint16_t image_565[32 * 32];
         for (int pixel_index = 0; pixel_index < 32 * 32; pixel_index++)

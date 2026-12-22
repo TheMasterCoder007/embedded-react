@@ -257,7 +257,7 @@ er_dma2d_backend_present(NULL, NULL, NULL, NULL);   /* copies the damage into fb
 
 `screen` and `Dimensions` report 1280×480; with `screen_width` and `screen_height` left at 0, the
 runtime takes that size from the engine. The touch controller reports points on the 480×1280 glass,
-and the driver passes them to `embedded_renderer_touch()` as read: the engine turns them.
+and the driver passes them to `er_touch()` as read: the engine turns them.
 
 The present copies only the frame's damage, in strips 16 pixels wide so the reads and the writes
 both stay in cache. On cacheable SDRAM both cache hooks are needed: the DMA2D writes `fb1` before

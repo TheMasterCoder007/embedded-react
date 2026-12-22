@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -235,14 +235,14 @@ static int fail(const char* message)
  */
 static void set_backend(bool with_format)
 {
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
     backend.copy_rect_format = with_format ? copy_fmt_cb : NULL;
     backend.context = &s_test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     er_image_load("argb_box", s_argb_box, BOX_WIDTH, BOX_HEIGHT);
     er_image_load_rgb565("rgb565_box", s_rgb565_box, BOX_WIDTH, BOX_HEIGHT);
     er_image_load("argb_small", s_argb_small, 8, 8);

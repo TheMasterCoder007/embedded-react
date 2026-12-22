@@ -56,7 +56,7 @@ is not a stylistic preference; it is what makes the two flows possible.
                               │
                            engine/
                               │
-                     EmbeddedRenderBackend
+                     ERBackend
                               │
                     backends/<display>/
 ```
@@ -106,12 +106,12 @@ checks that one rendered frame has content.
 tracking, render orchestration, hit-testing), `layout/` (the Yoga-compatible solver), `rendering/`
 (rounded rectangles, shadows, transforms, images, vectors, the arc widget), `text/` (UTF-8, glyphs,
 line layout), `animation/` (values, curves, the native driver), `font/` (the built-in fonts and the font
-registry), and `core/` (backend glue, the clock, the frame tick). `include/er_scene.h` and `native_renderer.h` are
+registry), and `core/` (backend glue, the clock, the frame tick). `include/er_scene.h` and `er_host.h` are
 the only headers downstream code includes. [Engine and backends](../concepts/engine-and-backends.md)
 and the [C engine](../api/c-engine.md) reference cover it from the outside;
 [Engine internals](./engine-internals.md) covers the inside.
 
-**The backends** (`backends/`) each implement `EmbeddedRenderBackend` for one API: `esp32-lcd`
+**The backends** (`backends/`) each implement `ERBackend` for one API: `esp32-lcd`
 (RGB parallel and MIPI-DSI, PSRAM framebuffer), `esp32-dsi` (ESP32-P4 MIPI-DSI, RGB888 drawn into the panel), `esp32-spi-lcd` (banded RGB565), `pico-spi-lcd` (RP2040, one
 RGB565 framebuffer), `dma2d` (STM32 Chrom-ART), `sdl` (desktop), `software` and `web` (the browser
 simulator). [Writing a backend](./writing-a-backend.md) is the guide.
@@ -125,7 +125,7 @@ For a Flow A frame: the host polls touch and calls `er_runtime_pump()`. The pump
 and due timers to JavaScript inside one batch, React renders and diffs, the host config marshals
 changes through `NativeUI.setProps` and friends, and the batch closes with one `er_commit()`, which
 lays out what moved, computes damage, and paints each damaged rectangle through the backend. The
-host presents the dirty region and advances the clock with `embedded_renderer_tick()`, which also
+host presents the dirty region and advances the clock with `er_tick()`, which also
 steps every native animation. [Rendering pipeline](../concepts/rendering-pipeline.md) follows the
 commit in detail; the [Performance](../guides/performance.md) guide shows how to measure each phase.
 

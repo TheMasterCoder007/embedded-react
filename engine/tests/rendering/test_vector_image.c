@@ -16,9 +16,9 @@
 
 /* Images in the vector rasterizer (ER_VECTOR_OP_IMAGE). */
 
+#include "er_host.h"
 #include "er_limits.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint: the reference frame */
 #include "vector.h"
 
@@ -343,8 +343,8 @@ int main(void)
     static uint32_t raster_framebuffer[RASTER_SIDE * RASTER_SIDE];
     s_framebuffer = raster_framebuffer;
     s_framebuffer_side = RASTER_SIDE;
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+    er_set_backend(&backend);
     er_image_load(IMAGE_NAME, s_image, 4, 4);
 
     if (check_placement() != EXIT_SUCCESS || check_order_alpha_masks() != EXIT_SUCCESS || check_rgb565() != EXIT_SUCCESS

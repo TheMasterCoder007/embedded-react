@@ -21,11 +21,11 @@
 
 #include "er_container.h"
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_runtime.h"
 #include "er_scene.h"
 #include "erpk_pack.h"
 #include "host_harness.h"
-#include "native_renderer.h"
 #include "quickjs.h"
 
 #include <stdio.h>
@@ -192,7 +192,7 @@ static void build_font_pack(TestPack* pack, char first_family, uint32_t family_c
     for (uint32_t family_index = 0; family_index < family_count; family_index++)
     {
         const char family[] = {(char)(first_family + family_index), '\0'};
-        tpack_font(pack, family, ERUI_FONT_FORMAT_1BIT);
+        tpack_font(pack, family, ER_FONT_FORMAT_1BIT);
     }
 }
 
@@ -347,7 +347,7 @@ static void test_too_many_font_families_fails_the_load(void)
     for (uint32_t family_index = 0; family_index < family_count; family_index++)
     {
         const char family[] = {(char)('a' + family_index), '\0'};
-        tpack_font(&pack, family, ERUI_FONT_FORMAT_1BIT);
+        tpack_font(&pack, family, ER_FONT_FORMAT_1BIT);
     }
     er_image_clear();
     build_with_pack(&pack);
@@ -474,8 +474,8 @@ static void test_app_that_registers_nothing_says_so(void)
 int main(void)
 {
     /* A runtime to load into, so a pack that wrongly passes reaches the bytecode instead of crashing. */
-    static const EmbeddedRenderBackend backend = ER_HOST_NOOP_BACKEND;
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = ER_HOST_NOOP_BACKEND;
+    er_set_backend(&backend);
     ErRuntimeConfig config = {0};
     config.screen_width = TEST_SCREEN_WIDTH;
     config.screen_height = TEST_SCREEN_HEIGHT;

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "native_renderer.h"
+#include "er_host.h"
 #include "vector.h"
 
 #include <math.h>
@@ -139,8 +139,8 @@ matches_reference(int slot, int move_x, int move_y, int clip_left, int clip_top,
 static int test_runs(void)
 {
     TestCtx test_context = {s_framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
     er_vector_reset();
 
     const float tape[] = {/* a star that crosses itself, even-odd */
@@ -348,8 +348,8 @@ int main(void)
     static uint32_t framebuffer[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     static uint32_t reference[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     TestCtx test_context = {framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     er_vector_reset();
     er_vector_cache_stats_reset();
@@ -678,7 +678,7 @@ int main(void)
 
     if (test_runs() != EXIT_SUCCESS)
         return EXIT_FAILURE;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     /* --- empty / invalid slots are safe no-ops --- */
     er_vector_render_slot(-1, 0, 0, NULL, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT);

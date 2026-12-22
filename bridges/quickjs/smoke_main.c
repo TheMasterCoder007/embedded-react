@@ -26,10 +26,10 @@
  * milestone is folded into examples/linux later.
  */
 
+#include "er_host.h"
 #include "er_runtime.h" /* er_js_new_context — the device's lite intrinsic profile */
 #include "er_scene.h"
 #include "host_harness.h"
-#include "native_renderer.h"
 #include "native_ui_bridge.h"
 #include "quickjs.h"
 
@@ -110,8 +110,8 @@ int main(void)
 {
     /* Install a no-op backend first: this initialises the font registry that text
        measurement relies on, and lets the paint path run without a window. */
-    static const EmbeddedRenderBackend backend = ER_HOST_NOOP_BACKEND;
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = ER_HOST_NOOP_BACKEND;
+    er_set_backend(&backend);
 
     JSRuntime* rt = JS_NewRuntime();
     JSContext* ctx = er_js_new_context(rt, ER_JS_INTRINSIC_EVAL); /* lite profile + eval hook for JS_Eval */
@@ -204,8 +204,8 @@ int main(void)
        the JS onPress handler ran by reading the global counter it increments. */
     if (status == 0)
     {
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, SMOKE_PRESSABLE_CENTRE, SMOKE_PRESSABLE_CENTRE);
-        embedded_renderer_touch(0, ER_TOUCH_UP, SMOKE_PRESSABLE_CENTRE, SMOKE_PRESSABLE_CENTRE);
+        er_touch(0, ER_TOUCH_DOWN, SMOKE_PRESSABLE_CENTRE, SMOKE_PRESSABLE_CENTRE);
+        er_touch(0, ER_TOUCH_UP, SMOKE_PRESSABLE_CENTRE, SMOKE_PRESSABLE_CENTRE);
 
         JSValue press_global = JS_GetGlobalObject(ctx);
         JSValue press_count_value = JS_GetPropertyStr(ctx, press_global, "pressCount");

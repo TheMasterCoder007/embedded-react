@@ -45,8 +45,8 @@
  * provides it.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -500,12 +500,12 @@ int main(void)
 {
 #if ERUI_SHADOWS
     TestCtx ctx = {g_framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
     backend.context = &ctx;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     int bad = 0;
 

@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef EMBEDDED_REACT_NATIVE_RENDERER_H
-#define EMBEDDED_REACT_NATIVE_RENDERER_H
+#ifndef EMBEDDED_REACT_ER_HOST_H
+#define EMBEDDED_REACT_ER_HOST_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -44,13 +44,13 @@ extern "C"
     /**
      * @brief Platform-supplied rendering callbacks.
      *
-     * The host application fills this struct and passes it to embedded_renderer_set_backend().
+     * The host application fills this struct and passes it to er_set_backend().
      * All function pointers are optional; NULL pointers are silently ignored by the blit helpers —
      * but a backend without blend_rect cannot anti-alias: every soft edge the engine draws (vector
      * and arc coverage rows, gradients, shadows, transformed and translucent content) is emitted as
      * a premultiplied row through it, and is silently dropped when it is NULL.
      */
-    typedef struct EmbeddedRenderBackend
+    typedef struct ERBackend
     {
         /** @brief Fill a solid-color rectangle. argb is straight-alpha ARGB8888. */
         void (*fill_rect)(uint32_t argb, int x, int y, int w, int h, void* ctx);
@@ -143,7 +143,7 @@ extern "C"
 
         /** @brief Copy these rects from the buffer presented last into the buffer about to be drawn. */
         void (*buffer_sync)(const struct ERRect* rects, int count, void* ctx);
-    } EmbeddedRenderBackend;
+    } ERBackend;
 
     /**
      * @brief Phase of a touch event reported to the renderer.
@@ -167,7 +167,7 @@ extern "C"
      *
      * @param[in] backend  Pointer to the backend descriptor to activate.
      */
-    void embedded_renderer_set_backend(const EmbeddedRenderBackend* backend);
+    void er_set_backend(const ERBackend* backend);
 
     /**
      * @brief Host-provided render workers for multi-core rendering (opt-in, experimental).
@@ -193,14 +193,14 @@ extern "C"
      * greater than 1; count is clamped to that build cap. Install before the first commit and
      * leave installed; pass NULL to return to single-core rendering.
      */
-    typedef struct EmbeddedRenderWorkers
+    typedef struct ERWorkers
     {
         int count;                               /**< Total workers including worker 0 (the render thread). */
         void (*dispatch)(int worker, void* ctx); /**< Signal worker k to run er_render_worker_execute(k). */
         void (*sync)(void* ctx);                 /**< Wait for all dispatched workers to finish. */
         int (*worker_id)(void);                  /**< Calling thread's worker index. */
         void* context;                           /**< Opaque host context passed to dispatch/sync. */
-    } EmbeddedRenderWorkers;
+    } ERWorkers;
 
     /**
      * @brief Installs (or removes, with NULL) the host's render workers.
@@ -208,7 +208,7 @@ extern "C"
      * A no-op in builds with ERUI_RENDER_WORKERS == 1 (the default): the renderer then always
      * runs single-core, exactly as if this function were never called.
      */
-    void embedded_renderer_set_workers(const EmbeddedRenderWorkers* workers);
+    void er_set_workers(const ERWorkers* workers);
 
     /**
      * @brief Runs the engine's pending render job share for worker k.
@@ -225,7 +225,7 @@ extern "C"
      *
      * @param[in] delta_ms  Milliseconds elapsed since the last call.
      */
-    void embedded_renderer_tick(uint32_t delta_ms);
+    void er_tick(uint32_t delta_ms);
 
     /**
      * @brief Delivers a touch event to the renderer's input subsystem.
@@ -236,14 +236,14 @@ extern "C"
      * as the panel or window system reports — a drag then costs one handler run per frame instead of
      * one per sample, and the sample that survives is the newest, which is the one the frame paints.
      * A move that repeats the last dispatched position is dropped entirely, so a finger held still
-     * costs nothing. Use embedded_renderer_set_touch_coalescing() to opt out.
+     * costs nothing. Use er_set_touch_coalescing() to opt out.
      *
      * @param[in] finger_id  Finger index (0 for single-touch devices).
      * @param[in] phase      Phase of the touch event.
      * @param[in] x          X coordinate of the touch point in framebuffer pixels.
      * @param[in] y          Y coordinate of the touch point in framebuffer pixels.
      */
-    void embedded_renderer_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y);
+    void er_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y);
 
     /**
      * @brief Dispatches the newest pending touch-move for every finger right now.
@@ -253,10 +253,10 @@ extern "C"
      * runs its own logic between polling the panel and committing, or a test driving a drag one
      * synthetic frame at a time. Doing nothing when nothing is pending, it is safe to call anywhere.
      */
-    void embedded_renderer_flush_touch(void);
+    void er_flush_touch(void);
 
     /**
-     * @brief Reports whether embedded_renderer_flush_touch() has anything to dispatch.
+     * @brief Reports whether er_flush_touch() has anything to dispatch.
      *
      * Answers "will flushing run a handler?" without running one, for a host that wants to prepare
      * for the JS a flush is about to trigger (the QuickJS bridge uses it to decide whether the frame
@@ -267,18 +267,18 @@ extern "C"
      *
      * @return true when at least one finger has a move waiting that would be dispatched.
      */
-    bool embedded_renderer_has_pending_touch(void);
+    bool er_has_pending_touch(void);
 
     /**
      * @brief Turns touch-move coalescing on or off (on by default).
      *
-     * Off restores the pre-coalescing behaviour: every move passed to embedded_renderer_touch() is
+     * Off restores the pre-coalescing behaviour: every move passed to er_touch() is
      * dispatched as it arrives. That is what a host capturing freehand input wants, and it costs a
      * full handler run (and React render) per sample. Anything already pending is flushed first.
      *
      * @param[in] enabled  true to coalesce moves to one per frame, false to dispatch every move.
      */
-    void embedded_renderer_set_touch_coalescing(bool enabled);
+    void er_set_touch_coalescing(bool enabled);
 
 /** @brief Keycode for the Backspace key. */
 #define ER_KEY_BACKSPACE 8U
@@ -307,7 +307,7 @@ extern "C"
      * @param[in] utf8_char  Null-terminated UTF-8 encoded character to insert, or NULL
      *                       for pure control keys (ER_KEY_BACKSPACE, ER_KEY_RETURN, …).
      */
-    void embedded_renderer_key(uint32_t keycode, const char* utf8_char);
+    void er_key(uint32_t keycode, const char* utf8_char);
 
 #ifdef __cplusplus
 }

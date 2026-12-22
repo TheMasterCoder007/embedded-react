@@ -34,7 +34,7 @@
  *     er_runtime_init(&config);
  *     er_register_assets();                 // baked images/fonts (or load a pack)
  *     er_runtime_load_bytecode(qbc, len);   // your app — a pointer into flash/RAM
- *     for (;;) { er_runtime_pump(); er_commit(); my_present(); embedded_renderer_tick(dt); }
+ *     for (;;) { er_runtime_pump(); er_commit(); my_present(); er_tick(dt); }
  *
  * The engine + bridge are single-instance (static state), so this runtime is a singleton too.
  */
@@ -383,7 +383,7 @@ bool er_runtime_load_source(const char* source, size_t length, const char* name)
  *
  * Call once per frame before committing so async/timer-driven state lands in the frame. The touch-move
  * flush leads: the engine coalesces a drag's moves to the newest one per frame (see
- * embedded_renderer_touch), and dispatching it here rather than at er_commit() lets whatever the
+ * er_touch), and dispatching it here rather than at er_commit() lets whatever the
  * handler schedules settle inside this same pump.
  */
 void er_runtime_pump(void);

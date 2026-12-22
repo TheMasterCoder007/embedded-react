@@ -58,7 +58,7 @@ bool er_assets_load_pack_ex(const void* buffer, size_t length, bool copy)
     /* One block of fonts for the whole pack, kept for the process (see er_assets.h). */
     ErAssetsStorage storage;
     memset(&storage, 0, sizeof(storage));
-    storage.fonts = info.fonts ? (BitmapFont*)calloc(info.fonts, sizeof(BitmapFont)) : NULL;
+    storage.fonts = info.fonts ? (ERBitmapFont*)calloc(info.fonts, sizeof(ERBitmapFont)) : NULL;
     storage.font_count = info.fonts;
     bool ok = !info.fonts || storage.fonts;
 

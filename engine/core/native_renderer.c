@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#include "native_renderer.h"
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_perf.h" /* per-blit accounting (compiled to nothing when ERUI_PERF_STATS == 0) */
 #include "er_scene.h"
 #include "font_blob.h"
@@ -59,7 +59,7 @@ typedef struct
  - Variables: Private
  ---------------------------------------------------------------------------------------------------------------------*/
 
-static const EmbeddedRenderBackend* g_backend = NULL;
+static const ERBackend* g_backend = NULL;
 
 /* Row chunk used to emit fills through the blend path while draw_alpha < 255: backend
  * fill_rect semantics for translucent colors vary (some overwrite), blend_rect is uniform. */
@@ -121,7 +121,7 @@ typedef struct
     uint32_t perf_blit_pixels;
 } NRCtx;
 
-/* Zero-initialized; draw_alpha is set to 255 for every worker in embedded_renderer_set_backend
+/* Zero-initialized; draw_alpha is set to 255 for every worker in er_set_backend
  * (always called before the first render). */
 static NRCtx s_worker_contexts[ERUI_RENDER_WORKERS];
 
@@ -380,7 +380,7 @@ static void scratch_do_copy(const void* source, int stride, int local_x, int loc
     }
 }
 
-const EmbeddedRenderBackend* er_backend(void)
+const ERBackend* er_backend(void)
 {
     return g_backend;
 }
@@ -753,7 +753,7 @@ void er_blit_perf_collect(uint32_t* microseconds, uint32_t* pixels)
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-void embedded_renderer_set_backend(const EmbeddedRenderBackend* backend)
+void er_set_backend(const ERBackend* backend)
 {
     g_backend = backend;
     /* Reset every worker's blit-layer context to a fresh state (draw_alpha's non-zero default
@@ -770,9 +770,9 @@ void embedded_renderer_set_backend(const EmbeddedRenderBackend* backend)
         context->scratch_buffer = NULL;
         context->draw_alpha = ER_ALPHA_OPAQUE;
     }
-    font_registry_init();
-    font_blob_init(0);
-    image_registry_init();
+    er_font_registry_init();
+    er_font_blob_init(0);
+    er_image_registry_init();
     er_input_reset();
     er_force_full_repaint(); /* fresh framebuffer: first commit must fully repaint, not damage-clip */
 }
@@ -780,7 +780,7 @@ void embedded_renderer_set_backend(const EmbeddedRenderBackend* backend)
 /** @brief Set by a debugger when the board halts (er_debug.halted): the time measured across it isn't the app's. */
 volatile bool er_debug_halted;
 
-void embedded_renderer_tick(uint32_t delta_ms)
+void er_tick(uint32_t delta_ms)
 {
     if (er_debug_halted)
     {
@@ -791,10 +791,10 @@ void embedded_renderer_tick(uint32_t delta_ms)
     er_layout_animation_tick(delta_ms);
     er_input_tick(delta_ms);
     er_keyboard_tick(delta_ms);
-    er_tick(delta_ms);
+    er_clock_tick(delta_ms);
 }
 
-void embedded_renderer_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
+void er_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 {
     /* The app under the error screen gets no input. */
     if (er_error_screen_active())
@@ -803,22 +803,22 @@ void embedded_renderer_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y
     er_input_queue_touch(finger_id, phase, x, y);
 }
 
-void embedded_renderer_flush_touch(void)
+void er_flush_touch(void)
 {
     er_input_flush_moves();
 }
 
-bool embedded_renderer_has_pending_touch(void)
+bool er_has_pending_touch(void)
 {
     return er_input_has_pending_moves();
 }
 
-void embedded_renderer_set_touch_coalescing(bool enabled)
+void er_set_touch_coalescing(bool enabled)
 {
     er_input_set_move_coalescing(enabled);
 }
 
-void embedded_renderer_key(uint32_t keycode, const char* utf8_char)
+void er_key(uint32_t keycode, const char* utf8_char)
 {
     if (er_error_screen_active())
         return;

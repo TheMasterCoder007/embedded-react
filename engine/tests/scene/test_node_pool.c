@@ -18,9 +18,9 @@
  - Includes
  ---------------------------------------------------------------------------------------------------------------------*/
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -611,7 +611,7 @@ static void test_clock_64bit(void)
 
     /* 5e9 ms is past 2^32 (~49.7 days); a tick is a 32-bit step, so it takes several. */
     for (int tick_index = 0; tick_index < 5; tick_index++)
-        embedded_renderer_tick(1000000000U);
+        er_tick(1000000000U);
     assert(er_now_ms64() - start_ms == 5000000000ULL && "er_now_ms64 must not wrap");
     assert(er_now_ms() == (uint32_t)(start_ms + 5000000000ULL) && "er_now_ms wraps as it always has");
 
@@ -632,12 +632,12 @@ static void test_clock_64bit(void)
  */
 int main(void)
 {
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = null_fill;
     backend.copy_rect = null_copy;
     backend.blend_rect = null_blend;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     test_reset();
     test_clock_64bit();

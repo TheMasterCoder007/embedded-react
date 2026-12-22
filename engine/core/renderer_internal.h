@@ -17,8 +17,8 @@
 #ifndef EMBEDDED_REACT_RENDERER_INTERNAL_H
 #define EMBEDDED_REACT_RENDERER_INTERNAL_H
 
+#include "er_host.h"
 #include "er_scene.h" /* ER_DEG2RAD / ER_RAD2DEG — the ABI's angle units */
-#include "native_renderer.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -152,7 +152,7 @@ static inline float er_fast_atan2(float y, float x)
  *
  * Single-worker builds (the default) always return 0 — a compile-time constant, so per-worker
  * context lookups cost nothing. Multi-worker builds resolve it through the host-installed
- * worker_id hook (see EmbeddedRenderWorkers); with no workers installed it is still 0.
+ * worker_id hook (see ERWorkers); with no workers installed it is still 0.
  */
 #if ERUI_RENDER_WORKERS > 1
 int er_render_worker_id(void);
@@ -202,9 +202,9 @@ uint32_t er_parallel_frames(void);
 /**
  * @brief Returns the currently active render backend.
  *
- * @return Pointer to the active EmbeddedRenderBackend, or NULL if none has been set.
+ * @return Pointer to the active ERBackend, or NULL if none has been set.
  */
-const EmbeddedRenderBackend* er_backend(void);
+const ERBackend* er_backend(void);
 
 /**
  * @brief Pushes a new clip rectangle, intersected with any currently active clip.
@@ -260,7 +260,7 @@ void er_set_band(int origin_y, int height);
  *
  * @return true when damage rects are drawn through strips of their own.
  */
-static inline bool er_backend_bands_by_pixels(const EmbeddedRenderBackend* backend)
+static inline bool er_backend_bands_by_pixels(const ERBackend* backend)
 {
     return backend && backend->band_pixels > 0 && backend->band_begin && backend->band_flush;
 }
@@ -460,12 +460,12 @@ void er_scratch_end(void);
 /**
  * @brief Advances the renderer's internal time counter by delta_ms milliseconds.
  *
- * Called from embedded_renderer_tick() on each frame. The accumulated value is
+ * Called from er_tick() on each frame. The accumulated value is
  * returned by er_now_ms().
  *
  * @param[in] delta_ms  Milliseconds elapsed since the last tick.
  */
-void er_tick(uint32_t delta_ms);
+void er_clock_tick(uint32_t delta_ms);
 
 /**
  * @brief Advances active native animations by delta_ms milliseconds.
@@ -585,7 +585,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y);
 /**
  * @brief Accepts a touch event from the host, coalescing moves to one dispatch per frame.
  *
- * The entry point behind embedded_renderer_touch(). Down, up and cancel go straight through to
+ * The entry point behind er_touch(). Down, up and cancel go straight through to
  * er_dispatch_touch(); a move is parked (replacing any earlier parked move for that finger) and
  * dispatched by the next er_input_flush_moves().
  *
@@ -639,7 +639,7 @@ void er_input_set_move_coalescing(bool enabled);
 /**
  * @brief Delivers a keyboard event to the currently focused TextInput node.
  *
- * Called by embedded_renderer_key(). Inserts utf8_char into the focused node's text
+ * Called by er_key(). Inserts utf8_char into the focused node's text
  * buffer, or processes control codes such as ER_KEY_BACKSPACE and ER_KEY_RETURN.
  *
  * @param[in] keycode    Control key code (ER_KEY_BACKSPACE, ER_KEY_RETURN, …), or 0.

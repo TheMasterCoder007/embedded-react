@@ -28,7 +28,7 @@
  * No rotation (the panel's MADCTL handles orientation), no double-buffer, no overlay.
  */
 
-#include "native_renderer.h"
+#include "er_host.h"
 #include "pico_spi_lcd_backend.h"
 
 #include <stdlib.h>
@@ -488,7 +488,7 @@ bool er_pico_spi_lcd_backend_init(const ErPicoLcdPanelOps* ops, int width, int h
     }
     memset(s_lcd.framebuffer, 0, bytes); /* opaque black (0x0000 byte-swapped is still 0) */
 
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
@@ -497,6 +497,6 @@ bool er_pico_spi_lcd_backend_init(const ErPicoLcdPanelOps* ops, int width, int h
     backend.wait = NULL;
     backend.frame_ready = NULL;
     backend.context = NULL;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     return true;
 }

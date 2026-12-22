@@ -24,9 +24,9 @@
  - Includes
  ---------------------------------------------------------------------------------------------------------------------*/
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -110,10 +110,10 @@ static int check_order(const int16_t* z_indexes, int count)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = null_fill;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     int failures = 0;
 

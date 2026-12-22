@@ -16,8 +16,8 @@
 
 #include "software_backend.h"
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -64,7 +64,7 @@ typedef struct
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static SoftCtx s_ctx;
-static EmbeddedRenderBackend s_backend;
+static ERBackend s_backend;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
@@ -370,7 +370,7 @@ bool er_software_backend_init(int framebuffer_width, int framebuffer_height)
     s_backend.band_begin = NULL;
     s_backend.band_flush = NULL;
 
-    embedded_renderer_set_backend(&s_backend);
+    er_set_backend(&s_backend);
     return true;
 }
 

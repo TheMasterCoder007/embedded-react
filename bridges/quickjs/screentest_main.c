@@ -21,10 +21,10 @@
  */
 
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_runtime.h"
 #include "er_scene.h"
 #include "host_harness.h"
-#include "native_renderer.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -152,8 +152,8 @@ static void test_live_size(void)
 
 int main(void)
 {
-    static const EmbeddedRenderBackend backend = ER_HOST_NOOP_BACKEND;
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = ER_HOST_NOOP_BACKEND;
+    er_set_backend(&backend);
 
     CHECK(er_set_display_rotation(ER_ROTATION_90, PANEL_WIDTH, PANEL_HEIGHT), "a panel mounted at 90");
     CHECK(screen_matches(0,

@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-// Build-time font baker: TrueType/OpenType → the engine's BitmapFont glyph data, at the exact pixel
+// Build-time font baker: TrueType/OpenType → the engine's ERBitmapFont glyph data, at the exact pixel
 // sizes the app uses. Pure JS (opentype.js + the local rasterizer) — no native deps, no Python.
 //
-// The output is consumed zero-copy by er_font_register() (the BitmapFont is a flash-resident const),
+// The output is consumed zero-copy by er_font_register() (the ERBitmapFont is a flash-resident const),
 // so there is no runtime rasterizer and no font pool. glyph-encoding.mts packs the coverage to the
 // requested bits-per-pixel, as runs where that is smaller.
 import fs from 'node:fs';
@@ -46,7 +46,7 @@ export interface FontJob {
   extraGlyphs?: GlyphSpec;
 }
 
-/** One glyph, as the engine's GlyphInfo. */
+/** One glyph, as the engine's ERGlyphInfo. */
 export interface GlyphInfo {
   bitmapOffset: number;
   width: number;
@@ -64,7 +64,7 @@ export interface ExtraGlyph {
   info: GlyphInfo;
 }
 
-/** A font at one pixel size, as the engine's BitmapFont. */
+/** A font at one pixel size, as the engine's ERBitmapFont. */
 export interface BakedFontSize {
   pixelSize: number;
   lineHeight: number;
@@ -288,7 +288,7 @@ function bakeGlyph(
 }
 
 /**
- * Bakes one font into per-size BitmapFont data.
+ * Bakes one font into per-size ERBitmapFont data.
  *
  * @returns Baked data ready for the emitters. Extras the font file has no glyph for are silently absent
  *          from each size's `extras`.
