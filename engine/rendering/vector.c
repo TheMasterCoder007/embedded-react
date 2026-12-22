@@ -55,7 +55,7 @@
 #include "vector_cache.h" /* ERVecEdge + the cache entry layout (record/replay share it with vector_cache.c) */
 
 #include "arc.h"               /* er_arc_fill_sector — the shared analytic core (ERUI_VECTOR_ANALYTIC_ARC) */
-#include "image_registry.h"    /* image_registry_get — ER_VECTOR_OP_IMAGE */
+#include "image_registry.h"    /* er_image_registry_get — ER_VECTOR_OP_IMAGE */
 #include "renderer_internal.h" /* er_blit_fill, er_blit_blend */
 
 #include <math.h>
@@ -3200,7 +3200,7 @@ static int image_draw(const float* ops,
         name[sizeof(ER_VECTOR_IMAGE_PREFIX) - 1 + digit] =
             digits[((unsigned)id >> (4 * (VEC_IMAGE_ID_DIGITS - 1 - digit))) & 0xFU];
     name[sizeof(ER_VECTOR_IMAGE_PREFIX) - 1 + VEC_IMAGE_ID_DIGITS] = '\0';
-    const ImageEntry* image = image_registry_get(name);
+    const ImageEntry* image = er_image_registry_get(name);
     if (!image || image->width <= 0 || image->height <= 0)
         return op_index;
 

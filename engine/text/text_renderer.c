@@ -15,7 +15,7 @@
  */
 
 #include "text_renderer.h"
-#include "font_bitmap.h"
+#include "er_font.h"
 #include "font_registry.h"
 #include "renderer_internal.h"
 #include <limits.h>
@@ -103,7 +103,7 @@ typedef struct
 typedef struct
 {
     const char* cursor;       /**< First byte not yet assigned to a line. */
-    const BitmapFont* font;   /**< Font used to measure glyph advances. */
+    const ERBitmapFont* font;   /**< Font used to measure glyph advances. */
     int max_width;            /**< Maximum pixel width per line; 0 = no horizontal limit. */
     int letter_spacing;       /**< Base extra pixels added to each glyph advance. */
     bool bold;                /**< Base faux bold: each glyph is drawn one pixel wider. */
@@ -117,7 +117,7 @@ typedef struct
 } LineBreaker;
 
 /**
- * @brief Where a glyph row is being read: one token of an ERUI_GLYPH_RLE row, or a raw row as a single one.
+ * @brief Where a glyph row is being read: one token of an ER_GLYPH_RLE row, or a raw row as a single one.
  */
 typedef struct
 {
@@ -221,15 +221,15 @@ static uint32_t utf8_next(const char** cursor)
 /**
  * @brief Returns the pixel advance for a codepoint including letter_spacing.
  *
- * @param[in] font            BitmapFont to look up the glyph in.
+ * @param[in] font            ERBitmapFont to look up the glyph in.
  * @param[in] codepoint       Unicode codepoint.
  * @param[in] letter_spacing  Extra pixels added to the glyph's natural advance.
  *
  * @return Total cursor advance in pixels.
  */
-static int glyph_adv(const BitmapFont* font, uint32_t codepoint, int letter_spacing)
+static int glyph_adv(const ERBitmapFont* font, uint32_t codepoint, int letter_spacing)
 {
-    return (int)font_glyph(font, codepoint)->advance + letter_spacing;
+    return (int)er_font_glyph(font, codepoint)->advance + letter_spacing;
 }
 
 /** @brief Bytes a raw glyph row of @p width pixels takes. */
@@ -246,15 +246,15 @@ static inline int glyph_row_bytes(int width, int bits_per_pixel)
  * @param[in] bits_per_pixel  Bits per pixel of the font bitmap (1, 2, 4, or 8).
  * @param[in] row             Row of the glyph.
  *
- * @return A raw row's only token, or an empty one before an ERUI_GLYPH_RLE row's first.
+ * @return A raw row's only token, or an empty one before an ER_GLYPH_RLE row's first.
  */
 static inline GlyphToken
-start_glyph_row(const GlyphInfo* glyph, const uint8_t* glyph_bytes, int bits_per_pixel, int row)
+start_glyph_row(const ERGlyphInfo* glyph, const uint8_t* glyph_bytes, int bits_per_pixel, int row)
 {
     GlyphToken token = {0};
-    if (glyph->encoding == ERUI_GLYPH_RLE)
+    if (glyph->encoding == ER_GLYPH_RLE)
     {
-        const uint8_t* row_offset = glyph_bytes + (size_t)row * ERUI_GLYPH_ROW_OFFSET_BYTES;
+        const uint8_t* row_offset = glyph_bytes + (size_t)row * ER_GLYPH_ROW_OFFSET_BYTES;
         token.next = glyph_bytes + (row_offset[0] | ((size_t)row_offset[1] << 8));
     }
     else
@@ -277,19 +277,19 @@ static inline void seek_glyph_token(GlyphToken* token, int bits_per_pixel, int c
     while (column >= token->column_end)
     {
         const uint8_t control = *token->next++;
-        const uint32_t kind = control & ERUI_GLYPH_TOKEN_KIND_MASK;
-        int length = (int)(control & ERUI_GLYPH_TOKEN_LENGTH_MASK) + 1;
+        const uint32_t kind = control & ER_GLYPH_TOKEN_KIND_MASK;
+        int length = (int)(control & ER_GLYPH_TOKEN_LENGTH_MASK) + 1;
         token->pixels = NULL;
-        token->solid = kind == ERUI_GLYPH_TOKEN_SOLID;
-        if (kind == ERUI_GLYPH_TOKEN_PIXELS)
+        token->solid = kind == ER_GLYPH_TOKEN_SOLID;
+        if (kind == ER_GLYPH_TOKEN_PIXELS)
         {
             token->pixels = token->next;
             token->next += glyph_row_bytes(length, bits_per_pixel);
         }
-        else if (kind == ERUI_GLYPH_TOKEN_LONG)
+        else if (kind == ER_GLYPH_TOKEN_LONG)
         {
-            token->solid = (control & ERUI_GLYPH_TOKEN_LONG_SOLID) != 0U;
-            length = (int)(((control & ERUI_GLYPH_TOKEN_LONG_LENGTH_MASK) << 8) | *token->next++) + 1;
+            token->solid = (control & ER_GLYPH_TOKEN_LONG_SOLID) != 0U;
+            length = (int)(((control & ER_GLYPH_TOKEN_LONG_LENGTH_MASK) << 8) | *token->next++) + 1;
         }
         token->column = token->column_end;
         token->column_end += length;
@@ -303,7 +303,7 @@ static inline void seek_glyph_token(GlyphToken* token, int bits_per_pixel, int c
  * output is clipped to the supplied clip rectangle.  When italic is true each row
  * is shifted right by (height - 1 - row) * ITALIC_SLOPE pixels producing a shear slant.
  *
- * @param[in] glyph     GlyphInfo describing the glyph dimensions and bitmap offset.
+ * @param[in] glyph     ERGlyphInfo describing the glyph dimensions and bitmap offset.
  * @param[in] bitmap    Pointer to the font's 1-bit-per-pixel bitmap data.
  * @param[in] cursor_x  Cursor X origin (left of the advance box) in framebuffer pixels.
  * @param[in] cursor_y  Cursor Y origin (top of the line box) in framebuffer pixels.
@@ -311,7 +311,7 @@ static inline void seek_glyph_token(GlyphToken* token, int bits_per_pixel, int c
  * @param[in] color     Text color as straight-alpha ARGB8888.
  * @param[in] italic    When true, apply a synthetic italic shear to each row.
  */
-static void draw_glyph(const GlyphInfo* glyph,
+static void draw_glyph(const ERGlyphInfo* glyph,
                        const uint8_t* bitmap,
                        int cursor_x,
                        int cursor_y,
@@ -343,12 +343,12 @@ static void draw_glyph(const GlyphInfo* glyph,
 
         const int column_start = (clip_left > origin_x) ? clip_left - origin_x : 0;
         const int column_end = (clip_right < origin_x + glyph->width) ? clip_right - origin_x : glyph->width;
-        GlyphToken token = start_glyph_row(glyph, glyph_bitmap, ERUI_FONT_FORMAT_1BIT, row);
+        GlyphToken token = start_glyph_row(glyph, glyph_bitmap, ER_FONT_FORMAT_1BIT, row);
         int run_start = -1;
 
         for (int column = column_start; column < column_end;)
         {
-            seek_glyph_token(&token, ERUI_FONT_FORMAT_1BIT, column);
+            seek_glyph_token(&token, ER_FONT_FORMAT_1BIT, column);
             const int token_end = (token.column_end < column_end) ? token.column_end : column_end;
             const uint8_t* const packed = token.pixels;
             const int token_column = token.column;
@@ -572,7 +572,7 @@ paint_pixels(const GlyphPaint* paint, const uint8_t* packed, int first_pixel, in
 }
 
 /**
- * @brief Draws one upright row of an ERUI_GLYPH_RLE glyph.
+ * @brief Draws one upright row of an ER_GLYPH_RLE glyph.
  *
  * A long run of empty pixels is skipped, and one of solid pixels in an opaque color is a fill. Everything
  * else is gathered in row_pixels and blended.
@@ -647,7 +647,7 @@ static void draw_run_row(GlyphToken token,
  * (s + shift_int + 1), where shift = (height − 1 − row) × ITALIC_SLOPE.  This
  * eliminates the staircase edge artefact produced by integer-only shifts.
  *
- * @param[in] glyph           GlyphInfo describing the glyph dimensions and bitmap offset.
+ * @param[in] glyph           ERGlyphInfo describing the glyph dimensions and bitmap offset.
  * @param[in] bitmap          Pointer to the font's grayscale bitmap data.
  * @param[in] bits_per_pixel  Bits per pixel of the font bitmap (2, 4, or 8).
  * @param[in] cursor_x        Cursor X origin (left of the advance box) in framebuffer pixels.
@@ -656,7 +656,7 @@ static void draw_run_row(GlyphToken token,
  * @param[in] color           Text color as straight-alpha ARGB8888.
  * @param[in] italic          When true, apply a smooth subpixel italic shear to each row.
  */
-static void draw_glyph_aa(const GlyphInfo* glyph,
+static void draw_glyph_aa(const ERGlyphInfo* glyph,
                           const uint8_t* bitmap,
                           uint8_t bits_per_pixel,
                           int cursor_x,
@@ -719,7 +719,7 @@ static void draw_glyph_aa(const GlyphInfo* glyph,
         if (column_start >= column_end)
             continue;
 
-        if (!blend && glyph->encoding != ERUI_GLYPH_RLE)
+        if (!blend && glyph->encoding != ER_GLYPH_RLE)
         {
             const uint8_t* packed = glyph_bitmap + (size_t)row * (size_t)row_bytes;
             for (int chunk = column_start; chunk < column_end; chunk += GLYPH_ROW_CHUNK)
@@ -773,7 +773,7 @@ static void draw_glyph_aa(const GlyphInfo* glyph,
 /**
  * @brief Draws a single codepoint glyph choosing between 1-bit and anti-aliased paths.
  *
- * @param[in] font       BitmapFont to look up the glyph in.
+ * @param[in] font       ERBitmapFont to look up the glyph in.
  * @param[in] codepoint  Unicode codepoint to render.
  * @param[in] cursor_x   Cursor X origin in framebuffer pixels.
  * @param[in] cursor_y   Cursor Y origin (top of line box) in framebuffer pixels.
@@ -781,7 +781,7 @@ static void draw_glyph_aa(const GlyphInfo* glyph,
  * @param[in] color      Straight-alpha ARGB8888 text color.
  * @param[in] italic     When true, apply a synthetic italic shear.
  */
-static void draw_cp(const BitmapFont* font,
+static void draw_cp(const ERBitmapFont* font,
                     uint32_t codepoint,
                     int cursor_x,
                     int cursor_y,
@@ -789,7 +789,7 @@ static void draw_cp(const BitmapFont* font,
                     uint32_t color,
                     bool italic)
 {
-    const GlyphInfo* glyph = font_glyph(font, codepoint);
+    const ERGlyphInfo* glyph = er_font_glyph(font, codepoint);
     /* A glyph wholly outside the clip draws nothing. An italic one leans right by up to its height. */
     const int glyph_left = cursor_x + glyph->x_offset;
     const int glyph_top = cursor_y + glyph->y_offset;
@@ -798,7 +798,7 @@ static void draw_cp(const BitmapFont* font,
     if (glyph_left >= clip->x + clip->width || glyph_right <= clip->x || glyph_top >= clip->y + clip->height
         || glyph_bottom <= clip->y)
         return;
-    if (font->format > ERUI_FONT_FORMAT_1BIT)
+    if (font->format > ER_FONT_FORMAT_1BIT)
         draw_glyph_aa(glyph, font->bitmap, font->format, cursor_x, cursor_y, clip, color, italic);
     else
         draw_glyph(glyph, font->bitmap, cursor_x, cursor_y, clip, color, italic);
@@ -981,7 +981,7 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
  * @param[in] span_count  Number of entries in span_end.
  */
 static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
-                                     const BitmapFont* font,
+                                     const ERBitmapFont* font,
                                      const char* text,
                                      const uint16_t* span_end,
                                      uint8_t span_count)
@@ -1040,12 +1040,12 @@ static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
         /* Ellipsis glyph for TAIL mode. */
         int ellipsis_width = 0;
         uint32_t ellipsis_codepoint = 0;
-        const GlyphInfo* ellipsis_glyph = NULL;
+        const ERGlyphInfo* ellipsis_glyph = NULL;
         if (apply_ellipsis)
         {
             const char* ellipsis_text = ELLIPSIS_UTF8;
             ellipsis_codepoint = utf8_next(&ellipsis_text);
-            ellipsis_glyph = font_glyph(font, ellipsis_codepoint);
+            ellipsis_glyph = er_font_glyph(font, ellipsis_codepoint);
             ellipsis_width = (int)ellipsis_glyph->advance + letter_spacing + (bold ? 1 : 0);
         }
 
@@ -1236,7 +1236,7 @@ static uint8_t merge_spans(const ERTextRenderParams* params, char* merged, uint1
  * @param[in] params  Render parameters; spans[] provides the content (at most ER_TEXT_MAX_SPANS are drawn).
  * @param[in] font    Font resolved from params.
  */
-static ER_NOINLINE void render_span_text(const ERTextRenderParams* params, const BitmapFont* font)
+static ER_NOINLINE void render_span_text(const ERTextRenderParams* params, const ERBitmapFont* font)
 {
     char merged[SPAN_MERGED_MAX + 1];
     uint16_t span_end[ER_TEXT_MAX_SPANS];
@@ -1259,7 +1259,7 @@ static ER_NOINLINE void render_span_text(const ERTextRenderParams* params, const
  * @param[out] out_lines   Receives the number of lines.
  */
 static void break_lines(const ERTextRenderParams* params,
-                        const BitmapFont* font,
+                        const ERBitmapFont* font,
                         const char* text,
                         const uint16_t* span_end,
                         uint8_t span_count,
@@ -1304,7 +1304,7 @@ static void break_lines(const ERTextRenderParams* params,
  * @param[out] out_lines  Receives the number of lines.
  */
 static ER_NOINLINE void
-break_span_text(const ERTextRenderParams* params, const BitmapFont* font, int max_width, int* out_width, int* out_lines)
+break_span_text(const ERTextRenderParams* params, const ERBitmapFont* font, int max_width, int* out_width, int* out_lines)
 {
     char merged[SPAN_MERGED_MAX + 1];
     uint16_t span_end[ER_TEXT_MAX_SPANS];
@@ -1331,7 +1331,7 @@ void er_text_render(const ERTextRenderParams* params)
 
     const uint16_t clamped_size = er_text_clamp_font_size(params->font_size);
 
-    const BitmapFont* font = font_registry_get(params->font_family, clamped_size);
+    const ERBitmapFont* font = er_font_registry_get(params->font_family, clamped_size);
     if (!font)
         return;
 
@@ -1353,7 +1353,7 @@ void er_text_measure(const char* text,
 
     font_size = er_text_clamp_font_size(font_size);
 
-    const BitmapFont* font = font_registry_get(font_family, font_size);
+    const ERBitmapFont* font = er_font_registry_get(font_family, font_size);
     if (!font)
     {
         if (out_width)
@@ -1400,7 +1400,7 @@ void er_text_measure_spans(const ERTextSpan* spans,
 
     font_size = er_text_clamp_font_size(font_size);
 
-    const BitmapFont* font = font_registry_get(font_family, font_size);
+    const ERBitmapFont* font = er_font_registry_get(font_family, font_size);
     if (!font || !spans || span_count == 0U)
     {
         if (out_width)
@@ -1450,7 +1450,7 @@ void er_text_measure_lines(const ERTextRenderParams* params, int max_width, int*
     if (!span_mode && !params->text)
         return;
 
-    const BitmapFont* font = font_registry_get(params->font_family, er_text_clamp_font_size(params->font_size));
+    const ERBitmapFont* font = er_font_registry_get(params->font_family, er_text_clamp_font_size(params->font_size));
     if (!font)
         return;
 
@@ -1465,7 +1465,7 @@ void er_text_measure_lines(const ERTextRenderParams* params, int max_width, int*
 const char* er_text_next_line(
     const ERTextRenderParams* params, int max_width, const char* text, const char** out_start, int* out_length)
 {
-    const BitmapFont* font = font_registry_get(params->font_family, er_text_clamp_font_size(params->font_size));
+    const ERBitmapFont* font = er_font_registry_get(params->font_family, er_text_clamp_font_size(params->font_size));
     if (!font || !text)
         return NULL;
 

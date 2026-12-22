@@ -16,7 +16,7 @@
 
 // Regenerates the engine's built-in font (engine/font/font_data.c) from assets/fonts/Inter-Regular.ttf
 // using the same JS bakers as app assets — this is the single source of truth for the built-in font
-// (there is no Python step). font_registry.c falls back to g_inter_sizes[] for any text without a
+// (there is no Python step). font_registry.c falls back to er_font_inter_sizes[] for any text without a
 // matching custom family.
 //
 //   cd packages/embedded-react && npm run build:builtin-font

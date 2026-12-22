@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -139,14 +139,14 @@ static void blend_cb(const void* source, int stride, uint8_t alpha, int x, int y
 static void setup_backend(TestCtx* test_context)
 {
     memset(test_context, 0, sizeof(*test_context));
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
     backend.wait = NULL;
     backend.frame_ready = NULL;
     backend.context = test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 }
 
 /**

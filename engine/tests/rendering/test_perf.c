@@ -35,9 +35,9 @@
  *   - the dirty-rect / vector-slot / image-slot counters track the scene.
  */
 
+#include "er_host.h"
 #include "er_perf.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -166,7 +166,7 @@ static int check_bounds_refresh_is_timed(int screen)
     const uint32_t passes = er_layout_pass_count();
 
     /* First animated frame: the node gains a transform, so the cached prune bounds are refreshed. */
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     frame();
 
     ERPerfFrame perf_frame;
@@ -185,7 +185,7 @@ static int check_bounds_refresh_is_timed(int screen)
 
     /* Every later frame of the same animation: the transform is already there, nothing to refresh.
      * Exactly 0 is the assertion worth making — the refresh is per toggle, not per frame. */
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     frame();
     if (!er_perf_get_last(&perf_frame))
         return fail("no frame recorded for the second animated frame");
@@ -759,9 +759,9 @@ int main(void)
     printf("PASS: ERUI_PERF_STATS=0 — instrumentation compiled out\n");
     return EXIT_SUCCESS;
 #else
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = noop_fill;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     er_perf_set_clock(fake_now_us);
 
     const int screen = 200;

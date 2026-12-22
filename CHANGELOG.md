@@ -34,6 +34,14 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   - In the examples, `ER_HOTRELOAD` is `ER_BOARD_HOTRELOAD`, `ER_PERF_DETAIL` is `ER_BOARD_PERF_DETAIL`,
     `ER_DISPLAY_ROTATION` is `ER_BOARD_ROTATION`, and `ERB_ARENA_BYTES` and `ERB_FONT_COUNT` are `ER_BOARD_ARENA_BYTES`
     and `ER_BOARD_FONT_COUNT`.
+- The engine's C API has one prefix and a fixed set of headers, with no aliases for the old names:
+  - `embedded_renderer_set_backend`, `_set_workers`, `_tick`, `_touch`, `_key`, `_flush_touch`, `_has_pending_touch` and
+    `_set_touch_coalescing` are `er_set_backend`, `er_set_workers`, `er_tick`, `er_touch`, `er_key`, `er_flush_touch`,
+    `er_has_pending_touch` and `er_set_touch_coalescing`.
+  - `EmbeddedRenderBackend` and `EmbeddedRenderWorkers` are `ERBackend` and `ERWorkers`.
+  - `native_renderer.h` is `er_host.h`, `font_bitmap.h` is `er_font.h`, and `perf_overlay.h` is part of `er_perf.h`.
+  - `BitmapFont`, `GlyphInfo` and `ExtraGlyph` take `ER`, and `font_glyph`, `font_row_bytes` and `font_glyph_fits` take
+    `er_`. `ERUI_FONT_FORMAT_*` and `ERUI_GLYPH_*` are `ER_FONT_FORMAT_*` and `ER_GLYPH_*`. Bake your fonts again.
 - The ESP32-P4 example's package slots grow from 4 MB to 13.9 MB each. Flash the whole firmware again to use them.
 - Firmware has the built-in font at 16 px only, unless its build turns on more sizes. Text at another size draws at the
   nearest one built.

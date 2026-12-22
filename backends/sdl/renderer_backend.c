@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "sdl_backend.h"
 #include <SDL2/SDL.h>
 #include <stdlib.h>
@@ -96,7 +96,7 @@ typedef struct
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static SDLCtx s_ctx;
-static EmbeddedRenderBackend s_backend;
+static ERBackend s_backend;
 static bool s_show_dirty_overlay = false;
 static float s_dirty_scale = 1.0f;
 
@@ -555,7 +555,7 @@ bool er_sdl_backend_init(SDL_Renderer* renderer, int framebuffer_width, int fram
     s_backend.band_flush = band_flush_cb;
 #endif
 
-    embedded_renderer_set_backend(&s_backend);
+    er_set_backend(&s_backend);
 
     return true;
 }

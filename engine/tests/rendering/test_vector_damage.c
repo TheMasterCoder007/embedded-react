@@ -27,8 +27,8 @@
  *     and its ANCHOR moves instead — the shape still sweeps, about its far end.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint — the reference frame */
 
 #include <math.h>
@@ -519,13 +519,13 @@ static int check_gradient_change(void)
 
 int main(void)
 {
-    static const EmbeddedRenderBackend k_backend = {
+    static const ERBackend k_backend = {
         .fill_rect = fb_fill,
         .copy_rect = fb_copy,
         .blend_rect = fb_blend,
     };
     memset(s_framebuffer, 0, sizeof(s_framebuffer));
-    embedded_renderer_set_backend(&k_backend);
+    er_set_backend(&k_backend);
     paint_init();
 
     static const struct

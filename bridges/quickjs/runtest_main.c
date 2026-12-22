@@ -26,10 +26,10 @@
  * Usage: er-bridge-quickjs-runtest <bundle.js>
  */
 
+#include "er_host.h"
 #include "er_runtime.h" /* er_js_new_context — the device's lite intrinsic profile */
 #include "er_scene.h"
 #include "host_harness.h"
-#include "native_renderer.h"
 #include "native_ui_bridge.h"
 #include "quickjs.h"
 
@@ -211,8 +211,8 @@ static JSValue rt_touch(JSContext* ctx, JSValueConst this_val, int argc, JSValue
     {
         JS_ToInt32(ctx, &finger, argv[3]);
     }
-    embedded_renderer_touch((uint8_t)finger, (ERTouchPhase)phase, x, y);
-    embedded_renderer_flush_touch();
+    er_touch((uint8_t)finger, (ERTouchPhase)phase, x, y);
+    er_flush_touch();
     return JS_UNDEFINED;
 }
 
@@ -393,8 +393,8 @@ int main(int argc, char** argv)
     }
     const bool bytecode = is_bytecode_path(path);
 
-    static const EmbeddedRenderBackend backend = {rt_fill, rt_copy, rt_blend, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = {rt_fill, rt_copy, rt_blend, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     JSRuntime* rt = JS_NewRuntime();
     /* The device's lite intrinsic profile (not a full JS_NewContext): a bundle that only works with

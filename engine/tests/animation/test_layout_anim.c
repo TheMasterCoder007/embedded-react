@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -148,11 +148,11 @@ static int fail(const char* message)
  */
 int main(void)
 {
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     /* -----------------------------------------------------------------------
      * Setup: a 200×200 root with one 60×60 child at an explicit position.
@@ -202,14 +202,14 @@ int main(void)
         return fail("timing: animated.width should not have jumped to computed.width immediately after commit");
 
     /* At t=0 the slot is active but no time has elapsed yet. Tick 100 ms (half). */
-    embedded_renderer_tick(100U);
+    er_tick(100U);
     if (child->animated.width < 85 || child->animated.width > 95)
         return fail("timing linear: animated.width should be ~90 at the half-way point");
     if (child->animated.height < 85 || child->animated.height > 95)
         return fail("timing linear: animated.height should be ~90 at the half-way point");
 
     /* Finish the animation. */
-    embedded_renderer_tick(100U);
+    er_tick(100U);
     if (child->animated.width != child->computed.width)
         return fail("timing linear: animated.width should equal computed.width after full duration");
     if (child->animated.height != child->computed.height)
@@ -251,7 +251,7 @@ int main(void)
      * is intentionally avoided: the spring passes through the target before settling,
      * so that check fires prematurely and leaves an active slot that corrupts later tests. */
     for (int tick = 0; tick < 300; tick++)
-        embedded_renderer_tick(10U);
+        er_tick(10U);
     if (child->animated.width != child->computed.width)
         return fail("spring: did not settle at computed rect within 3 seconds");
 
@@ -276,7 +276,7 @@ int main(void)
         return fail("new-node: animated.width should snap on first commit even with pending config");
 
     /* Consume any leftover pending state before mid-animation retarget test. */
-    embedded_renderer_tick(400U);
+    er_tick(400U);
 
     /* -----------------------------------------------------------------------
      * MID-ANIMATION RETARGET: change the target while an animation is running;
@@ -296,7 +296,7 @@ int main(void)
     er_commit();
 
     /* Advance 100 ms (25% of 400 ms); animated.width should be between 60 and 120. */
-    embedded_renderer_tick(100U);
+    er_tick(100U);
     const int16_t mid_width = child->animated.width;
     if (mid_width <= 60 || mid_width >= 120)
         return fail("retarget: mid-animation animated.width out of expected range");
@@ -316,7 +316,7 @@ int main(void)
         return fail("retarget: animated.width jumped to new target instead of animating from mid-point");
 
     /* Finish the retargeted animation. */
-    embedded_renderer_tick(500U);
+    er_tick(500U);
     if (child->animated.width != 40)
         return fail("retarget: did not settle at new target 40 after re-animation");
 
@@ -346,7 +346,7 @@ int main(void)
         props.background_color = 0xFFE76F51;
         er_node_set_props(doomed, &props);
         er_commit(); /* starts a 60 → 160 interpolation */
-        embedded_renderer_tick(50U);
+        er_tick(50U);
         if (doomed->animated.width <= 60 || doomed->animated.width >= 160)
             return fail("stale_slot: precondition — the layout animation is not mid-flight");
 
@@ -366,7 +366,7 @@ int main(void)
         er_commit();
 
         /* A surviving slot would drag the heir toward the dead node's 160×160. */
-        embedded_renderer_tick(200U);
+        er_tick(200U);
         if (heir->animated.width != heir->computed.width || heir->animated.height != heir->computed.height)
             return fail("stale_slot: a destroyed node's layout animation drove the node that reused its tag");
 

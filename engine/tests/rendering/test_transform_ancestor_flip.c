@@ -46,9 +46,9 @@
  * refuse, and no flip.
  */
 
+#include "er_host.h"
 #include "er_node_internal.h" /* last_paint_untransformed — asserts each case really sets up the flip */
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint — the reference frame */
 #include "transform.h"         /* er_transform_source_fits — asserts the outer really captures */
 
@@ -459,11 +459,11 @@ static int check_ancestor_flip(const Scenario* scenario, Flip flip)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
 #if ERUI_TRANSFORMS_FULL
     /* Vacuous unless the outer node really takes the capture path. */

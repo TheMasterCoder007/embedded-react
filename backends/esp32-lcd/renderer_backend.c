@@ -69,7 +69,7 @@
 
 #include "er_scene.h" /* er_set_display_buffer_count / er_display_present (direct mode) */
 #include "esp32_lcd_backend.h"
-#include "native_renderer.h"
+#include "er_host.h"
 
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -2029,7 +2029,7 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
         }
     }
 
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.copy_rect_format = copy_fmt_cb;
@@ -2039,7 +2039,7 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
     backend.buffer_sync = (s_lcd.direct && ER_BACKEND_BUFFER_SYNC) ? buffer_sync_cb : NULL;
     s_lcd.synced = (ERRect){0, 0, 0, 0};
     backend.context = NULL;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     /* Direct mode rotates the panel framebuffers; tell the engine so each commit repaints the
      * target buffer's accumulated damage debt (see er_set_display_buffer_count in er_scene.h). */
     er_set_display_buffer_count(s_lcd.direct ? s_lcd.panel_framebuffer_count : 1);

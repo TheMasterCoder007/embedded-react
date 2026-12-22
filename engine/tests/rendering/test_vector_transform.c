@@ -23,9 +23,9 @@
  * compositor: it turns, an idle commit repaints nothing, and a partial repaint matches a full one.
  */
 
+#include "er_host.h"
 #include "er_limits.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint: the reference frame */
 #include "vector.h"
 
@@ -590,8 +590,8 @@ int main(void)
     static uint32_t raster_framebuffer[RASTER_SIDE * RASTER_SIDE];
     s_framebuffer = raster_framebuffer;
     s_framebuffer_side = RASTER_SIDE;
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     if (check_translate_matches_origin() != EXIT_SUCCESS || check_rotate_and_scale() != EXIT_SUCCESS
         || check_box_clip() != EXIT_SUCCESS || check_arc_route() != EXIT_SUCCESS

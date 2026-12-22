@@ -15,7 +15,7 @@
  */
 
 // Build-time font-size discovery and coverage check. The engine has no runtime rasterizer: a font is
-// baked at fixed pixel sizes and font_registry_get() (engine/font/font_registry.c) snaps anything
+// baked at fixed pixel sizes and er_font_registry_get() (engine/font/font_registry.c) snaps anything
 // else to the nearest baked size, ties going to the larger. So the bake has to know every size the
 // app's text uses, and a size it missed is a silent visual bug.
 //

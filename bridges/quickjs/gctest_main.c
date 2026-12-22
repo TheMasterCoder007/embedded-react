@@ -37,10 +37,10 @@
  * Needs the JS parser, so it is not built for ER_BRIDGE_QUICKJS_LITE.
  */
 
+#include "er_host.h"
 #include "er_js_alloc.h"
 #include "er_runtime.h"
 #include "host_harness.h"
-#include "native_renderer.h"
 #include "quickjs.h"
 
 #include <stdio.h>
@@ -344,8 +344,8 @@ static int64_t measure_growth(const JSMallocFunctions* malloc_functions)
  */
 int main(void)
 {
-    static const EmbeddedRenderBackend backend = ER_HOST_NOOP_BACKEND;
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = ER_HOST_NOOP_BACKEND;
+    er_set_backend(&backend);
 
     printf("JS heap accounting mode: %s\n", er_js_usable_size_mode());
 

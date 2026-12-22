@@ -33,8 +33,8 @@
  * No rotation (the panel's MADCTL handles orientation), no double-buffer, no overlay.
  */
 
+#include "er_host.h"
 #include "esp32_spi_lcd_backend.h"
-#include "native_renderer.h"
 
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -748,7 +748,7 @@ bool er_esp32_spi_lcd_backend_init(esp_lcd_panel_handle_t panel, esp_lcd_panel_i
     }
 #endif
 
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
@@ -762,7 +762,7 @@ bool er_esp32_spi_lcd_backend_init(esp_lcd_panel_handle_t panel, esp_lcd_panel_i
     backend.band_begin = band_begin_cb;
     backend.band_flush = band_flush_cb;
 #endif
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
 #if ER_BACKEND_BANDED
     ESP_LOGI(TAG,

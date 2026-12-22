@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -202,7 +202,7 @@ static void on_complete(bool finished, void* user_data)
  */
 int main(void)
 {
-    embedded_renderer_set_backend(NULL);
+    er_set_backend(NULL);
 
     /* -----------------------------------------------------------------------
      * TIMING: basic color interpolation and dirty flag
@@ -220,13 +220,13 @@ int main(void)
     config.duration_ms = 100U;
 
     er_animation_start(card, ER_PROP_BACKGROUND_COLOR, float_from_bits(0xFF00FF00U), &config);
-    embedded_renderer_tick(50U);
+    er_tick(50U);
     if (card->props.view.background_color != 0xFF808000U)
         return fail("timing: background color did not interpolate at half duration");
     if (!card->dirty)
         return fail("timing: animated node was not marked dirty");
 
-    embedded_renderer_tick(50U);
+    er_tick(50U);
     if (card->props.view.background_color != 0xFF00FF00U)
         return fail("timing: background color did not finish at target");
 
@@ -234,10 +234,10 @@ int main(void)
      * TIMING: cancellation stops the animation
      * ---------------------------------------------------------------------- */
     er_animation_start(card, ER_PROP_OPACITY, 0.0f, &config);
-    embedded_renderer_tick(25U);
+    er_tick(25U);
     er_animation_cancel(card, ER_PROP_OPACITY);
     const uint8_t cancelled_opacity = card->props.view.opacity;
-    embedded_renderer_tick(100U);
+    er_tick(100U);
     if (card->props.view.opacity != cancelled_opacity)
         return fail("cancel: cancelled opacity animation continued ticking");
 
@@ -265,7 +265,7 @@ int main(void)
         quad_config.duration_ms = 100U;
         quad_config.easing = ER_EASE_QUAD_IN;
         er_animation_start(quad_node, ER_PROP_OPACITY, 1.0f, &quad_config);
-        embedded_renderer_tick(50U);
+        er_tick(50U);
 
         /* Quad-in at t=0.5: f(0.5)=0.25  →  opacity ≈ 64.
          * Linear at t=0.5 would give opacity ≈ 128. */
@@ -291,7 +291,7 @@ int main(void)
         ease_out_config.duration_ms = 100U;
         ease_out_config.easing = ER_EASE_EASE_OUT;
         er_animation_start(ease_out_node, ER_PROP_OPACITY, 1.0f, &ease_out_config);
-        embedded_renderer_tick(50U);
+        er_tick(50U);
 
         /* ease-out is faster at the beginning → midpoint value > linear (128). */
         if (ease_out_node->props.view.opacity <= 128U)
@@ -320,7 +320,7 @@ int main(void)
 
         /* Tick for up to 3 seconds; expect the spring to settle. */
         for (int tick = 0; tick < 300; tick++)
-            embedded_renderer_tick(10U);
+            er_tick(10U);
 
         /* Opacity should be 255 (fully opaque) after the spring settles. */
         if (spring_node->props.view.opacity < 250U)
@@ -347,9 +347,9 @@ int main(void)
 
         er_animation_start(decay_node, ER_PROP_OPACITY, 1.0f, &decay_config);
 
-        embedded_renderer_tick(50U);
+        er_tick(50U);
         const uint8_t mid_opacity = decay_node->props.view.opacity;
-        embedded_renderer_tick(500U);
+        er_tick(500U);
         const uint8_t late_opacity = decay_node->props.view.opacity;
 
         /* After 500ms extra the position must not have grown by much more than the first 50ms. */
@@ -384,13 +384,13 @@ int main(void)
         er_animation_start(bounded_node, ER_PROP_OPACITY, 1.0f, &bounded_config);
 
         /* An hour in one frame must not buy an hour of physics — the decay keeps coasting instead. */
-        embedded_renderer_tick(3600000U);
+        er_tick(3600000U);
         if (s_complete_count != 0)
             return fail("decay: an over-long frame ran the decay to completion instead of capping its steps");
 
         /* The cap must not stall it either: it still settles over the frames that follow. */
         for (int frame_index = 0; frame_index < 40 && s_complete_count == 0; frame_index++)
-            embedded_renderer_tick(200U);
+            er_tick(200U);
         if (s_complete_count != 1)
             return fail("decay: did not settle in the frames after a capped one");
 
@@ -415,12 +415,12 @@ int main(void)
 
         er_animation_start(delay_node, ER_PROP_OPACITY, 1.0f, &delay_config);
 
-        embedded_renderer_tick(100U); /* within delay window */
+        er_tick(100U); /* within delay window */
         if (delay_node->props.view.opacity != 0U)
             return fail("delay: opacity changed before delay expired");
 
-        embedded_renderer_tick(200U); /* past the delay; animation should be running */
-        embedded_renderer_tick(100U); /* complete the animation duration */
+        er_tick(200U); /* past the delay; animation should be running */
+        er_tick(100U); /* complete the animation duration */
         if (delay_node->props.view.opacity < 240U)
             return fail("delay: animation did not complete after delay + duration");
 
@@ -445,8 +445,8 @@ int main(void)
         restart_config.loop = true; /* loop_reverse defaults false → continuous restart */
         er_animation_start(spin, ER_PROP_ROTATE_Z, 360.0f, &restart_config);
 
-        embedded_renderer_tick(100U); /* end of cycle 1 (reaches 360, then restarts at 0) */
-        embedded_renderer_tick(25U);  /* into cycle 2: continuous → ~90, reversed would be ~270 */
+        er_tick(100U); /* end of cycle 1 (reaches 360, then restarts at 0) */
+        er_tick(25U);  /* into cycle 2: continuous → ~90, reversed would be ~270 */
         if (spin->transform_rotate_z > 180.0f)
             return fail("loop: default loop ping-ponged instead of restarting continuously");
         er_node_destroy(spin);
@@ -460,8 +460,8 @@ int main(void)
         yoyo_config.loop_reverse = true; /* ping-pong */
         er_animation_start(yoyo_node, ER_PROP_ROTATE_Z, 360.0f, &yoyo_config);
 
-        embedded_renderer_tick(100U); /* peak ~360 */
-        embedded_renderer_tick(25U);  /* reversing → ~270 (heading back down), not ~90 */
+        er_tick(100U); /* peak ~360 */
+        er_tick(25U);  /* reversing → ~270 (heading back down), not ~90 */
         if (yoyo_node->transform_rotate_z < 180.0f)
             return fail("loop_reverse: did not ping-pong back down");
         er_node_destroy(yoyo_node);
@@ -487,7 +487,7 @@ int main(void)
         complete_config.on_complete = on_complete;
 
         er_animation_start(complete_node, ER_PROP_OPACITY, 1.0f, &complete_config);
-        embedded_renderer_tick(100U);
+        er_tick(100U);
 
         if (s_complete_count != 1)
             return fail("completion: on_complete not called exactly once at end");
@@ -517,7 +517,7 @@ int main(void)
         stop_config.on_complete = on_complete;
 
         ERAnimationHandle handle = er_animation_start(stop_node, ER_PROP_OPACITY, 1.0f, &stop_config);
-        embedded_renderer_tick(100U);
+        er_tick(100U);
         er_animation_stop(handle);
 
         if (s_complete_count != 1)
@@ -571,7 +571,7 @@ int main(void)
         er_animation_sequence(entries, 3, on_complete, NULL);
 
         /* After 100ms: first animation done, second should be running. */
-        embedded_renderer_tick(100U);
+        er_tick(100U);
         if (first_node->props.view.background_color != 0xFFFF0000U)
             return fail("sequence: entry 0 did not reach target at t=100ms");
         if (second_node->props.view.background_color == 0xFF00FF00U)
@@ -580,12 +580,12 @@ int main(void)
             return fail("sequence: group completed too early");
 
         /* After another 100ms: second done. */
-        embedded_renderer_tick(100U);
+        er_tick(100U);
         if (second_node->props.view.background_color != 0xFF00FF00U)
             return fail("sequence: entry 1 did not reach target at t=200ms");
 
         /* After another 100ms: third done, group completed. */
-        embedded_renderer_tick(100U);
+        er_tick(100U);
         if (third_node->props.view.background_color != 0xFF0000FFU)
             return fail("sequence: entry 2 did not reach target at t=300ms");
         if (s_complete_count != 1)
@@ -631,13 +631,13 @@ int main(void)
 
         er_animation_parallel(entries, 2, on_complete, NULL);
 
-        embedded_renderer_tick(100U);
+        er_tick(100U);
         if (parallel_a->props.view.opacity < 250U)
             return fail("parallel: entry 0 (100ms) not done at t=100ms");
         if (s_complete_count != 0)
             return fail("parallel: group completed before longer entry finished");
 
-        embedded_renderer_tick(50U);
+        er_tick(50U);
         if (parallel_b->props.view.opacity < 250U)
             return fail("parallel: entry 1 (150ms) not done at t=150ms");
         if (s_complete_count != 1)
@@ -680,7 +680,7 @@ int main(void)
         er_animation_stagger(entries, 2, 50U, NULL, NULL);
 
         /* At t=100ms: entry 0 done (0-100ms), entry 1 halfway (50-150ms). */
-        embedded_renderer_tick(100U);
+        er_tick(100U);
         if (stagger_a->props.view.opacity < 250U)
             return fail("stagger: entry 0 not done at t=100ms");
         if (stagger_b->props.view.opacity >= 250U)
@@ -696,8 +696,8 @@ int main(void)
      * RENDER ORDER: animated lower-z node must not paint over higher-z sibling
      * ---------------------------------------------------------------------- */
     RenderCounts counts = {0};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &counts};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &counts};
+    er_set_backend(&backend);
 
     er_reset();
 
@@ -738,7 +738,7 @@ int main(void)
     config.duration_ms = 100U;
     config.easing = ER_EASE_LINEAR;
     er_animation_start(low, ER_PROP_BACKGROUND_COLOR, float_from_bits(0xFF00FF00U), &config);
-    embedded_renderer_tick(50U);
+    er_tick(50U);
     er_commit();
 
     if (counts.last_fill_color != 0xFF0000FFU)
@@ -782,14 +782,14 @@ int main(void)
         value_config.easing = ER_EASE_LINEAR;
         er_animation_value_animate(value, 0.0f, &value_config);
 
-        embedded_renderer_tick(50U);
+        er_tick(50U);
         /* At the midpoint both nodes should be near 25. */
         if (value_node_a->transform_translate_x > 30.0f || value_node_a->transform_translate_x < 20.0f)
             return fail("anim_value: first binding not at midpoint during animation");
         if (value_node_b->transform_translate_x > 30.0f || value_node_b->transform_translate_x < 20.0f)
             return fail("anim_value: second binding not at midpoint during animation");
 
-        embedded_renderer_tick(50U);
+        er_tick(50U);
         /* Animation complete; both should be at the target. */
         if (value_node_a->transform_translate_x > 1.0f)
             return fail("anim_value: first binding did not reach target at end");
@@ -840,7 +840,7 @@ int main(void)
         color_config.type = ER_ANIMATION_TIMING;
         color_config.duration_ms = 100U;
         er_animation_value_animate(color_value, 0.0f, &color_config);
-        embedded_renderer_tick(50U);
+        er_tick(50U);
         if (color_view->props.view.background_color != 0xFF808080U || color_text->props.text.color != 0xFF808080U)
             return fail("color bind: animating the value should interpolate both colors");
 
@@ -1058,7 +1058,7 @@ int main(void)
         heir_props.height = 10;
         er_node_set_props(heir, &heir_props);
 
-        embedded_renderer_tick(200U);
+        er_tick(200U);
         if (heir->transform_translate_x > 0.1f || heir->transform_translate_x < -0.1f)
             return fail("stale_anim: an animation on a destroyed node drove the node that reused its tag");
 
@@ -1087,7 +1087,7 @@ int main(void)
         er_node_set_props(spinner, &spinner_props);
         const uint16_t spin_tag = spinner->tag;
 
-        embedded_renderer_tick(100U);
+        er_tick(100U);
         if (spinner->transform_rotate_z <= 0.0f)
             return fail("stale_spin: precondition — the indicator is not actually spinning");
 
@@ -1101,7 +1101,7 @@ int main(void)
         heir_props.height = 10;
         er_node_set_props(heir, &heir_props);
 
-        embedded_renderer_tick(100U);
+        er_tick(100U);
         if (heir->transform_rotate_z != 0.0f)
             return fail("stale_spin: a destroyed indicator's spin drove the node that reused its tag");
         if (heir->has_transform)
@@ -1147,7 +1147,7 @@ int main(void)
         if (er_animation_sequence(entries, 2U, on_complete, NULL) == ER_ANIMATION_HANDLE_INVALID)
             return fail("stale_group: er_animation_sequence returned INVALID");
 
-        embedded_renderer_tick(50U); /* entry 0 mid-flight, entry 1 still pending */
+        er_tick(50U); /* entry 0 mid-flight, entry 1 still pending */
         er_node_destroy(later);
 
         ERNode* heir = er_node_create(ER_NODE_VIEW);
@@ -1156,7 +1156,7 @@ int main(void)
         er_node_set_props(heir, &group_props);
 
         const float first_x = first->transform_translate_x;
-        embedded_renderer_tick(200U); /* long enough for entry 0 to have ended and entry 1 to start */
+        er_tick(200U); /* long enough for entry 0 to have ended and entry 1 to start */
 
         if (heir->transform_translate_y > 0.1f || heir->transform_translate_y < -0.1f)
             return fail("stale_group: a pending sequence entry ran against the node that reused its tag");

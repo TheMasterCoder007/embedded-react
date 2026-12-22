@@ -24,8 +24,8 @@
  * The scene carries no background fill, so every draw call the backend sees is a glyph.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -253,8 +253,8 @@ static void render_padded_text(int16_t pad_left, int16_t pad_top, DrawBox* out)
  */
 int main(void)
 {
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     DrawBox bare, padded;
     render_padded_text(ER_LAYOUT_AUTO, ER_LAYOUT_AUTO, &bare);

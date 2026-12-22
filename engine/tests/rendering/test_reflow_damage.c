@@ -28,8 +28,8 @@
  *   - and a container that paints nothing and does not clip adds no damage when it moves or resizes.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint */
 
 #include <stdint.h>
@@ -473,8 +473,8 @@ static int check_border_colour_decides(void)
 
 int main(void)
 {
-    static const EmbeddedRenderBackend k_backend = {.fill_rect = fb_fill};
-    embedded_renderer_set_backend(&k_backend);
+    static const ERBackend k_backend = {.fill_rect = fb_fill};
+    er_set_backend(&k_backend);
 
     int (*const cases[])(void) = {
         check_no_move_no_damage,

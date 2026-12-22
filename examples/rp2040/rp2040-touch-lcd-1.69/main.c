@@ -30,11 +30,11 @@
 #include "board.h"
 #include "er_error_screen.h"
 #include "er_fault_cortex_m.h"
+#include "er_host.h"
 #include "er_scene.h"
 #include "erb_package_slots.h"
 #include "erb_runtime.h"
 #include "native_modules.h"
-#include "native_renderer.h"
 #include "pedometer.h"
 #include "pico_spi_lcd_backend.h"
 
@@ -60,7 +60,7 @@
 static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 
 /**
- * @brief Fonts a package may bring, one per family and size. Each takes a BitmapFont here; its glyph tables and
+ * @brief Fonts a package may bring, one per family and size. Each takes a ERBitmapFont here; its glyph tables and
  *        bitmaps stay in flash. 0 leaves the storage out.
  */
 #ifndef ER_BOARD_FONT_COUNT
@@ -68,7 +68,7 @@ static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 #endif
 
 #if ER_BOARD_FONT_COUNT > 0
-static BitmapFont s_fonts[ER_BOARD_FONT_COUNT];
+static ERBitmapFont s_fonts[ER_BOARD_FONT_COUNT];
 static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
 #endif
 
@@ -623,14 +623,14 @@ int main(void)
             {
                 if (pressed)
                 {
-                    embedded_renderer_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
+                    er_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
                     touch_down = true;
                     last_touch_x = touch_x;
                     last_touch_y = touch_y;
                 }
                 else if (touch_down)
                 {
-                    embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
+                    er_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                     touch_down = false;
 #if ER_BOARD_HOTRELOAD
                     erb_package_reload_tap(&s_reload);
@@ -696,7 +696,7 @@ int main(void)
 
         const uint32_t now = now_ms();
         const uint32_t delta_ms = now - previous_ms;
-        embedded_renderer_tick(delta_ms);
+        er_tick(delta_ms);
         erb_tick(delta_ms); /* advance app timers */
         previous_ms = now;
         native_modules_frame(now); /* the chip's second drives the watch face's clock */

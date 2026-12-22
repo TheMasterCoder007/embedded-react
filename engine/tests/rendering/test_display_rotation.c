@@ -24,8 +24,8 @@
  *   - er_display_rect_to_panel() turns a logical rect the same way.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -350,16 +350,16 @@ static int check_touch(void)
         int panel_x, panel_y;
         s_press_count = 0;
         logical_to_panel(rotation, button.x + 3, button.y + 8, &panel_x, &panel_y);
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, panel_x, panel_y);
-        embedded_renderer_touch(0, ER_TOUCH_UP, panel_x, panel_y);
+        er_touch(0, ER_TOUCH_DOWN, panel_x, panel_y);
+        er_touch(0, ER_TOUCH_UP, panel_x, panel_y);
         if (s_press_count != 1)
             return fail("a touch on the button's panel position did not press it", rotation);
 
         /* The opposite corner of the logical frame holds nothing. */
         s_press_count = 0;
         logical_to_panel(rotation, 4, LOGICAL_HEIGHT - 4, &panel_x, &panel_y);
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, panel_x, panel_y);
-        embedded_renderer_touch(0, ER_TOUCH_UP, panel_x, panel_y);
+        er_touch(0, ER_TOUCH_DOWN, panel_x, panel_y);
+        er_touch(0, ER_TOUCH_UP, panel_x, panel_y);
         if (s_press_count != 0)
             return fail("a touch away from the button pressed it", rotation);
     }
@@ -484,8 +484,8 @@ static void fill_nothing(uint32_t argb, int x, int y, int width, int height, voi
 
 int main(void)
 {
-    static const EmbeddedRenderBackend backend = {fill_nothing, NULL, NULL, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = {fill_nothing, NULL, NULL, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     if (check_setting() != EXIT_SUCCESS || check_rotate_copy() != EXIT_SUCCESS || check_touch() != EXIT_SUCCESS
         || check_dirty_rects() != EXIT_SUCCESS || check_rect_to_panel() != EXIT_SUCCESS)

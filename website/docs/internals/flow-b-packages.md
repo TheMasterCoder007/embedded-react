@@ -478,9 +478,9 @@ engine's on-screen keyboard, a copy of a package's keyboard layout. They are par
 footprint, not the package's.
 
 A font's glyph tables and bitmaps are read from the pack in place: a glyph record in the pack is the
-engine's `GlyphInfo`, byte for byte (16 bytes since pack version 4), on a 4-byte boundary. Since pack version 5 it
-says whether the glyph's bitmap is plain pixels or runs (`ERUI_GLYPH_RLE` in `font_bitmap.h`), which the engine draws
-from a row at a time without unpacking the glyph. The loader checks every row of runs. Only the `BitmapFont` that
+engine's `ERGlyphInfo`, byte for byte (16 bytes since pack version 4), on a 4-byte boundary. Since pack version 5 it
+says whether the glyph's bitmap is plain pixels or runs (`ER_GLYPH_RLE` in `er_font.h`), which the engine draws
+from a row at a time without unpacking the glyph. The loader checks every row of runs. Only the `ERBitmapFont` that
 points at the tables needs RAM, one per family and size. `er_assets_load_pack()` takes those from `calloc`, and the Flow B
 runtime has no heap, so it uses a variant that takes them from an array the firmware sizes
 (`ErbConfig::fonts`). The heap path lives in its own file (`er_assets_heap.c`), so a Flow B firmware
@@ -917,7 +917,7 @@ A native's signature is its result, a colon, then its parameters, each `i` (int)
 makes), or a record of them that names its fields in order, `{x:i,y:i}`; `v` as the result means none.
 `erb_native_codes()` reads one into its values, a record's one by one. An entry with no callback is an event the
 firmware posts with `erb_native_post(index, values)`, from the frame loop. Firmware with fonts in its packages gives the runtime room
-for them (`ErbConfig::fonts`): an array of `BitmapFont`, one per family and size its apps
+for them (`ErbConfig::fonts`): an array of `ERBitmapFont`, one per family and size its apps
 need. `on_fault` replaces the error screen when the firmware wants to handle a fault itself, and `log`
 receives the reported limits. The error screen is the engine's (`er_error_screen.h`): it shows the
 reason, the amounts (`arena: needs 41,210 B, firmware reserves 32,768 B`) and the source line. A
@@ -964,7 +964,7 @@ reads the magic once, so a link that drops unused data keeps them.
   fields, and the root's tag.
 
 Each also has a `halted` flag a debugger sets whenever the board halts. The next `erb_tick()` and
-`embedded_renderer_tick()` then count no time, so the app doesn't see the time it was halted as elapsed.
+`er_tick()` then count no time, so the app doesn't see the time it was halted as elapsed.
 `gdb/erb.py` sets them on every stop, and on `erb file` when the board is halted, since attaching halts it without
 a stop.
 

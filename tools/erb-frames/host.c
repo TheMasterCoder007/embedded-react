@@ -35,12 +35,12 @@
  * given. "!restart" loads the app again, as a power cycle does: what is stored stays.
  */
 
+#include "er_host.h"
 #include "er_perf.h"
 #include "er_runtime.h"
 #include "er_scene.h"
 #include "erb_runtime.h"
 #include "font_registry.h"
-#include "native_renderer.h"
 #include "probe_module.h"
 #include "software_backend.h"
 #include "storage_ram.h"
@@ -102,7 +102,7 @@ static size_t s_asset_pack_bytes;
 
 /** @brief The fonts an app may import, one for each family at each size: all the engine holds. */
 #define APP_FONTS (FONT_REGISTRY_MAX * FONT_FAMILY_MAX_SIZES)
-static BitmapFont s_fonts[APP_FONTS];
+static ERBitmapFont s_fonts[APP_FONTS];
 static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = APP_FONTS};
 
 /** @brief The firmware has no storage module. */
@@ -428,7 +428,7 @@ static void frame(void)
     probe_post_named();
     probe_post_located();
     probe_post(PROBE_IDLE, NULL);
-    embedded_renderer_tick(FRAME_MS);
+    er_tick(FRAME_MS);
     if (s_flow_a)
     {
         er_runtime_pump();
@@ -565,7 +565,7 @@ static void run_taps(const char* taps)
         {
             cursor++;
         }
-        embedded_renderer_touch(TOUCH_FINGER, ER_TOUCH_DOWN, x, y);
+        er_touch(TOUCH_FINGER, ER_TOUCH_DOWN, x, y);
         frame();
         if (hold)
         {
@@ -573,11 +573,10 @@ static void run_taps(const char* taps)
         }
         for (int step = 1; drag && step <= steps; step++)
         {
-            embedded_renderer_touch(
-                TOUCH_FINGER, ER_TOUCH_MOVE, x + (end_x - x) * step / steps, y + (end_y - y) * step / steps);
+            er_touch(TOUCH_FINGER, ER_TOUCH_MOVE, x + (end_x - x) * step / steps, y + (end_y - y) * step / steps);
             frame();
         }
-        embedded_renderer_touch(TOUCH_FINGER, ER_TOUCH_UP, end_x, end_y);
+        er_touch(TOUCH_FINGER, ER_TOUCH_UP, end_x, end_y);
         frame();
     }
 }

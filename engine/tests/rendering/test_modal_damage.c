@@ -33,8 +33,8 @@
  * The framebuffer is a half-scale stand-in for an 800x1280 panel; every assertion is proportional.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "transform.h"
 
 #include <stdint.h>
@@ -305,11 +305,11 @@ static void build_scene(void)
 
 int main(void)
 {
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     build_scene();
 

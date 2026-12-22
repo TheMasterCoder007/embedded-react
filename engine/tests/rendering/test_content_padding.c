@@ -26,8 +26,8 @@
  * nothing else. No case carries a background fill, so every recorded draw is content.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -385,8 +385,8 @@ static const char* check_inset(const char* what, const DrawBox* bare, const Draw
  */
 int main(void)
 {
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     for (int pixel_index = 0; pixel_index < 16 * 16; pixel_index++)
         s_bitmap[pixel_index] = ((pixel_index + (pixel_index / 16)) & 1) ? 0xFF202020U : 0xFFE0E0E0U;

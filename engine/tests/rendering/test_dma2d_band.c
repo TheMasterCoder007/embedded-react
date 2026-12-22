@@ -27,8 +27,8 @@
  */
 
 #include "dma2d_backend.h"
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 
 #include <limits.h>
@@ -83,8 +83,8 @@ static uint32_t s_dma2d_registers[DMA2D_REGISTER_COUNT];
 static uint32_t s_band_buffer[BAND_PIXELS];
 static uint8_t s_framebuffers[FRAMEBUFFER_COUNT][FRAMEBUFFER_BYTES];
 
-static EmbeddedRenderBackend s_recording_backend;
-static const EmbeddedRenderBackend* s_dma2d_backend;
+static ERBackend s_recording_backend;
+static const ERBackend* s_dma2d_backend;
 static ERRect s_strips[STRIPS_MAX];
 static int s_strip_count;
 
@@ -294,7 +294,7 @@ static int check_page_flip(ERDisplayRotation rotation, ErDma2dFramebufferFormat 
     s_dma2d_backend = er_backend();
     s_recording_backend = *s_dma2d_backend;
     s_recording_backend.band_begin = record_band_begin;
-    embedded_renderer_set_backend(&s_recording_backend);
+    er_set_backend(&s_recording_backend);
     er_set_display_buffer_count(FRAMEBUFFER_COUNT);
 
     ERNode* root = er_node_create(ER_NODE_VIEW);
@@ -443,7 +443,7 @@ static int check_page_flip_rendered(ERDisplayRotation rotation, ErDma2dFramebuff
     s_dma2d_backend = er_backend();
     s_recording_backend = *s_dma2d_backend;
     s_recording_backend.band_begin = record_band_begin;
-    embedded_renderer_set_backend(&s_recording_backend);
+    er_set_backend(&s_recording_backend);
     er_set_display_buffer_count(FRAMEBUFFER_COUNT);
 
     ERNode* root = er_node_create(ER_NODE_VIEW);

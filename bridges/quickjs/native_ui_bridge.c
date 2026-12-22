@@ -16,9 +16,9 @@
 
 #include "native_ui_bridge.h"
 
+#include "er_host.h"
 #include "er_perf.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -3194,7 +3194,7 @@ static void bridge_pump_body(JSContext* ctx)
      * the touch flush is ~20 us against ~1 ms of drain. So the drains carry the RECONCILE span, and
      * DISPATCH keeps what is left: the touch flush, the timers, and the app callbacks they run. */
     ER_PERF_JS_BEGIN(ER_PERF_JS_DISPATCH);
-    embedded_renderer_flush_touch();
+    er_flush_touch();
     ER_PERF_JS_BEGIN(ER_PERF_JS_RECONCILE);
     bridge_run_microtasks(ctx);
     ER_PERF_JS_END(ER_PERF_JS_RECONCILE);
@@ -3223,7 +3223,7 @@ static void bridge_pump_body(JSContext* ctx)
  */
 static bool bridge_pump_has_js_work(JSContext* ctx)
 {
-    if (embedded_renderer_has_pending_touch() || JS_IsJobPending(JS_GetRuntime(ctx)))
+    if (er_has_pending_touch() || JS_IsJobPending(JS_GetRuntime(ctx)))
     {
         return true;
     }
@@ -5396,7 +5396,7 @@ static JSValue js_tick(JSContext* ctx, JSValueConst this_val, int argc, JSValueC
     {
         delta = 0;
     }
-    embedded_renderer_tick((uint32_t)delta);
+    er_tick((uint32_t)delta);
     /* Advancing the engine clock can make timers due; pump so a JS-driven loop or test that
        only calls tick() still runs Promises and setTimeout/setInterval callbacks. */
     er_bridge_pump(ctx);
@@ -5425,7 +5425,7 @@ uint64_t er_bridge_now_ms(void)
  * host loop (after advancing the engine clock).
  *
  * The touch-move flush leads because it is the frame's first piece of JS: the engine coalesces a
- * drag's moves to the newest one per frame (see embedded_renderer_touch), and running it here rather
+ * drag's moves to the newest one per frame (see er_touch), and running it here rather
  * than at er_commit() lets whatever the handler schedules — a Promise continuation, a timer — settle
  * inside the same pump, so a drag never pays a frame of latency for being coalesced.
  *

@@ -18,7 +18,7 @@
 
 #if ERUI_PERF_STATS
 
-#include "image_registry.h" /* image_registry_in_use / ERUI_MAX_IMAGE_REGISTRY */
+#include "image_registry.h" /* er_image_registry_in_use / ERUI_MAX_IMAGE_REGISTRY */
 #include "vector.h"         /* er_vector_slots_in_use / er_vector_slots_total */
 
 #include <stdio.h>
@@ -325,7 +325,7 @@ void er_perf_frame_end(void)
      * the value that matters is the one that held while the frame ran. */
     s_current.vector_slots_used = (uint16_t)er_vector_slots_in_use();
     s_current.vector_slots_total = (uint16_t)er_vector_slots_total();
-    s_current.image_slots_used = (uint16_t)image_registry_in_use();
+    s_current.image_slots_used = (uint16_t)er_image_registry_in_use();
     s_current.image_slots_total = (uint16_t)ERUI_MAX_IMAGE_REGISTRY;
     s_current.vector_slots_overflow = er_vector_slots_overflowed();
 

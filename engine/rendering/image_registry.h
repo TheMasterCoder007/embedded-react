@@ -17,8 +17,8 @@
 #ifndef EMBEDDED_REACT_IMAGE_REGISTRY_H
 #define EMBEDDED_REACT_IMAGE_REGISTRY_H
 
+#include "er_host.h" /* ERImageFormat */
 #include "er_pools.h"
-#include "native_renderer.h" /* ERImageFormat */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -43,7 +43,7 @@
 /**
  * @brief One slot in the image registry representing a single named image asset.
  *
- * (ERImageFormat lives in native_renderer.h — it is part of the backend blit contract.)
+ * (ERImageFormat lives in er_host.h — it is part of the backend blit contract.)
  */
 typedef struct
 {
@@ -63,7 +63,7 @@ typedef struct
 /**
  * @brief Initializes the image registry, clearing all entries.
  */
-void image_registry_init(void);
+void er_image_registry_init(void);
 
 /**
  * @brief Stores or replaces an image entry under the given name.
@@ -84,12 +84,12 @@ void image_registry_init(void);
  * @return true on success, false if the registry is full or the arguments are invalid
  *         (unknown format, misaligned RGB565 buffer, non-positive dimensions, NULL name/pixels).
  */
-bool image_registry_store(const char* name, const void* pixels, int width, int height, ERImageFormat format);
+bool er_image_registry_store(const char* name, const void* pixels, int width, int height, ERImageFormat format);
 
 /**
  * @brief Stores or replaces an image whose opacity the caller already knows, skipping the pixel scan.
  *
- * Same rules as image_registry_store(). `opaque` is ignored for RGB565, which is always opaque.
+ * Same rules as er_image_registry_store(). `opaque` is ignored for RGB565, which is always opaque.
  *
  * @param[in] name    Null-terminated asset name (max IMAGE_NAME_MAX characters).
  * @param[in] pixels  Pixel data in the given format; caller must keep it live.
@@ -100,7 +100,7 @@ bool image_registry_store(const char* name, const void* pixels, int width, int h
  *
  * @return true on success, false if the registry is full or the arguments are invalid.
  */
-bool image_registry_store_known(
+bool er_image_registry_store_known(
     const char* name, const void* pixels, int width, int height, ERImageFormat format, bool opaque);
 
 /**
@@ -110,7 +110,7 @@ bool image_registry_store_known(
  *
  * @return true when the name was registered.
  */
-bool image_registry_remove(const char* name);
+bool er_image_registry_remove(const char* name);
 
 /**
  * @brief Retrieves a registered image entry by name.
@@ -119,7 +119,7 @@ bool image_registry_remove(const char* name);
  *
  * @return Pointer to the ImageEntry, or NULL if not found.
  */
-const ImageEntry* image_registry_get(const char* name);
+const ImageEntry* er_image_registry_get(const char* name);
 
 /**
  * @brief Counts the registry slots currently holding an asset.
@@ -129,6 +129,6 @@ const ImageEntry* image_registry_get(const char* name);
  *
  * @return Number of occupied slots, 0 to ERUI_MAX_IMAGE_REGISTRY.
  */
-unsigned image_registry_in_use(void);
+unsigned er_image_registry_in_use(void);
 
 #endif

@@ -11,7 +11,7 @@ your display; a new board is usually a new `board.c` in an example, not a new ba
 ## The contract
 
 ```c
-#include "native_renderer.h"
+#include "er_host.h"
 
 static void fill (uint32_t argb, int x, int y, int w, int h, void *ctx);
 static void copy (const void *src, int stride, int x, int y, int w, int h, void *ctx);
@@ -19,8 +19,8 @@ static void blend(const void *src, int stride, uint8_t alpha, int x, int y, int 
 static void wait_fn(void *ctx);        /* may be NULL */
 static void on_frame(void *ctx);       /* may be NULL */
 
-static const EmbeddedRenderBackend backend = {fill, copy, blend, wait_fn, on_frame, &my_state};
-embedded_renderer_set_backend(&backend);
+static const ERBackend backend = {fill, copy, blend, wait_fn, on_frame, &my_state};
+er_set_backend(&backend);
 ```
 
 - **`fill_rect`** paints a solid rectangle. The colour is straight-alpha `0xAARRGGBB`, and an alpha
@@ -134,7 +134,7 @@ engine still draws in logical coordinates, so render into a buffer of the logica
 each dirty rect with `er_rotate_copy()`, which copies it into the panel's buffer turned, in strips
 that keep both buffers in cache. `er_get_dirty_rects()` reports panel coordinates, so the same rects
 feed the copy and the flush. A backend that keeps its own logical damage box turns it with
-`er_display_rect_to_panel()`. `embedded_renderer_touch()` takes panel coordinates too, so the touch
+`er_display_rect_to_panel()`. `er_touch()` takes panel coordinates too, so the touch
 driver passes points through as it reads them. 180 keeps the panel's shape and stride. An SPI
 controller that can turn its own address window (MADCTL) needs none of this.
 
@@ -174,7 +174,7 @@ target_link_libraries(my_firmware PRIVATE er-backend-dma2d)
 ```
 
 On ESP-IDF the examples wrap each backend as a component whose `CMakeLists.txt` compiles the
-fetched sources. Keep the backend free of the engine's internals: `native_renderer.h` and
+fetched sources. Keep the backend free of the engine's internals: `er_host.h` and
 `er_scene.h` are the only headers it should need.
 
 ## Testing a backend

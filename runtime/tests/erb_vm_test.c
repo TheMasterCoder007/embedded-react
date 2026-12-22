@@ -24,7 +24,7 @@
 #include "erb_debug.h"
 #include "erb_internal.h"
 #include "erb_package.h"
-#include "native_renderer.h"
+#include "er_host.h"
 
 #include <limits.h>
 #include <math.h>
@@ -1536,10 +1536,10 @@ static void test_scroll(void)
     ERScrollOffset offset = {0};
     er_scroll_view_get_offset(root, &offset);
     CHECK(s_status == ERB_OK && offset.y == 0.0f, "SCROLLE leaves the content where it is");
-    embedded_renderer_tick(100);
+    er_tick(100);
     er_scroll_view_get_offset(root, &offset);
     CHECK(offset.y > 0.0f && offset.y < 150.0f, "it eases toward the offset");
-    embedded_renderer_tick(400);
+    er_tick(400);
     er_scroll_view_get_offset(root, &offset);
     CHECK(offset.y == 150.0f, "and rests on it");
     root->type = ER_NODE_VIEW;
@@ -2365,7 +2365,7 @@ static void test_animations(void)
     CHECK(slot_int(SLOT_ANIMATION) != 0, "ASTART gives a handle");
     for (int step = 0; step < 4; step++)
     {
-        embedded_renderer_tick(40);
+        er_tick(40);
     }
     CHECK(er_animation_value_get((ERAnimationValueHandle)fade) == 1.0f,
           "a sequence's timing leaf drives the animated value");
@@ -2373,12 +2373,12 @@ static void test_animations(void)
 
     er_animation_value_set((ERAnimationValueHandle)fade, 0.0f);
     fire(root, ER_EVENT_PRESS);
-    embedded_renderer_tick(20);
+    er_tick(20);
     fire(root, ER_EVENT_LONG_PRESS);
     CHECK(slot_int(SLOT_COUNT) == 100, "ASTOP runs the completion function, not finished");
     for (int step = 0; step < 4; step++)
     {
-        embedded_renderer_tick(40);
+        er_tick(40);
     }
     CHECK(slot_int(SLOT_COUNT) == 100, "and nothing of the stopped tree runs on");
     CHECK(erb_running(), "the app runs on");
@@ -2413,20 +2413,20 @@ static void test_animations(void)
     fire(root, ER_EVENT_PRESS);
     for (int step = 0; step < 5; step++)
     {
-        embedded_renderer_tick(20);
+        er_tick(20);
         erb_tick(20);
     }
     CHECK(slot_int(SLOT_COUNT) == 5, "the group waits for its delay after the timing ends");
     for (int step = 0; step < 6; step++)
     {
-        embedded_renderer_tick(20);
+        er_tick(20);
         erb_tick(20);
     }
     CHECK(slot_int(SLOT_COUNT) == 200, "and is done, finished, once both are");
 
     er_animation_value_set((ERAnimationValueHandle)fade, 0.0f);
     fire(root, ER_EVENT_PRESS);
-    embedded_renderer_tick(20);
+    er_tick(20);
     erb_tick(20);
     er_animation_value_set((ERAnimationValueHandle)fade, 0.5f);
     CHECK(slot_int(SLOT_COUNT) == 100, "a stopped child ends it at once, not finished, before its delay is up");
@@ -2464,13 +2464,13 @@ static void test_animations(void)
     memcpy(&fade, slot(SLOT_FADE), sizeof(fade));
     er_animation_value_set((ERAnimationValueHandle)fade, 0.0f);
     fire(root, ER_EVENT_PRESS);
-    embedded_renderer_tick(20);
+    er_tick(20);
     erb_tick(20);
     er_animation_value_set((ERAnimationValueHandle)fade, 0.5f);
     CHECK(slot_int(SLOT_COUNT) == 100, "a stagger's stopped child ends it at once, not finished");
     for (int step = 0; step < 10; step++)
     {
-        embedded_renderer_tick(20);
+        er_tick(20);
         erb_tick(20);
     }
     CHECK(er_animation_value_get((ERAnimationValueHandle)fade) == 1.0f, "and its other child still takes its turn");
@@ -2479,7 +2479,7 @@ static void test_animations(void)
         fire(root, ER_EVENT_PRESS);
         for (int step = 0; step < 10; step++)
         {
-            embedded_renderer_tick(20);
+            er_tick(20);
             erb_tick(20);
         }
     }
@@ -2611,7 +2611,7 @@ static void test_mutations(void)
             }
         }
         erb_tick(100);
-        embedded_renderer_tick(100);
+        er_tick(100);
         erb_input_set_int(0, (int32_t)seed);
         erb_unload();
     }
@@ -2629,10 +2629,10 @@ static void null_fill(uint32_t argb, int x, int y, int width, int height, void* 
 
 int main(void)
 {
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = null_fill;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     test_screen();
     test_screen_from_display();

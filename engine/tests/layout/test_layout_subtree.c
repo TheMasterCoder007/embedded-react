@@ -17,9 +17,9 @@
 /* Layout of changed subtrees only: what triggers a pass, how little it measures, and that the
  * rects always match a pass over the whole tree. */
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "text_renderer.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -768,8 +768,8 @@ static int test_appearance_props(void)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     if (test_fixed_cards() != EXIT_SUCCESS)
         return EXIT_FAILURE;

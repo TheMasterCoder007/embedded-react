@@ -21,10 +21,10 @@
 
 #include "er_container.h"
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "erb_internal.h"
 #include "erb_package.h"
 #include "erb_package_reload.h"
-#include "native_renderer.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -794,10 +794,10 @@ static void test_boot_without_pack(void)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = null_fill;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     test_first_package();
     test_swaps_slots();

@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -591,9 +591,9 @@ static bool near_vel(float actual, float expected)
 /**
  * @brief Sends one touch-move and dispatches it, standing in for a host frame.
  *
- * embedded_renderer_touch() coalesces moves to the newest one per finger and dispatches that one at
+ * er_touch() coalesces moves to the newest one per finger and dispatches that one at
  * the frame boundary, so a test that wants each move observed has to mark the boundary the way a host
- * loop does — er_commit() and the JS pump both flush, and embedded_renderer_flush_touch() is that same
+ * loop does — er_commit() and the JS pump both flush, and er_flush_touch() is that same
  * flush on its own.
  *
  * @param[in] x  X coordinate of the move.
@@ -601,8 +601,8 @@ static bool near_vel(float actual, float expected)
  */
 static void touch_move(int x, int y)
 {
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, x, y);
-    embedded_renderer_flush_touch();
+    er_touch(0, ER_TOUCH_MOVE, x, y);
+    er_flush_touch();
 }
 
 /**
@@ -613,8 +613,8 @@ static void touch_move(int x, int y)
  */
 static void tap(int x, int y)
 {
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, x, y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, x, y);
+    er_touch(0, ER_TOUCH_DOWN, x, y);
+    er_touch(0, ER_TOUCH_UP, x, y);
 }
 
 /**
@@ -740,8 +740,8 @@ static int test_press_order(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_UP, 10, 10);
 
     if (counts.press_count != 1)
         return fail("press did not bubble from child text to parent pressable");
@@ -766,10 +766,10 @@ static int test_move_out_and_back_in(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 30, 30);
+    er_touch(0, ER_TOUCH_DOWN, 30, 30);
     touch_move(140, 120);
     touch_move(35, 35);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 35, 35);
+    er_touch(0, ER_TOUCH_UP, 35, 35);
 
     if (counts.press_count != 1)
         return fail("press did not fire after moving out and back in");
@@ -794,22 +794,22 @@ static int test_move_coalescing_collapses_to_latest(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 30, 30);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 40, 30);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 50, 34);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 60, 40);
+    er_touch(0, ER_TOUCH_DOWN, 30, 30);
+    er_touch(0, ER_TOUCH_MOVE, 40, 30);
+    er_touch(0, ER_TOUCH_MOVE, 50, 34);
+    er_touch(0, ER_TOUCH_MOVE, 60, 40);
 
     if (counts.touch_move_count != 0)
         return fail("moves must not dispatch until the frame boundary");
 
-    embedded_renderer_flush_touch();
+    er_flush_touch();
 
     if (counts.touch_move_count != 1)
         return fail("a frame's moves must collapse to a single dispatch");
     if (counts.last_x != 60 || counts.last_y != 40)
         return fail("the surviving move must carry the newest position");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 60, 40);
+    er_touch(0, ER_TOUCH_UP, 60, 40);
     if (counts.press_count != 1)
         return fail("release after a coalesced drag must still press");
 
@@ -829,10 +829,10 @@ static int test_move_coalescing_flushes_before_up(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 30, 30);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 40, 40);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 55, 50);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 55, 50);
+    er_touch(0, ER_TOUCH_DOWN, 30, 30);
+    er_touch(0, ER_TOUCH_MOVE, 40, 40);
+    er_touch(0, ER_TOUCH_MOVE, 55, 50);
+    er_touch(0, ER_TOUCH_UP, 55, 50);
 
     if (counts.touch_move_count != 1)
         return fail("the release must flush exactly one parked move");
@@ -856,26 +856,26 @@ static int test_move_coalescing_drops_repeat_position(void)
     er_commit();
 
     /* A finger resting on a panel that keeps reporting: same point, frame after frame. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 30, 30);
+    er_touch(0, ER_TOUCH_DOWN, 30, 30);
     for (int frame = 0; frame < 3; frame++)
     {
-        embedded_renderer_touch(0, ER_TOUCH_MOVE, 30, 30);
-        embedded_renderer_flush_touch();
+        er_touch(0, ER_TOUCH_MOVE, 30, 30);
+        er_flush_touch();
     }
     if (counts.touch_move_count != 0)
         return fail("a move onto the last dispatched position must be dropped");
 
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 31, 30);
-    embedded_renderer_flush_touch();
+    er_touch(0, ER_TOUCH_MOVE, 31, 30);
+    er_flush_touch();
     if (counts.touch_move_count != 1)
         return fail("a move to a new position must still dispatch");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 31, 30);
+    er_touch(0, ER_TOUCH_UP, 31, 30);
     return EXIT_SUCCESS;
 }
 
 /**
- * @brief Checks embedded_renderer_has_pending_touch() agrees with what the flush will actually do.
+ * @brief Checks er_has_pending_touch() agrees with what the flush will actually do.
  *
  * The point of the query is "will flushing run a handler?", so a parked move the flush would DROP —
  * a finger held still on a panel that keeps reporting — has to answer false. Answering "something is
@@ -891,29 +891,29 @@ static int test_has_pending_touch_matches_dispatch(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    if (embedded_renderer_has_pending_touch())
+    if (er_has_pending_touch())
         return fail("nothing parked must answer false");
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 30, 30);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 40, 35);
-    if (!embedded_renderer_has_pending_touch())
+    er_touch(0, ER_TOUCH_DOWN, 30, 30);
+    er_touch(0, ER_TOUCH_MOVE, 40, 35);
+    if (!er_has_pending_touch())
         return fail("a move to a new position must answer true");
 
-    embedded_renderer_flush_touch();
-    if (embedded_renderer_has_pending_touch())
+    er_flush_touch();
+    if (er_has_pending_touch())
         return fail("a flushed move must answer false");
     if (counts.touch_move_count != 1)
         return fail("the move should have dispatched");
 
     /* The case the query used to get wrong: parked, but the flush would drop it. */
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 40, 35);
-    if (embedded_renderer_has_pending_touch())
+    er_touch(0, ER_TOUCH_MOVE, 40, 35);
+    if (er_has_pending_touch())
         return fail("a move repeating the last dispatched position must answer false");
-    embedded_renderer_flush_touch();
+    er_flush_touch();
     if (counts.touch_move_count != 1)
         return fail("...and must not dispatch either");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 40, 35);
+    er_touch(0, ER_TOUCH_UP, 40, 35);
     return EXIT_SUCCESS;
 }
 
@@ -933,21 +933,21 @@ static int test_move_coalescing_is_per_finger(void)
     er_tree_append_child(root, right);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(1, ER_TOUCH_DOWN, 130, 10);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 20, 20);
-    embedded_renderer_touch(1, ER_TOUCH_MOVE, 140, 20);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 30, 30);
-    embedded_renderer_touch(1, ER_TOUCH_MOVE, 150, 30);
-    embedded_renderer_flush_touch();
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(1, ER_TOUCH_DOWN, 130, 10);
+    er_touch(0, ER_TOUCH_MOVE, 20, 20);
+    er_touch(1, ER_TOUCH_MOVE, 140, 20);
+    er_touch(0, ER_TOUCH_MOVE, 30, 30);
+    er_touch(1, ER_TOUCH_MOVE, 150, 30);
+    er_flush_touch();
 
     if (left_counts.touch_move_count != 1 || right_counts.touch_move_count != 1)
         return fail("each finger must flush its own single coalesced move");
     if (left_counts.last_x != 30 || right_counts.last_x != 150)
         return fail("a finger's coalesced move must carry that finger's newest position");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 30, 30);
-    embedded_renderer_touch(1, ER_TOUCH_UP, 150, 30);
+    er_touch(0, ER_TOUCH_UP, 30, 30);
+    er_touch(1, ER_TOUCH_UP, 150, 30);
     return EXIT_SUCCESS;
 }
 
@@ -964,8 +964,8 @@ static int test_move_coalescing_flushed_by_commit(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 30, 30);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 45, 45);
+    er_touch(0, ER_TOUCH_DOWN, 30, 30);
+    er_touch(0, ER_TOUCH_MOVE, 45, 45);
     if (counts.touch_move_count != 0)
         return fail("a move must stay parked until the frame boundary");
 
@@ -975,7 +975,7 @@ static int test_move_coalescing_flushed_by_commit(void)
     if (counts.last_x != 45 || counts.last_y != 45)
         return fail("the move dispatched by er_commit carried the wrong position");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 45, 45);
+    er_touch(0, ER_TOUCH_UP, 45, 45);
     return EXIT_SUCCESS;
 }
 
@@ -992,16 +992,16 @@ static int test_move_coalescing_can_be_disabled(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_set_touch_coalescing(false);
+    er_set_touch_coalescing(false);
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 30, 30);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 40, 30);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 50, 34);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 60, 40);
+    er_touch(0, ER_TOUCH_DOWN, 30, 30);
+    er_touch(0, ER_TOUCH_MOVE, 40, 30);
+    er_touch(0, ER_TOUCH_MOVE, 50, 34);
+    er_touch(0, ER_TOUCH_MOVE, 60, 40);
     const int moves = counts.touch_move_count;
-    embedded_renderer_touch(0, ER_TOUCH_UP, 60, 40);
+    er_touch(0, ER_TOUCH_UP, 60, 40);
 
-    embedded_renderer_set_touch_coalescing(true); /* restore the default for the tests that follow */
+    er_set_touch_coalescing(true); /* restore the default for the tests that follow */
 
     if (moves != 3)
         return fail("with coalescing off every move must dispatch as it arrives");
@@ -1022,8 +1022,8 @@ static int test_cancel(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(0, ER_TOUCH_CANCEL, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_CANCEL, 10, 10);
 
     if (counts.touch_cancel_count != 1)
         return fail("touch cancel did not fire");
@@ -1050,19 +1050,19 @@ static int test_long_press(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 12, 14);
-    embedded_renderer_tick(499U);
+    er_touch(0, ER_TOUCH_DOWN, 12, 14);
+    er_tick(499U);
     if (counts.long_press_count != 0)
         return fail("long press fired before threshold");
 
-    embedded_renderer_tick(1U);
-    embedded_renderer_tick(1000U);
+    er_tick(1U);
+    er_tick(1000U);
     if (counts.long_press_count != 1)
         return fail("long press did not fire exactly once");
     if (counts.last_x != 12 || counts.last_y != 14)
         return fail("long press did not preserve latest coordinates");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 12, 14);
+    er_touch(0, ER_TOUCH_UP, 12, 14);
     if (counts.press_out_count != 1)
         return fail("long press sequence did not finish normally");
     if (counts.press_count != 0)
@@ -1094,15 +1094,15 @@ static int test_long_press_delay(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 12, 14);
-    embedded_renderer_tick(149U);
+    er_touch(0, ER_TOUCH_DOWN, 12, 14);
+    er_tick(149U);
     if (counts.long_press_count != 0)
         return fail("a shortened long press fired before its own threshold");
 
-    embedded_renderer_tick(1U);
+    er_tick(1U);
     if (counts.long_press_count != 1)
         return fail("delayLongPress did not shorten the hold time");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 12, 14);
+    er_touch(0, ER_TOUCH_UP, 12, 14);
 
     /* A longer threshold must equally hold the event back past the 500 ms default. */
     EventCounts slow = {0};
@@ -1118,14 +1118,14 @@ static int test_long_press_delay(void)
     er_tree_append_child(root, patient);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 12, 114);
-    embedded_renderer_tick(1000U);
+    er_touch(0, ER_TOUCH_DOWN, 12, 114);
+    er_tick(1000U);
     if (slow.long_press_count != 0)
         return fail("a lengthened long press fired at the default threshold");
-    embedded_renderer_tick(200U);
+    er_tick(200U);
     if (slow.long_press_count != 1)
         return fail("a lengthened long press never fired");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 12, 114);
+    er_touch(0, ER_TOUCH_UP, 12, 114);
 
     return EXIT_SUCCESS;
 }
@@ -1143,12 +1143,12 @@ static int test_long_press_cancelled_by_exit(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_tick(250U);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_tick(250U);
     touch_move(100, 100);
     touch_move(10, 10);
-    embedded_renderer_tick(500U);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 10);
+    er_tick(500U);
+    er_touch(0, ER_TOUCH_UP, 10, 10);
 
     if (counts.long_press_count != 0)
         return fail("long press fired after leaving press target");
@@ -1183,9 +1183,9 @@ static int test_long_press_without_handler(void)
     er_tree_append_child(root, node);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 12, 14);
-    embedded_renderer_tick(600U); /* exceed the 500 ms long-press threshold while held inside */
-    embedded_renderer_touch(0, ER_TOUCH_UP, 12, 14);
+    er_touch(0, ER_TOUCH_DOWN, 12, 14);
+    er_tick(600U); /* exceed the 500 ms long-press threshold while held inside */
+    er_touch(0, ER_TOUCH_UP, 12, 14);
 
     if (counts.press_count != 1)
         return fail("onPress must fire on release after a long hold when there is no onLongPress handler");
@@ -1208,9 +1208,9 @@ static int test_raw_touch_bubbling(void)
     er_tree_append_child(root, parent);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 15, 15);
+    er_touch(0, ER_TOUCH_DOWN, 15, 15);
     touch_move(16, 16);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 16, 16);
+    er_touch(0, ER_TOUCH_UP, 16, 16);
 
     if (counts.touch_start_count != 2 || counts.touch_move_count != 2 || counts.touch_end_count != 2)
         return fail("raw touch events did not bubble through target ancestors");
@@ -1234,10 +1234,10 @@ static int test_multi_touch(void)
     er_tree_append_child(root, right);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(1, ER_TOUCH_DOWN, 130, 10);
-    embedded_renderer_touch(1, ER_TOUCH_UP, 130, 10);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(1, ER_TOUCH_DOWN, 130, 10);
+    er_touch(1, ER_TOUCH_UP, 130, 10);
+    er_touch(0, ER_TOUCH_UP, 10, 10);
 
     if (left_counts.press_count != 1 || right_counts.press_count != 1)
         return fail("multi-touch presses did not complete independently");
@@ -1264,8 +1264,8 @@ static int test_overlapping_siblings(void)
     er_tree_append_child(root, top);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 40, 40);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 40, 40);
+    er_touch(0, ER_TOUCH_DOWN, 40, 40);
+    er_touch(0, ER_TOUCH_UP, 40, 40);
 
     if (bottom_counts.press_count != 0)
         return fail("bottom overlapping sibling received press");
@@ -1292,8 +1292,8 @@ static int test_z_index_hit_order(void)
     er_tree_append_child(root, low);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 40, 40);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 40, 40);
+    er_touch(0, ER_TOUCH_DOWN, 40, 40);
+    er_touch(0, ER_TOUCH_UP, 40, 40);
 
     if (high_counts.press_count != 1)
         return fail("higher zIndex sibling did not receive press");
@@ -1311,8 +1311,8 @@ static int test_z_index_hit_order(void)
 static int test_z_index_render_order(void)
 {
     RenderCounts render_counts = {0};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &render_counts};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &render_counts};
+    er_set_backend(&backend);
 
     ERNode* root = create_root();
     EventCounts high_counts = {0};
@@ -1327,7 +1327,7 @@ static int test_z_index_render_order(void)
     if (render_counts.last_fill_color != 0xFF00FF00U)
         return fail("higher zIndex sibling did not render last");
 
-    embedded_renderer_set_backend(NULL);
+    er_set_backend(NULL);
     return EXIT_SUCCESS;
 }
 
@@ -1372,7 +1372,7 @@ static int test_responder_start_should_set(void)
     er_tree_append_child(root, view);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
 
     if (record.grant_count != 1)
         return fail("responder not granted on start-should-set");
@@ -1384,7 +1384,7 @@ static int test_responder_start_should_set(void)
     if (record.last_delta_x != 20 || record.last_delta_y != 0)
         return fail("responder move event had wrong dx/dy");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 30, 10);
+    er_touch(0, ER_TOUCH_UP, 30, 10);
 
     if (record.release_count != 1)
         return fail("responder did not receive release event");
@@ -1421,7 +1421,7 @@ static int test_responder_move_should_set(void)
     er_tree_append_child(root, view);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
 
     if (record.grant_count != 0)
         return fail("responder granted at touch-down without start-should-set");
@@ -1446,7 +1446,7 @@ static int test_responder_move_should_set(void)
     if (record.last_delta_x != 40)
         return fail("responder move had wrong dx");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 50, 10);
+    er_touch(0, ER_TOUCH_UP, 50, 10);
 
     if (record.release_count != 1)
         return fail("responder did not receive release");
@@ -1500,16 +1500,16 @@ static int test_responder_takeover_stops_scroll(void)
     er_commit();
 
     /* Drag with ticks between moves so the scroller accrues real momentum velocity. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 80, 50);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 80, 50);
+    er_tick(16U);
     touch_move(70, 50); /* |dx| 10: past the scroll slop — auto-scroll claims and scrolls */
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     touch_move(60, 50); /* |dx| 20: still the scroller's; velocity is now non-zero */
 
     if (scroll_events == 0)
         return fail("auto-scroll never scrolled before the takeover");
 
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     touch_move(45, 50); /* |dx| 35: the claimant takes the gesture; the scroller must yield AND stop */
 
     if (record.grant_count != 1)
@@ -1517,12 +1517,12 @@ static int test_responder_takeover_stops_scroll(void)
 
     const int at_takeover = scroll_events;
     for (int tick_index = 0; tick_index < 30; tick_index++)
-        embedded_renderer_tick(16U);
+        er_tick(16U);
 
     if (scroll_events != at_takeover)
         return fail("yielded ScrollView kept coasting after the takeover");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 45, 50);
+    er_touch(0, ER_TOUCH_UP, 45, 50);
     return EXIT_SUCCESS;
 }
 
@@ -1573,14 +1573,14 @@ static int test_responder_capture_wins_over_bubble(void)
     er_commit();
 
     /* Touch inside child — parent capture must win */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
+    er_touch(0, ER_TOUCH_DOWN, 20, 20);
 
     if (parent_record.grant_count != 1)
         return fail("parent capture did not win responder negotiation");
     if (child_record.grant_count != 0)
         return fail("child bubble incorrectly claimed responder over parent capture");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 20, 20);
+    er_touch(0, ER_TOUCH_UP, 20, 20);
 
     if (parent_record.release_count != 1)
         return fail("parent responder did not receive release");
@@ -1636,7 +1636,7 @@ static int test_responder_termination_accepted(void)
     er_tree_append_child(root, parent);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
+    er_touch(0, ER_TOUCH_DOWN, 20, 20);
 
     if (child_record.grant_count != 1)
         return fail("child did not become responder on touch-down");
@@ -1651,7 +1651,7 @@ static int test_responder_termination_accepted(void)
     if (parent_record.grant_count != 1)
         return fail("new claimant did not receive grant after termination was accepted");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 30, 20);
+    er_touch(0, ER_TOUCH_UP, 30, 20);
 
     if (parent_record.release_count != 1)
         return fail("new responder did not receive release");
@@ -1706,7 +1706,7 @@ static int test_responder_termination_rejected(void)
     er_tree_append_child(root, parent);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
+    er_touch(0, ER_TOUCH_DOWN, 20, 20);
 
     if (child_record.grant_count != 1)
         return fail("child did not become responder on touch-down");
@@ -1729,7 +1729,7 @@ static int test_responder_termination_rejected(void)
     if (child_record.move_count < 1)
         return fail("original responder stopped receiving moves after rejection");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 40, 20);
+    er_touch(0, ER_TOUCH_UP, 40, 20);
 
     if (child_record.release_count != 1)
         return fail("original responder did not receive release");
@@ -1763,8 +1763,8 @@ static int test_pointer_events_none(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_UP, 10, 10);
 
     if (counts.press_count != 0 || counts.touch_start_count != 0)
         return fail("pointer_events:none node received touch events");
@@ -1805,8 +1805,8 @@ static int test_pointer_events_box_none(void)
     er_commit();
 
     /* Touch inside child — child must receive press, parent must not */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 15, 15);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 15, 15);
+    er_touch(0, ER_TOUCH_DOWN, 15, 15);
+    er_touch(0, ER_TOUCH_UP, 15, 15);
 
     if (child_counts.press_count != 1)
         return fail("pointer_events:box-none child did not receive press");
@@ -1814,8 +1814,8 @@ static int test_pointer_events_box_none(void)
         return fail("pointer_events:box-none parent received press when child was hit");
 
     /* Touch inside parent but outside child — nobody receives press */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 60, 60);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 60, 60);
+    er_touch(0, ER_TOUCH_DOWN, 60, 60);
+    er_touch(0, ER_TOUCH_UP, 60, 60);
 
     if (parent_counts.press_count != 0)
         return fail("pointer_events:box-none parent received press on direct hit");
@@ -1875,8 +1875,8 @@ static int test_pointer_events_box_none_inert_child(void)
     er_commit();
 
     /* The inert child is the hit; the overlay must receive neither the press nor the raw touch. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 50, 50);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 50, 50);
+    er_touch(0, ER_TOUCH_DOWN, 50, 50);
+    er_touch(0, ER_TOUCH_UP, 50, 50);
 
     if (overlay_counts.press_count != 0)
         return fail("pointer_events:box-none node received press via an inert child");
@@ -1902,8 +1902,8 @@ static int test_pointer_events_box_none_responder(void)
     er_responder_query_set(overlay, ER_QUERY_START_SHOULD_SET, query_should_claim, &record);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 50, 50);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 50, 50);
+    er_touch(0, ER_TOUCH_DOWN, 50, 50);
+    er_touch(0, ER_TOUCH_UP, 50, 50);
 
     if (record.grant_count != 0)
         return fail("pointer_events:box-none node claimed the responder");
@@ -1929,8 +1929,8 @@ static int test_pointer_events_box_none_passes_through(void)
         er_tree_append_child(root, pressable);
         er_commit();
 
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 50, 50);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 50, 50);
+        er_touch(0, ER_TOUCH_DOWN, 50, 50);
+        er_touch(0, ER_TOUCH_UP, 50, 50);
 
         if (outer_counts.press_count != 1)
             return fail("pointer_events:box-none blocked an interactive ancestor");
@@ -1945,8 +1945,8 @@ static int test_pointer_events_box_none_passes_through(void)
         create_box_none_overlay(root, NULL);
         er_commit();
 
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 10, 10);
+        er_touch(0, ER_TOUCH_DOWN, 10, 10);
+        er_touch(0, ER_TOUCH_UP, 10, 10);
 
         if (behind_counts.press_count != 1)
             return fail("pointer_events:box-none did not pass a touch to the sibling behind it");
@@ -1989,13 +1989,13 @@ static int test_scroll_cancels_press(void)
         er_commit();
 
         /* Down on the row, then up 2 px a frame, as a finger moves: past the 5 px slop by the third move. */
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 100, 40);
+        er_touch(0, ER_TOUCH_DOWN, 100, 40);
         for (int y = 38; y >= 20; y -= 2)
         {
-            embedded_renderer_tick(16U);
+            er_tick(16U);
             touch_move(100, y);
         }
-        embedded_renderer_touch(0, ER_TOUCH_UP, 100, 20);
+        er_touch(0, ER_TOUCH_UP, 100, 20);
 
         if (counts.press_in_count != 1 || counts.press_out_count != 1)
             return fail("a pressed row did not get exactly one press-in and one press-out");
@@ -2042,9 +2042,9 @@ static int test_self_claimed_drag_cancels_press(void)
         er_commit();
 
         const int end_x = claims ? 40 : 20; /* |dx| 30 claims; |dx| 10 does not */
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
+        er_touch(0, ER_TOUCH_DOWN, 10, 10);
         touch_move(end_x, 10);
-        embedded_renderer_touch(0, ER_TOUCH_UP, end_x, 10);
+        er_touch(0, ER_TOUCH_UP, end_x, 10);
 
         if (record.grant_count != claims)
             return fail("the node's own move-should-set claim did not happen as set up");
@@ -2112,13 +2112,13 @@ static int test_start_capture_suppresses_press(void)
         er_commit();
 
         /* A tap on the row: down and straight back up, never moving. */
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 20, 20);
+        er_touch(0, ER_TOUCH_DOWN, 20, 20);
+        er_touch(0, ER_TOUCH_UP, 20, 20);
 
         /* The same touch held past the long-press threshold. */
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
-        embedded_renderer_tick(600U);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 20, 20);
+        er_touch(0, ER_TOUCH_DOWN, 20, 20);
+        er_tick(600U);
+        er_touch(0, ER_TOUCH_UP, 20, 20);
 
         if (record.grant_count != 2)
             return fail("the container did not take the gesture at both touch-downs");
@@ -2431,9 +2431,9 @@ static int test_press_target_unmounted_during_grant(void)
         UnmountOnEvent unmount = {container, row, false, replace ? mount_pressable : NULL, &successor, NULL};
         er_event_set(container, ER_EVENT_RESPONDER_GRANT, on_event_unmount, &unmount);
 
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
+        er_touch(0, ER_TOUCH_DOWN, 20, 20);
         er_commit(); /* lay the new node out under the finger, so releasing there would press it */
-        embedded_renderer_touch(0, ER_TOUCH_UP, 20, 20);
+        er_touch(0, ER_TOUCH_UP, 20, 20);
 
         if (unmount.victim != NULL)
             return fail("the grant handler never unmounted the pressed node");
@@ -2495,7 +2495,7 @@ static int test_touch_target_unmounted_by_touch_start(void)
         UnmountOnEvent unmount = {container, target, false, in_handler ? mount_pressable : NULL, &successor, NULL};
         er_event_set(target, ER_EVENT_TOUCH_START, on_event_unmount, &unmount);
 
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
+        er_touch(0, ER_TOUCH_DOWN, 20, 20);
 
         if (unmount.victim != NULL)
             return fail("onTouchStart never unmounted the touched node");
@@ -2506,7 +2506,7 @@ static int test_touch_target_unmounted_by_touch_start(void)
         er_commit();
 
         touch_move(30, 20);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 30, 20);
+        er_touch(0, ER_TOUCH_UP, 30, 20);
 
         if (record.grant_count != 0)
             return fail("a responder was negotiated from a node unmounted by its own onTouchStart");
@@ -2556,8 +2556,8 @@ static int test_touch_start_bubbles_from_unmounted_target(void)
             parent, target, mode == DETACH, mode == REPLACE_ELSEWHERE ? mount_pressable_under : NULL, &under, NULL};
         er_event_set(target, ER_EVENT_TOUCH_START, on_event_unmount, &unmount);
 
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 20, 20);
+        er_touch(0, ER_TOUCH_DOWN, 20, 20);
+        er_touch(0, ER_TOUCH_UP, 20, 20);
 
         if (unmount.victim != NULL)
             return fail("onTouchStart never unmounted the touched node");
@@ -2590,8 +2590,8 @@ static int test_arc_unmounted_by_touch_start_does_not_drag(void)
         /* An armed handler with nothing to unmount: the touch drags, so the scenario can tell. */
         UnmountOnEvent unmount = {root, NULL, destroy == 0, NULL, NULL, NULL};
         er_event_set(arc, ER_EVENT_TOUCH_START, on_event_unmount, &unmount);
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, DIAL_TOP_X, DIAL_TOP_Y);
-        embedded_renderer_touch(0, ER_TOUCH_UP, DIAL_TOP_X, DIAL_TOP_Y);
+        er_touch(0, ER_TOUCH_DOWN, DIAL_TOP_X, DIAL_TOP_Y);
+        er_touch(0, ER_TOUCH_UP, DIAL_TOP_X, DIAL_TOP_Y);
         if (dial.record.grant_count != 1 || dial.value_changes != 1)
             return fail("a touch on the ring did not drag the dial, so the scenario proves nothing");
 
@@ -2599,8 +2599,8 @@ static int test_arc_unmounted_by_touch_start_does_not_drag(void)
         dial.value_changes = 0;
 
         unmount.victim = arc;
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, DIAL_RIGHT_X, DIAL_RIGHT_Y);
-        embedded_renderer_touch(0, ER_TOUCH_UP, DIAL_RIGHT_X, DIAL_RIGHT_Y);
+        er_touch(0, ER_TOUCH_DOWN, DIAL_RIGHT_X, DIAL_RIGHT_Y);
+        er_touch(0, ER_TOUCH_UP, DIAL_RIGHT_X, DIAL_RIGHT_Y);
 
         if (unmount.victim != NULL)
             return fail("onTouchStart never unmounted the dial");
@@ -2633,10 +2633,10 @@ static int test_arc_unmounted_by_grant_does_not_drag(void)
         UnmountOnEvent unmount = {root, arc, mode == 2, replace ? mount_dial : NULL, &successor, NULL};
         er_event_set(arc, ER_EVENT_RESPONDER_GRANT, on_event_unmount, &unmount);
 
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, DIAL_TOP_X, DIAL_TOP_Y);
+        er_touch(0, ER_TOUCH_DOWN, DIAL_TOP_X, DIAL_TOP_Y);
         er_commit();
         touch_move(DIAL_RIGHT_X, DIAL_RIGHT_Y);
-        embedded_renderer_touch(0, ER_TOUCH_UP, DIAL_RIGHT_X, DIAL_RIGHT_Y);
+        er_touch(0, ER_TOUCH_UP, DIAL_RIGHT_X, DIAL_RIGHT_Y);
 
         if (unmount.victim != NULL)
             return fail("onResponderGrant never unmounted the dial");
@@ -2690,14 +2690,14 @@ static ERNode* create_scroll_view(ERNode* parent, ERPointerEvents pointer_events
  */
 static void drag_past_slop(void)
 {
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 80, 50);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 80, 50);
+    er_tick(16U);
     touch_move(70, 50);
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     touch_move(60, 50);
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     touch_move(50, 50);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 50, 50);
+    er_touch(0, ER_TOUCH_UP, 50, 50);
 }
 
 /**
@@ -2734,10 +2734,9 @@ static int test_press_target_replaced_mid_touch(void)
         UnmountOnEvent unmount = {root, row, false, mount_text_input, &successor, NULL};
         er_event_set(row, k_swaps[swap_index].event, on_event_unmount, &unmount);
 
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
+        er_touch(0, ER_TOUCH_DOWN, 20, 20);
         touch_move(22, 20);
-        embedded_renderer_touch(
-            0, k_swaps[swap_index].event == ER_EVENT_TOUCH_CANCEL ? ER_TOUCH_CANCEL : ER_TOUCH_UP, 22, 20);
+        er_touch(0, k_swaps[swap_index].event == ER_EVENT_TOUCH_CANCEL ? ER_TOUCH_CANCEL : ER_TOUCH_UP, 22, 20);
 
         if (unmount.victim != NULL)
             return fail("the handler never unmounted the pressed node");
@@ -2777,8 +2776,8 @@ static int test_claimant_replaced_by_own_query(void)
     UnmountOnEvent unmount = {root, target, false, mount_view, &successor, NULL};
     er_responder_query_set(target, ER_QUERY_START_SHOULD_SET, query_unmount_and_claim, &unmount);
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 20, 20);
+    er_touch(0, ER_TOUCH_DOWN, 20, 20);
+    er_touch(0, ER_TOUCH_UP, 20, 20);
 
     if (unmount.victim != NULL)
         return fail("the should-set query never unmounted the touched node");
@@ -2825,11 +2824,11 @@ static int test_responder_replaced_during_move(void)
     UnmountOnEvent unmount = {root, target, false, mount_view, &successor, NULL};
     er_event_set(target, ER_EVENT_RESPONDER_MOVE, on_event_unmount, &unmount);
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
+    er_touch(0, ER_TOUCH_DOWN, 20, 20);
     if (record.grant_count != 1)
         return fail("the touched node did not take the gesture, so the scenario proves nothing");
     touch_move(30, 20);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 30, 20);
+    er_touch(0, ER_TOUCH_UP, 30, 20);
 
     if (unmount.victim != NULL)
         return fail("onResponderMove never unmounted the responder");
@@ -2872,11 +2871,11 @@ static int test_scroll_responder_replaced_on_release(void)
     er_event_set(scroll_view, ER_EVENT_RESPONDER_RELEASE, on_event_unmount, &unmount);
 
     /* Lift away from the last move, a frame later, so the release measures a real velocity. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 80, 50);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 80, 50);
+    er_tick(16U);
     touch_move(60, 50);
-    embedded_renderer_tick(16U);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 50, 50);
+    er_tick(16U);
+    er_touch(0, ER_TOUCH_UP, 50, 50);
 
     if (scroll_events == 0)
         return fail("the drag never scrolled, so the scenario proves nothing");
@@ -2887,7 +2886,7 @@ static int test_scroll_responder_replaced_on_release(void)
 
     er_commit();
     for (int tick_index = 0; tick_index < 10; tick_index++)
-        embedded_renderer_tick(16U);
+        er_tick(16U);
 
     if (successor_scrolls != 0)
         return fail("a ScrollView mounted into the released scroller's slot inherited its fling");
@@ -2925,7 +2924,7 @@ static int test_responder_destroyed_mid_drag(void)
             if (in_handler)
                 er_event_set(target, ER_EVENT_RESPONDER_MOVE, on_event_unmount, &unmount);
 
-            embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
+            er_touch(0, ER_TOUCH_DOWN, 20, 20);
             if (record.grant_count != 1)
                 return fail("the touched node did not take the gesture, so the scenario proves nothing");
             touch_move(30, 20);
@@ -2941,7 +2940,7 @@ static int test_responder_destroyed_mid_drag(void)
             const int moves_before = record.move_count;
             touch_move(40, 20);
             touch_move(50, 20);
-            embedded_renderer_touch(0, ER_TOUCH_UP, 50, 20);
+            er_touch(0, ER_TOUCH_UP, 50, 20);
 
             if (record.move_count != moves_before || record.release_count != 0 || record.terminate_count != 0)
                 return fail("a responder destroyed mid-drag was handed the rest of the gesture");
@@ -2979,7 +2978,7 @@ static int test_arc_destroyed_mid_drag(void)
         if (in_handler)
             er_event_set(arc, ER_EVENT_VALUE_CHANGE, on_event_unmount, &unmount);
 
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, DIAL_TOP_X, DIAL_TOP_Y);
+        er_touch(0, ER_TOUCH_DOWN, DIAL_TOP_X, DIAL_TOP_Y);
         if (dial.record.grant_count != 1)
             return fail("a touch on the ring did not start a drag, so the scenario proves nothing");
 
@@ -2998,12 +2997,12 @@ static int test_arc_destroyed_mid_drag(void)
         if (successor.value_changes != 0 || successor.record.grant_count != 0 || successor.record.move_count != 0)
             return fail("a dial mounted into a dragged dial's slot was dragged by that finger");
 
-        embedded_renderer_touch(1, ER_TOUCH_DOWN, DIAL_TOP_X, DIAL_TOP_Y);
-        embedded_renderer_touch(1, ER_TOUCH_UP, DIAL_TOP_X, DIAL_TOP_Y);
+        er_touch(1, ER_TOUCH_DOWN, DIAL_TOP_X, DIAL_TOP_Y);
+        er_touch(1, ER_TOUCH_UP, DIAL_TOP_X, DIAL_TOP_Y);
         if (successor.record.grant_count != 1 || successor.value_changes != 1)
             return fail("a dial mounted into a dragged dial's slot was still held by the old drag's finger");
 
-        embedded_renderer_touch(0, ER_TOUCH_UP, bottom_x, bottom_y);
+        er_touch(0, ER_TOUCH_UP, bottom_x, bottom_y);
         if (successor.record.release_count != 1)
             return fail("lifting the old drag's finger released the dial mounted into its slot");
     }
@@ -3033,8 +3032,8 @@ static int test_ancestor_replaced_while_bubbling(void)
     UnmountOnEvent unmount = {grand, parent, false, mount_pressable, &successor, NULL};
     er_event_set(leaf, ER_EVENT_TOUCH_START, on_event_unmount, &unmount);
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 20, 20);
+    er_touch(0, ER_TOUCH_DOWN, 20, 20);
+    er_touch(0, ER_TOUCH_UP, 20, 20);
 
     if (unmount.victim != NULL)
         return fail("onTouchStart never unmounted the touched node's parent");
@@ -3078,8 +3077,8 @@ static int test_ancestor_replaced_during_negotiation(void)
         else
             er_responder_query_set(leaf, ER_QUERY_START_SHOULD_SET, query_unmount_and_decline, &unmount);
 
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 20, 20);
+        er_touch(0, ER_TOUCH_DOWN, 20, 20);
+        er_touch(0, ER_TOUCH_UP, 20, 20);
 
         if (unmount.victim != NULL)
             return fail("the should-set query never unmounted the touched node's parent");
@@ -3127,8 +3126,8 @@ static int test_scene_reset_during_touch(void)
         er_responder_query_set(target, ER_QUERY_START_SHOULD_SET, query_reset_and_claim, &record);
         er_commit();
 
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 20, 20);
+        er_touch(0, ER_TOUCH_DOWN, 20, 20);
+        er_touch(0, ER_TOUCH_UP, 20, 20);
 
         if (er_node_in_use_count() != 0)
             return fail("nodes from before a reset are still reported in use");
@@ -3144,10 +3143,10 @@ static int test_scene_reset_during_touch(void)
         er_event_set(row, ER_EVENT_PRESS_OUT, on_event_reset_scene, NULL);
         er_commit();
 
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 20, 20);
+        er_touch(0, ER_TOUCH_DOWN, 20, 20);
         if (counts.press_in_count != 1)
             return fail("the row was not pressed, so the scenario proves nothing");
-        embedded_renderer_touch(0, ER_TOUCH_UP, 20, 20);
+        er_touch(0, ER_TOUCH_UP, 20, 20);
 
         if (counts.press_count != 0)
             return fail("releasing on a row whose onPressOut reset the scene still pressed it");
@@ -3258,14 +3257,14 @@ static int test_new_scene_stops_orphan_scroller(void)
     er_commit();
 
     /* Lift mid-flick, with no pause before the release, so the scroller keeps real momentum. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 80, 50);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 80, 50);
+    er_tick(16U);
     touch_move(70, 50);
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     touch_move(60, 50);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 60, 50);
+    er_touch(0, ER_TOUCH_UP, 60, 50);
 
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     if (s_orphan_scroll_events == 0)
         return fail("the flicked ScrollView never scrolled");
 
@@ -3274,7 +3273,7 @@ static int test_new_scene_stops_orphan_scroller(void)
 
     const int before = s_orphan_scroll_events;
     for (int tick_index = 0; tick_index < 30; tick_index++)
-        embedded_renderer_tick(16U);
+        er_tick(16U);
 
     if (s_orphan_scroll_events != before)
         return fail("a ScrollView from the previous scene kept coasting into the next one");
@@ -3314,8 +3313,8 @@ static int test_pointer_events_box_only(void)
     er_commit();
 
     /* Touch inside child — parent must receive press, child must not */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 15, 15);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 15, 15);
+    er_touch(0, ER_TOUCH_DOWN, 15, 15);
+    er_touch(0, ER_TOUCH_UP, 15, 15);
 
     if (parent_counts.press_count != 1)
         return fail("pointer_events:box-only parent did not receive press");
@@ -3355,15 +3354,15 @@ static int test_hit_slop(void)
     er_commit();
 
     /* Touch in slop zone (x=35, inside [30,50)) — press must fire */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 35, 80);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 35, 80);
+    er_touch(0, ER_TOUCH_DOWN, 35, 80);
+    er_touch(0, ER_TOUCH_UP, 35, 80);
 
     if (counts.press_count != 1)
         return fail("hitSlop touch in slop zone did not fire press");
 
     /* Touch outside slop zone (x=25, outside [30,...)) — no press */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 25, 80);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 25, 80);
+    er_touch(0, ER_TOUCH_DOWN, 25, 80);
+    er_touch(0, ER_TOUCH_UP, 25, 80);
 
     if (counts.press_count != 1)
         return fail("hitSlop touch outside slop zone fired press");
@@ -3429,8 +3428,8 @@ static int test_overflow_hidden_clips_hit(void)
      * overflow:hidden must prevent the child from being hit.
      * The parent itself is hittable in its slop zone — press must fire on parent.
      */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 110, 30);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 110, 30);
+    er_touch(0, ER_TOUCH_DOWN, 110, 30);
+    er_touch(0, ER_TOUCH_UP, 110, 30);
 
     if (child_counts.touch_start_count != 0 || child_counts.press_count != 0)
         return fail("overflow:hidden did not clip child hit in parent slop zone");
@@ -3617,8 +3616,8 @@ static int test_display_none_not_hittable(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_UP, 10, 10);
 
     if (counts.press_count != 0 || counts.touch_start_count != 0)
         return fail("display:none node received touch events");
@@ -3650,8 +3649,8 @@ static int test_opacity_zero_not_hittable(void)
     er_tree_append_child(root, pressable);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_UP, 10, 10);
 
     if (counts.press_count != 0 || counts.touch_start_count != 0)
         return fail("opacity:0 node received touch events");
@@ -4051,8 +4050,8 @@ static int test_touch_move_carries_travel_and_velocity(void)
     TouchGestureRecord record = {0};
     create_gesture_target(root, &counts, &record);
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 100, 100);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 100, 100);
+    er_tick(16U);
     touch_move(140, 108); /* +40, +8 in 16 ms */
 
     if (record.move_count != 1)
@@ -4062,7 +4061,7 @@ static int test_touch_move_carries_travel_and_velocity(void)
     if (!near_vel(record.velocity_x, 40.0f / 16.0f) || !near_vel(record.velocity_y, 8.0f / 16.0f))
         return fail("raw touch-move must carry px/ms velocity");
 
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     touch_move(160, 108); /* +20 more in 16 ms: velocity is the LAST leg, travel is cumulative */
 
     if (record.delta_x != 60)
@@ -4070,7 +4069,7 @@ static int test_touch_move_carries_travel_and_velocity(void)
     if (!near_vel(record.velocity_x, 20.0f / 16.0f) || !near_vel(record.velocity_y, 0.0f))
         return fail("velocity must be measured over the last move, not the whole gesture");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 160, 108);
+    er_touch(0, ER_TOUCH_UP, 160, 108);
     return EXIT_SUCCESS;
 }
 
@@ -4089,11 +4088,11 @@ static int test_touch_end_keeps_flick_velocity(void)
     TouchGestureRecord record = {0};
     create_gesture_target(root, &counts, &record);
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 100, 100);
-    embedded_renderer_tick(16U);
-    touch_move(132, 100);        /* a fast flick: +32 in 16 ms */
-    embedded_renderer_tick(16U); /* …then a frame of rest before the finger lifts */
-    embedded_renderer_touch(0, ER_TOUCH_UP, 132, 100);
+    er_touch(0, ER_TOUCH_DOWN, 100, 100);
+    er_tick(16U);
+    touch_move(132, 100); /* a fast flick: +32 in 16 ms */
+    er_tick(16U);         /* …then a frame of rest before the finger lifts */
+    er_touch(0, ER_TOUCH_UP, 132, 100);
 
     if (record.end_count != 1)
         return fail("expected one raw touch-end");
@@ -4117,10 +4116,10 @@ static int test_touch_cancel_carries_gesture(void)
     TouchGestureRecord record = {0};
     create_gesture_target(root, &counts, &record);
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 100, 100);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 100, 100);
+    er_tick(16U);
     touch_move(100, 76); /* -24 in 16 ms */
-    embedded_renderer_touch(0, ER_TOUCH_CANCEL, 100, 76);
+    er_touch(0, ER_TOUCH_CANCEL, 100, 76);
 
     if (record.cancel_count != 1)
         return fail("expected one raw touch-cancel");
@@ -4148,19 +4147,19 @@ static int test_touch_active_count(void)
     if (er_touch_active_count() != 0)
         return fail("no fingers down must count zero");
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 30, 30);
+    er_touch(0, ER_TOUCH_DOWN, 30, 30);
     if (er_touch_active_count() != 1)
         return fail("one finger down must count one");
 
-    embedded_renderer_touch(1, ER_TOUCH_DOWN, 60, 60);
+    er_touch(1, ER_TOUCH_DOWN, 60, 60);
     if (er_touch_active_count() != 2)
         return fail("two fingers down must count two");
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 30, 30);
+    er_touch(0, ER_TOUCH_UP, 30, 30);
     if (er_touch_active_count() != 1)
         return fail("lifting one of two fingers must count one");
 
-    embedded_renderer_touch(1, ER_TOUCH_UP, 60, 60);
+    er_touch(1, ER_TOUCH_UP, 60, 60);
     if (er_touch_active_count() != 0)
         return fail("lifting the last finger must count zero");
 
@@ -4169,7 +4168,7 @@ static int test_touch_active_count(void)
 
 int main(void)
 {
-    embedded_renderer_set_backend(NULL);
+    er_set_backend(NULL);
 
     if (test_press_order() != EXIT_SUCCESS)
         return EXIT_FAILURE;

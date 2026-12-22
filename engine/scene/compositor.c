@@ -19,6 +19,7 @@
 #include "er_damage_internal.h"
 #include "er_debug.h"
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_limits.h"
 #include "er_node_internal.h"
 #include "er_perf.h"
@@ -28,7 +29,6 @@
 #include "image_scaler.h"
 #include "layout_anim.h"
 #include "layout_engine.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 #include "rrect.h"
 #include "scratch_pool.h"
@@ -106,7 +106,7 @@ extern const ERDebugPool er_debug_group_pool;
 extern const ERDebugPool er_debug_value_pool;
 extern const ERDebugPool er_debug_image_pool;
 extern const ERDebugPool er_debug_font_pool;
-/* Beside embedded_renderer_tick(), which reads it. */
+/* Beside er_tick(), which reads it. */
 extern volatile bool er_debug_halted;
 /* Beside the display's rotation. */
 extern ERDebugScreen er_debug_screen;
@@ -7753,13 +7753,13 @@ static void render_slice_job(int worker, void* arg)
 }
 
 /** @brief Reports whether the backend renders through a band buffer. */
-static bool backend_is_banded(const EmbeddedRenderBackend* backend)
+static bool backend_is_banded(const ERBackend* backend)
 {
     return backend && (backend->band_height > 0 || er_backend_bands_by_pixels(backend));
 }
 
 /** @brief Most rows a strip of the given width may have: what fits the pixel budget, or band_height. */
-static int band_strip_rows(const EmbeddedRenderBackend* backend, int strip_width)
+static int band_strip_rows(const ERBackend* backend, int strip_width)
 {
     if (!er_backend_bands_by_pixels(backend))
         return backend->band_height;
@@ -7773,7 +7773,7 @@ static int band_strip_rows(const EmbeddedRenderBackend* backend, int strip_width
  * The rect is the clip for all its strips; each strip narrows the backend emit to its own rows, so
  * transform and opacity sources stay whole across a seam.
  */
-static void render_rect_banded(const EmbeddedRenderBackend* backend, ERNode* root, const ERRect* rect)
+static void render_rect_banded(const ERBackend* backend, ERNode* root, const ERRect* rect)
 {
     const int strip_rows = band_strip_rows(backend, rect->width);
     const int rect_bottom = rect->y + rect->height;
@@ -7823,7 +7823,7 @@ static void commit_error_screen(void)
     int screen_width = 0;
     int screen_height = 0;
     er_error_screen_size(&screen_width, &screen_height);
-    const EmbeddedRenderBackend* backend = er_backend();
+    const ERBackend* backend = er_backend();
     if (backend_is_banded(backend))
     {
         const int strip_rows = band_strip_rows(backend, screen_width);
@@ -8670,7 +8670,7 @@ void er_commit(void)
     bool buffer_is_current = false;
     /* Part of what the buffer missed was left for this commit's damage rects to repaint whole. */
     bool sync_trimmed = false;
-    const EmbeddedRenderBackend* sync_backend = er_backend();
+    const ERBackend* sync_backend = er_backend();
     if (s_display_buffer_count > 1 && sync_backend && sync_backend->buffer_sync && (nothing_dirty || !render_full))
     {
         /* The backend can copy between buffers. The buffer presented last is a valid source when it owes
@@ -8827,7 +8827,7 @@ void er_commit(void)
 
     /* Leave the host's reserved rect unpainted. A cut rect can leave four pieces, each a pass of its
      * own, so only a pruned walk takes it. Full-width strips cannot leave a hole, so they paint it. */
-    const EmbeddedRenderBackend* backend = er_backend();
+    const ERBackend* backend = er_backend();
     const bool bands_by_pixels = er_backend_bands_by_pixels(backend);
     bool reserved_cut = false;
     if (s_reserved_rect.width > 0 && !render_full && !nothing_dirty && s_prune_ok
@@ -9332,7 +9332,7 @@ int er_get_dirty_rects(ERRect* out, int max_rects)
     return 1;
 }
 
-void er_tick(uint32_t delta_ms)
+void er_clock_tick(uint32_t delta_ms)
 {
     s_now_ms += delta_ms;
 }

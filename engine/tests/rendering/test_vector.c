@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "native_renderer.h"
+#include "er_host.h"
 #include "vector.h"
 
 #include <math.h>
@@ -223,8 +223,8 @@ int main(void)
 {
     static uint32_t framebuffer[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     TestCtx test_context = {framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     /* --- filled rectangle (nonzero): interior filled, outside empty --- */
     {

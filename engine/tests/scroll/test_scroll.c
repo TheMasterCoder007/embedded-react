@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -199,7 +199,7 @@ static void blend_cb(const void* source, int stride, uint8_t alpha, int x, int y
  * @param[in,out] test_context  Test context to zero.
  * @param[out]    backend       Backend struct to fill.
  */
-static void setup_backend(TestCtx* test_context, EmbeddedRenderBackend* backend)
+static void setup_backend(TestCtx* test_context, ERBackend* backend)
 {
     memset(test_context, 0, sizeof(*test_context));
     memset(backend, 0, sizeof(*backend));
@@ -207,7 +207,7 @@ static void setup_backend(TestCtx* test_context, EmbeddedRenderBackend* backend)
     backend->copy_rect = copy_cb;
     backend->blend_rect = blend_cb;
     backend->context = test_context;
-    embedded_renderer_set_backend(backend);
+    er_set_backend(backend);
 }
 
 /**
@@ -361,9 +361,9 @@ static void build_scene(ERNode** sv, ERNode** child0, ERNode** child1, ERNode** 
 /**
  * @brief Sends one touch-move and dispatches it, standing in for a host frame.
  *
- * embedded_renderer_touch() coalesces moves to the newest one per finger and dispatches that one at
+ * er_touch() coalesces moves to the newest one per finger and dispatches that one at
  * the frame boundary, so a test that wants each move observed has to mark the boundary the way a host
- * loop does — er_commit() and the JS pump both flush, and embedded_renderer_flush_touch() is that same
+ * loop does — er_commit() and the JS pump both flush, and er_flush_touch() is that same
  * flush on its own.
  *
  * @param[in] x  X coordinate of the move.
@@ -371,8 +371,8 @@ static void build_scene(ERNode** sv, ERNode** child0, ERNode** child1, ERNode** 
  */
 static void touch_move(int x, int y)
 {
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, x, y);
-    embedded_renderer_flush_touch();
+    er_touch(0, ER_TOUCH_MOVE, x, y);
+    er_flush_touch();
 }
 
 /**
@@ -382,7 +382,7 @@ static void test_offset_clamp_negative(void)
 {
     printf("test_offset_clamp_negative\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -402,7 +402,7 @@ static void test_offset_clamp_max(void)
 {
     printf("test_offset_clamp_max\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -423,7 +423,7 @@ static void test_scroll_event_dedup(void)
 {
     printf("test_scroll_event_dedup\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -450,7 +450,7 @@ static void test_subpixel_step_repaints_nothing(void)
 {
     printf("test_subpixel_step_repaints_nothing\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -488,7 +488,7 @@ static void test_nan_offset_keeps_axis(void)
 {
     printf("test_nan_offset_keeps_axis\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -515,7 +515,7 @@ static void test_get_offset(void)
 {
     printf("test_get_offset\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -549,7 +549,7 @@ static void test_clip_hides_scrolled_out(void)
 {
     printf("test_clip_hides_scrolled_out\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -579,7 +579,7 @@ static void test_clip_shows_scrolled_in(void)
 {
     printf("test_clip_shows_scrolled_in\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -604,7 +604,7 @@ static void test_gesture_claims_scroll_view(void)
 {
     printf("test_gesture_claims_scroll_view\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -614,9 +614,9 @@ static void test_gesture_claims_scroll_view(void)
     er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
 
     /* Touch child0 area and drag upward 10 px (> 5 px slop). */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 100, 50);
+    er_touch(0, ER_TOUCH_DOWN, 100, 50);
     touch_move(100, 44); /* 6 px above slop */
-    embedded_renderer_touch(0, ER_TOUCH_UP, 100, 44);
+    er_touch(0, ER_TOUCH_UP, 100, 44);
 
     /* Offset must have increased (upward swipe → scroll down). */
     ASSERT(record.count > 0);
@@ -630,7 +630,7 @@ static void test_momentum_advances_offset(void)
 {
     printf("test_momentum_advances_offset\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -640,15 +640,15 @@ static void test_momentum_advances_offset(void)
     er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
 
     /* Fast upward drag to build velocity. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 100, 100);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 100, 100);
+    er_tick(16U);
     touch_move(100, 80); /* -20 px in 16 ms */
-    embedded_renderer_touch(0, ER_TOUCH_UP, 100, 80);
+    er_touch(0, ER_TOUCH_UP, 100, 80);
 
     const float offset_at_release = record.last_y;
 
     /* One more tick should push offset further via momentum. */
-    embedded_renderer_tick(16U);
+    er_tick(16U);
 
     ASSERT(record.last_y > offset_at_release);
 }
@@ -660,7 +660,7 @@ static void test_momentum_decays(void)
 {
     printf("test_momentum_decays\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -669,17 +669,17 @@ static void test_momentum_decays(void)
     ScrollRecord record = {0};
     er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 100, 100);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 100, 100);
+    er_tick(16U);
     touch_move(100, 70); /* 30 px drag */
-    embedded_renderer_touch(0, ER_TOUCH_UP, 100, 70);
+    er_touch(0, ER_TOUCH_UP, 100, 70);
 
     /* Tick many frames; offset must eventually stop changing. */
     float previous_y = record.last_y;
     int settled = 0;
     for (int frame_index = 0; frame_index < 600 && !settled; frame_index++)
     {
-        embedded_renderer_tick(16U);
+        er_tick(16U);
         if (record.last_y == previous_y)
             settled = 1;
         previous_y = record.last_y;
@@ -742,13 +742,13 @@ static ERNode* build_pager(int page_count, int16_t page_width, bool paging, uint
  */
 static void drag_pager(int distance, int frames)
 {
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 150, 100);
+    er_touch(0, ER_TOUCH_DOWN, 150, 100);
     for (int frame_index = 1; frame_index <= frames; frame_index++)
     {
-        embedded_renderer_tick(16U);
+        er_tick(16U);
         touch_move(150 - distance * frame_index / frames, 100);
     }
-    embedded_renderer_touch(0, ER_TOUCH_UP, 150 - distance, 100);
+    er_touch(0, ER_TOUCH_UP, 150 - distance, 100);
 }
 
 /**
@@ -759,7 +759,7 @@ static void drag_pager(int distance, int frames)
 static void run_frames(uint32_t milliseconds)
 {
     for (uint32_t elapsed = 0U; elapsed < milliseconds; elapsed += 16U)
-        embedded_renderer_tick(16U);
+        er_tick(16U);
 }
 
 /**
@@ -783,7 +783,7 @@ static void test_paging_short_drag_returns(void)
 {
     printf("test_paging_short_drag_returns\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode* pager = build_pager(3, 200, true, 0U);
@@ -814,7 +814,7 @@ static void test_paging_long_drag_advances(void)
 {
     printf("test_paging_long_drag_advances\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode* pager = build_pager(3, 200, true, 0U);
@@ -835,7 +835,7 @@ static void test_paging_flick_turns_one_page(void)
 {
     printf("test_paging_flick_turns_one_page\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode* pager = build_pager(4, 200, true, 0U);
@@ -853,24 +853,24 @@ static void test_paging_flick_turns_one_page(void)
     ASSERT_EQ(ended.count, 2);
 
     /* The finger rests for a frame before it lifts: still a flick. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 150, 100);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 150, 100);
+    er_tick(16U);
     touch_move(130, 100);
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     touch_move(110, 100);
-    embedded_renderer_tick(16U);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 110, 100);
+    er_tick(16U);
+    er_touch(0, ER_TOUCH_UP, 110, 100);
     run_frames(400U);
     ASSERT_FLOAT_NEAR(offset_x(pager), 200.0f, 0.001f);
 
     /* A long rest is not. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 150, 100);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 150, 100);
+    er_tick(16U);
     touch_move(130, 100);
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     touch_move(110, 100);
     run_frames(320U);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 110, 100);
+    er_touch(0, ER_TOUCH_UP, 110, 100);
     run_frames(400U);
     ASSERT_FLOAT_NEAR(offset_x(pager), 200.0f, 0.001f);
 }
@@ -882,7 +882,7 @@ static void test_snap_to_interval(void)
 {
     printf("test_snap_to_interval\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     /* Five 90 px cards in a 200 px viewport: the range is 250, the snap points 0, 90, 180 and 250. */
@@ -920,7 +920,7 @@ static void test_drag_takes_over_settle(void)
 {
     printf("test_drag_takes_over_settle\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode* pager = build_pager(3, 200, true, 0U);
@@ -932,15 +932,15 @@ static void test_drag_takes_over_settle(void)
     const float caught_at = offset_x(pager);
     ASSERT(caught_at > 130.0f && caught_at < 200.0f);
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 150, 100);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 150, 100);
+    er_tick(16U);
     touch_move(140, 100);
     const float held_at = offset_x(pager);
     run_frames(160U);
     ASSERT_FLOAT_NEAR(offset_x(pager), held_at, 0.001f);
     ASSERT_EQ(ended.count, 0);
 
-    embedded_renderer_touch(0, ER_TOUCH_UP, 140, 100);
+    er_touch(0, ER_TOUCH_UP, 140, 100);
     run_frames(400U);
     ASSERT_FLOAT_NEAR(offset_x(pager), 200.0f, 0.001f);
     ASSERT_EQ(ended.count, 1);
@@ -953,7 +953,7 @@ static void test_animated_scroll_to(void)
 {
     printf("test_animated_scroll_to\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode* pager = build_pager(3, 200, true, 0U);
@@ -986,23 +986,23 @@ static void test_paging_runs_no_layout(void)
 {
     printf("test_paging_runs_no_layout\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode* pager = build_pager(3, 200, true, 0U);
     const uint32_t passes = er_layout_pass_count();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 150, 100);
+    er_touch(0, ER_TOUCH_DOWN, 150, 100);
     for (int frame_index = 1; frame_index <= 10; frame_index++)
     {
-        embedded_renderer_tick(16U);
-        embedded_renderer_touch(0, ER_TOUCH_MOVE, 150 - 13 * frame_index, 100);
+        er_tick(16U);
+        er_touch(0, ER_TOUCH_MOVE, 150 - 13 * frame_index, 100);
         er_commit();
     }
-    embedded_renderer_touch(0, ER_TOUCH_UP, 20, 100);
+    er_touch(0, ER_TOUCH_UP, 20, 100);
     for (int frame_index = 0; frame_index < 30; frame_index++)
     {
-        embedded_renderer_tick(16U);
+        er_tick(16U);
         er_commit();
     }
 
@@ -1017,7 +1017,7 @@ static void test_momentum_end_fires_once(void)
 {
     printf("test_momentum_end_fires_once\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;
@@ -1026,12 +1026,12 @@ static void test_momentum_end_fires_once(void)
     ScrollRecord ended = {0};
     er_event_set(scroll_view, ER_EVENT_MOMENTUM_SCROLL_END, on_scroll_end, &ended);
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 100, 100);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 100, 100);
+    er_tick(16U);
     touch_move(100, 95);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 100, 95);
+    er_touch(0, ER_TOUCH_UP, 100, 95);
     ASSERT_EQ(ended.count, 0);
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     ASSERT_EQ(ended.count, 0);
 
     run_frames(8000U);
@@ -1042,10 +1042,10 @@ static void test_momentum_end_fires_once(void)
     ASSERT_FLOAT_NEAR(ended.last_y, offset.y, 0.001f);
 
     /* A fling into the end of the content rests there at once. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 100, 150);
-    embedded_renderer_tick(16U);
+    er_touch(0, ER_TOUCH_DOWN, 100, 150);
+    er_tick(16U);
     touch_move(100, 50);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 100, 50);
+    er_touch(0, ER_TOUCH_UP, 100, 50);
     run_frames(64U);
     ASSERT_EQ(ended.count, 2);
     ASSERT_FLOAT_NEAR(ended.last_y, 100.0f, 0.001f);
@@ -1072,7 +1072,7 @@ static void test_idle_scene_settles_after_scroll(void)
 {
     printf("test_idle_scene_settles_after_scroll\n");
     TestCtx test_context;
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     setup_backend(&test_context, &backend);
 
     ERNode *scroll_view, *first_child, *second_child, *third_child;

@@ -28,13 +28,13 @@
 
 #include "board.h"
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_scene.h"
 #include "erb_package_slots_esp32.h"
 #include "erb_runtime.h"
 #include "esp32_spi_lcd_backend.h"
 #include "fault_record.h"
 #include "native_modules.h"
-#include "native_renderer.h"
 
 #if ER_BOARD_HOTRELOAD
 #include "driver/uart.h"
@@ -60,7 +60,7 @@ static const char* TAG = "embedded-react";
 static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 
 /**
- * @brief Fonts a package may bring, one per family and size. Each takes a BitmapFont here; its glyph tables and
+ * @brief Fonts a package may bring, one per family and size. Each takes a ERBitmapFont here; its glyph tables and
  *        bitmaps stay in flash. 0 leaves the storage out.
  */
 #ifndef ER_BOARD_FONT_COUNT
@@ -68,7 +68,7 @@ static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 #endif
 
 #if ER_BOARD_FONT_COUNT > 0
-static BitmapFont s_fonts[ER_BOARD_FONT_COUNT];
+static ERBitmapFont s_fonts[ER_BOARD_FONT_COUNT];
 static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
 #endif
 
@@ -333,14 +333,14 @@ static void run_app(void)
             {
                 if (pressed)
                 {
-                    embedded_renderer_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
+                    er_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
                     touch_down = true;
                     last_touch_x = touch_x;
                     last_touch_y = touch_y;
                 }
                 else if (touch_down)
                 {
-                    embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
+                    er_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                     touch_down = false;
 #if ER_BOARD_HOTRELOAD
                     if (s_reload)
@@ -357,7 +357,7 @@ static void run_app(void)
 
         const uint32_t now = now_ms();
         const uint32_t delta_ms = now - previous_ms;
-        embedded_renderer_tick(delta_ms);
+        er_tick(delta_ms);
         erb_tick(delta_ms); /* advance the app's timers (setInterval/setTimeout); no-op if the app has none */
         previous_ms = now;
         native_modules_frame(now);

@@ -17,7 +17,7 @@
 #ifndef EMBEDDED_REACT_FONT_REGISTRY_H
 #define EMBEDDED_REACT_FONT_REGISTRY_H
 
-#include "font_bitmap.h"
+#include "er_font.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -35,16 +35,31 @@
 #define FONT_NAME_MAX 31U
 
 /*----------------------------------------------------------------------------------------------------------------------
+ - Variables: Public
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/**
+ * @brief The built-in Inter Regular font at each size this firmware builds, smallest first.
+ *
+ * A build flag per size, ERUI_FONT_INTER_8 to ERUI_FONT_INTER_48 in steps of 2, puts that size in: 1 builds
+ * it, 0 leaves it out. Only ERUI_FONT_INTER_16 is on by default.
+ */
+extern const ERBitmapFont* const er_font_inter_sizes[];
+
+/** @brief Number of sizes in er_font_inter_sizes; 0 when every one is left out. */
+extern const size_t er_font_inter_sizes_count;
+
+/*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
  * @brief Initializes the font registry, clearing all previously registered fonts.
  */
-void font_registry_init(void);
+void er_font_registry_init(void);
 
 /**
- * @brief Adds or replaces a BitmapFont in the registry under the given family name.
+ * @brief Adds or replaces a ERBitmapFont in the registry under the given family name.
  *
  * If a family with this name already exists and it already holds a size entry with the
  * same pixel_size, that entry is replaced in place (no new slot is consumed). Otherwise
@@ -52,32 +67,32 @@ void font_registry_init(void);
  * slot is allocated.
  *
  * Note: replacing a size entry only swaps the registry's pointer; it does not reclaim any
- * font-pool bytes the prior BitmapFont occupied. See font_blob_register() for how the
+ * font-pool bytes the prior ERBitmapFont occupied. See er_font_blob_register() for how the
  * blob loader reuses pool bytes on re-registration.
  *
  * @param[in] name  Null-terminated font family name (max FONT_NAME_MAX characters).
- * @param[in] font  Pointer to the BitmapFont to register.
+ * @param[in] font  Pointer to the ERBitmapFont to register.
  *
  * @return true on success, false if the registry or the family's size table is full.
  */
-bool font_registry_add(const char* name, const BitmapFont* font);
+bool er_font_registry_add(const char* name, const ERBitmapFont* font);
 
 /**
- * @brief Looks up the exact BitmapFont registered for a family name and pixel size.
+ * @brief Looks up the exact ERBitmapFont registered for a family name and pixel size.
  *
- * Unlike font_registry_get(), this performs no closest-size matching and no fallback to
+ * Unlike er_font_registry_get(), this performs no closest-size matching and no fallback to
  * the built-in font: it returns a hit only when an entry with precisely the requested
  * pixel_size exists for the named family.
  *
  * @param[in] name        Null-terminated font family name.
  * @param[in] pixel_size  Exact pixel size to match.
  *
- * @return Pointer to the matching BitmapFont, or NULL if none is registered.
+ * @return Pointer to the matching ERBitmapFont, or NULL if none is registered.
  */
-const BitmapFont* font_registry_get_exact(const char* name, uint16_t pixel_size);
+const ERBitmapFont* er_font_registry_get_exact(const char* name, uint16_t pixel_size);
 
 /**
- * @brief Retrieves the best-matching BitmapFont for a given family name and pixel size.
+ * @brief Retrieves the best-matching ERBitmapFont for a given family name and pixel size.
  *
  * If the name is NULL or empty, or no matching family is found, it falls back to the
  * built-in Inter Regular font at the closest size the firmware builds. A firmware that builds none
@@ -86,8 +101,8 @@ const BitmapFont* font_registry_get_exact(const char* name, uint16_t pixel_size)
  * @param[in] name        Null-terminated font family name, or NULL for the default.
  * @param[in] pixel_size  Desired font size in pixels (0 defaults to 16).
  *
- * @return Pointer to the closest matching BitmapFont (never NULL).
+ * @return Pointer to the closest matching ERBitmapFont (never NULL).
  */
-const BitmapFont* font_registry_get(const char* name, uint16_t pixel_size);
+const ERBitmapFont* er_font_registry_get(const char* name, uint16_t pixel_size);
 
 #endif

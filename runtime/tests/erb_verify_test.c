@@ -19,9 +19,9 @@
  * package passes, and a package that breaks one rule is rejected with that rule's reason.
  */
 
+#include "er_host.h"
 #include "erb_internal.h"
 #include "erb_package.h"
-#include "native_renderer.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -2066,7 +2066,7 @@ static void test_assets(void)
     memcpy(s_package_spec.assets + s_package_spec.assets_length, font, sizeof(font));
     s_package_spec.assets_length += sizeof(font);
     EXPECT(ERB_ERROR_TOO_BIG, "a font with no font storage");
-    static BitmapFont fonts[1];
+    static ERBitmapFont fonts[1];
     static ErAssetsStorage storage = {fonts, 1, 0};
     s_config.fonts = &storage;
     EXPECT(ERB_OK, "the same font with room for it");
@@ -2105,7 +2105,7 @@ typedef struct
 /** @brief A font that passes every check: 'A' only, one 1-bit pixel. */
 static TestFont good_font(const char* family, uint16_t pixel_size)
 {
-    return (TestFont){family, pixel_size, ERUI_FONT_FORMAT_1BIT, 'A', 'A', 1u, 1u, 0u, 1u, 0u, {0u, 0u}, 1u, 0u, NULL};
+    return (TestFont){family, pixel_size, ER_FONT_FORMAT_1BIT, 'A', 'A', 1u, 1u, 0u, 1u, 0u, {0u, 0u}, 1u, 0u, NULL};
 }
 
 static void put_u8(uint8_t value)
@@ -2234,7 +2234,7 @@ static void test_image_index(void)
 
 static void give_font_storage(void)
 {
-    static BitmapFont fonts[FONT_STORAGE_FONTS];
+    static ERBitmapFont fonts[FONT_STORAGE_FONTS];
     static ErAssetsStorage storage;
     storage = (ErAssetsStorage){fonts, FONT_STORAGE_FONTS, 0};
     s_config.fonts = &storage;
@@ -2253,10 +2253,10 @@ static void expect_font(const TestFont* font, ErbStatus status, const char* what
 static void expect_runs(const uint8_t* bytes, uint32_t byte_count, ErbStatus status, const char* what, int line)
 {
     TestFont font = good_font("f", 16u);
-    font.format = ERUI_FONT_FORMAT_4BIT;
+    font.format = ER_FONT_FORMAT_4BIT;
     font.glyph_width = 100u;
     font.glyph_height = 3u;
-    font.encoding = ERUI_GLYPH_RLE;
+    font.encoding = ER_GLYPH_RLE;
     font.bitmap = bytes;
     font.bitmap_length = byte_count;
     expect_font(&font, status, what, line);
@@ -2284,7 +2284,7 @@ static void test_glyph_runs(void)
 #undef EXPECT_RUNS
 
     TestFont font = good_font("f", 16u);
-    font.encoding = ERUI_GLYPH_RLE + 1u;
+    font.encoding = ER_GLYPH_RLE + 1u;
     expect_font(&font, ERB_ERROR_ASSETS, "a glyph encoding the engine can't draw", __LINE__);
 }
 

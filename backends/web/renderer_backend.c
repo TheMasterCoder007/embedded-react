@@ -17,9 +17,9 @@
 #include "web_backend.h"
 
 #include "er_assets.h"
+#include "er_host.h"
 #include "er_runtime.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "software_backend.h"
 
 #include <stdio.h>
@@ -366,7 +366,7 @@ void er_web_pump(int delta_ms)
 {
     er_runtime_pump(); /* drain Promises/microtasks + fire due timers before painting */
     er_commit();
-    embedded_renderer_tick(delta_ms > 0 ? (uint32_t)delta_ms : 0U);
+    er_tick(delta_ms > 0 ? (uint32_t)delta_ms : 0U);
     present();
 }
 
@@ -389,7 +389,7 @@ void er_web_touch(int phase, int x, int y)
             touch_phase = ER_TOUCH_CANCEL;
             break;
     }
-    embedded_renderer_touch(0, touch_phase, x, y);
+    er_touch(0, touch_phase, x, y);
 }
 
 EMSCRIPTEN_KEEPALIVE

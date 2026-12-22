@@ -15,7 +15,7 @@
  */
 
 // Build-time glyph-coverage check: a character the app renders but the bake has no glyph for is
-// silently substituted with '?' by the engine (font_glyph() in engine/font/font_bitmap.c), so the
+// silently substituted with '?' by the engine (er_font_glyph() in engine/font/font_bitmap.c), so the
 // only way to find out used to be looking at the device. Every bake path (build, pack, sim, hot
 // reload, AOT) runs this over the app source and warns with the `assets.config.js` line that fixes it.
 //

@@ -17,10 +17,10 @@
 #include "host_common.h"
 
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_scene.h"
 #include "esp32_lcd_backend.h"
 #include "fault_record.h"
-#include "native_renderer.h"
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -89,7 +89,7 @@ void show_reset_fault(bool touch)
 /* The engine never creates threads — this example provides render worker 1 as a FreeRTOS task
  * pinned to core 1 (the main/render task is pinned to core 0 by ESP-IDF's default main-task
  * affinity, so xPortGetCoreID doubles as the worker id). The engine forks each commit's render
- * into horizontal slices across both cores; see EmbeddedRenderWorkers in native_renderer.h. */
+ * into horizontal slices across both cores; see ERWorkers in er_host.h. */
 static TaskHandle_t s_render_worker;
 static SemaphoreHandle_t s_render_worker_done;
 
@@ -140,7 +140,7 @@ static int render_worker_id(void)
 
 void install_render_workers(void)
 {
-    static const EmbeddedRenderWorkers workers = {
+    static const ERWorkers workers = {
         .count = RENDER_WORKER_COUNT,
         .dispatch = render_worker_dispatch,
         .sync = render_worker_sync,
@@ -170,7 +170,7 @@ void install_render_workers(void)
         s_render_worker_largest_block = heap_caps_get_largest_free_block(RENDER_WORKER_STACK_CAPS);
         return;
     }
-    embedded_renderer_set_workers(&workers);
+    er_set_workers(&workers);
     s_render_worker_started = true;
 }
 

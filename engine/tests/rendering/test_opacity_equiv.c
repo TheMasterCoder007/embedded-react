@@ -26,8 +26,8 @@
  * The incremental frame and a full repaint of the same state disagreed from then on.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -521,8 +521,8 @@ int main(void)
 {
     static uint32_t framebuffer[FUZZ_SCREEN * FUZZ_SCREEN];
     TestCtx test_context = {framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     if (test_overflowing_child(&test_context) != EXIT_SUCCESS)
         return EXIT_FAILURE;

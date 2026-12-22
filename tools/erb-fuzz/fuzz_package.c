@@ -28,9 +28,9 @@
 
 #include "er_container.h"
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_scene.h"
 #include "erb_internal.h"
-#include "native_renderer.h"
 #include "software_backend.h"
 
 #include <stdio.h>
@@ -333,7 +333,7 @@ static const ErbNative s_natives[] = {
     {"motion.tilt", 1, "v:{x:i,y:i}", NULL},
 };
 
-static BitmapFont s_fonts[FONT_SLOTS];
+static ERBitmapFont s_fonts[FONT_SLOTS];
 
 /** @brief Reads a log line through, so one that runs off its string shows. */
 static void log_line(const char* line, void* context)
@@ -346,7 +346,7 @@ static void log_line(const char* line, void* context)
 /** @brief One frame, as a firmware's display loop runs it. */
 static void frame(uint32_t elapsed_ms)
 {
-    embedded_renderer_tick(elapsed_ms);
+    er_tick(elapsed_ms);
     erb_tick(elapsed_ms);
     er_commit();
 }
@@ -394,25 +394,25 @@ static void step(Run* run, uint8_t operation, uint8_t first_argument, uint8_t se
             frame((uint32_t)first_argument * LONG_FRAME_UNIT_MS);
             break;
         case OPERATION_TOUCH_DOWN:
-            embedded_renderer_touch(TOUCH_FINGER, ER_TOUCH_DOWN, x, y);
+            er_touch(TOUCH_FINGER, ER_TOUCH_DOWN, x, y);
             frame(FRAME_MS);
             break;
         case OPERATION_TOUCH_MOVE:
-            embedded_renderer_touch(TOUCH_FINGER, ER_TOUCH_MOVE, x, y);
+            er_touch(TOUCH_FINGER, ER_TOUCH_MOVE, x, y);
             frame(FRAME_MS);
             break;
         case OPERATION_TOUCH_UP:
-            embedded_renderer_touch(TOUCH_FINGER, ER_TOUCH_UP, x, y);
+            er_touch(TOUCH_FINGER, ER_TOUCH_UP, x, y);
             frame(FRAME_MS);
             break;
         case OPERATION_TOUCH_CANCEL:
-            embedded_renderer_touch(TOUCH_FINGER, ER_TOUCH_CANCEL, x, y);
+            er_touch(TOUCH_FINGER, ER_TOUCH_CANCEL, x, y);
             frame(FRAME_MS);
             break;
         case OPERATION_KEY:
         {
             const char text[2] = {(char)(second_argument & ASCII_MASK), '\0'};
-            embedded_renderer_key(first_argument, first_argument ? NULL : text);
+            er_key(first_argument, first_argument ? NULL : text);
             break;
         }
         case OPERATION_INPUT_INT:

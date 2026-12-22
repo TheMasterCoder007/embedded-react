@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Turns a glyph's coverage into the bytes the engine draws from (engine/include/font_bitmap.h).
+// Turns a glyph's coverage into the bytes the engine draws from (engine/include/er_font.h).
 //
 // A raw glyph is its pixels, packed row by row, each row padded to a whole byte:
 //   bpp 1 → 1 bit/px, MSB = leftmost, set when coverage >= 128
@@ -31,7 +31,7 @@
 //   111nnnnn nnnnnnnn    n+1 solid pixels
 // Rows are stored in order. A row the same as the one above it has that row's offset and no bytes.
 
-/** How a glyph's bytes are stored: GlyphInfo's encoding (ERUI_GLYPH_RAW, ERUI_GLYPH_RLE). */
+/** How a glyph's bytes are stored: ERGlyphInfo's encoding (ER_GLYPH_RAW, ER_GLYPH_RLE). */
 export const GLYPH_RAW = 0;
 export const GLYPH_RLE = 1;
 

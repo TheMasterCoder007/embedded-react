@@ -43,7 +43,7 @@ const ERDebugPool er_debug_image_pool = ER_DEBUG_POOL(s_entries, ERUI_MAX_IMAGE_
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-void image_registry_init(void)
+void er_image_registry_init(void)
 {
     memset(s_entries, 0, sizeof(s_entries));
 }
@@ -139,18 +139,18 @@ store_entry(const char* name, const void* pixels, int width, int height, ERImage
     return true;
 }
 
-bool image_registry_store(const char* name, const void* pixels, int width, int height, ERImageFormat format)
+bool er_image_registry_store(const char* name, const void* pixels, int width, int height, ERImageFormat format)
 {
     return store_entry(name, pixels, width, height, format, NULL);
 }
 
-bool image_registry_store_known(
+bool er_image_registry_store_known(
     const char* name, const void* pixels, int width, int height, ERImageFormat format, bool opaque)
 {
     return store_entry(name, pixels, width, height, format, &opaque);
 }
 
-bool image_registry_remove(const char* name)
+bool er_image_registry_remove(const char* name)
 {
     ImageEntry* entry = name ? find_entry(name) : NULL;
     if (!entry)
@@ -159,7 +159,7 @@ bool image_registry_remove(const char* name)
     return true;
 }
 
-unsigned image_registry_in_use(void)
+unsigned er_image_registry_in_use(void)
 {
     unsigned in_use_count = 0U;
     for (int entry_index = 0; entry_index < (int)ERUI_MAX_IMAGE_REGISTRY; entry_index++)
@@ -168,7 +168,7 @@ unsigned image_registry_in_use(void)
     return in_use_count;
 }
 
-const ImageEntry* image_registry_get(const char* name)
+const ImageEntry* er_image_registry_get(const char* name)
 {
     if (!name || name[0] == '\0')
         return NULL;

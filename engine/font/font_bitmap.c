@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "font_bitmap.h"
+#include "er_font.h"
 
 /** @brief Drawn for a codepoint the font has no glyph for, when the font has this one. */
 #define FONT_FALLBACK_CODEPOINT ((uint32_t)'?')
@@ -24,7 +24,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * @brief Finds where one row of an ERUI_GLYPH_RLE glyph ends.
+ * @brief Finds where one row of an ER_GLYPH_RLE glyph ends.
  *
  * @param[in] bytes        The glyph's bytes.
  * @param[in] byte_count   Bytes from the glyph's first to the end of the font's bitmap.
@@ -44,27 +44,27 @@ glyph_row_end(const uint8_t* bytes, uint32_t byte_count, uint32_t row_start, uin
         if (next >= byte_count)
             return 0U;
         const uint8_t control = bytes[next++];
-        const uint32_t kind = control & ERUI_GLYPH_TOKEN_KIND_MASK;
-        uint32_t length = (control & ERUI_GLYPH_TOKEN_LENGTH_MASK) + 1U;
+        const uint32_t kind = control & ER_GLYPH_TOKEN_KIND_MASK;
+        uint32_t length = (control & ER_GLYPH_TOKEN_LENGTH_MASK) + 1U;
         uint32_t extra_bytes = 0U;
-        if (kind == ERUI_GLYPH_TOKEN_PIXELS)
-            extra_bytes = font_row_bytes(format, length);
-        else if (kind == ERUI_GLYPH_TOKEN_LONG)
+        if (kind == ER_GLYPH_TOKEN_PIXELS)
+            extra_bytes = er_font_row_bytes(format, length);
+        else if (kind == ER_GLYPH_TOKEN_LONG)
             extra_bytes = 1U;
         if (extra_bytes > byte_count - next)
             return 0U;
-        if (kind == ERUI_GLYPH_TOKEN_LONG)
-            length = (((control & ERUI_GLYPH_TOKEN_LONG_LENGTH_MASK) << 8) | bytes[next]) + 1U;
+        if (kind == ER_GLYPH_TOKEN_LONG)
+            length = (((control & ER_GLYPH_TOKEN_LONG_LENGTH_MASK) << 8) | bytes[next]) + 1U;
         next += extra_bytes;
         column += length;
     }
     return column == glyph_width ? next : 0U;
 }
 
-/** @brief True when an ERUI_GLYPH_RLE glyph's rows are well formed and lie in its @p byte_count bytes. */
-static bool glyph_runs_fit(const GlyphInfo* glyph, uint8_t format, const uint8_t* bytes, uint32_t byte_count)
+/** @brief True when an ER_GLYPH_RLE glyph's rows are well formed and lie in its @p byte_count bytes. */
+static bool glyph_runs_fit(const ERGlyphInfo* glyph, uint8_t format, const uint8_t* bytes, uint32_t byte_count)
 {
-    const uint32_t table_bytes = (uint32_t)glyph->height * ERUI_GLYPH_ROW_OFFSET_BYTES;
+    const uint32_t table_bytes = (uint32_t)glyph->height * ER_GLYPH_ROW_OFFSET_BYTES;
     if (table_bytes > byte_count)
         return false;
     /* A row follows the one above or repeats it, so no byte is read twice however the offsets are set. */
@@ -72,7 +72,7 @@ static bool glyph_runs_fit(const GlyphInfo* glyph, uint8_t format, const uint8_t
     uint32_t row_end = table_bytes;
     for (uint32_t row = 0; row < glyph->height; row++)
     {
-        const uint8_t* entry = bytes + row * ERUI_GLYPH_ROW_OFFSET_BYTES;
+        const uint8_t* entry = bytes + row * ER_GLYPH_ROW_OFFSET_BYTES;
         const uint32_t offset = (uint32_t)entry[0] | ((uint32_t)entry[1] << 8);
         if (row > 0U && offset == row_start)
             continue;
@@ -90,7 +90,7 @@ static bool glyph_runs_fit(const GlyphInfo* glyph, uint8_t format, const uint8_t
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-const GlyphInfo* font_glyph(const BitmapFont* font, uint32_t codepoint)
+const ERGlyphInfo* er_font_glyph(const ERBitmapFont* font, uint32_t codepoint)
 {
     if (codepoint >= font->first && codepoint <= font->last)
         return &font->glyphs[codepoint - font->first];
@@ -117,24 +117,24 @@ const GlyphInfo* font_glyph(const BitmapFont* font, uint32_t codepoint)
     return &font->glyphs[0];
 }
 
-uint32_t font_row_bytes(uint8_t format, uint32_t width)
+uint32_t er_font_row_bytes(uint8_t format, uint32_t width)
 {
     switch (format)
     {
-        case ERUI_FONT_FORMAT_1BIT:
+        case ER_FONT_FORMAT_1BIT:
             return (width + 7U) / 8U;
-        case ERUI_FONT_FORMAT_2BIT:
+        case ER_FONT_FORMAT_2BIT:
             return (width + 3U) / 4U;
-        case ERUI_FONT_FORMAT_4BIT:
+        case ER_FONT_FORMAT_4BIT:
             return (width + 1U) / 2U;
-        case ERUI_FONT_FORMAT_8BIT:
+        case ER_FONT_FORMAT_8BIT:
             return width;
         default:
             return 0U;
     }
 }
 
-bool font_glyph_fits(const GlyphInfo* glyph, uint8_t format, const uint8_t* bitmap, uint32_t bitmap_length)
+bool er_font_glyph_fits(const ERGlyphInfo* glyph, uint8_t format, const uint8_t* bitmap, uint32_t bitmap_length)
 {
     if (glyph->width == 0U || glyph->height == 0U)
         return true; /* nothing drawn */
@@ -143,10 +143,10 @@ bool font_glyph_fits(const GlyphInfo* glyph, uint8_t format, const uint8_t* bitm
     const uint32_t byte_count = bitmap_length - glyph->bitmap_offset;
     switch (glyph->encoding)
     {
-        case ERUI_GLYPH_RAW:
+        case ER_GLYPH_RAW:
             /* At most a byte a pixel, so two 16-bit sizes can't overflow. */
-            return font_row_bytes(format, glyph->width) * glyph->height <= byte_count;
-        case ERUI_GLYPH_RLE:
+            return er_font_row_bytes(format, glyph->width) * glyph->height <= byte_count;
+        case ER_GLYPH_RLE:
             return glyph_runs_fit(glyph, format, bitmap + glyph->bitmap_offset, byte_count);
         default:
             return false;

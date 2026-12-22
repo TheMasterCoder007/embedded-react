@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "text_renderer.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -235,8 +235,8 @@ int main(void)
     /* Smoke: er_commit with no root must not crash. */
     er_commit();
 
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     static const char* k_long = "This is a long string that must wrap across multiple lines when constrained";
 
@@ -656,7 +656,7 @@ int main(void)
         const uint32_t passes_before_animation = er_layout_pass_count();
         for (int frame_index = 0; frame_index < 5; frame_index++)
         {
-            embedded_renderer_tick(16U); /* advances the animation */
+            er_tick(16U); /* advances the animation */
             er_commit();
         }
         if (er_layout_pass_count() != passes_before_animation)

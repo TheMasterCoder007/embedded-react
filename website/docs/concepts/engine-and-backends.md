@@ -71,11 +71,11 @@ live.
 
 ### The interface
 
-A backend fills in `EmbeddedRenderBackend` from `native_renderer.h`: five callbacks plus an
+A backend fills in `ERBackend` from `er_host.h`: five callbacks plus an
 opaque context pointer.
 
 ```c
-#include "native_renderer.h"
+#include "er_host.h"
 
 static void fill (uint32_t argb, int x, int y, int w, int h, void *ctx) { /* solid rectangle */ }
 static void copy (const void *src, int stride, int x, int y, int w, int h, void *ctx) { /* premultiplied pixels, source-over */ }
@@ -84,8 +84,8 @@ static void wait_fn(void *ctx) { /* block until the panel has taken the last fra
 static void on_frame(void *ctx) { /* a frame is ready; may be NULL */ }
 
 void my_backend_init(void) {
-    static const EmbeddedRenderBackend b = {fill, copy, blend, wait_fn, on_frame, NULL};
-    embedded_renderer_set_backend(&b);
+    static const ERBackend b = {fill, copy, blend, wait_fn, on_frame, NULL};
+    er_set_backend(&b);
 }
 ```
 

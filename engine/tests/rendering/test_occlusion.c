@@ -35,8 +35,8 @@
  * "must still paint" and "must look identical" check has to hold with the cull compiled out too.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint */
 
 #include <stdint.h>
@@ -906,8 +906,8 @@ static int check_pages_that_do_not_cover(void)
 
 int main(void)
 {
-    static const EmbeddedRenderBackend k_backend = {.fill_rect = fb_fill, .copy_rect = fb_copy, .blend_rect = fb_blend};
-    embedded_renderer_set_backend(&k_backend);
+    static const ERBackend k_backend = {.fill_rect = fb_fill, .copy_rect = fb_copy, .blend_rect = fb_blend};
+    er_set_backend(&k_backend);
 
     int (*const cases[])(void) = {
         check_opaque_cover_culls,

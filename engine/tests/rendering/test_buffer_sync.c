@@ -15,7 +15,7 @@
  */
 
 /*
- * Page-flipped buffers brought up to date by a copy: EmbeddedRenderBackend.buffer_sync.
+ * Page-flipped buffers brought up to date by a copy: ERBackend.buffer_sync.
  *
  * A software backend draws into two or three buffers. One script of changes runs three ways:
  *   - one buffer, fully repainted at every step: the reference picture of each step,
@@ -27,8 +27,8 @@
  * and paints nothing, and the next change renders only its own damage.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 
 #include <stdint.h>
@@ -410,7 +410,7 @@ static bool buffer_matches_reference(const uint32_t* buffer, Step step)
 /** @brief Starts a run on a clean engine with every buffer holding junk. */
 static void begin_run(int buffer_count, bool with_sync)
 {
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = fill_rect;
     backend.copy_rect = copy_rect;
@@ -421,7 +421,7 @@ static void begin_run(int buffer_count, bool with_sync)
     er_set_display_rotation(ER_ROTATION_0, PANEL_WIDTH, PANEL_HEIGHT);
     s_logical_width = PANEL_WIDTH;
     s_logical_height = PANEL_HEIGHT;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     er_set_display_buffer_count(buffer_count);
 
     fill_buffers_with_junk();

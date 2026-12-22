@@ -19,9 +19,9 @@
  * last paint left under a clean parent.
  */
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -99,9 +99,9 @@ static void animate(ERNode* node, ERAnimationProp prop, float from, float to)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = noop_fill;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     ERNode* root = er_node_create(ER_NODE_VIEW);
     ERProps root_props = props_default();
@@ -124,7 +124,7 @@ int main(void)
     /* Both boxes change. The paint is clipped to the visible one, so the other stays dirty under a clean root. */
     animate(visible_box, ER_PROP_TRANSLATE_X, 0.0f, SLIDE_DISTANCE);
     animate(off_screen_box, ER_PROP_OPACITY, 1.0f, FADE_OPACITY);
-    embedded_renderer_tick(FRAME_MS);
+    er_tick(FRAME_MS);
     er_commit();
     if (visible_box->dirty || root->dirty)
         return fail("the painted nodes were not cleared");

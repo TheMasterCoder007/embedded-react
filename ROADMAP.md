@@ -143,7 +143,7 @@ highest-impact first.
 - **Cache blurred shadow buffers** keyed on geometry (shadows are fully re-blurred every
   repaint).
 - **Cache scaled images** instead of re-sampling every repaint.
-- **Resolve `BitmapFont*` once** when text props are set and cache on the node, instead
+- **Resolve `ERBitmapFont*` once** when text props are set and cache on the node, instead
   of a registry lookup per text op.
 - **Batch anti-aliased corner blits** into a per-row buffer, one `copy`/`blend` per row,
   instead of per-pixel / per-span.
