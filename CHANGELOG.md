@@ -18,12 +18,14 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 ### Changed
 
 - The ESP32-P4 example's package slots grow from 4 MB to 13.9 MB each. Flash the whole firmware again to use them.
-- The asset pack, font blob and package formats changed to hold large glyphs, so firmware and apps need rebuilding
-  together.
+- Fonts are stored compressed: Inter at 250 px takes 149 KB instead of 867 KB, and large text draws faster.
+- The asset pack, font blob and package formats changed to hold large and compressed glyphs, so firmware and apps need
+  rebuilding together.
 
 ### Fixed
 
 - `embedded-react flash` no longer leaves the ESP32-P4 hung after writing a package.
+- `er_font_load()` refuses a damaged font instead of reading past it when text is drawn.
 
 ## [0.31.0] - 2026-12-21
 ### Changed

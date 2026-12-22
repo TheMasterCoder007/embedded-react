@@ -17,6 +17,7 @@
 #ifndef EMBEDDED_REACT_FONT_BITMAP_H
 #define EMBEDDED_REACT_FONT_BITMAP_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -36,6 +37,37 @@
 /** @brief BitmapFont format: 8-bit grayscale glyph bitmaps (1 byte per pixel). */
 #define ERUI_FONT_FORMAT_8BIT 8
 
+/** @brief GlyphInfo encoding: the glyph's pixels, row by row, each row padded to a whole byte. */
+#define ERUI_GLYPH_RAW 0
+
+/**
+ * @brief GlyphInfo encoding: runs.
+ *
+ * A little-endian uint16_t per row, its offset from the glyph's first byte, then the rows. They are stored in
+ * order, and a row the same as the one above it has that row's offset and no bytes. A row is tokens whose
+ * lengths add up to the glyph's width. A token's top two bits are its kind and the rest its length less one:
+ *
+ *   00nnnnnn             empty pixels
+ *   01nnnnnn             solid pixels
+ *   10nnnnnn pixels      pixels packed as in a raw row, padded to a whole byte
+ *   110nnnnn nnnnnnnn    a long run of empty pixels
+ *   111nnnnn nnnnnnnn    a long run of solid pixels
+ */
+#define ERUI_GLYPH_RLE 1
+
+/** @brief Bytes one row offset of an ERUI_GLYPH_RLE glyph takes. */
+#define ERUI_GLYPH_ROW_OFFSET_BYTES 2
+
+/* The fields of an ERUI_GLYPH_RLE token's first byte. */
+#define ERUI_GLYPH_TOKEN_KIND_MASK 0xC0U
+#define ERUI_GLYPH_TOKEN_EMPTY 0x00U
+#define ERUI_GLYPH_TOKEN_SOLID 0x40U
+#define ERUI_GLYPH_TOKEN_PIXELS 0x80U
+#define ERUI_GLYPH_TOKEN_LONG 0xC0U
+#define ERUI_GLYPH_TOKEN_LENGTH_MASK 0x3FU
+#define ERUI_GLYPH_TOKEN_LONG_SOLID 0x20U       /**< Set in a long run of solid pixels. */
+#define ERUI_GLYPH_TOKEN_LONG_LENGTH_MASK 0x1FU /**< The length's high bits; the next byte is the low ones. */
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Types
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -53,7 +85,7 @@ typedef struct
     int16_t x_offset;       /**< Horizontal bearing from the cursor origin to the glyph's left edge. */
     int16_t y_offset;       /**< Distance from the top of the line box to the glyph's top edge. */
     uint16_t advance;       /**< Cursor advance in pixels after drawing this glyph. */
-    uint16_t reserved;      /**< Always 0. */
+    uint16_t encoding;      /**< How the bitmap is stored: ERUI_GLYPH_RAW or ERUI_GLYPH_RLE. */
 } GlyphInfo;
 
 /**
@@ -75,11 +107,12 @@ typedef struct
  * The format field stores the bits-per-pixel of the bitmap data (ERUI_FONT_FORMAT_*
  * constants): 1 (packed 1-bit, MSB-first), 2 (2-bit grayscale, 4px/byte),
  * 4 (4-bit grayscale, 2px/byte), or 8 (8-bit grayscale, 1 byte/pixel).
+ * Each glyph's encoding says whether its pixels are stored raw or as runs.
  * A value of 0 is treated as 1-bit for backward compatibility.
  */
 typedef struct
 {
-    const uint8_t* bitmap;    /**< Font bitmap data; layout determined by format. */
+    const uint8_t* bitmap;    /**< Font bitmap data; layout determined by format and each glyph's encoding. */
     const GlyphInfo* glyphs;  /**< Dense glyph array for codepoints [first, last]. */
     const ExtraGlyph* extras; /**< Sorted sparse glyph array for out-of-range codepoints. */
     uint16_t extras_count;    /**< Number of entries in the extra array. */
@@ -117,5 +150,29 @@ extern const size_t g_inter_sizes_count;
  * @return Pointer to the matching GlyphInfo (never NULL for a valid font).
  */
 const GlyphInfo* font_glyph(const BitmapFont* font, uint32_t codepoint);
+
+/**
+ * @brief Returns the bytes one raw row of a glyph takes.
+ *
+ * @param[in] format  Bits per pixel (ERUI_FONT_FORMAT_* constants).
+ * @param[in] width   Pixels in the row.
+ *
+ * @return The row's bytes, or 0 for a format the engine can't draw.
+ */
+uint32_t font_row_bytes(uint8_t format, uint32_t width);
+
+/**
+ * @brief Checks that a glyph from outside the firmware can be drawn without reading past its font's bitmap.
+ *
+ * The renderer trusts a glyph's bytes, so a loader calls this on every glyph before it registers a font.
+ *
+ * @param[in] glyph          Glyph to check.
+ * @param[in] format         Bits per pixel (ERUI_FONT_FORMAT_* constants), one the engine can draw.
+ * @param[in] bitmap         The font's bitmap.
+ * @param[in] bitmap_length  Bytes in the bitmap.
+ *
+ * @return true when the glyph's encoding is known, its bytes lie inside the bitmap, and its runs are well formed.
+ */
+bool font_glyph_fits(const GlyphInfo* glyph, uint8_t format, const uint8_t* bitmap, uint32_t bitmap_length);
 
 #endif

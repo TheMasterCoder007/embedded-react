@@ -478,8 +478,10 @@ engine's on-screen keyboard, a copy of a package's keyboard layout. They are par
 footprint, not the package's.
 
 A font's glyph tables and bitmaps are read from the pack in place: a glyph record in the pack is the
-engine's `GlyphInfo`, byte for byte (16 bytes since pack version 4), on a 4-byte boundary. Only the `BitmapFont` that points at them
-needs RAM, one per family and size. `er_assets_load_pack()` takes those from `calloc`, and the Flow B
+engine's `GlyphInfo`, byte for byte (16 bytes since pack version 4), on a 4-byte boundary. Since pack version 5 it
+says whether the glyph's bitmap is plain pixels or runs (`ERUI_GLYPH_RLE` in `font_bitmap.h`), which the engine draws
+from a row at a time without unpacking the glyph. The loader checks every row of runs. Only the `BitmapFont` that
+points at the tables needs RAM, one per family and size. `er_assets_load_pack()` takes those from `calloc`, and the Flow B
 runtime has no heap, so it uses a variant that takes them from an array the firmware sizes
 (`ErbConfig::fonts`). The heap path lives in its own file (`er_assets_heap.c`), so a Flow B firmware
 never links the allocator. The struct holds pointers, so it can't live in the arena.

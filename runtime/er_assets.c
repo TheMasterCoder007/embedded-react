@@ -41,7 +41,7 @@
 #endif
 
 /* The pack's glyph records are these structs: see emit-pack.mts. */
-_Static_assert(sizeof(GlyphInfo) == 16 && offsetof(GlyphInfo, width) == 4 && offsetof(GlyphInfo, advance) == 12,
+_Static_assert(sizeof(GlyphInfo) == 16 && offsetof(GlyphInfo, width) == 4 && offsetof(GlyphInfo, encoding) == 14,
                "GlyphInfo changed: change the pack's glyph record with it");
 _Static_assert(sizeof(ExtraGlyph) == 20 && offsetof(ExtraGlyph, info) == 4,
                "ExtraGlyph changed: change the pack's extra-glyph record with it");
@@ -141,43 +141,13 @@ static void rd_align(Cur* cursor, const uint8_t* source)
 #define PACK_MAGIC_SIZE 4
 
 /** @brief The one version read: glyph tables in the engine's own layout, on a 4-byte boundary. */
-#define PACK_VERSION 4u
+#define PACK_VERSION 5u
 
 /** @brief An image's pixel format, and its bytes per pixel. */
 #define PIXEL_FORMAT_ARGB8888 0u
 #define PIXEL_FORMAT_RGB565 1u
 #define ARGB8888_BYTES 4u
 #define RGB565_BYTES 2u
-
-/** @brief Bytes one row of a glyph's bitmap takes in a font of @p format, or 0 for a format the engine can't draw. */
-static uint32_t glyph_row_bytes(uint8_t format, uint32_t width)
-{
-    switch (format)
-    {
-        case ERUI_FONT_FORMAT_1BIT:
-            return (width + 7u) / 8u;
-        case ERUI_FONT_FORMAT_2BIT:
-            return (width + 3u) / 4u;
-        case ERUI_FONT_FORMAT_4BIT:
-            return (width + 1u) / 2u;
-        case ERUI_FONT_FORMAT_8BIT:
-            return width;
-        default:
-            return 0u;
-    }
-}
-
-/** @brief True when a glyph's bitmap lies inside its font's bitmap of @p bitmap_length bytes. */
-static bool glyph_fits(const GlyphInfo* glyph, uint8_t format, uint32_t bitmap_length)
-{
-    if (glyph->width == 0u || glyph->height == 0u)
-    {
-        return true; /* nothing drawn */
-    }
-    /* At most a byte a pixel, so two 16-bit sizes can't overflow. */
-    const uint32_t bytes = glyph_row_bytes(format, glyph->width) * glyph->height;
-    return glyph->bitmap_offset <= bitmap_length && bytes <= bitmap_length - glyph->bitmap_offset;
-}
 
 /** @brief The part of a family name the font registry compares: up to a NUL, at most ER_FONT_FAMILY_MAX bytes. */
 static uint8_t family_name_length(const uint8_t* name, uint16_t length)
@@ -307,7 +277,7 @@ bool er_assets_walk(const uint8_t* source, size_t length, ErAssetsWalk* walk)
         }
         /* The engine draws only these formats, indexes glyphs[codepoint - first] for the whole range, and
          * falls back to glyphs[0]. */
-        if (glyph_row_bytes(header.format, 1u) == 0u || header.first > header.last
+        if (font_row_bytes(header.format, 1u) == 0u || header.first > header.last
             || glyph_count != (uint32_t)header.last - header.first + 1u)
         {
             return false;
@@ -334,14 +304,14 @@ bool er_assets_walk(const uint8_t* source, size_t length, ErAssetsWalk* walk)
         {
             GlyphInfo glyph;
             memcpy(&glyph, tables + (size_t)glyph_index * sizeof(glyph), sizeof(glyph));
-            drawable = glyph_fits(&glyph, header.format, bitmap_length);
+            drawable = font_glyph_fits(&glyph, header.format, bitmap, bitmap_length);
         }
         for (uint16_t extra_index = 0; extra_index < extras_count && drawable; extra_index++)
         {
             /* Extras are binary searched, so their codepoints must climb. */
             ExtraGlyph extra;
             memcpy(&extra, extra_tables + (size_t)extra_index * sizeof(extra), sizeof(extra));
-            drawable = glyph_fits(&extra.info, header.format, bitmap_length)
+            drawable = font_glyph_fits(&extra.info, header.format, bitmap, bitmap_length)
                        && (extra_index == 0u || extra.codepoint > previous_codepoint);
             previous_codepoint = extra.codepoint;
         }
