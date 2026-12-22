@@ -184,5 +184,4 @@ yours. For a backend, the useful checks are: a solid `fill_rect` of the whole sc
 (byte order and inversion), a `copy_rect` of a baked image (stride and format), text and a
 translucent `blend_rect` over a color (premultiplied maths), and a dirty-rect flush of a
 one-pixel-wide change at each screen edge (the inclusive/exclusive convention). Then compile the engine and your host with
-the C define `ERUI_PERF_OVERLAY=1` (not a CMake option of the engine's; it turns on `ERUI_PERF_STATS`
-too), mark the present phase, and the perf overlay shows what present costs per frame.
+`ERUI_PERF_OVERLAY=1` (it turns on `ERUI_PERF_STATS` too), mark the present phase, and the perf overlay shows what present costs per frame.

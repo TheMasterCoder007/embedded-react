@@ -18,11 +18,10 @@ idf_component_register(
 # ER_BACKEND_SWAP_BGR: this CYD's ST7789 displays a stored RGB565 word as BGR(byteswap(word)) — it wants
 # the two color bytes swapped AND red/blue in BGR order. Verified on-device (without it, gray renders
 # pastel-green and blue renders pink). A panel-specific quirk, so it lives here, not in the engine.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BACKEND_BANDED=1 ER_BACKEND_BANDED_ROWS=40 ER_BACKEND_SWAP_BGR=1)
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_flags(${COMPONENT_LIB} PRIVATE ER_BACKEND_BANDED=1 ER_BACKEND_BANDED_ROWS=40 ER_BACKEND_SWAP_BGR=1
+    ER_BACKEND_FB8 ER_BACKEND_BOUNCE_ROWS)
 
 # Ordered dither where ARGB8888 is reduced to RGB565, so a slow colour change shows no steps: 1 = on,
 # 0 = off (default). Build with -DER_BACKEND_DITHER=1 to compare.
-if(NOT DEFINED ER_BACKEND_DITHER)
-    set(ER_BACKEND_DITHER 0)
-endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BACKEND_DITHER=${ER_BACKEND_DITHER})
+er_flags(${COMPONENT_LIB} PRIVATE ER_BACKEND_DITHER=0)

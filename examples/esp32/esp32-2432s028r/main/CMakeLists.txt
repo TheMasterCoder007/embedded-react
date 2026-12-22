@@ -20,6 +20,8 @@ option(ER_BOARD_HOTRELOAD "Enable on-device hot reload over the UART (dev only)"
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${ER_BOARD_HOTRELOAD}>)
 
 # A forced panic 5 s after boot, to check the error screen on hardware (see main.c): -DER_BOARD_CRASH_TEST=1.
-if(DEFINED ER_BOARD_CRASH_TEST)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_CRASH_TEST=${ER_BOARD_CRASH_TEST})
-endif()
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_CRASH_TEST)
+
+# The Flow B arena and font table: the defaults are in main.c.
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_ARENA_BYTES ER_BOARD_FONT_COUNT)

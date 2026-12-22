@@ -50,7 +50,8 @@ idf_component_register(
 
 # Feature flags, the MCU_PSRAM profile (engine/include/er_pools.h) and the pools this board's 1024x600 panel
 # sizes past it — PUBLIC so dependents (bridge, main) agree on struct layout.
-target_compile_definitions(${COMPONENT_LIB} PUBLIC
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_engine_flags(${COMPONENT_LIB}
         ERUI_SHADOWS=1
         ERUI_BORDER_AA=1
         ERUI_3D_TRANSFORMS=1
@@ -58,8 +59,8 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
         ERUI_GRADIENT=1
         ERUI_GRADIENT_RADIAL=1
         ERUI_GRADIENT_CONIC=1
-        ERUI_TRANSFORMS_FULL=1
-        ERUI_PROFILE_MCU_PSRAM=1
+        ERUI_TRANSFORMS=FULL
+        ERUI_PROFILE=MCU_PSRAM
         ERUI_MAX_NODES=1024
         ERUI_RENDER_WORKERS=2
         ERUI_SCRATCH_WIDTH=1024
@@ -69,38 +70,24 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
         ERUI_FADE_CACHE_HEIGHT=600
         ERUI_MAX_IMAGE_ROW_PIXELS=1024
         ERUI_ONSCREEN_KEYBOARD=1
-)
 
-# Vector (SVG) pools — PRIVATE (internal to vector.c / vector_store.c; no public struct impact).
-
-# NOTE: the per-node STORAGE caps (ERUI_MAX_VECTOR_TAPE / _PAINTS_MAX / _GRADS_MAX) are NOT in this list,
-# and if you add them they must go in the PUBLIC block above:
-#
-# The per-node op-tape STORAGE pool (vector_store.o) is mapped to PSRAM by linker_psram.lf, so
-# ERUI_MAX_VECTOR_NODES can be raised well past the profile's 8 — handy for icon- or vector-heavy
-# screens. The hot rasterize scratch (vector.o) stays in internal DRAM, so its caps
-# (MAX_PTS / MAX_EDGES / MAX_ROW) keep the profile's sizes. The profile turns the edge cache on.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE
-        ERUI_MAX_VECTOR_NODES=50   # storage lives in PSRAM (see linker_psram.lf); raise as needed for many <Svg> nodes
+        # Vector (SVG) pools. The per-node op-tape storage pool (vector_store.o) is mapped to PSRAM by
+        # linker_psram.lf, so ERUI_MAX_VECTOR_NODES can be raised well past the profile's 8. The hot rasterize
+        # scratch (vector.o) stays in internal DRAM, so its caps keep the profile's sizes.
+        ERUI_MAX_VECTOR_NODES=50
         ERUI_VECTOR_CACHE_NODES=2
-        # ER_PROF=1                # uncomment for on-device compositor phase profiling (prints ERPROF lines)
-)
 
-# The built-in font sizes the demos and the starter use, beside 16 px, which is on by default.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE
+        # The built-in font sizes the demos and the starter use, beside 16 px, which is on by default.
         ERUI_FONT_INTER_10=1
         ERUI_FONT_INTER_12=1
         ERUI_FONT_INTER_20=1
         ERUI_FONT_INTER_24=1
         ERUI_FONT_INTER_32=1
         ERUI_FONT_INTER_48=1
-)
 
-# Performance overlay (FPS/CPU/memory, bottom-right)
-if (NOT DEFINED ERUI_PERF_OVERLAY)
-    set(ERUI_PERF_OVERLAY 0)
-endif ()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ERUI_PERF_OVERLAY=${ERUI_PERF_OVERLAY})
+        # Performance overlay (FPS/CPU/memory, bottom-right)
+        ERUI_PERF_OVERLAY=0
+)
 
 # Engine frame instrumentation (perf_stats.c + the compositor's layout/raster marks)
 if (NOT DEFINED ER_BOARD_PERF_DETAIL)

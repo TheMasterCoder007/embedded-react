@@ -55,33 +55,27 @@ idf_component_register(
 # fault_record.c's panic handler runs ahead of ESP-IDF's, which it then calls.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
 
-# The on-screen performance overlay (FPS / CPU / free memory), on unless built with
-# `idf.py -DERUI_PERF_OVERLAY=0`. main.c gates its host-side metric gathering on ERUI_PERF_OVERLAY; the
-# engine component reads the same switch so the renderer draws the panel.
-if(NOT DEFINED ERUI_PERF_OVERLAY)
-    set(ERUI_PERF_OVERLAY 1)
-endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ERUI_PERF_OVERLAY=${ERUI_PERF_OVERLAY})
+# The on-screen performance overlay (FPS / CPU / free memory): main.c gathers its host-side metrics on
+# ERUI_PERF_OVERLAY, which the engine component sets for both.
 
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
 # Engine frame diagnostics (timing split + resource counters) on the overlay — a debugging aid, OFF
 # by default: the everyday overlay shows only FPS / CPU / PSRAM / IRAM. Build with
 # `idf.py -DER_BOARD_PERF_DETAIL=1` when hunting a spike; components/engine/CMakeLists.txt keys the
 # engine's ERUI_PERF_STATS instrumentation off the same switch.
-if(NOT DEFINED ER_BOARD_PERF_DETAIL)
-    set(ER_BOARD_PERF_DETAIL 0)
-endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_PERF_DETAIL=${ER_BOARD_PERF_DETAIL})
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_PERF_DETAIL=0)
 
 # Pass the hot-reload switch through to the C (main.c gates the receiver start + persist install on it).
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${ER_BOARD_HOTRELOAD}>)
 
-# Whole-screen rotation (clockwise): 0 / 90 / 180 / 270. Change this for a differently-mounted panel;
+# Whole-screen rotation (clockwise): 0 / 90 / 180 / 270. Set it for a differently-mounted panel;
 # 0 (the default) is the fast path (the engine draws straight into the panel framebuffers). 90/270 give
 # a portrait UI on the landscape panel; the thermostat demo stacks its layout for the narrower width.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_ROTATION=0)
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_ROTATION=0)
+
+# The Flow B arena and font table, and the largest hot-reload upload: the defaults are in main_flow_b.c and main.c.
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_ARENA_BYTES ER_BOARD_FONT_COUNT ER_BOARD_HOTRELOAD_MAX_BYTES)
 
 # A forced failure, to check the error screen on hardware (see main_flow_b.c): 1 = a panic, 2 = a hang, and
 # 3 = a panic when an app calls Chip.freeMemory() (see native_modules.c).
-if(DEFINED ER_BOARD_CRASH_TEST)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_CRASH_TEST=${ER_BOARD_CRASH_TEST})
-endif()
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_CRASH_TEST)

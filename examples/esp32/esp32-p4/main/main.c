@@ -48,8 +48,12 @@
 #define LOG_TAG "MAIN"
 
 // embedded-react arena and storage
+#ifndef ER_BOARD_ARENA_BYTES
 #define ER_BOARD_ARENA_BYTES (32 * 1024)
+#endif
+#ifndef ER_BOARD_FONT_COUNT
 #define ER_BOARD_FONT_COUNT 16
+#endif
 #define ERROR_MESSAGE_BYTES 160
 
 // hot reload over the USB port

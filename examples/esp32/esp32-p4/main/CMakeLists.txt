@@ -10,3 +10,7 @@ idf_component_register(SRCS "main.c" "touch.c" "display.c" "render_worker.c" "na
         esp_wifi esp_netif esp_event nvs_flash)
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${ER_BOARD_HOTRELOAD}>)
+
+# The Flow B arena and font table: the defaults are in main.c.
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_ARENA_BYTES ER_BOARD_FONT_COUNT)

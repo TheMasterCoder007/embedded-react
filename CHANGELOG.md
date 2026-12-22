@@ -22,7 +22,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 - Build flags follow one naming scheme, with no aliases for the old names: `ERUI_` for the engine, `ERB_` for the Flow B
   runtime, `ER_BACKEND_` for backends, `ER_BRIDGE_` for the QuickJS bridge, `ER_BOARD_` for the examples and `ER_AOT_`
-  for the compiler. A size limit starts with `MAX_`, and every firmware flag is a CMake option. The renamed flags:
+  for the compiler. `MAX` comes first in a name that has it, and every firmware flag is a CMake option, in the
+  examples too. The renamed flags:
   - `ER_DAMAGE_RECTS_MAX` is `ERUI_MAX_DAMAGE_RECTS`, `ER_DISPLAY_BUFFERS_MAX` is `ERUI_MAX_DISPLAY_BUFFERS`, and
     `ER_PERF_OVERLAY`, `ER_PERF_STATS`, `ER_FAULT_STACK_WORDS` and `ER_CORTEX_M_FAULT_STACK_BYTES` take `ERUI_`.
   - `ERUI_VECTOR_PAINTS_MAX`, `_GRADIENTS_MAX` and `_TAPE_MAX` are `ERUI_MAX_VECTOR_PAINTS`, `_GRADIENTS` and `_TAPE`;

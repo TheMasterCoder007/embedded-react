@@ -22,8 +22,9 @@ A flag's prefix says which layer reads it:
 
 Every firmware flag is set the same way, by name: `-D<FLAG>=<value>` when CMake configures (`idf.py
 -D<FLAG>=<value>` on ESP-IDF), or `set(<FLAG> <value>)` before the engine is added. A build with no
-CMake, such as PlatformIO, passes the same name as a compile definition. A size limit starts with
-`MAX_` after its prefix.
+CMake, such as PlatformIO, passes the same name as a compile definition. In a name that has
+`MAX`, it comes first after the prefix. The example firmwares take a flag the same way: one set with `-D`
+wins over the value the board's build files give it.
 
 ## The engine's pools
 
