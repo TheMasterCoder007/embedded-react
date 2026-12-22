@@ -128,10 +128,15 @@ typedef struct
  - Variables: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-/** @brief Array of pointers to the built-in Inter Regular font at each baked size. */
+/**
+ * @brief The built-in Inter Regular font at each size this firmware builds, smallest first.
+ *
+ * A build flag per size, ERUI_FONT_INTER_8 to ERUI_FONT_INTER_48 in steps of 2, puts that size in: 1 builds
+ * it, 0 leaves it out. Only ERUI_FONT_INTER_16 is on by default.
+ */
 extern const BitmapFont* const g_inter_sizes[];
 
-/** @brief Number of entries in g_inter_sizes. */
+/** @brief Number of sizes in g_inter_sizes; 0 when every one is left out. */
 extern const size_t g_inter_sizes_count;
 
 /*----------------------------------------------------------------------------------------------------------------------

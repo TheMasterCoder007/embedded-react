@@ -38,6 +38,11 @@ set(ERUI_ONSCREEN_KEYBOARD ON             CACHE BOOL   "Built-in on-screen softw
 set(ERUI_TRANSFORMS        "FULL"         CACHE STRING "FULL 2D affine transform path"              FORCE)
 set(ERUI_PROFILE           "DESKTOP"      CACHE STRING "Engine pool sizes"                          FORCE)
 
+# Every size of the built-in font.
+foreach (size RANGE 8 48 2)
+    set(ERUI_FONT_INTER_${size} ON CACHE BOOL "" FORCE)
+endforeach ()
+
 add_subdirectory(
         ${CMAKE_CURRENT_SOURCE_DIR}/../../engine
         ${CMAKE_CURRENT_BINARY_DIR}/engine

@@ -18,7 +18,8 @@
 // (a literal, a token scale, a responsive ternary, a scale handed down as a prop), which are
 // honestly reported as unreadable, and what the coverage check says about the sizes that are.
 import {describe, it, expect, vi} from 'vitest';
-import {BUILTIN_SIZES} from '../bake-font.mts';
+import {BUILTIN_DEFAULT_SIZES, BUILTIN_SIZES} from '../bake-font.mts';
+import {resolveBuiltinSizes} from '../font-config.mts';
 import {BUILTIN_FAMILY} from '../glyph-coverage.mts';
 import {
   analyzeFontSizes,
@@ -282,15 +283,17 @@ describe('fontSizeSignature', () => {
 });
 
 describe('pickBakedSize', () => {
+  const baked = [10, 12, 16, 20, 24, 32, 48];
+
   it('picks the nearest baked size, ties going to the larger', () => {
-    expect(pickBakedSize(BUILTIN_SIZES, 22)).toBe(24); // equidistant from 20 and 24
-    expect(pickBakedSize(BUILTIN_SIZES, 14)).toBe(16);
-    expect(pickBakedSize(BUILTIN_SIZES, 36)).toBe(32);
+    expect(pickBakedSize(baked, 22)).toBe(24); // equidistant from 20 and 24
+    expect(pickBakedSize(baked, 14)).toBe(16);
+    expect(pickBakedSize(baked, 36)).toBe(32);
   });
 
   it('applies the clamp the text renderer applies before resolving a font', () => {
-    expect(pickBakedSize(BUILTIN_SIZES, 4)).toBe(10); // clamped to 8, then nearest
-    expect(pickBakedSize(BUILTIN_SIZES, 200)).toBe(48); // clamped to 96
+    expect(pickBakedSize(baked, 4)).toBe(10); // clamped to 8, then nearest
+    expect(pickBakedSize(baked, 200)).toBe(48); // clamped to 96
   });
 });
 
@@ -302,9 +305,21 @@ describe('findSizeGaps', () => {
         size: 14,
         family: BUILTIN_FAMILY,
         snapsTo: 16,
-        baked: [...BUILTIN_SIZES],
+        baked: [...BUILTIN_DEFAULT_SIZES],
       },
     ]);
+  });
+
+  it('checks against the built-in sizes the firmware has', () => {
+    const found = findSizeGaps({sizes: [14, 24], builtinSizes: [16, 24]});
+    expect(found.gaps).toEqual([
+      {size: 14, family: BUILTIN_FAMILY, snapsTo: 16, baked: [16, 24]},
+    ]);
+    // The per-family limit is for registered fonts.
+    expect(findSizeGaps({sizes: [48], builtinSizes: BUILTIN_SIZES})).toEqual({
+      gaps: [],
+      dropped: [],
+    });
   });
 
   it('checks against each imported font, taking jobs or baked results', () => {
@@ -349,7 +364,7 @@ describe('findSizeGaps', () => {
         size: 14,
         family: BUILTIN_FAMILY,
         snapsTo: 16,
-        baked: [...BUILTIN_SIZES],
+        baked: [...BUILTIN_DEFAULT_SIZES],
       },
       {size: 72, family: 'Inter', snapsTo: 64, baked: [64]},
     ]);
@@ -393,11 +408,17 @@ describe('formatFontSizeReport', () => {
     expect(text).toContain(`fonts: {"Inter-Regular": {sizes: [12, 16, 29]}}`);
   });
 
-  it('points an app with no imported font at the sizes the built-in has', () => {
-    const text = formatFontSizeReport(findSizeGaps({sizes: [14]}));
-    expect(text).toContain(
-      `the built-in font is baked at [${BUILTIN_SIZES.join(', ')}]`,
-    );
+  it('names the build flag and the config line for a built-in size', () => {
+    const text = formatFontSizeReport(findSizeGaps({sizes: [12, 24]}));
+    expect(text).toContain('ERUI_FONT_INTER_12=1, ERUI_FONT_INTER_24=1');
+    expect(text).toContain('builtinFont: {sizes: [12, 16, 24]}');
+  });
+
+  it('suggests an imported font for a size the built-in font does not come in', () => {
+    const text = formatFontSizeReport(findSizeGaps({sizes: [15]}));
+    expect(text).toContain('comes in even sizes from 8 to 48');
+    expect(text).toContain('fonts: {<Family>: {sizes: [15]}}');
+    expect(text).not.toContain('ERUI_FONT_INTER');
   });
 
   it('lists unreadable sizes with their counts', () => {
@@ -422,7 +443,7 @@ describe('formatFontSizeReport — both kinds of font', () => {
       }),
       fonts,
     });
-    expect(text).toContain('the built-in font is baked at');
+    expect(text).toContain('ERUI_FONT_INTER_14=1');
     expect(text).toContain('fonts: {Inter: {sizes: [64, 72]}}');
   });
 });
@@ -443,10 +464,26 @@ describe('warnFontSizes', () => {
   it('says nothing when coverage is complete, and reports what it found', () => {
     const log = vi.fn();
     const found = warnFontSizes({
-      used: {sizes: [...BUILTIN_SIZES], dynamic: []},
+      used: {sizes: [16, 24], dynamic: []},
+      builtinSizes: [16, 24],
       log,
     });
     expect(log).not.toHaveBeenCalled();
     expect(found).toEqual({gaps: [], dropped: []});
+  });
+});
+
+describe('resolveBuiltinSizes', () => {
+  it('takes the sizes the config lists, or 16 px alone', () => {
+    expect(resolveBuiltinSizes({})).toEqual([16]);
+    expect(resolveBuiltinSizes({builtinFont: {sizes: [24, 12]}})).toEqual([
+      12, 24,
+    ]);
+  });
+
+  it('refuses a size the built-in font does not come in', () => {
+    expect(() => resolveBuiltinSizes({builtinFont: {sizes: [15, 16]}})).toThrow(
+      /no size 15/,
+    );
   });
 });

@@ -52,15 +52,31 @@ character with no glyph, since the engine draws `?` for it and nothing else woul
 ## The built-in font
 
 Text with no `fontFamily` uses the engine's built-in font, a bake of Inter that ships inside the
-engine at seven sizes: **10, 12, 16, 20, 24, 32, and 48** pixels. Any other size snaps to the
-nearest of those, and the build says so:
+engine at every even size from **8 to 48** pixels. The firmware picks which of them it carries, with a build flag for
+each, and only **16 px** is on by default. Turn on the sizes your app uses, such as `ERUI_FONT_INTER_24=1`;
+[Memory](../guides/memory.md#the-built-in-font) lists what each one costs in flash.
 
-```text
-embedded-react: 1 font size(s) the app uses are not baked and will render at the nearest baked size:
-  15px → renders at 16px in the built-in font (baked: 10, 12, 16, 20, 24, 32, 48)
+Text at a size the firmware does not have draws at the nearest one it does. The app's build cannot see the
+firmware, so list the sizes it has in `assets.config.js`:
+
+```js
+export default {
+  builtinFont: {sizes: [12, 16, 24]},
+};
 ```
 
-Use one of those sizes, or import your own font and bake the sizes you need.
+The build then warns about any other size. Without the list it assumes 16 px alone:
+
+```text
+embedded-react: 1 font size(s) the app uses are not baked and will render on the device at the nearest baked size:
+  24px → renders at 16px in the built-in font (baked: 16)
+  fix: build the firmware with ERUI_FONT_INTER_24=1 and list the sizes it has:
+       assets.config.js → builtinFont: {sizes: [16, 24]}
+```
+
+The simulators carry every size, so there the text is drawn at the size you asked for.
+
+For a size the built-in font does not come in, import your own font and bake the sizes you need.
 
 ## Configuring the bake
 
@@ -77,6 +93,7 @@ export default {
       extraGlyphs: '⌘⏻№', // this app's own characters, on top of the set
     },
   },
+  builtinFont: {sizes: [16, 24]}, // the built-in sizes your firmware has
   images: {
     bg: {format: 'rgb565'}, // 16-bit bake for opaque art; the default is 'argb8888'
   },

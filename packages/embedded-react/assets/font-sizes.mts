@@ -38,7 +38,7 @@ import type {
   ObjectProperty,
   VariableDeclarator,
 } from '@babel/types';
-import {BUILTIN_SIZES} from './bake-font.mts';
+import {BUILTIN_DEFAULT_SIZES, BUILTIN_SIZES} from './bake-font.mts';
 import {FONT_SIZE_MAX} from './font-limits.mts';
 import type {Locate} from './bundle-positions.mts';
 import {BUILTIN_FAMILY} from './glyph-coverage.mts';
@@ -656,6 +656,7 @@ export function findSizeGaps({
   sizes = [],
   fonts = [],
   usedBy,
+  builtinSizes = BUILTIN_DEFAULT_SIZES,
 }: {
   /** Sizes the app uses (from analyzeFontSizes). */
   sizes?: number[];
@@ -663,12 +664,14 @@ export function findSizeGaps({
   fonts?: SizedFont[];
   /** The sizes each family draws, the built-in font's under BUILTIN_FAMILY; replaces `sizes`. */
   usedBy?: ReadonlyMap<string, readonly number[]>;
+  /** The built-in sizes the firmware has (from resolveBuiltinSizes). */
+  builtinSizes?: readonly number[];
 }): {gaps: SizeGap[]; dropped: DroppedSizes[]} {
   const imported = fonts.map(font => ({
     family: font.family,
     baked: bakedSizes(font),
   }));
-  const builtin = {family: BUILTIN_FAMILY, baked: [...BUILTIN_SIZES]};
+  const builtin = {family: BUILTIN_FAMILY, baked: [...builtinSizes]};
   const checked = usedBy
     ? [...imported, ...(usedBy.has(BUILTIN_FAMILY) ? [builtin] : [])]
     : fonts.length
@@ -679,8 +682,10 @@ export function findSizeGaps({
   const dropped: DroppedSizes[] = [];
   for (const {family, baked} of checked) {
     if (!baked.length) continue;
-    // Registration stops at the limit, so anything past it is not merely unbaked but unreachable.
-    const live = baked.slice(0, MAX_BAKED_SIZES);
+    // Registration stops at the limit, so anything past it is not merely unbaked but unreachable. The
+    // built-in font is not registered, so it has none.
+    const live =
+      family === BUILTIN_FAMILY ? baked : baked.slice(0, MAX_BAKED_SIZES);
     if (baked.length > live.length)
       dropped.push({
         family,
@@ -758,8 +763,8 @@ export function formatFontSizeReport({
     if (gaps.length > MAX_LISTED)
       lines.push(`  … and ${gaps.length - MAX_LISTED} more`);
     blocks.push(
-      `embedded-react: ${gaps.length} font size(s) the app uses are not baked and will render at the ` +
-        `nearest baked size:\n${lines.join('\n')}\n${gapFix(gaps, fonts)}`,
+      `embedded-react: ${gaps.length} font size(s) the app uses are not baked and will render on the ` +
+        `device at the nearest baked size:\n${lines.join('\n')}\n${gapFix(gaps, fonts)}`,
     );
   }
 
@@ -797,11 +802,23 @@ export function formatFontSizeReport({
 function gapFix(gaps: SizeGap[], fonts: SizedFont[]): string {
   const fixes: string[] = [];
   const builtinGaps = gaps.filter(gap => gap.family === BUILTIN_FAMILY);
-  if (builtinGaps.length) {
+  const [offered, unknown] = [true, false].map(isOffered =>
+    builtinGaps
+      .map(gap => gap.size)
+      .filter(size => BUILTIN_SIZES.includes(size) === isOffered),
+  );
+  if (offered.length) {
+    const flags = offered.map(size => `ERUI_FONT_INTER_${size}=1`).join(', ');
     fixes.push(
-      `  fix: the built-in font is baked at ${sizeList(BUILTIN_SIZES)} — use one of those sizes, or ` +
-        `import a .ttf/.otf\n       and bake your own (assets.config.js → fonts: ` +
-        `{<Family>: {sizes: ${sizeList(new Set(builtinGaps.map(gap => gap.size)))}}})`,
+      `  fix: build the firmware with ${flags} and list the sizes it has:\n       assets.config.js → ` +
+        `builtinFont: {sizes: ${sizeList(new Set([...builtinGaps[0].baked, ...offered]))}}`,
+    );
+  }
+  if (unknown.length) {
+    fixes.push(
+      `  fix: the built-in font comes in even sizes from ${BUILTIN_SIZES[0]} to ${BUILTIN_SIZES.at(-1)} — use one of ` +
+        `those, or import a .ttf/.otf\n       and bake your own (assets.config.js → fonts: ` +
+        `{<Family>: {sizes: ${sizeList(new Set(unknown))}}})`,
     );
   }
   const perFamily = fonts
@@ -832,6 +849,7 @@ export function warnFontSizes({
   used,
   fonts = [],
   usedBy,
+  builtinSizes,
   log = console.warn,
 }: {
   /** analyzeFontSizes() result. */
@@ -840,11 +858,18 @@ export function warnFontSizes({
   fonts?: SizedFont[];
   /** The sizes each family draws (see findSizeGaps); replaces the sizes in `used`. */
   usedBy?: ReadonlyMap<string, readonly number[]>;
+  /** The built-in sizes the firmware has (see findSizeGaps). */
+  builtinSizes?: readonly number[];
   /** Sink for the warning. */
   log?: (text: string) => void;
 }): {gaps: SizeGap[]; dropped: DroppedSizes[]} {
   const {sizes = [], dynamic = [], oversized = []} = used ?? {};
-  const {gaps, dropped} = findSizeGaps({sizes, fonts, usedBy});
+  const {gaps, dropped} = findSizeGaps({
+    sizes,
+    fonts,
+    usedBy,
+    builtinSizes,
+  });
   const text = formatFontSizeReport({
     gaps,
     dropped,

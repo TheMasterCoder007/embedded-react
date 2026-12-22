@@ -55,7 +55,8 @@ export async function packAppContainer({
   const esbuild: typeof import('esbuild') = require('esbuild');
   const {bakeImage} = await import('../assets/bake-image.mts');
   const {bakeFont} = await import('../assets/bake-font.mts');
-  const {resolveFontJobs} = await import('../assets/font-config.mts');
+  const {resolveBuiltinSizes, resolveFontJobs} =
+    await import('../assets/font-config.mts');
   const {POSITION_MAP, readBundleLocator} =
     await import('../assets/bundle-positions.mts');
   const {analyzeFontSizes, warnFontSizes} =
@@ -178,6 +179,7 @@ export async function packAppContainer({
   if (existsSync(configPath))
     config = (await import(pathToFileURL(configPath).href)).default || {};
   const fontConfig = config.fonts || {};
+  const builtinSizes = resolveBuiltinSizes(config);
   const imageConfig = config.images || {};
   const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
   const imageJobs = [...images.entries()].map(([name, path]) => ({
@@ -188,7 +190,7 @@ export async function packAppContainer({
   const bakedImages = imageJobs.map(bakeImage);
   const bakedFonts = fontJobs.map(bakeFont);
   warnMissingGlyphs({source: bundleSource, fonts: bakedFonts});
-  warnFontSizes({used: usedSizes, fonts: bakedFonts});
+  warnFontSizes({used: usedSizes, fonts: bakedFonts, builtinSizes});
   const assetPack =
     bakedImages.length || bakedFonts.length
       ? emitAssetPack({images: bakedImages, fonts: bakedFonts})

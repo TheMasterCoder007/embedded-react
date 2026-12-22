@@ -97,7 +97,8 @@ swipe in either flow.
 - Module-scope constants fold to literals; `Math.*` is only available inside dynamic expressions,
   so the clock digits are computed inline from the `seconds` state.
 - An optional module's `available` is read where it is used, not kept in a const.
-- Font sizes come from the built-in font's baked set; the clock uses the largest, 48.
+- Font sizes are ones the RP2040 example builds of the built-in font, listed in `assets.config.js`; the clock uses
+  the largest, 48.
 
 [The AOT subset](./aot-subset.md) is the full list of rules.
 

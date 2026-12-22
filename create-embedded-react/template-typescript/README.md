@@ -47,6 +47,7 @@ App.tsx            your UI: View / Text / Pressable / Image / Animated, styled w
 types/assets.d.ts  ambient types for asset imports (png / ttf / …)
 tsconfig.json      typecheck config (the dev/build pipeline uses esbuild and ignores types)
 assets/            images & fonts — import them in code and they're baked automatically
+assets.config.js  the built-in font sizes your firmware has, and per-asset bake settings
 ```
 
 Types for the `embedded-react` API ship with the package itself, so `import {View} from 'embedded-react'`

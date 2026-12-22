@@ -32,6 +32,11 @@ set(ERUI_PROFILE      "DESKTOP" CACHE STRING "" FORCE)
 set(ERUI_VECTOR_PAINTS_MAX    "1024" CACHE STRING "" FORCE)
 set(ERUI_VECTOR_GRADIENTS_MAX "8"    CACHE STRING "" FORCE)
 
+# Every size of the built-in font.
+foreach (size RANGE 8 48 2)
+    set(ERUI_FONT_INTER_${size} ON CACHE BOOL "" FORCE)
+endforeach ()
+
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../engine       ${CMAKE_CURRENT_BINARY_DIR}/engine)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../backends/sdl ${CMAKE_CURRENT_BINARY_DIR}/backends/sdl)
 

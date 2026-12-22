@@ -89,6 +89,15 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
                                  # another 32 edges
 )
 
+# The built-in font sizes the thermostat and the starter use on this panel, beside 16 px, which is on by default.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    ERUI_FONT_INTER_10=1
+    ERUI_FONT_INTER_12=1
+    ERUI_FONT_INTER_20=1
+    ERUI_FONT_INTER_24=1
+    ERUI_FONT_INTER_32=1
+)
+
 # Perf overlay off (saves code/RAM); the host doesn't gather metrics either.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_OVERLAY=0)
 

@@ -266,7 +266,8 @@ async function bakeAssets({
 }): Promise<Buffer | null> {
   const {bakeImage} = await import('../assets/bake-image.mts');
   const {bakeFont} = await import('../assets/bake-font.mts');
-  const {resolveFontJobs} = await import('../assets/font-config.mts');
+  const {resolveBuiltinSizes, resolveFontJobs} =
+    await import('../assets/font-config.mts');
   const {analyzeFontSizes, warnFontSizes} =
     await import('../assets/font-sizes.mts');
   const {warnMissingGlyphs} = await import('../assets/glyph-coverage.mts');
@@ -284,6 +285,7 @@ async function bakeAssets({
         )
       ).default || {};
   const fontConfig = config.fonts || {};
+  const builtinSizes = resolveBuiltinSizes(config);
   const imageConfig = config.images || {};
 
   const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
@@ -295,7 +297,7 @@ async function bakeAssets({
   const bakedImages = imageJobs.map(bakeImage);
   const bakedFonts = fontJobs.map(bakeFont);
   warnMissingGlyphs({source, fonts: bakedFonts});
-  warnFontSizes({used: usedSizes, fonts: bakedFonts});
+  warnFontSizes({used: usedSizes, fonts: bakedFonts, builtinSizes});
   return bakedImages.length || bakedFonts.length
     ? emitAssetPack({images: bakedImages, fonts: bakedFonts})
     : null;

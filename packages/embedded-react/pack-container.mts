@@ -42,7 +42,7 @@ import {
 } from 'node:fs';
 import {bakeImage} from './assets/bake-image.mts';
 import {bakeFont} from './assets/bake-font.mts';
-import {resolveFontJobs} from './assets/font-config.mts';
+import {resolveBuiltinSizes, resolveFontJobs} from './assets/font-config.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
 import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes, warnFontSizes} from './assets/font-sizes.mts';
@@ -170,6 +170,7 @@ const configPath = resolve(demoDir, 'assets.config.js');
 if (existsSync(configPath))
   config = (await import(pathToFileURL(configPath).href)).default || {};
 const fontConfig = config.fonts || {};
+const builtinSizes = resolveBuiltinSizes(config);
 const imageConfig = config.images || {};
 
 const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
@@ -182,7 +183,7 @@ const imageJobs = [...images.entries()].map(([name, path]) => ({
 const bakedImages = imageJobs.map(imageJob => bakeImage(imageJob));
 const bakedFonts = fontJobs.map(fontJob => bakeFont(fontJob));
 warnMissingGlyphs({source: bundleSource, fonts: bakedFonts});
-warnFontSizes({used: usedSizes, fonts: bakedFonts});
+warnFontSizes({used: usedSizes, fonts: bakedFonts, builtinSizes});
 const assetPack =
   bakedImages.length || bakedFonts.length
     ? emitAssetPack({images: bakedImages, fonts: bakedFonts})

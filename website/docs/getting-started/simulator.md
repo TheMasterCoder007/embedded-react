@@ -53,16 +53,20 @@ An app can read the screen size and choose a layout, so one codebase serves an 8
 ## Baked font sizes
 
 Fonts are baked to bitmaps at build time, so only the sizes that were baked exist on the device. The
-built-in font comes in seven sizes: 10, 12, 16, 20, 24, 32, and 48. Use any other size, and the build
-tells you what will happen instead:
+built-in font comes in every even size from 8 to 48. The simulator has them all, and a firmware has the ones it was
+built with, 16 px alone by default. Use a size the firmware does not have, and the build tells you what will happen
+instead:
 
 ```text
-embedded-react: 1 font size(s) the app uses are not baked and will render at the nearest baked size:
-  15px → renders at 16px in the built-in font (baked: 10, 12, 16, 20, 24, 32, 48)
+embedded-react: 1 font size(s) the app uses are not baked and will render on the device at the nearest baked size:
+  24px → renders at 16px in the built-in font (baked: 16)
+  fix: build the firmware with ERUI_FONT_INTER_24=1 and list the sizes it has:
+       assets.config.js → builtinFont: {sizes: [16, 24]}
 ```
 
-Either use a baked size, or import your own `.ttf`/`.otf` and use any size up to 500 px.
-[Assets](../concepts/assets.md) explains how.
+The project's `assets.config.js` lists the sizes the firmware has; the starters list the ones the board examples
+build. For any other size up to 500 px, import your own `.ttf`/`.otf`. [Assets](../concepts/assets.md#the-built-in-font)
+explains how.
 
 ## Share a build
 

@@ -37,7 +37,8 @@ ctest --test-dir build --output-on-failure
 
 Feature and pool sizes are `ERUI_*` CMake options. `ERUI_PROFILE` (`MCU`, `MCU_PSRAM` or `DESKTOP`)
 is required and sizes every pool (`include/er_pools.h`); a pool you set yourself wins over it.
-Optional features default off. [Memory](https://embedded-react.dev/guides/memory) lists each
+Optional features default off, and so does every size of the built-in font but 16 px (`ERUI_FONT_INTER_<size>`).
+[Memory](https://embedded-react.dev/guides/memory) lists each
 profile's sizes and walks through sizing them.
 
 ## Rules
