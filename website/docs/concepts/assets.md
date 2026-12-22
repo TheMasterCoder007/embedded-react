@@ -43,6 +43,8 @@ embedded-react: 1 font size(s) are past the 500px limit and will render at 500px
   fix: use 500 or less
 ```
 
+A size past 500 pinned in `assets.config.js` (below) stops the build instead.
+
 Only the glyphs you ask for are baked: printable ASCII plus a named symbol set, and whatever
 characters you add. The build checks the app's text against what was baked and warns about any
 character with no glyph, since the engine draws `?` for it and nothing else would tell you.

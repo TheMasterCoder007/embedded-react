@@ -39,6 +39,7 @@
 #include "er_runtime.h"
 #include "er_scene.h"
 #include "erb_runtime.h"
+#include "font_registry.h"
 #include "native_renderer.h"
 #include "probe_module.h"
 #include "software_backend.h"
@@ -99,8 +100,8 @@ static size_t s_asset_pack_bytes;
 /** @brief Room for a path. */
 #define PATH_BYTES 1024
 
-/** @brief The fonts one app may import: a font at one size each. */
-#define APP_FONTS 8u
+/** @brief The fonts an app may import, one for each family at each size: all the engine holds. */
+#define APP_FONTS (FONT_REGISTRY_MAX * FONT_FAMILY_MAX_SIZES)
 static BitmapFont s_fonts[APP_FONTS];
 static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = APP_FONTS};
 
