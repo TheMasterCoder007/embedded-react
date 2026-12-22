@@ -69,6 +69,7 @@ typedef enum
     FONT_BLOB_ERR_SIZE_MISMATCH = 5, /**< Blob is smaller than the size implied by the header. */
     FONT_BLOB_ERR_OUT_OF_MEMORY = 6, /**< Not enough space in the font pool. */
     FONT_BLOB_ERR_REGISTRY_FULL = 7, /**< Font registry has no free slots. */
+    FONT_BLOB_ERR_BAD_GLYPH = 8,     /**< The format or a glyph's bitmap can't be drawn. */
 } FontBlobStatus;
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -96,7 +97,8 @@ uint32_t font_blob_used_bytes(void);
  * @brief Parses a FONT wire-format blob and registers it in the font registry.
  *
  * The blob data is copied into the static font pool (if ERUI_FONT_POOL_BYTES > 0),
- * and a BitmapFont entry is added to the registry under the given name.
+ * and a BitmapFont entry is added to the registry under the given name. Every glyph is
+ * checked first, and a blob with one that can't be drawn changes nothing.
  *
  * Re-registration of the same family name with a new pixel size simply appends another
  * size to the family (the normal multi-size workflow). Re-registration with a pixel size

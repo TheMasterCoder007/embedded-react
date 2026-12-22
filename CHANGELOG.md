@@ -25,6 +25,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 ### Fixed
 
 - `embedded-react flash` no longer leaves the ESP32-P4 hung after writing a package.
+- `er_font_load()` refuses a damaged font instead of reading past it when text is drawn.
 
 ## [0.31.0] - 2026-12-21
 ### Changed

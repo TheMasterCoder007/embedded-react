@@ -112,6 +112,26 @@ static uint32_t read_u32_le(const uint8_t* bytes)
 #if ERUI_FONT_POOL_BYTES > 0
 
 /**
+ * @brief Decodes one packed glyph record.
+ *
+ * @param[in] wire_glyph  The record's FONT_BLOB_GLYPH_BYTES bytes.
+ *
+ * @return The glyph.
+ */
+static GlyphInfo read_glyph(const uint8_t* wire_glyph)
+{
+    return (GlyphInfo){
+        .bitmap_offset = read_u32_le(wire_glyph),
+        .width = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_WIDTH_AT]),
+        .height = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_HEIGHT_AT]),
+        .x_offset = (int16_t)read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_X_OFFSET_AT]),
+        .y_offset = (int16_t)read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_Y_OFFSET_AT]),
+        .advance = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_ADVANCE_AT]),
+        .encoding = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_ENCODING_AT]),
+    };
+}
+
+/**
  * @brief Rounds a byte count up to the next 4-byte boundary (matching blob_alloc()).
  *
  * @param[in] byte_count  Unrounded byte count.
@@ -199,6 +219,18 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
     if (blob_size < tables_size || blob_size - tables_size < bitmap_size)
         return FONT_BLOB_ERR_SIZE_MISMATCH;
 
+    /* Checked before the pool is touched, so a bad blob leaves a font it would replace as it was. */
+    const uint8_t drawn_format = format ? format : ERUI_FONT_FORMAT_1BIT;
+    if (font_row_bytes(drawn_format, 1U) == 0U)
+        return FONT_BLOB_ERR_BAD_GLYPH;
+    for (uint16_t glyph_index = 0; glyph_index < glyph_count; glyph_index++)
+    {
+        const GlyphInfo glyph =
+            read_glyph(blob + FONT_BLOB_HEADER_SIZE + (uint32_t)glyph_index * FONT_BLOB_GLYPH_BYTES);
+        if (!font_glyph_fits(&glyph, drawn_format, blob + tables_size, bitmap_size))
+            return FONT_BLOB_ERR_BAD_GLYPH;
+    }
+
     /* Reuse path: when re-registering the same (family, size) and the new blob fits within
      * the byte footprint reserved by the prior registration, repack into that same region
      * so no fresh pool bytes are consumed. Otherwise allocate fresh from the bump pool — in
@@ -239,13 +271,7 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
         for (uint16_t glyph_index = 0; glyph_index < glyph_count;
              glyph_index++, wire_glyph += FONT_BLOB_GLYPH_BYTES, glyph++)
         {
-            glyph->bitmap_offset = read_u32_le(wire_glyph);
-            glyph->width = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_WIDTH_AT]);
-            glyph->height = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_HEIGHT_AT]);
-            glyph->x_offset = (int16_t)read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_X_OFFSET_AT]);
-            glyph->y_offset = (int16_t)read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_Y_OFFSET_AT]);
-            glyph->advance = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_ADVANCE_AT]);
-            glyph->encoding = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_ENCODING_AT]);
+            *glyph = read_glyph(wire_glyph);
         }
     }
     if (bitmap_size > 0U)

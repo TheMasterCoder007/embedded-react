@@ -17,6 +17,7 @@
 #ifndef EMBEDDED_REACT_FONT_BITMAP_H
 #define EMBEDDED_REACT_FONT_BITMAP_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -149,5 +150,29 @@ extern const size_t g_inter_sizes_count;
  * @return Pointer to the matching GlyphInfo (never NULL for a valid font).
  */
 const GlyphInfo* font_glyph(const BitmapFont* font, uint32_t codepoint);
+
+/**
+ * @brief Returns the bytes one raw row of a glyph takes.
+ *
+ * @param[in] format  Bits per pixel (ERUI_FONT_FORMAT_* constants).
+ * @param[in] width   Pixels in the row.
+ *
+ * @return The row's bytes, or 0 for a format the engine can't draw.
+ */
+uint32_t font_row_bytes(uint8_t format, uint32_t width);
+
+/**
+ * @brief Checks that a glyph from outside the firmware can be drawn without reading past its font's bitmap.
+ *
+ * The renderer trusts a glyph's bytes, so a loader calls this on every glyph before it registers a font.
+ *
+ * @param[in] glyph          Glyph to check.
+ * @param[in] format         Bits per pixel (ERUI_FONT_FORMAT_* constants), one the engine can draw.
+ * @param[in] bitmap         The font's bitmap.
+ * @param[in] bitmap_length  Bytes in the bitmap.
+ *
+ * @return true when the glyph's encoding is known, its bytes lie inside the bitmap, and its runs are well formed.
+ */
+bool font_glyph_fits(const GlyphInfo* glyph, uint8_t format, const uint8_t* bitmap, uint32_t bitmap_length);
 
 #endif

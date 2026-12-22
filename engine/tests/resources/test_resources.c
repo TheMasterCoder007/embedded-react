@@ -378,6 +378,68 @@ static int test_font_blob_reuse(void)
     return s_fail;
 }
 
+/**
+ * @brief Verifies a blob whose format or glyphs can't be drawn is refused, and leaves a loaded font as it was.
+ *
+ * @return 0 on success, 1 on failure.
+ */
+static int test_font_blob_glyphs(void)
+{
+    font_registry_init();
+    font_blob_init(0U);
+
+    /* The second glyph's rows as runs, after their offsets: two solid pixels, then two empty ones. */
+    static const uint8_t RUNS[] = {4U, 0U, 5U, 0U, ERUI_GLYPH_TOKEN_SOLID | 1U, ERUI_GLYPH_TOKEN_EMPTY | 1U};
+    uint8_t good[128];
+    uint32_t size = 0;
+    build_blob(good, 32U, 33U, 16U, &size);
+    const uint32_t record_at = FONT_BLOB_HEADER_SIZE + FONT_BLOB_GLYPH_BYTES;
+    const uint32_t bitmap_at = record_at + FONT_BLOB_GLYPH_BYTES;
+    put_u16_le(&good[record_at + FONT_BLOB_GLYPH_ENCODING_AT], ERUI_GLYPH_RLE);
+    put_u32_le(&good[FONT_BLOB_BITMAP_SIZE_AT], sizeof(RUNS));
+    memcpy(&good[bitmap_at], RUNS, sizeof(RUNS));
+    size = bitmap_at + (uint32_t)sizeof(RUNS);
+
+    if (font_blob_register("GlyphFont", good, size) == FONT_BLOB_ERR_OUT_OF_MEMORY)
+        return s_fail; /* Pool disabled at build time. */
+    const BitmapFont* font = font_registry_get_exact("GlyphFont", 16U);
+    CHECK(font != NULL && font->glyphs[1].encoding == ERUI_GLYPH_RLE, "blob: a glyph stored as runs registers");
+    const uint32_t used = font_blob_used_bytes();
+
+    static const struct
+    {
+        const char* message;
+        uint32_t at;
+        uint8_t value;
+    } DAMAGE[] = {
+        {"blob: an unknown format is refused", FONT_BLOB_FORMAT_AT, 3U},
+        {"blob: an unknown encoding is refused", FONT_BLOB_HEADER_SIZE + FONT_BLOB_GLYPH_ENCODING_AT, 2U},
+        {"blob: a raw glyph past the bitmap is refused", FONT_BLOB_HEADER_SIZE + FONT_BLOB_GLYPH_HEIGHT_AT, 7U},
+        {"blob: a glyph that starts past the bitmap is refused", FONT_BLOB_HEADER_SIZE, 7U},
+        {"blob: row offsets past the bitmap are refused",
+         FONT_BLOB_HEADER_SIZE + FONT_BLOB_GLYPH_BYTES + FONT_BLOB_GLYPH_HEIGHT_AT,
+         4U},
+        {"blob: a row past the bitmap is refused", FONT_BLOB_HEADER_SIZE + 2U * FONT_BLOB_GLYPH_BYTES + 2U, 200U},
+        {"blob: a row too short is refused", FONT_BLOB_HEADER_SIZE + 2U * FONT_BLOB_GLYPH_BYTES + 5U, 0U},
+        {"blob: a row too long is refused", FONT_BLOB_HEADER_SIZE + 2U * FONT_BLOB_GLYPH_BYTES + 5U, 2U},
+        {"blob: pixels cut short are refused",
+         FONT_BLOB_HEADER_SIZE + 2U * FONT_BLOB_GLYPH_BYTES + 5U,
+         ERUI_GLYPH_TOKEN_PIXELS | 1U},
+    };
+    for (size_t damage_index = 0; damage_index < sizeof(DAMAGE) / sizeof(DAMAGE[0]); damage_index++)
+    {
+        uint8_t damaged[sizeof(good)];
+        memcpy(damaged, good, sizeof(good));
+        damaged[DAMAGE[damage_index].at] = DAMAGE[damage_index].value;
+        CHECK(font_blob_register("GlyphFont", damaged, size) == FONT_BLOB_ERR_BAD_GLYPH, DAMAGE[damage_index].message);
+    }
+    CHECK(font_registry_get_exact("GlyphFont", 16U) == font && font_blob_used_bytes() == used
+              && font->glyphs[1].encoding == ERUI_GLYPH_RLE && memcmp(font->bitmap, RUNS, sizeof(RUNS)) == 0,
+          "blob: a refused blob leaves the loaded font as it was");
+
+    return s_fail;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Tests: Public er_font_register
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -439,6 +501,7 @@ int main(void)
     (void)test_image_format_and_opacity();
     (void)test_font_registry_replace();
     (void)test_font_blob_reuse();
+    (void)test_font_blob_glyphs();
     (void)test_font_register_public();
 
     if (s_fail)
