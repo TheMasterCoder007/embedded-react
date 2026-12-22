@@ -36,6 +36,37 @@
 /** @brief BitmapFont format: 8-bit grayscale glyph bitmaps (1 byte per pixel). */
 #define ERUI_FONT_FORMAT_8BIT 8
 
+/** @brief GlyphInfo encoding: the glyph's pixels, row by row, each row padded to a whole byte. */
+#define ERUI_GLYPH_RAW 0
+
+/**
+ * @brief GlyphInfo encoding: runs.
+ *
+ * A little-endian uint16_t per row, its offset from the glyph's first byte, then the rows. They are stored in
+ * order, and a row the same as the one above it has that row's offset and no bytes. A row is tokens whose
+ * lengths add up to the glyph's width. A token's top two bits are its kind and the rest its length less one:
+ *
+ *   00nnnnnn             empty pixels
+ *   01nnnnnn             solid pixels
+ *   10nnnnnn pixels      pixels packed as in a raw row, padded to a whole byte
+ *   110nnnnn nnnnnnnn    a long run of empty pixels
+ *   111nnnnn nnnnnnnn    a long run of solid pixels
+ */
+#define ERUI_GLYPH_RLE 1
+
+/** @brief Bytes one row offset of an ERUI_GLYPH_RLE glyph takes. */
+#define ERUI_GLYPH_ROW_OFFSET_BYTES 2
+
+/* The fields of an ERUI_GLYPH_RLE token's first byte. */
+#define ERUI_GLYPH_TOKEN_KIND_MASK 0xC0U
+#define ERUI_GLYPH_TOKEN_EMPTY 0x00U
+#define ERUI_GLYPH_TOKEN_SOLID 0x40U
+#define ERUI_GLYPH_TOKEN_PIXELS 0x80U
+#define ERUI_GLYPH_TOKEN_LONG 0xC0U
+#define ERUI_GLYPH_TOKEN_LENGTH_MASK 0x3FU
+#define ERUI_GLYPH_TOKEN_LONG_SOLID 0x20U       /**< Set in a long run of solid pixels. */
+#define ERUI_GLYPH_TOKEN_LONG_LENGTH_MASK 0x1FU /**< The length's high bits; the next byte is the low ones. */
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Types
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -53,7 +84,7 @@ typedef struct
     int16_t x_offset;       /**< Horizontal bearing from the cursor origin to the glyph's left edge. */
     int16_t y_offset;       /**< Distance from the top of the line box to the glyph's top edge. */
     uint16_t advance;       /**< Cursor advance in pixels after drawing this glyph. */
-    uint16_t reserved;      /**< Always 0. */
+    uint16_t encoding;      /**< How the bitmap is stored: ERUI_GLYPH_RAW or ERUI_GLYPH_RLE. */
 } GlyphInfo;
 
 /**
@@ -75,11 +106,12 @@ typedef struct
  * The format field stores the bits-per-pixel of the bitmap data (ERUI_FONT_FORMAT_*
  * constants): 1 (packed 1-bit, MSB-first), 2 (2-bit grayscale, 4px/byte),
  * 4 (4-bit grayscale, 2px/byte), or 8 (8-bit grayscale, 1 byte/pixel).
+ * Each glyph's encoding says whether its pixels are stored raw or as runs.
  * A value of 0 is treated as 1-bit for backward compatibility.
  */
 typedef struct
 {
-    const uint8_t* bitmap;    /**< Font bitmap data; layout determined by format. */
+    const uint8_t* bitmap;    /**< Font bitmap data; layout determined by format and each glyph's encoding. */
     const GlyphInfo* glyphs;  /**< Dense glyph array for codepoints [first, last]. */
     const ExtraGlyph* extras; /**< Sorted sparse glyph array for out-of-range codepoints. */
     uint16_t extras_count;    /**< Number of entries in the extra array. */

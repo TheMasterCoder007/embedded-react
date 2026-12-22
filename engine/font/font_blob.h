@@ -29,7 +29,7 @@
 #define FONT_BLOB_MAGIC_1 0x4FU   /**< Wire-format magic byte 1: 'O'. */
 #define FONT_BLOB_MAGIC_2 0x4EU   /**< Wire-format magic byte 2: 'N'. */
 #define FONT_BLOB_MAGIC_3 0x54U   /**< Wire-format magic byte 3: 'T'. */
-#define FONT_BLOB_VERSION 3U      /**< Version of supported font blob. */
+#define FONT_BLOB_VERSION 4U      /**< Version of supported font blob. */
 #define FONT_BLOB_HEADER_SIZE 20U /**< Fixed header size in bytes. */
 
 /* Header fields, by byte offset. The magic takes the first four bytes; the sizes and metrics are 16-bit. */
@@ -43,14 +43,14 @@
 #define FONT_BLOB_GLYPH_COUNT_AT 14U
 #define FONT_BLOB_BITMAP_SIZE_AT 16U
 
-/* One packed glyph record, by byte offset. bitmap_offset is the uint32_t at 0; the rest are 16-bit, the last two
- * bytes zero. */
+/* One packed glyph record, by byte offset. bitmap_offset is the uint32_t at 0; the rest are 16-bit. */
 #define FONT_BLOB_GLYPH_BYTES 16U
 #define FONT_BLOB_GLYPH_WIDTH_AT 4U
 #define FONT_BLOB_GLYPH_HEIGHT_AT 6U
 #define FONT_BLOB_GLYPH_X_OFFSET_AT 8U
 #define FONT_BLOB_GLYPH_Y_OFFSET_AT 10U
 #define FONT_BLOB_GLYPH_ADVANCE_AT 12U
+#define FONT_BLOB_GLYPH_ENCODING_AT 14U
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Types

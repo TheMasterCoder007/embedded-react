@@ -105,7 +105,7 @@ static void build_blob(uint8_t* destination, uint8_t first, uint8_t last, uint16
         put_u16_le(&glyph_record[FONT_BLOB_GLYPH_X_OFFSET_AT], 0U);
         put_u16_le(&glyph_record[FONT_BLOB_GLYPH_Y_OFFSET_AT], 0U);
         put_u16_le(&glyph_record[FONT_BLOB_GLYPH_ADVANCE_AT], (uint16_t)(pixel_size / 2U));
-        put_u16_le(&glyph_record[FONT_BLOB_GLYPH_ADVANCE_AT + 2U], 0U); /* reserved */
+        put_u16_le(&glyph_record[FONT_BLOB_GLYPH_ENCODING_AT], ERUI_GLYPH_RAW);
         glyph_record += FONT_BLOB_GLYPH_BYTES;
     }
     for (uint32_t byte_index = 0; byte_index < bitmap_size; byte_index++)

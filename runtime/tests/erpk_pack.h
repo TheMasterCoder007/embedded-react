@@ -18,7 +18,7 @@
 #define ERPK_PACK_H
 
 /*
- * A tiny ERPK v4 writer for tests: 1x1 images and a one-glyph font, in the layout the emitter writes.
+ * A tiny ERPK v5 writer for tests: 1x1 images and a one-glyph font, in the layout the emitter writes.
  */
 
 #include <stddef.h>
@@ -65,12 +65,12 @@ static void tpack_name(TestPack* pack, const char* name)
     pack->length += name_length;
 }
 
-/** @brief Starts a version 3 pack that says it holds @p image_count images and @p font_count fonts. */
+/** @brief Starts a version 5 pack that says it holds @p image_count images and @p font_count fonts. */
 static void tpack_begin(TestPack* pack, uint32_t image_count, uint32_t font_count)
 {
     memcpy(pack->bytes, "ERPK", 4);
     pack->length = 4u;
-    tpack_u32(pack, 4u);
+    tpack_u32(pack, 5u);
     tpack_u32(pack, image_count);
     tpack_u32(pack, font_count);
 }
@@ -114,7 +114,7 @@ static void tpack_font(TestPack* pack, const char* family, uint8_t format)
     {
         tpack_u8(pack, 0u);
     }
-    tpack_u32(pack, 0u); /* glyph: bitmap offset, width, height, x and y offsets, advance, reserved */
+    tpack_u32(pack, 0u); /* glyph: bitmap offset, width, height, x and y offsets, advance, encoding */
     tpack_u16(pack, 1u);
     tpack_u16(pack, 1u);
     tpack_u16(pack, 0u);

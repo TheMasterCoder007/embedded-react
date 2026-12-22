@@ -36,6 +36,9 @@
 /** @brief Pixels per er_blit_copy() call in draw_glyph_aa(); sizes its row buffer on the stack. */
 #define GLYPH_ROW_CHUNK 64
 
+/** @brief Shortest run of empty pixels that is skipped, or of solid ones filled, rather than blended with the rest. */
+#define GLYPH_RUN_MIN 16
+
 /** @brief Capacity of the buffer that span mode merges every span's text into. */
 #define SPAN_MERGED_MAX (ER_TEXT_MAX_SPANS * (ER_SPAN_TEXT_MAX + 1))
 
@@ -112,6 +115,29 @@ typedef struct
     const uint16_t* span_end; /**< Byte offset in text_start where each span ends; NULL for a single run. */
     uint8_t span_count;       /**< Number of entries in spans and span_end. */
 } LineBreaker;
+
+/**
+ * @brief Where a glyph row is being read: one token of an ERUI_GLYPH_RLE row, or a raw row as a single one.
+ */
+typedef struct
+{
+    const uint8_t* next;   /**< The token after this one. */
+    const uint8_t* pixels; /**< The token's packed pixels, or NULL for a run. */
+    int column;            /**< The token's first column. */
+    int column_end;        /**< The column past its last. */
+    bool solid;            /**< A run's pixels are solid, not empty. */
+} GlyphToken;
+
+/**
+ * @brief The text color, ready to be drawn at any coverage.
+ */
+typedef struct
+{
+    uint32_t color;                              /**< Straight-alpha ARGB8888. */
+    uint32_t solid_pixel;                        /**< Premultiplied, at full coverage. */
+    uint32_t level_pixels[COVERAGE_LEVELS_4BIT]; /**< Premultiplied, at each level of 2- or 4-bit coverage. */
+    uint8_t bits_per_pixel;                      /**< Bits per pixel of the font bitmap (2, 4, or 8). */
+} GlyphPaint;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
@@ -206,6 +232,70 @@ static int glyph_adv(const BitmapFont* font, uint32_t codepoint, int letter_spac
     return (int)font_glyph(font, codepoint)->advance + letter_spacing;
 }
 
+/** @brief Bytes a raw glyph row of @p width pixels takes. */
+static inline int glyph_row_bytes(int width, int bits_per_pixel)
+{
+    return (width * bits_per_pixel + 7) >> 3;
+}
+
+/**
+ * @brief Points a token at the start of a glyph row.
+ *
+ * @param[in] glyph           Glyph to read.
+ * @param[in] glyph_bytes     The glyph's first byte.
+ * @param[in] bits_per_pixel  Bits per pixel of the font bitmap (1, 2, 4, or 8).
+ * @param[in] row             Row of the glyph.
+ *
+ * @return A raw row's only token, or an empty one before an ERUI_GLYPH_RLE row's first.
+ */
+static inline GlyphToken
+start_glyph_row(const GlyphInfo* glyph, const uint8_t* glyph_bytes, int bits_per_pixel, int row)
+{
+    GlyphToken token = {0};
+    if (glyph->encoding == ERUI_GLYPH_RLE)
+    {
+        const uint8_t* row_offset = glyph_bytes + (size_t)row * ERUI_GLYPH_ROW_OFFSET_BYTES;
+        token.next = glyph_bytes + (row_offset[0] | ((size_t)row_offset[1] << 8));
+    }
+    else
+    {
+        token.pixels = glyph_bytes + (size_t)row * (size_t)glyph_row_bytes(glyph->width, bits_per_pixel);
+        token.column_end = glyph->width;
+    }
+    return token;
+}
+
+/**
+ * @brief Moves to the token holding a column. Tokens are read left to right only.
+ *
+ * @param[in,out] token           Token of the row, at or before the column.
+ * @param[in]     bits_per_pixel  Bits per pixel of the font bitmap (1, 2, 4, or 8).
+ * @param[in]     column          Column inside the glyph.
+ */
+static inline void seek_glyph_token(GlyphToken* token, int bits_per_pixel, int column)
+{
+    while (column >= token->column_end)
+    {
+        const uint8_t control = *token->next++;
+        const uint32_t kind = control & ERUI_GLYPH_TOKEN_KIND_MASK;
+        int length = (int)(control & ERUI_GLYPH_TOKEN_LENGTH_MASK) + 1;
+        token->pixels = NULL;
+        token->solid = kind == ERUI_GLYPH_TOKEN_SOLID;
+        if (kind == ERUI_GLYPH_TOKEN_PIXELS)
+        {
+            token->pixels = token->next;
+            token->next += glyph_row_bytes(length, bits_per_pixel);
+        }
+        else if (kind == ERUI_GLYPH_TOKEN_LONG)
+        {
+            token->solid = (control & ERUI_GLYPH_TOKEN_LONG_SOLID) != 0U;
+            length = (int)(((control & ERUI_GLYPH_TOKEN_LONG_LENGTH_MASK) << 8) | *token->next++) + 1;
+        }
+        token->column = token->column_end;
+        token->column_end += length;
+    }
+}
+
 /**
  * @brief Draws a single glyph bitmap into the framebuffer via run-length fill calls.
  *
@@ -214,7 +304,7 @@ static int glyph_adv(const BitmapFont* font, uint32_t codepoint, int letter_spac
  * is shifted right by (height - 1 - row) * ITALIC_SLOPE pixels producing a shear slant.
  *
  * @param[in] glyph     GlyphInfo describing the glyph dimensions and bitmap offset.
- * @param[in] bitmap    Pointer to the font's packed 1-bit-per-pixel bitmap data.
+ * @param[in] bitmap    Pointer to the font's 1-bit-per-pixel bitmap data.
  * @param[in] cursor_x  Cursor X origin (left of the advance box) in framebuffer pixels.
  * @param[in] cursor_y  Cursor Y origin (top of the line box) in framebuffer pixels.
  * @param[in] clip      Clipping rectangle; no pixels are drawn outside this area.
@@ -233,7 +323,6 @@ static void draw_glyph(const GlyphInfo* glyph,
         return;
 
     const uint8_t* glyph_bitmap = bitmap + glyph->bitmap_offset;
-    const int row_bytes = (glyph->width + 7) >> 3;
 
     const int clip_left = clip->x;
     const int clip_top = clip->y;
@@ -252,33 +341,37 @@ static void draw_glyph(const GlyphInfo* glyph,
         const int italic_shift = italic ? (int)((float)(glyph->height - 1 - row) * ITALIC_SLOPE) : 0;
         const int origin_x = base_origin_x + italic_shift;
 
-        const uint8_t* source_row = glyph_bitmap + (size_t)row * (size_t)row_bytes;
+        const int column_start = (clip_left > origin_x) ? clip_left - origin_x : 0;
+        const int column_end = (clip_right < origin_x + glyph->width) ? clip_right - origin_x : glyph->width;
+        GlyphToken token = start_glyph_row(glyph, glyph_bitmap, ERUI_FONT_FORMAT_1BIT, row);
         int run_start = -1;
 
-        for (int column = 0; column < glyph->width; column++)
+        for (int column = column_start; column < column_end;)
         {
-            const int pixel_x = origin_x + column;
-            const int in_clip_x = (pixel_x >= clip_left && pixel_x < clip_right);
-            const uint8_t pixel_set = source_row[column >> 3] & (uint8_t)(0x80U >> (column & 7));
-
-            if (pixel_set && in_clip_x)
+            seek_glyph_token(&token, ERUI_FONT_FORMAT_1BIT, column);
+            const int token_end = (token.column_end < column_end) ? token.column_end : column_end;
+            const uint8_t* const packed = token.pixels;
+            const int token_column = token.column;
+            /* A run is taken whole, packed pixels one at a time. */
+            for (; column < token_end; column = packed ? column + 1 : token_end)
             {
-                if (run_start < 0)
-                    run_start = pixel_x;
-            }
-            else if (run_start >= 0)
-            {
-                er_blit_fill(color, run_start, pixel_y, pixel_x - run_start, 1);
-                run_start = -1;
+                const int pixel = column - token_column;
+                const bool pixel_set = packed ? (packed[pixel >> 3] & (0x80U >> (pixel & 7))) != 0U : token.solid;
+                if (pixel_set)
+                {
+                    if (run_start < 0)
+                        run_start = column;
+                }
+                else if (run_start >= 0)
+                {
+                    er_blit_fill(color, origin_x + run_start, pixel_y, column - run_start, 1);
+                    run_start = -1;
+                }
             }
         }
 
         if (run_start >= 0)
-        {
-            const int run_end = origin_x + glyph->width;
-            const int clipped_end = (run_end < clip_right) ? run_end : clip_right;
-            er_blit_fill(color, run_start, pixel_y, clipped_end - run_start, 1);
-        }
+            er_blit_fill(color, origin_x + run_start, pixel_y, column_end - run_start, 1);
     }
 }
 
@@ -354,11 +447,199 @@ static inline uint32_t premul_cov(uint32_t alpha, uint32_t red, uint32_t green, 
 }
 
 /**
+ * @brief Reads a stretch of a glyph row's coverage, scaled to 0-255.
+ *
+ * @param[in,out] token           Token of the row, at or before first_column.
+ * @param[in]     bits_per_pixel  Bits per pixel of the font bitmap (2, 4, or 8).
+ * @param[in]     first_column    First column to read.
+ * @param[in]     column_count    Number of columns, all inside the glyph.
+ * @param[out]    coverage        Receives column_count coverage values.
+ */
+static void read_cov(GlyphToken* token, uint8_t bits_per_pixel, int first_column, int column_count, uint8_t* coverage)
+{
+    const int column_end = first_column + column_count;
+    for (int column = first_column; column < column_end;)
+    {
+        seek_glyph_token(token, bits_per_pixel, column);
+        const int count = ((token->column_end < column_end) ? token->column_end : column_end) - column;
+        if (token->pixels)
+            unpack_cov(token->pixels, bits_per_pixel, column - token->column, count, coverage);
+        else
+            memset(coverage, token->solid ? ER_CHANNEL_MAX : 0, (size_t)count);
+        coverage += count;
+        column += count;
+    }
+}
+
+/**
+ * @brief Prepares a color for drawing glyphs of one bitmap format.
+ *
+ * @param[in] color           Straight-alpha ARGB8888.
+ * @param[in] bits_per_pixel  Bits per pixel of the font bitmap (2, 4, or 8).
+ *
+ * @return The paint.
+ */
+static inline GlyphPaint glyph_paint(uint32_t color, uint8_t bits_per_pixel)
+{
+    GlyphPaint paint;
+    const uint8_t alpha = (uint8_t)(color >> 24);
+    const uint8_t red = (uint8_t)(color >> 16);
+    const uint8_t green = (uint8_t)(color >> 8);
+    const uint8_t blue = (uint8_t)color;
+    paint.color = color;
+    paint.bits_per_pixel = bits_per_pixel;
+    paint.solid_pixel = premul_cov(alpha, red, green, blue, ER_CHANNEL_MAX);
+    /* 2- and 4-bit coverage has only 4 or 16 levels, so each level is premultiplied once per glyph. */
+    if (bits_per_pixel != 8)
+    {
+        const int levels = (bits_per_pixel == 4) ? COVERAGE_LEVELS_4BIT : COVERAGE_LEVELS_2BIT;
+        const uint32_t scale = (bits_per_pixel == 4) ? COVERAGE_SCALE_4BIT : COVERAGE_SCALE_2BIT;
+        for (int level = 0; level < levels; level++)
+            paint.level_pixels[level] = premul_cov(alpha, red, green, blue, (uint32_t)level * scale);
+    }
+    return paint;
+}
+
+/**
+ * @brief Turns packed glyph pixels into premultiplied ARGB8888. There must be at least one.
+ *
+ * @param[in]  paint         Color, and the pixels' format.
+ * @param[in]  packed        Packed pixels.
+ * @param[in]  first_pixel   First of the packed pixels to turn.
+ * @param[in]  pixel_count   Number of pixels.
+ * @param[out] pixels        Receives pixel_count pixels.
+ */
+static inline void
+paint_pixels(const GlyphPaint* paint, const uint8_t* packed, int first_pixel, int pixel_count, uint32_t* pixels)
+{
+    if (paint->bits_per_pixel == 8)
+    {
+        const uint8_t alpha = (uint8_t)(paint->color >> 24);
+        const uint8_t red = (uint8_t)(paint->color >> 16);
+        const uint8_t green = (uint8_t)(paint->color >> 8);
+        const uint8_t blue = (uint8_t)paint->color;
+        for (int offset = 0; offset < pixel_count; offset++)
+        {
+            const uint8_t coverage = packed[first_pixel + offset];
+            if (coverage == 0U)
+                pixels[offset] = 0U;
+            else if (coverage == ER_CHANNEL_MAX)
+                pixels[offset] = paint->solid_pixel;
+            else
+                pixels[offset] = premul_cov(alpha, red, green, blue, coverage);
+        }
+    }
+    else if (paint->bits_per_pixel == 4)
+    {
+        /* Whole bytes are read once for both of their pixels. */
+        const uint32_t* const level_pixels = paint->level_pixels;
+        const uint8_t* source = packed + (first_pixel >> 1);
+        int offset = 0;
+        if (first_pixel & 1)
+            pixels[offset++] = level_pixels[*source++ & 0x0FU];
+        for (; offset + 1 < pixel_count; offset += 2)
+        {
+            const uint8_t pair = *source++;
+            pixels[offset] = level_pixels[pair >> 4];
+            pixels[offset + 1] = level_pixels[pair & 0x0FU];
+        }
+        if (offset < pixel_count)
+            pixels[offset] = level_pixels[*source >> 4];
+    }
+    else
+    {
+        const uint32_t* const level_pixels = paint->level_pixels;
+        const int pixel_end = first_pixel + pixel_count;
+        for (int pixel = first_pixel; pixel < pixel_end;)
+        {
+            const uint8_t quad = packed[pixel >> 2];
+            if ((pixel & 3) == 0 && pixel_end - pixel >= 4)
+            {
+                pixels[0] = level_pixels[quad >> 6];
+                pixels[1] = level_pixels[(quad >> 4) & 0x03U];
+                pixels[2] = level_pixels[(quad >> 2) & 0x03U];
+                pixels[3] = level_pixels[quad & 0x03U];
+                pixels += 4;
+                pixel += 4;
+            }
+            else
+            {
+                *pixels++ = level_pixels[(quad >> (6U - ((uint32_t)pixel & 3U) * 2U)) & 0x03U];
+                pixel++;
+            }
+        }
+    }
+}
+
+/**
+ * @brief Draws one upright row of an ERUI_GLYPH_RLE glyph.
+ *
+ * A long run of empty pixels is skipped, and one of solid pixels in an opaque color is a fill. Everything
+ * else is gathered in row_pixels and blended.
+ *
+ * @param[in] token         Start of the row.
+ * @param[in] paint         Color, and the glyph's format.
+ * @param[in] row_pixels    Scratch for GLYPH_ROW_CHUNK pixels.
+ * @param[in] origin_x      The glyph's left edge in framebuffer pixels.
+ * @param[in] pixel_y       The row in framebuffer pixels.
+ * @param[in] column_start  First column to draw.
+ * @param[in] column_end    Column past the last to draw.
+ */
+static void draw_run_row(GlyphToken token,
+                         const GlyphPaint* paint,
+                         uint32_t* row_pixels,
+                         int origin_x,
+                         int pixel_y,
+                         int column_start,
+                         int column_end)
+{
+    const bool opaque = (paint->color >> 24) == ER_ALPHA_OPAQUE;
+    int gathered = 0; /* pixels in row_pixels, the ones left of column */
+    for (int column = column_start; column < column_end;)
+    {
+        seek_glyph_token(&token, paint->bits_per_pixel, column);
+        int count = ((token.column_end < column_end) ? token.column_end : column_end) - column;
+        const bool alone = !token.pixels && count >= GLYPH_RUN_MIN && (opaque || !token.solid);
+        if (gathered > 0 && (alone || gathered == GLYPH_ROW_CHUNK))
+        {
+            er_blit_copy(
+                row_pixels, gathered * (int)sizeof(uint32_t), origin_x + column - gathered, pixel_y, gathered, 1);
+            gathered = 0;
+        }
+        if (alone)
+        {
+            if (token.solid)
+                er_blit_fill(paint->color, origin_x + column, pixel_y, count, 1);
+            column += count;
+            continue;
+        }
+        if (count > GLYPH_ROW_CHUNK - gathered)
+            count = GLYPH_ROW_CHUNK - gathered;
+        if (token.pixels)
+        {
+            paint_pixels(paint, token.pixels, column - token.column, count, row_pixels + gathered);
+        }
+        else
+        {
+            const uint32_t pixel = token.solid ? paint->solid_pixel : 0U;
+            for (int offset = 0; offset < count; offset++)
+                row_pixels[gathered + offset] = pixel;
+        }
+        gathered += count;
+        column += count;
+    }
+    if (gathered > 0)
+        er_blit_copy(
+            row_pixels, gathered * (int)sizeof(uint32_t), origin_x + column_end - gathered, pixel_y, gathered, 1);
+}
+
+/**
  * @brief Draws a single anti-aliased glyph using grayscale coverage at any supported BPP (2, 4, or 8).
  *
- * Unpacks grayscale coverage values from the packed bitmap and scales them to 0-255:
+ * Reads grayscale coverage values from the glyph's bitmap and scales them to 0-255:
  * 2-bit (0-3 × 85), 4-bit (0-15 × 17), 8-bit (identity). Builds a premultiplied
- * ARGB8888 row buffer and composites it via er_blit_copy.
+ * ARGB8888 row buffer and composites it via er_blit_copy; draw_run_row() does so for
+ * an upright row of runs.
  * Output is clipped to the supplied clip rectangle.
  *
  * When italic is true, a bilinear subpixel shear is applied per row: source pixel at
@@ -367,7 +648,7 @@ static inline uint32_t premul_cov(uint32_t alpha, uint32_t red, uint32_t green, 
  * eliminates the staircase edge artefact produced by integer-only shifts.
  *
  * @param[in] glyph           GlyphInfo describing the glyph dimensions and bitmap offset.
- * @param[in] bitmap          Pointer to the font's packed grayscale bitmap data.
+ * @param[in] bitmap          Pointer to the font's grayscale bitmap data.
  * @param[in] bits_per_pixel  Bits per pixel of the font bitmap (2, 4, or 8).
  * @param[in] cursor_x        Cursor X origin (left of the advance box) in framebuffer pixels.
  * @param[in] cursor_y        Cursor Y origin (top of the line box) in framebuffer pixels.
@@ -401,21 +682,13 @@ static void draw_glyph_aa(const GlyphInfo* glyph,
     const int origin_y = cursor_y + glyph->y_offset;
 
     const int width = (int)glyph->width;
-    const int row_stride = (bits_per_pixel == 8) ? width : (bits_per_pixel == 4) ? (width + 1) / 2 : (width + 3) / 4;
+    const int row_bytes = glyph_row_bytes(width, bits_per_pixel);
 
     /* Per-chunk scratch: italic coverage (coverage[0] is the column before the chunk) and premultiplied ARGB. */
     uint8_t coverage[GLYPH_ROW_CHUNK + 1];
     uint32_t row_pixels[GLYPH_ROW_CHUNK];
 
-    /* 2- and 4-bit coverage has only 4 or 16 levels, so each level is premultiplied once per glyph. */
-    uint32_t level_pixels[COVERAGE_LEVELS_4BIT];
-    if (bits_per_pixel != 8)
-    {
-        const int levels = (bits_per_pixel == 4) ? COVERAGE_LEVELS_4BIT : COVERAGE_LEVELS_2BIT;
-        const uint32_t scale = (bits_per_pixel == 4) ? COVERAGE_SCALE_4BIT : COVERAGE_SCALE_2BIT;
-        for (int level = 0; level < levels; level++)
-            level_pixels[level] = premul_cov(color_alpha, color_red, color_green, color_blue, (uint32_t)level * scale);
-    }
+    const GlyphPaint paint = glyph_paint(color, bits_per_pixel);
 
     for (int row = 0; row < (int)glyph->height; row++)
     {
@@ -446,61 +719,51 @@ static void draw_glyph_aa(const GlyphInfo* glyph,
         if (column_start >= column_end)
             continue;
 
-        /* Coverage is unpacked only for the visible columns. coverage[0] is the column before the chunk. */
-        const uint8_t* source_row = glyph_bitmap + (size_t)row * (size_t)row_stride;
+        if (!blend && glyph->encoding != ERUI_GLYPH_RLE)
+        {
+            const uint8_t* packed = glyph_bitmap + (size_t)row * (size_t)row_bytes;
+            for (int chunk = column_start; chunk < column_end; chunk += GLYPH_ROW_CHUNK)
+            {
+                const int count = (column_end - chunk < GLYPH_ROW_CHUNK) ? column_end - chunk : GLYPH_ROW_CHUNK;
+                paint_pixels(&paint, packed, chunk, count, row_pixels);
+                er_blit_copy(row_pixels, count * (int)sizeof(uint32_t), origin_x + chunk, pixel_y, count, 1);
+            }
+            continue;
+        }
+
+        GlyphToken token = start_glyph_row(glyph, glyph_bitmap, bits_per_pixel, row);
+        if (!blend)
+        {
+            draw_run_row(token, &paint, row_pixels, origin_x, pixel_y, column_start, column_end);
+            continue;
+        }
+
+        /* Coverage is read only for the visible columns. coverage[0] is the column before the chunk. */
         coverage[0] = 0U;
-        if (blend && column_start > 0)
-            unpack_cov(source_row, bits_per_pixel, column_start - 1, 1, coverage);
+        if (column_start > 0)
+            read_cov(&token, bits_per_pixel, column_start - 1, 1, coverage);
 
         for (int chunk = column_start; chunk < column_end; chunk += GLYPH_ROW_CHUNK)
         {
             const int chunk_columns = (column_end - chunk < GLYPH_ROW_CHUNK) ? column_end - chunk : GLYPH_ROW_CHUNK;
 
-            if (blend)
+            /* Only the blend's tail column lies past the glyph, and it has no coverage of its own. */
+            const int source_columns = (chunk + chunk_columns > width) ? width - chunk : chunk_columns;
+            read_cov(&token, bits_per_pixel, chunk, source_columns, coverage + 1);
+            for (int offset = source_columns; offset < chunk_columns; offset++)
+                coverage[offset + 1] = 0U;
+            for (int offset = 0; offset < chunk_columns; offset++)
             {
-                /* Only the blend's tail column lies past the glyph, and it has no coverage of its own. */
-                const int source_columns = (chunk + chunk_columns > width) ? width - chunk : chunk_columns;
-                unpack_cov(source_row, bits_per_pixel, chunk, source_columns, coverage + 1);
-                for (int offset = source_columns; offset < chunk_columns; offset++)
-                    coverage[offset + 1] = 0U;
-                for (int offset = 0; offset < chunk_columns; offset++)
-                {
-                    const float previous_coverage = (float)coverage[offset];
-                    const float current_coverage = (float)coverage[offset + 1];
-                    row_pixels[offset] = premul_cov(color_alpha,
-                                                    color_red,
-                                                    color_green,
-                                                    color_blue,
-                                                    (uint8_t)(current_coverage * (1.0f - shift_fraction)
-                                                              + previous_coverage * shift_fraction + 0.5f));
-                }
-                coverage[0] = coverage[chunk_columns];
+                const float previous_coverage = (float)coverage[offset];
+                const float current_coverage = (float)coverage[offset + 1];
+                row_pixels[offset] = premul_cov(
+                    color_alpha,
+                    color_red,
+                    color_green,
+                    color_blue,
+                    (uint8_t)(current_coverage * (1.0f - shift_fraction) + previous_coverage * shift_fraction + 0.5f));
             }
-            else if (bits_per_pixel == 8)
-            {
-                const uint8_t* source_coverage = source_row + chunk;
-                for (int offset = 0; offset < chunk_columns; offset++)
-                    row_pixels[offset] =
-                        premul_cov(color_alpha, color_red, color_green, color_blue, source_coverage[offset]);
-            }
-            else if (bits_per_pixel == 4)
-            {
-                for (int offset = 0; offset < chunk_columns; offset++)
-                {
-                    const int column = chunk + offset;
-                    row_pixels[offset] =
-                        level_pixels[(column & 1) ? source_row[column >> 1] & 0x0FU : source_row[column >> 1] >> 4];
-                }
-            }
-            else
-            {
-                for (int offset = 0; offset < chunk_columns; offset++)
-                {
-                    const int column = chunk + offset;
-                    row_pixels[offset] =
-                        level_pixels[(source_row[column >> 2] >> (6U - ((uint8_t)column & 3U) * 2U)) & 0x03U];
-                }
-            }
+            coverage[0] = coverage[chunk_columns];
             er_blit_copy(
                 row_pixels, chunk_columns * (int)sizeof(uint32_t), origin_x + chunk, pixel_y, chunk_columns, 1);
         }
@@ -535,7 +798,7 @@ static void draw_cp(const BitmapFont* font,
     if (glyph_left >= clip->x + clip->width || glyph_right <= clip->x || glyph_top >= clip->y + clip->height
         || glyph_bottom <= clip->y)
         return;
-    if (font->format != ERUI_FONT_FORMAT_1BIT)
+    if (font->format > ERUI_FONT_FORMAT_1BIT)
         draw_glyph_aa(glyph, font->bitmap, font->format, cursor_x, cursor_y, clip, color, italic);
     else
         draw_glyph(glyph, font->bitmap, cursor_x, cursor_y, clip, color, italic);

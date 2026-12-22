@@ -28,7 +28,7 @@
 //   fonts[n_font_sizes]: family(u16 len + bytes), pixel_size/line_height/baseline (3*u16), format u8,
 //                        first u16, last u16, glyph_count u16, extras_count u16, bitmap_len u32,
 //                        zero-pad to 4-byte alignment,
-//                        glyphs[glyph_count] (16B: off u32, w/h u16, xo/yo i16, adv u16, 2 zero bytes),
+//                        glyphs[glyph_count] (16B: off u32, w/h u16, xo/yo i16, adv u16, encoding u16),
 //                        extras[extras_count] (20B: codepoint u32 + the 16B glyph),
 //                        bitmap (bitmap_len bytes)
 //
@@ -97,7 +97,7 @@ function writeGlyph(writer: Writer, glyph: GlyphInfo): void {
   writer.i16(glyph.xOffset);
   writer.i16(glyph.yOffset);
   writer.u16(glyph.advance);
-  writer.u16(0); // reserved
+  writer.u16(glyph.encoding);
 }
 
 /**
@@ -122,7 +122,7 @@ export function emitAssetPack({
   images = [...images].sort(byName('name'));
   fonts = [...fonts].sort(byName('family'));
 
-  const version = 4;
+  const version = 5;
   const writer = new Writer();
   writer.bytes(Buffer.from('ERPK', 'ascii'));
   writer.u32(version);

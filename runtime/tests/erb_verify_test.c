@@ -1489,7 +1489,11 @@ static TPkg* with_callbacks(void)
     TPkg* package = base();
     const uint8_t caller_types[] = {ERB_TYPE_INT, ERB_TYPE_FUNCTION};
     const uint32_t caller_code[] = {
-        OP_ABX(LOADFN, 1, 1), 0u, OP_ABC(CALLI, 0, 1, 0), 0u, OP_ABC(RET, 0, 0, 0),
+        OP_ABX(LOADFN, 1, 1),
+        0u,
+        OP_ABC(CALLI, 0, 1, 0),
+        0u,
+        OP_ABC(RET, 0, 0, 0),
     };
     s_callback_caller = tpkg_function(package, ERB_FUNCTION_KIND_HELPER, 1, 0, caller_types, 2, caller_code, 5);
     const uint8_t types[] = {ERB_TYPE_INT};
@@ -2079,7 +2083,7 @@ static void test_assets(void)
     EXPECT(ERB_ERROR_TOO_BIG, "a font with font storage that has a count but no array");
 }
 
-/** @brief A font for the test pack: each glyph is glyph_width by 1 pixel at bitmap_offset. */
+/** @brief A font for the test pack: each glyph is glyph_width by glyph_height pixels at bitmap_offset. */
 typedef struct
 {
     const char* family;
@@ -2093,12 +2097,15 @@ typedef struct
     uint32_t bitmap_length;
     uint16_t extras_count;
     uint32_t extra_codepoints[2];
+    uint16_t glyph_height;
+    uint16_t encoding;
+    const uint8_t* bitmap; /**< NULL for all ones. */
 } TestFont;
 
 /** @brief A font that passes every check: 'A' only, one 1-bit pixel. */
 static TestFont good_font(const char* family, uint16_t pixel_size)
 {
-    return (TestFont){family, pixel_size, ERUI_FONT_FORMAT_1BIT, 'A', 'A', 1u, 1u, 0u, 1u, 0u, {0u, 0u}};
+    return (TestFont){family, pixel_size, ERUI_FONT_FORMAT_1BIT, 'A', 'A', 1u, 1u, 0u, 1u, 0u, {0u, 0u}, 1u, 0u, NULL};
 }
 
 static void put_u8(uint8_t value)
@@ -2122,11 +2129,11 @@ static void put_glyph(const TestFont* font)
 {
     put_u32(font->bitmap_offset);
     put_u16(font->glyph_width);
-    put_u16(1u); /* height */
+    put_u16(font->glyph_height);
     put_u16(0u);
     put_u16(0u);
     put_u16(font->glyph_width); /* advance */
-    put_u16(0u);
+    put_u16(font->encoding);
 }
 
 /** @brief Appends @p font to the baseline pack and counts it in the pack's header. */
@@ -2161,7 +2168,7 @@ static void add_font(const TestFont* font)
     }
     for (uint32_t byte_index = 0; byte_index < font->bitmap_length; byte_index++)
     {
-        put_u8(0xFFu);
+        put_u8(font->bitmap ? font->bitmap[byte_index] : 0xFFu);
     }
 }
 
@@ -2240,6 +2247,45 @@ static void expect_font(const TestFont* font, ErbStatus status, const char* what
     add_font(font);
     give_font_storage();
     expect(status, what, line);
+}
+
+/** @brief Checks a font whose one glyph, 100 by 3 pixels at 4 bits, is stored as the runs in @p bytes. */
+static void expect_runs(const uint8_t* bytes, uint32_t byte_count, ErbStatus status, const char* what, int line)
+{
+    TestFont font = good_font("f", 16u);
+    font.format = ERUI_FONT_FORMAT_4BIT;
+    font.glyph_width = 100u;
+    font.glyph_height = 3u;
+    font.encoding = ERUI_GLYPH_RLE;
+    font.bitmap = bytes;
+    font.bitmap_length = byte_count;
+    expect_font(&font, status, what, line);
+}
+
+static void test_glyph_runs(void)
+{
+#define EXPECT_RUNS(status, what, ...)                                                                                 \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        static const uint8_t bytes[] = {__VA_ARGS__};                                                                  \
+        expect_runs(bytes, sizeof(bytes), status, what, __LINE__);                                                     \
+    } while (0)
+
+    /* Rows: 100 solid; the same again; 30 empty, 3 packed pixels, 67 solid. */
+    EXPECT_RUNS(ERB_OK, "a run-length glyph", 6, 0, 6, 0, 8, 0, 0xE0, 99, 0x1D, 0x82, 0x12, 0x30, 0xE0, 66);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a row offset table cut short", 6, 0, 6, 0, 6);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a row past the end of the bitmap", 6, 0, 6, 0, 8, 0, 0xE0, 99);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a row that starts away from the last one's end", 6, 0, 6, 0, 7, 0, 0xE0, 99, 99);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a first row inside the offset table", 0, 0, 0, 0, 0, 0, 0xE0, 99);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a row wider than the glyph", 6, 0, 6, 0, 6, 0, 0xE0, 100);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a row narrower than the glyph", 6, 0, 6, 0, 6, 0, 0xE0, 98);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a long run without its second byte", 6, 0, 6, 0, 6, 0, 0xE0);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "packed pixels past the end of the bitmap", 6, 0, 6, 0, 6, 0, 0x3F, 0xA3, 0, 0);
+#undef EXPECT_RUNS
+
+    TestFont font = good_font("f", 16u);
+    font.encoding = ERUI_GLYPH_RLE + 1u;
+    expect_font(&font, ERB_ERROR_ASSETS, "a glyph encoding the engine can't draw", __LINE__);
 }
 
 static void test_fonts(void)
@@ -2416,6 +2462,7 @@ int main(void)
     test_assets();
     test_assets_reference();
     test_fonts();
+    test_glyph_runs();
     test_image_index();
     test_messages();
 

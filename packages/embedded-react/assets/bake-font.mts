@@ -18,15 +18,13 @@
 // sizes the app uses. Pure JS (opentype.js + the local rasterizer) — no native deps, no Python.
 //
 // The output is consumed zero-copy by er_font_register() (the BitmapFont is a flash-resident const),
-// so there is no runtime rasterizer and no font pool. Per-pixel coverage is packed to the requested
-// bits-per-pixel exactly as engine/text/text_renderer.c decodes it:
-//   bpp 1 → 1 bit/px, MSB = leftmost, set when coverage >= 128
-//   bpp 2 → 4 px/byte, value = round(cov*3/255)   (decoded as value*85)
-//   bpp 4 → 2 px/byte, high nibble = left, value = round(cov*15/255)   (decoded as value*17)
-//   bpp 8 → 1 byte/px, raw coverage
+// so there is no runtime rasterizer and no font pool. glyph-encoding.mts packs the coverage to the
+// requested bits-per-pixel, as runs where that is smaller.
 import fs from 'node:fs';
 import opentype from 'opentype.js';
 import {FONT_SIZE_MAX} from './font-limits.mts';
+import {encodeGlyph, GLYPH_RAW} from './glyph-encoding.mts';
+import type {EncodedGlyph} from './glyph-encoding.mts';
 import {rasterize} from './rasterize.mts';
 
 /** Codepoints as a config spells them: a number, the characters themselves, or a list of either. */
@@ -56,6 +54,8 @@ export interface GlyphInfo {
   xOffset: number;
   yOffset: number;
   advance: number;
+  /** GLYPH_RAW or GLYPH_RLE. */
+  encoding: number;
 }
 
 /** A glyph outside the dense range. */
@@ -94,8 +94,6 @@ const MAX_CODEPOINT = 0x10ffff;
 const SUPPORTED_BPP = [1, 2, 4, 8];
 const DEFAULT_BPP = 4;
 const BITS_PER_BYTE = 8;
-const COVERAGE_MAX = 255;
-const COVERAGE_THRESHOLD_1BPP = 128;
 const SUPERSAMPLE = 4;
 const SUPERSAMPLE_8BPP = 8;
 const MIN_CURVE_STEPS = 6;
@@ -239,47 +237,6 @@ export function loadGlyphProbe(path: string): (codepoint: number) => boolean {
 }
 
 /**
- * Packs an 8-bit coverage bitmap (one byte per pixel) into the engine's per-row bpp layout.
- *
- * @param coverage  Row-major coverage, width*height bytes.
- * @param width     Glyph width in pixels.
- * @param height    Glyph height in pixels.
- * @param bpp       Bits per pixel (1, 2, 4, or 8).
- * @returns Packed bytes (row-major, each row padded to a whole byte).
- */
-function packCoverage(
-  coverage: Uint8Array,
-  width: number,
-  height: number,
-  bpp: number,
-): Uint8Array {
-  if (bpp === BITS_PER_BYTE) return coverage;
-  const maxLevel = (1 << bpp) - 1;
-  const pixelsPerByte = BITS_PER_BYTE / bpp;
-  const rowBytes = Math.ceil(width / pixelsPerByte);
-  const packed = new Uint8Array(rowBytes * height);
-  for (let row = 0; row < height; row++) {
-    for (let byteIndex = 0; byteIndex < rowBytes; byteIndex++) {
-      let byte = 0;
-      for (let slot = 0; slot < pixelsPerByte; slot++) {
-        const column = byteIndex * pixelsPerByte + slot;
-        if (column >= width) continue;
-        const sample = coverage[row * width + column];
-        const level =
-          bpp === 1
-            ? sample >= COVERAGE_THRESHOLD_1BPP
-              ? 1
-              : 0
-            : Math.round((sample * maxLevel) / COVERAGE_MAX);
-        byte |= level << (BITS_PER_BYTE - bpp - slot * bpp); // first pixel in the high bits
-      }
-      packed[row * rowBytes + byteIndex] = byte;
-    }
-  }
-  return packed;
-}
-
-/**
  * Rasterizes a single codepoint into a glyph record + appended bitmap bytes.
  *
  * @returns null when the font has no glyph for the codepoint.
@@ -309,6 +266,10 @@ function bakeGlyph(
     steps,
   });
 
+  const encoded: EncodedGlyph =
+    raster.width > 0 && raster.height > 0
+      ? encodeGlyph(raster.coverage, raster.width, raster.height, bpp)
+      : {encoding: GLYPH_RAW, bytes: new Uint8Array(0)};
   const glyphRecord: GlyphInfo = {
     bitmapOffset: 0, // filled in by the caller once the running offset is known
     width: raster.width,
@@ -316,12 +277,9 @@ function bakeGlyph(
     xOffset: raster.xOffset,
     yOffset: raster.yOffset,
     advance,
+    encoding: encoded.encoding,
   };
-  const bytes =
-    raster.width > 0 && raster.height > 0
-      ? packCoverage(raster.coverage, raster.width, raster.height, bpp)
-      : new Uint8Array(0);
-  return {glyph: glyphRecord, bytes};
+  return {glyph: glyphRecord, bytes: encoded.bytes};
 }
 
 /**
@@ -380,6 +338,7 @@ export function bakeFont({
           xOffset: 0,
           yOffset: 0,
           advance: Math.round(pixelSize / 2),
+          encoding: GLYPH_RAW,
         },
         bytes: new Uint8Array(0),
       };

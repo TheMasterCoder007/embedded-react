@@ -85,21 +85,22 @@ export default {
 
 ## Large text
 
-A glyph's bitmap grows with the square of its size, and every baked size holds the whole glyph set. These are Inter
-Regular's printable ASCII bitmaps:
+A large glyph is mostly empty and solid pixels, so the baker stores it as runs, and the engine skips or fills a run
+instead of blending it. A glyph that runs would hardly shrink, as in small text, is stored as plain pixels. Every
+baked size holds the whole glyph set. These are Inter Regular's printable ASCII bitmaps:
 
 | Size   | `bpp: 4` (default) | `bpp: 2` | `bpp: 1` |
 | ------ | ------------------ | -------- | -------- |
-| 48 px  | 34 KB              | 18 KB    | 10 KB    |
-| 96 px  | 131 KB             | 67 KB    | 35 KB    |
-| 250 px | 867 KB             | 438 KB   | 223 KB   |
-| 500 px | 3.4 MB             | 1.7 MB   | 873 KB   |
+| 48 px  | 27 KB              | 17 KB    | 9 KB     |
+| 96 px  | 63 KB              | 44 KB    | 25 KB    |
+| 250 px | 149 KB             | 127 KB   | 69 KB    |
+| 500 px | 317 KB             | 275 KB   | 153 KB   |
 
 To keep a large size affordable:
 
-- **Lower `bpp`.** Edges are a small part of a large glyph, so 2 bits is usually enough, for half the flash.
+- **Lower `bpp`.** At 1 bit a large size takes half the flash, with hard edges. 2 bits saves little at large sizes.
 - **Give the readout its own font file.** `bpp` and `sizes` are set per family, so a copy of the file imported under
-  another name, such as `InterReadout.ttf`, can be 2 bits at 250 px while the rest of the app stays at 4 bits.
+  another name, such as `InterReadout.ttf`, can be 1 bit at 250 px while the rest of the app stays at 4 bits.
 - **Pin `sizes` in Flow A.** It bakes every imported font at every size the app uses, so one 250 px readout bakes
   each font at 250. Flow B bakes a font only at the sizes its own text uses.
 - **Use few large sizes.** Two sizes close together cost twice as much as one.

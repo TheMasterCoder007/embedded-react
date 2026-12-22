@@ -17,6 +17,7 @@
 #include "er_scene.h"
 #include "native_renderer.h"
 #include "text_renderer.h"
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +46,14 @@ typedef struct
     int min_y;         /**< Topmost y coordinate seen across all draw calls. */
     int max_y;         /**< Bottommost y+h coordinate seen across all draw calls. */
 } TestCtx;
+
+/** @brief The glyph the encodings are compared on. Its widest run takes a long token. */
+#define SAMPLE_WIDTH 200
+#define SAMPLE_HEIGHT 24
+#define SAMPLE_BYTES_MAX (SAMPLE_WIDTH * SAMPLE_HEIGHT * 3)
+
+/** @brief Runs shorter than this are packed with the pixels around them. */
+#define SAMPLE_RUN_MIN 3
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
@@ -168,6 +177,219 @@ static int fail(const char* message)
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
+
+/**
+ * @brief Coverage level of one pixel of the sample glyph: a ring with soft edges, and a few plain rows.
+ *
+ * @param[in] column     Pixel column.
+ * @param[in] row        Pixel row.
+ * @param[in] max_level  Level of a solid pixel.
+ *
+ * @return The level, 0 to max_level.
+ */
+static int sample_level(int column, int row, int max_level)
+{
+    if (row < 2)
+        return max_level;
+    if (row < 4)
+        return 0;
+    if (row < 8)
+        return (column * 7 + row) % (max_level + 1);
+    const int from_edge = (column < SAMPLE_WIDTH / 2) ? column - row : SAMPLE_WIDTH - 1 - column - row;
+    if (from_edge < 0 || from_edge > 70)
+        return 0;
+    return (from_edge == 0 || from_edge == 70) ? (max_level + 1) / 2 : max_level;
+}
+
+/** @brief Packs pixels of a sample row, the first in the high bits, and returns the bytes written. */
+static size_t pack_sample(uint8_t* bytes, int bits_per_pixel, int row, int first_column, int count)
+{
+    const size_t byte_count = (size_t)(count * bits_per_pixel + 7) / 8;
+    memset(bytes, 0, byte_count);
+    for (int offset = 0; offset < count; offset++)
+    {
+        const int bit = offset * bits_per_pixel;
+        const int level = sample_level(first_column + offset, row, (1 << bits_per_pixel) - 1);
+        bytes[bit / 8] |= (uint8_t)(level << (8 - bits_per_pixel - bit % 8));
+    }
+    return byte_count;
+}
+
+/** @brief Pixels from a column on that share its level, when that is empty or solid; else 0. */
+static int sample_run(int bits_per_pixel, int row, int column)
+{
+    const int max_level = (1 << bits_per_pixel) - 1;
+    const int level = sample_level(column, row, max_level);
+    int length = 0;
+    if (level != 0 && level != max_level)
+        return 0;
+    while (column + length < SAMPLE_WIDTH && sample_level(column + length, row, max_level) == level)
+        length++;
+    return length;
+}
+
+/** @brief Stores the sample glyph as runs, and returns the bytes written. */
+static size_t encode_sample(uint8_t* bytes, int bits_per_pixel)
+{
+    size_t length = SAMPLE_HEIGHT * ERUI_GLYPH_ROW_OFFSET_BYTES;
+    size_t previous_start = 0;
+    size_t previous_length = 0;
+    for (int row = 0; row < SAMPLE_HEIGHT; row++)
+    {
+        size_t start = length;
+        for (int column = 0; column < SAMPLE_WIDTH;)
+        {
+            const int run = sample_run(bits_per_pixel, row, column);
+            if (run >= SAMPLE_RUN_MIN)
+            {
+                const bool solid = sample_level(column, row, 1) != 0;
+                if (run > ERUI_GLYPH_TOKEN_LENGTH_MASK + 1)
+                {
+                    bytes[length++] = (uint8_t)(ERUI_GLYPH_TOKEN_LONG | (solid ? ERUI_GLYPH_TOKEN_LONG_SOLID : 0U)
+                                                | (unsigned)(run - 1) >> 8);
+                    bytes[length++] = (uint8_t)(run - 1);
+                }
+                else
+                {
+                    bytes[length++] =
+                        (uint8_t)((solid ? ERUI_GLYPH_TOKEN_SOLID : ERUI_GLYPH_TOKEN_EMPTY) | (unsigned)(run - 1));
+                }
+                column += run;
+                continue;
+            }
+            int count = 1;
+            while (count <= (int)ERUI_GLYPH_TOKEN_LENGTH_MASK && column + count < SAMPLE_WIDTH
+                   && sample_run(bits_per_pixel, row, column + count) < SAMPLE_RUN_MIN)
+                count++;
+            bytes[length++] = (uint8_t)(ERUI_GLYPH_TOKEN_PIXELS | (unsigned)(count - 1));
+            length += pack_sample(&bytes[length], bits_per_pixel, row, column, count);
+            column += count;
+        }
+        /* A row the same as the one above shares its bytes. */
+        if (row > 0 && length - start == previous_length
+            && memcmp(&bytes[start], &bytes[previous_start], previous_length) == 0)
+        {
+            length = start;
+            start = previous_start;
+        }
+        else
+        {
+            previous_start = start;
+            previous_length = length - start;
+        }
+        bytes[row * ERUI_GLYPH_ROW_OFFSET_BYTES] = (uint8_t)start;
+        bytes[row * ERUI_GLYPH_ROW_OFFSET_BYTES + 1] = (uint8_t)(start >> 8);
+    }
+    return length;
+}
+
+/** @brief Pixels the encoding tests draw into. */
+static uint32_t s_canvas[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+
+/** @brief Blends one premultiplied pixel over the canvas, if it is on it. */
+static void canvas_blend(uint32_t source, int x, int y)
+{
+    if (x < 0 || y < 0 || x >= FRAMEBUFFER_WIDTH || y >= FRAMEBUFFER_HEIGHT)
+        return;
+    uint32_t* destination = &s_canvas[y * FRAMEBUFFER_WIDTH + x];
+    uint32_t blended = 0;
+    for (int shift = 0; shift < 32; shift += 8)
+        blended |= (((source >> shift) & 0xFFU) + ((*destination >> shift) & 0xFFU) * (255U - (source >> 24)) / 255U)
+                   << shift;
+    *destination = blended;
+}
+
+/** @brief Backend fill_rect callback that blends a straight-alpha color into the canvas. */
+static void canvas_fill_cb(uint32_t argb, int x, int y, int width, int height, void* ctx)
+{
+    (void)ctx;
+    const uint32_t alpha = argb >> 24;
+    const uint32_t source = (alpha << 24) | ((argb >> 16 & 0xFFU) * alpha / 255U) << 16
+                            | ((argb >> 8 & 0xFFU) * alpha / 255U) << 8 | (argb & 0xFFU) * alpha / 255U;
+    for (int pixel = 0; pixel < width * height; pixel++)
+        canvas_blend(source, x + pixel % width, y + pixel / width);
+}
+
+/** @brief Backend copy_rect callback that blends premultiplied pixels into the canvas. */
+static void canvas_copy_cb(const void* source, int stride, int x, int y, int width, int height, void* ctx)
+{
+    (void)ctx;
+    for (int row = 0; row < height; row++)
+        for (int column = 0; column < width; column++)
+            canvas_blend(((const uint32_t*)source)[row * (stride / 4) + column], x + column, y + row);
+}
+
+/**
+ * @brief Verifies a glyph stored as runs draws the same pixels as one stored raw, in every format and style.
+ *
+ * @return 0 on success, 1 on failure.
+ */
+static int test_glyph_encodings(void)
+{
+    static uint8_t raw[SAMPLE_BYTES_MAX];
+    static uint8_t runs[SAMPLE_BYTES_MAX];
+    static uint32_t expected[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+    static const uint32_t colors[] = {0xFFFF8040U, 0x80FF8040U};
+    static const ERRect clips[] = {{0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT}, {0, 9, 131, 7}, {-90, -9, 250, 60}};
+    EmbeddedRenderBackend backend = {0};
+    backend.fill_rect = canvas_fill_cb;
+    backend.copy_rect = canvas_copy_cb;
+    embedded_renderer_set_backend(&backend);
+
+    for (int bits_per_pixel = 1; bits_per_pixel <= 8; bits_per_pixel *= 2)
+    {
+        size_t raw_length = 0;
+        for (int row = 0; row < SAMPLE_HEIGHT; row++)
+            raw_length += pack_sample(&raw[raw_length], bits_per_pixel, row, 0, SAMPLE_WIDTH);
+        if (encode_sample(runs, bits_per_pixel) >= raw_length)
+            return fail("the sample glyph did not shrink as runs");
+
+        GlyphInfo glyphs[] = {{.width = SAMPLE_WIDTH, .height = SAMPLE_HEIGHT, .x_offset = 3, .advance = 210},
+                              {.width = SAMPLE_WIDTH, .height = SAMPLE_HEIGHT, .x_offset = 3, .advance = 210}};
+        glyphs[1].encoding = ERUI_GLYPH_RLE;
+        BitmapFont fonts[2];
+        for (int encoding = 0; encoding < 2; encoding++)
+            fonts[encoding] = (BitmapFont){.bitmap = encoding ? runs : raw,
+                                           .glyphs = &glyphs[encoding],
+                                           .first = 'A',
+                                           .last = 'A',
+                                           .pixel_size = 24,
+                                           .line_height = 24,
+                                           .baseline = 24,
+                                           .format = (uint8_t)bits_per_pixel};
+        er_font_clear();
+        er_font_register("Raw", &fonts[0]);
+        er_font_register("Runs", &fonts[1]);
+
+        for (int variant = 0; variant < 2 * 2 * 2 * 3; variant++)
+        {
+            ERTextRenderParams params;
+            memset(&params, 0, sizeof(params));
+            params.text = "A";
+            params.font_size = 24;
+            params.font_style = (variant & 1) ? ER_FONT_STYLE_ITALIC : ER_FONT_STYLE_NORMAL;
+            params.font_weight = (variant >> 1) & 1;
+            params.color = colors[(variant >> 2) & 1];
+            params.clip = clips[variant >> 3];
+            for (int encoding = 0; encoding < 2; encoding++)
+            {
+                for (int pixel = 0; pixel < FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT; pixel++)
+                    s_canvas[pixel] = 0xFF204060U;
+                params.font_family = encoding ? "Runs" : "Raw";
+                er_text_render(&params);
+                if (encoding == 0)
+                    memcpy(expected, s_canvas, sizeof(expected));
+            }
+            if (memcmp(expected, s_canvas, sizeof(expected)) != 0)
+            {
+                fprintf(stderr, "%d bits, variant %d: ", bits_per_pixel, variant);
+                return fail("a glyph stored as runs did not draw as the raw one does");
+            }
+        }
+    }
+    er_font_clear();
+    return 0;
+}
 
 /**
  * @brief Test entry point — exercises er_text_measure() and er_text_render() features.
@@ -850,6 +1072,9 @@ int main(void)
             return fail("a large glyph's last pixel was not drawn in place");
         er_font_clear();
     }
+
+    if (test_glyph_encodings() != 0)
+        return EXIT_FAILURE;
 
     return EXIT_SUCCESS;
 }

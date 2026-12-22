@@ -50,7 +50,7 @@ function rows(values: string[], perLine: number, indent = '    '): string {
 function glyphInit(glyph: GlyphInfo): string {
   return (
     `{ .bitmap_offset = ${glyph.bitmapOffset}, .width = ${glyph.width}, .height = ${glyph.height}, ` +
-    `.x_offset = ${glyph.xOffset}, .y_offset = ${glyph.yOffset}, .advance = ${glyph.advance} }`
+    `.x_offset = ${glyph.xOffset}, .y_offset = ${glyph.yOffset}, .advance = ${glyph.advance}, .encoding = ${glyph.encoding} }`
   );
 }
 

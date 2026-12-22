@@ -23,6 +23,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import {resolve, dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {GLYPH_RLE} from '../glyph-encoding.mts';
 import {rasterize} from '../rasterize.mts';
 import {bakeImage} from '../bake-image.mts';
 import {
@@ -223,12 +224,13 @@ describe('bakeFont', () => {
     expect(wide.width).toBeGreaterThan(255);
     expect(wide.height).toBeGreaterThan(255);
     expect(wide.advance).toBeGreaterThan(255);
-    // The bitmap holds every glyph, each after the one before.
-    const bytes = size.dense.reduce(
+    // Large glyphs are mostly runs, so they take a small part of their raw size.
+    expect(wide.encoding).toBe(GLYPH_RLE);
+    const rawBytes = size.dense.reduce(
       (total, glyph) => total + Math.ceil(glyph.width / 2) * glyph.height,
       0,
     );
-    expect(size.bitmap.length).toBe(bytes);
+    expect(size.bitmap.length).toBeLessThan(rawBytes / 8);
 
     expect(() =>
       bakeFont({path: INTER, family: 'Inter', sizes: [FONT_SIZE_MAX + 1]}),
@@ -341,7 +343,7 @@ function readPack(pack) {
     font.bitmapLength = u32();
     offset += (4 - (offset % 4)) % 4; // the glyph tables are read in place too
     font.glyphOffset = offset;
-    // A glyph is the engine's 16-byte GlyphInfo: its last 2 bytes are reserved.
+    // A glyph is the engine's 16-byte GlyphInfo.
     const glyph = () => {
       const record = {
         bitmapOffset: u32(),
@@ -350,7 +352,7 @@ function readPack(pack) {
         xOffset: i16(),
         yOffset: i16(),
         advance: u16(),
-        reserved: u16(),
+        encoding: u16(),
       };
       return record;
     };
@@ -387,7 +389,7 @@ describe('emitAssetPack', () => {
     const parsed = readPack(emitAssetPack({images: [image], fonts: [font]}));
 
     expect(parsed.magic).toBe('ERPK');
-    expect(parsed.version).toBe(4);
+    expect(parsed.version).toBe(5);
     expect(parsed.imageCount).toBe(1);
     expect(parsed.fontCount).toBe(1); // one font *size*
 
@@ -416,7 +418,7 @@ describe('emitAssetPack', () => {
       pixels: new Uint32Array([0xffffffff]),
     };
     const parsed = readPack(emitAssetPack({images: [image], fonts: []}));
-    expect(parsed.version).toBe(4);
+    expect(parsed.version).toBe(5);
   });
 
   it("4-aligns every image's pixels relative to the pack, whatever the name lengths", () => {
@@ -430,7 +432,7 @@ describe('emitAssetPack', () => {
     const images = ['a', 'bb', 'ccc', 'dddd', 'eeeee'].map(mk);
     const pack = emitAssetPack({images, fonts: []});
     const parsed = readPack(pack);
-    expect(parsed.version).toBe(4);
+    expect(parsed.version).toBe(5);
     for (const image of parsed.images) {
       expect(image.pixelOffset % 4).toBe(0);
     }
@@ -455,7 +457,7 @@ describe('emitAssetPack', () => {
       emitAssetPack({images: [background, icon], fonts: []}),
     );
 
-    expect(parsed.version).toBe(4);
+    expect(parsed.version).toBe(5);
     expect(parsed.images[0]).toMatchObject({
       name: 'bg',
       width: 3,
@@ -488,10 +490,7 @@ describe('emitAssetPack', () => {
       parsed.fonts.forEach((packed, index) => {
         const baked = font.sizes[index];
         expect(packed.glyphOffset % 4).toBe(0);
-        expect(packed.glyphs.map(({reserved, ...glyph}) => glyph)).toEqual(
-          baked.dense,
-        );
-        expect(packed.glyphs.every(glyph => glyph.reserved === 0)).toBe(true);
+        expect(packed.glyphs).toEqual(baked.dense);
         expect(packed.extras.map(extra => extra.codepoint)).toEqual(
           baked.extras.map(extra => extra.codepoint),
         );

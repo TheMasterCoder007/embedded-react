@@ -245,7 +245,7 @@ FontBlobStatus font_blob_register(const char* name, const uint8_t* blob, uint32_
             glyph->x_offset = (int16_t)read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_X_OFFSET_AT]);
             glyph->y_offset = (int16_t)read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_Y_OFFSET_AT]);
             glyph->advance = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_ADVANCE_AT]);
-            glyph->reserved = 0;
+            glyph->encoding = read_u16_le(&wire_glyph[FONT_BLOB_GLYPH_ENCODING_AT]);
         }
     }
     if (bitmap_size > 0U)
