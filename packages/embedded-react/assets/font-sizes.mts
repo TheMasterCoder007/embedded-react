@@ -61,6 +61,8 @@ export interface OversizedSize {
 export interface FontSizeUsage {
   /** Ascending, de-duplicated. */
   sizes: number[];
+  /** Those of `sizes` drawn by text that sets no fontFamily, so in the built-in font. Ascending. */
+  defaultFamilySizes: number[];
   dynamic: DynamicSize[];
   /** In source order. Each renders at FONT_SIZE_MAX, which `sizes` has for it. */
   oversized: OversizedSize[];
@@ -95,10 +97,21 @@ interface Scale {
 
 type FoldedValue = number | Scale;
 
+/** What a style sets of the text it is on. */
+interface TextStyleReading {
+  setsFamily: boolean;
+  /** The sizes it can set. */
+  sizes: number[];
+  /** Whether it always sets one, so an earlier style's size never shows. */
+  alwaysSized: boolean;
+}
+
 /** The names a program binds to a constant, and the names a scale is handed down under. */
 interface FoldScope {
   environment: Map<string, FoldedValue[]>;
   bindings: Map<string, Node[]>;
+  /** What each name declared once, and never written to again, is set to. */
+  initializers: Map<string, Node>;
   resolving: Set<string>;
 }
 
@@ -431,6 +444,7 @@ function buildScope(ast: File): FoldScope {
   const declarations: VariableDeclarator[] = [];
   const counts = new Map<string, number>();
   const bindings = new Map<string, Node[]>();
+  const written = new Set<string>();
   const bind = (name: string, node: Node) => {
     if (node.type !== 'Identifier' && node.type !== 'MemberExpression') return;
     const list = bindings.get(name);
@@ -444,6 +458,12 @@ function buildScope(ast: File): FoldScope {
         declarations.push(node);
         counts.set(node.id.name, (counts.get(node.id.name) ?? 0) + 1);
       }
+      return;
+    }
+    if (node.type === 'AssignmentExpression') {
+      let target: Node = node.left;
+      while (target.type === 'MemberExpression') target = target.object;
+      if (target.type === 'Identifier') written.add(target.name);
       return;
     }
     if (
@@ -467,8 +487,14 @@ function buildScope(ast: File): FoldScope {
   const scope: FoldScope = {
     environment: new Map(),
     bindings: new Map(),
+    initializers: new Map(),
     resolving: new Set(),
   };
+  for (const declaration of declarations) {
+    const name = (declaration.id as Identifier).name;
+    if (counts.get(name) === 1 && !written.has(name))
+      scope.initializers.set(name, declaration.init!);
+  }
   for (let pass = 0; pass < 2; pass++) {
     for (const declaration of declarations) {
       const name = (declaration.id as Identifier).name;
@@ -481,6 +507,236 @@ function buildScope(ast: File): FoldScope {
   for (const name of counts.keys()) bindings.delete(name);
   scope.bindings = bindings;
   return scope;
+}
+
+/*--- Text in the default family -----------------------------------------------------------------*/
+
+// Which text draws in the built-in font, for an app that imports fonts too. Only an element whose whole
+// style can be read counts: a style from a prop may name a family, and guessing would warn about apps that
+// are fine.
+
+const JSX_CALL = /^(?:jsx|jsxs|jsxDEV|createElement)\d*$/;
+const TEXT_TAGS = new Set(['Text', 'TextInput']);
+const NO_STYLE: TextStyleReading = {
+  setsFamily: false,
+  sizes: [],
+  alwaysSized: false,
+};
+
+/** The last name of `name`, `object.name` or a bundler's `(0, object.name)`. */
+function calledName(node: Node): string | null {
+  if (node.type === 'SequenceExpression')
+    return calledName(node.expressions.at(-1)!);
+  if (node.type === 'Identifier') return node.name;
+  if (
+    node.type === 'MemberExpression' &&
+    !node.computed &&
+    node.property.type === 'Identifier'
+  )
+    return node.property.name;
+  return null;
+}
+
+/** Whether an element's type is the library's text: bundled in, read from the package, or animated. */
+function isTextTag(node: Node, scope: FoldScope): boolean {
+  if (node.type === 'StringLiteral') return TEXT_TAGS.has(node.value);
+  if (node.type === 'Identifier') {
+    const initializer = scope.initializers.get(node.name);
+    return (
+      initializer?.type === 'StringLiteral' && TEXT_TAGS.has(initializer.value)
+    );
+  }
+  if (node.type !== 'MemberExpression') return false;
+  const owner = calledName(node.object);
+  return (
+    TEXT_TAGS.has(calledName(node) ?? '') &&
+    owner !== null &&
+    /^(?:Animated|import_embedded_react)\d*$/.test(owner)
+  );
+}
+
+/** The argument of StyleSheet.create() or StyleSheet.flatten(), which both give back the same styles. */
+function styleSheetArgument(node: Node): Node | null {
+  if (node.type !== 'CallExpression' || node.callee.type !== 'MemberExpression')
+    return null;
+  const method = calledName(node.callee);
+  const owner = calledName(node.callee.object);
+  return (method === 'create' || method === 'flatten') &&
+    owner !== null &&
+    /^StyleSheet\d*$/.test(owner)
+    ? (node.arguments[0] ?? null)
+    : null;
+}
+
+/** The expression a name, a `styles.title` or a StyleSheet call stands for; null when it can't be read. */
+function resolveStyle(
+  node: Node,
+  scope: FoldScope,
+  depth: number,
+): Node | null {
+  if (depth > MAX_DEPTH) return null;
+  if (node.type === 'Identifier') {
+    const initializer = scope.initializers.get(node.name);
+    return initializer ? resolveStyle(initializer, scope, depth + 1) : null;
+  }
+  if (node.type === 'CallExpression') {
+    const argument = styleSheetArgument(node);
+    return argument && resolveStyle(argument, scope, depth + 1);
+  }
+  if (node.type !== 'MemberExpression') return node;
+
+  const owner = resolveStyle(node.object, scope, depth + 1);
+  const key = memberKey(node, scope, depth);
+  if (owner?.type !== 'ObjectExpression' || key === null) return null;
+  let value: Node | null = null;
+  for (const property of owner.properties) {
+    if (property.type === 'ObjectProperty' && !property.computed) {
+      if (keyName(property) === key) value = property.value;
+    } else {
+      value = null; // a spread or a computed key may replace it
+    }
+  }
+  return value && resolveStyle(value, scope, depth + 1);
+}
+
+/** `over` applied after `base`. */
+const mergeStyles = (
+  base: TextStyleReading,
+  over: TextStyleReading,
+): TextStyleReading => ({
+  setsFamily: base.setsFamily || over.setsFamily,
+  sizes: over.alwaysSized ? over.sizes : [...base.sizes, ...over.sizes],
+  alwaysSized: base.alwaysSized || over.alwaysSized,
+});
+
+/** Either of two styles. */
+const eitherStyle = (
+  left: TextStyleReading | null,
+  right: TextStyleReading | null,
+): TextStyleReading | null =>
+  left &&
+  right && {
+    setsFamily: left.setsFamily || right.setsFamily,
+    sizes: [...left.sizes, ...right.sizes],
+    alwaysSized: left.alwaysSized && right.alwaysSized,
+  };
+
+/** Reads a style expression; null when any part of it can't be read. */
+function readTextStyle(
+  expression: Node,
+  scope: FoldScope,
+  depth = 0,
+): TextStyleReading | null {
+  if (depth > MAX_DEPTH) return null;
+  if (expression.type === 'Identifier' && expression.name === 'undefined')
+    return NO_STYLE;
+  const node = resolveStyle(expression, scope, depth);
+  if (!node) return null;
+  const read = (child: Node) => readTextStyle(child, scope, depth + 1);
+
+  switch (node.type) {
+    case 'NullLiteral':
+    case 'BooleanLiteral':
+      return NO_STYLE;
+
+    case 'UnaryExpression':
+      return node.operator === 'void' ? NO_STYLE : null;
+
+    case 'ConditionalExpression':
+      return eitherStyle(read(node.consequent), read(node.alternate));
+
+    case 'LogicalExpression':
+      return node.operator === '&&'
+        ? eitherStyle(NO_STYLE, read(node.right))
+        : eitherStyle(read(node.left), read(node.right));
+
+    case 'ArrayExpression': {
+      let merged = NO_STYLE;
+      for (const element of node.elements) {
+        if (!element) continue;
+        const entry = element.type === 'SpreadElement' ? null : read(element);
+        if (!entry) return null;
+        merged = mergeStyles(merged, entry);
+      }
+      return merged;
+    }
+
+    case 'ObjectExpression': {
+      let merged = NO_STYLE;
+      for (const property of node.properties) {
+        if (property.type === 'SpreadElement') {
+          const spread = read(property.argument);
+          if (!spread) return null;
+          merged = mergeStyles(merged, spread);
+          continue;
+        }
+        if (property.type !== 'ObjectProperty') continue;
+        const name = keyName(property);
+        if (name === null) return null;
+        if (name === 'fontFamily') merged = {...merged, setsFamily: true};
+        if (name === 'fontSize')
+          merged = {
+            ...merged,
+            sizes: numbers(evaluate(property.value, scope)),
+            alwaysSized: true,
+          };
+      }
+      return merged;
+    }
+
+    default:
+      return null;
+  }
+}
+
+/** Reads the style in an element's props; null when it can't be read, or a spread may replace it. */
+function readElementStyle(
+  props: Node | undefined,
+  scope: FoldScope,
+): TextStyleReading | null {
+  if (!props || props.type === 'NullLiteral') return NO_STYLE;
+  if (props.type !== 'ObjectExpression') return null;
+  let style: TextStyleReading | null = NO_STYLE;
+  for (const property of props.properties) {
+    if (property.type === 'SpreadElement') return null;
+    if (property.type === 'ObjectProperty' && keyName(property) === 'style')
+      style = readTextStyle(property.value, scope);
+  }
+  return style;
+}
+
+/** The sizes of the text a bundle draws in the built-in font, as far as its styles can be read. */
+function findDefaultFamilySizes(program: Node, scope: FoldScope): number[] {
+  const sizes: number[] = [];
+  // `outer` is whether the <Text> around a node draws in the built-in font: text inside another takes its family.
+  const visit = (node: unknown, outer: boolean | null): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, outer);
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    const fields = node as Record<string, unknown>;
+    if (typeof fields.type !== 'string') return;
+    let inner = outer;
+    const call = node as Node;
+    if (
+      call.type === 'CallExpression' &&
+      call.arguments.length &&
+      JSX_CALL.test(calledName(call.callee) ?? '')
+    ) {
+      inner = null;
+      if (isTextTag(call.arguments[0], scope)) {
+        const style = readElementStyle(call.arguments[1], scope);
+        inner = outer ?? (style !== null && !style.setsFamily);
+        if (inner && style) sizes.push(...style.sizes);
+      }
+    }
+    for (const key of Object.keys(fields)) {
+      if (!NON_NODE_KEYS.has(key)) visit(fields[key], inner);
+    }
+  };
+  visit(program, null);
+  return sizes;
 }
 
 /*--- Discovery ----------------------------------------------------------------------------------*/
@@ -518,6 +774,7 @@ function scanLiterals(source: string, locate: Locate): FontSizeUsage {
   }
   return {
     sizes: [...sizes].sort((left, right) => left - right),
+    defaultFamilySizes: [],
     dynamic: [],
     oversized,
   };
@@ -536,7 +793,8 @@ export function analyzeFontSizes(
   source: string,
   locate: Locate = () => null,
 ): FontSizeUsage {
-  if (!source) return {sizes: [], dynamic: [], oversized: []};
+  if (!source)
+    return {sizes: [], defaultFamilySizes: [], dynamic: [], oversized: []};
   let ast;
   try {
     ast = parse(source, PARSER_OPTIONS);
@@ -571,8 +829,18 @@ export function analyzeFontSizes(
     dynamic.set(expression, (dynamic.get(expression) ?? 0) + 1);
   });
 
+  const defaultFamilySizes = new Set(
+    findDefaultFamilySizes(ast.program, scope)
+      .map(toPixelSize)
+      .filter(pixelSize => pixelSize !== null)
+      .map(pixelSize => Math.min(pixelSize, FONT_SIZE_MAX)),
+  );
+
   return {
     sizes: [...sizes].sort((left, right) => left - right),
+    defaultFamilySizes: [...defaultFamilySizes].sort(
+      (left, right) => left - right,
+    ),
     dynamic: [...dynamic]
       .map(([expression, count]) => ({expr: expression, count}))
       .sort(
@@ -593,14 +861,20 @@ export function analyzeFontSizes(
  * for a runtime value changes what is reported without changing what is baked.
  *
  * @param used  analyzeFontSizes() result.
- * @returns Sizes, unresolved expressions and sizes past the limit, joined.
+ * @returns Sizes, those in the default family, unresolved expressions and sizes past the limit, joined.
  */
 export function fontSizeSignature(
   used: Partial<FontSizeUsage> | null | undefined,
 ): string {
-  const {sizes = [], dynamic = [], oversized = []} = used ?? {};
+  const {
+    sizes = [],
+    defaultFamilySizes = [],
+    dynamic = [],
+    oversized = [],
+  } = used ?? {};
   return [
     sizes.join(','),
+    defaultFamilySizes.join(','),
     dynamic.map(entry => entry.expr).join('\u0000'),
     oversized.map(entry => entry.size).join(','),
   ].join('|');
@@ -647,40 +921,48 @@ export function pickBakedSize(
  *
  * Which fonts are checked follows what the app can draw with, the same way the glyph check does it:
  * each imported font when there are any (they all render the app's text, and a family missing a size
- * is the bug worth reporting), the engine's built-in font when there are none. A build that knows which
- * family draws each size passes `usedBy`, and each font is then checked against its own sizes.
+ * is the bug worth reporting), the engine's built-in font when there are none. Beside imported fonts, the
+ * built-in one is checked against `defaultFamilySizes`. A build that knows which family draws each size
+ * passes `usedBy`, and each font is then checked against its own sizes.
  *
  * @returns `gaps` are sizes that will snap; `dropped` are the families baked past the engine's limit.
  */
 export function findSizeGaps({
   sizes = [],
+  defaultFamilySizes = [],
   fonts = [],
   usedBy,
   builtinSizes = BUILTIN_DEFAULT_SIZES,
 }: {
   /** Sizes the app uses (from analyzeFontSizes). */
   sizes?: number[];
+  /** Those of them its text draws in no named family (from analyzeFontSizes). */
+  defaultFamilySizes?: number[];
   /** bakeFont() results or jobs; empty means built-in font only. */
   fonts?: SizedFont[];
-  /** The sizes each family draws, the built-in font's under BUILTIN_FAMILY; replaces `sizes`. */
+  /** The sizes each family draws, the built-in font's under BUILTIN_FAMILY; replaces the two above. */
   usedBy?: ReadonlyMap<string, readonly number[]>;
   /** The built-in sizes the firmware has (from resolveBuiltinSizes). */
   builtinSizes?: readonly number[];
 }): {gaps: SizeGap[]; dropped: DroppedSizes[]} {
-  const imported = fonts.map(font => ({
+  const checked = fonts.map(font => ({
     family: font.family,
     baked: bakedSizes(font),
+    drawn: usedBy ? (usedBy.get(font.family) ?? []) : sizes,
   }));
-  const builtin = {family: BUILTIN_FAMILY, baked: [...builtinSizes]};
-  const checked = usedBy
-    ? [...imported, ...(usedBy.has(BUILTIN_FAMILY) ? [builtin] : [])]
-    : fonts.length
-      ? imported
-      : [builtin];
+  checked.push({
+    family: BUILTIN_FAMILY,
+    baked: [...builtinSizes],
+    drawn: usedBy
+      ? (usedBy.get(BUILTIN_FAMILY) ?? [])
+      : fonts.length
+        ? defaultFamilySizes
+        : sizes,
+  });
 
   const gaps: SizeGap[] = [];
   const dropped: DroppedSizes[] = [];
-  for (const {family, baked} of checked) {
+  for (const {family, baked, drawn} of checked) {
     if (!baked.length) continue;
     // Registration stops at the limit, so anything past it is not merely unbaked but unreachable. The
     // built-in font is not registered, so it has none.
@@ -692,7 +974,7 @@ export function findSizeGaps({
         registered: live,
         ignored: baked.slice(MAX_BAKED_SIZES),
       });
-    for (const size of usedBy ? (usedBy.get(family) ?? []) : sizes)
+    for (const size of drawn)
       if (!live.includes(size))
         gaps.push({
           size,
@@ -863,9 +1145,15 @@ export function warnFontSizes({
   /** Sink for the warning. */
   log?: (text: string) => void;
 }): {gaps: SizeGap[]; dropped: DroppedSizes[]} {
-  const {sizes = [], dynamic = [], oversized = []} = used ?? {};
+  const {
+    sizes = [],
+    defaultFamilySizes = [],
+    dynamic = [],
+    oversized = [],
+  } = used ?? {};
   const {gaps, dropped} = findSizeGaps({
     sizes,
+    defaultFamilySizes,
     fonts,
     usedBy,
     builtinSizes,
