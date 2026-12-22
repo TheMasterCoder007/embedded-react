@@ -27,16 +27,16 @@
 /**
  * @brief Requested font size is clamped to this range before the registry is asked.
  *
- * The floor is where a bitmap glyph stops being legible; the ceiling sits well above the largest
- * baked face (48), so it only catches a nonsense request — the registry picks the nearest size it
- * actually has either way. Drawing, BOTH measure paths and anything sized to match the text clamp through
- * er_text_clamp_font_size(), because measuring at one size and drawing at another lays the text out wrong.
+ * The floor is where a bitmap glyph stops being legible; the ceiling is the largest size the font baker
+ * bakes. The registry picks the nearest size it has either way. Drawing, BOTH measure paths and anything sized to match
+ * the text clamp through er_text_clamp_font_size(), because measuring at one size and drawing at another lays the text
+ * out wrong.
  */
 #define TEXT_FONT_SIZE_MIN 8U
-#define TEXT_FONT_SIZE_MAX 96U
+#define TEXT_FONT_SIZE_MAX ER_FONT_SIZE_MAX
 
 /** @brief Clamps a requested font size to [TEXT_FONT_SIZE_MIN, TEXT_FONT_SIZE_MAX]. */
-static inline uint8_t er_text_clamp_font_size(uint8_t font_size)
+static inline uint16_t er_text_clamp_font_size(uint16_t font_size)
 {
     if (font_size < TEXT_FONT_SIZE_MIN)
         return TEXT_FONT_SIZE_MIN;
@@ -58,7 +58,7 @@ typedef struct ERTextRenderParams
     const char* text;        /**< Null-terminated UTF-8 string. May be NULL (no-op). */
     ERRect clip;             /**< Clipping and layout rectangle in framebuffer coordinates. */
     uint32_t color;          /**< Straight-alpha ARGB8888 text color. */
-    uint8_t font_size;       /**< Desired font size in pixels (clamped to [8, 96]). */
+    uint16_t font_size;      /**< Desired font size in pixels (clamped to [8, 500]). */
     const char* font_family; /**< Font family name, or NULL for the built-in default. */
     uint8_t text_align;      /**< ERTextAlign — default ER_TEXT_ALIGN_LEFT. */
     uint8_t number_of_lines; /**< Maximum rendered lines; 0 = unlimited. */
@@ -95,7 +95,7 @@ void er_text_render(const ERTextRenderParams* params);
  * letter_spacing for each glyph.  The height is the font's natural line height.
  *
  * @param[in]  text           Null-terminated UTF-8 string to measure.
- * @param[in]  font_size      Desired font size in pixels (clamped to [8, 96]).
+ * @param[in]  font_size      Desired font size in pixels (clamped to [8, 500]).
  * @param[in]  font_family    Font family name, or NULL for the built-in default.
  * @param[in]  letter_spacing Extra pixels per glyph advance (same as ERTextRenderParams).
  * @param[in]  font_weight    0 = normal; non-zero = bold (adds the faux-bold +1px/glyph the
@@ -104,7 +104,7 @@ void er_text_render(const ERTextRenderParams* params);
  * @param[out] out_height     Receives the font's line height in pixels.
  */
 void er_text_measure(const char* text,
-                     uint8_t font_size,
+                     uint16_t font_size,
                      const char* font_family,
                      int16_t letter_spacing,
                      uint8_t font_weight,
@@ -121,7 +121,7 @@ void er_text_measure(const char* text,
  *
  * @param[in]  spans               Span array (as set via er_node_set_text_spans).
  * @param[in]  span_count          Number of spans.
- * @param[in]  font_size           Base font size in pixels (clamped to [8, 96]).
+ * @param[in]  font_size           Base font size in pixels (clamped to [8, 500]).
  * @param[in]  font_family         Base font family name, or NULL for the built-in default.
  * @param[in]  base_letter_spacing Node letter_spacing; a span inherits it when its own is AUTO.
  * @param[in]  base_font_weight    0 = normal; non-zero = bold; a span inherits it when weight is 0xFF.
@@ -130,7 +130,7 @@ void er_text_measure(const char* text,
  */
 void er_text_measure_spans(const ERTextSpan* spans,
                            uint8_t span_count,
-                           uint8_t font_size,
+                           uint16_t font_size,
                            const char* font_family,
                            int16_t base_letter_spacing,
                            uint8_t base_font_weight,

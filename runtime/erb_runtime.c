@@ -2059,6 +2059,7 @@ static void apply_keyboard(void)
     const bool has_key_look = program->format_minor >= ERB_FORMAT_MINOR_KEY_LOOK;
     const bool has_one_shot = program->format_minor >= ERB_FORMAT_MINOR_KEY_ONE_SHOT;
     const bool has_slide = program->format_minor >= ERB_FORMAT_MINOR_KEYBOARD_SLIDE;
+    const bool has_wide_font_size = program->format_minor >= ERB_FORMAT_MINOR_KEYBOARD_FONT_SIZE;
     const uint16_t font_family = has_key_look ? erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT) : ERB_NONE;
     for (uint32_t index = 0; index < keyboard.keys; index++)
     {
@@ -2105,7 +2106,8 @@ static void apply_keyboard(void)
         .row_height_px = erb_u16(table + ERB_KEYBOARD_ROW_HEIGHT_AT),
         .key_gap_px = table[ERB_KEYBOARD_KEY_GAP_AT],
         .key_radius_px = table[ERB_KEYBOARD_KEY_RADIUS_AT],
-        .font_size_px = table[ERB_KEYBOARD_FONT_SIZE_AT],
+        .font_size_px =
+            has_wide_font_size ? erb_u16(table + ERB_KEYBOARD_FONT_SIZE_AT) : table[ERB_KEYBOARD_BYTE_FONT_SIZE_AT],
         .panel_color = erb_u32(table + ERB_KEYBOARD_PANEL_COLOR_AT),
         .key_color = erb_u32(table + ERB_KEYBOARD_KEY_COLOR_AT),
         .key_active_color = erb_u32(table + ERB_KEYBOARD_KEY_ACTIVE_COLOR_AT),

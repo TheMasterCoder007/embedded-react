@@ -866,7 +866,7 @@ function keyboardTable(keyboard: ProgramKeyboard): Uint8Array {
   writer.u8(keyboard.gridColumns);
   writer.u8(keyboard.keyGap);
   writer.u8(keyboard.keyRadius);
-  writer.u8(keyboard.fontSize);
+  writer.u8(0); // the font size's place before minor 34
   writer.u32(keyboard.panelColor);
   writer.u32(keyboard.keyColor);
   writer.u32(keyboard.keyActiveColor);
@@ -878,6 +878,8 @@ function keyboardTable(keyboard: ProgramKeyboard): Uint8Array {
   writer.u16(layoutLayers.length);
   writer.u16(keyboard.fontFamily);
   writer.u16(keyboard.slideDuration);
+  writer.u16(keyboard.fontSize);
+  writer.u16(0);
   const groups = (sizes: number[], first = 0): void => {
     for (const size of sizes) {
       writer.u16(first);

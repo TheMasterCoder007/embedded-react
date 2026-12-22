@@ -46,7 +46,8 @@ add_executable(erb-frames host.c ${CMAKE_CURRENT_SOURCE_DIR}/../../backends/soft
         ${CMAKE_CURRENT_SOURCE_DIR}/../../examples/linux/storage_ram.c)
 target_include_directories(erb-frames PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../backends/software
         ${CMAKE_CURRENT_SOURCE_DIR}/../../examples/linux)
-# vector.h, a private engine header, for the vector cache's counts, and the er_diagnostics.h it pulls in.
+# Private engine headers: vector.h for the vector cache's counts, with the er_diagnostics.h it pulls in, and
+# font_registry.h for how many fonts the engine holds.
 target_include_directories(erb-frames PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../engine/rendering
-        ${CMAKE_CURRENT_SOURCE_DIR}/../../engine/core)
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../engine/core ${CMAKE_CURRENT_SOURCE_DIR}/../../engine/font)
 target_link_libraries(erb-frames PRIVATE erb-runtime er-bridge-quickjs embedded-react)

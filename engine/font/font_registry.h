@@ -74,7 +74,7 @@ bool font_registry_add(const char* name, const BitmapFont* font);
  *
  * @return Pointer to the matching BitmapFont, or NULL if none is registered.
  */
-const BitmapFont* font_registry_get_exact(const char* name, uint8_t pixel_size);
+const BitmapFont* font_registry_get_exact(const char* name, uint16_t pixel_size);
 
 /**
  * @brief Retrieves the best-matching BitmapFont for a given family name and pixel size.
@@ -87,6 +87,6 @@ const BitmapFont* font_registry_get_exact(const char* name, uint8_t pixel_size);
  *
  * @return Pointer to the closest matching BitmapFont (never NULL).
  */
-const BitmapFont* font_registry_get(const char* name, uint8_t pixel_size);
+const BitmapFont* font_registry_get(const char* name, uint16_t pixel_size);
 
 #endif

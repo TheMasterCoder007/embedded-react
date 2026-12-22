@@ -52,6 +52,7 @@
  - Imports
  ---------------------------------------------------------------------------------------------------------------------*/
 
+import {FONT_SIZE_MAX} from '../../../assets/font-limits.mts';
 import {
   aotError,
   constantText,
@@ -3591,7 +3592,7 @@ function keyboardTable(
     gridColumns: byte(keyboard.gridColumns),
     keyGap: byte(keyboard.keyGap),
     keyRadius: byte(keyboard.keyRadius),
-    fontSize: byte(keyboard.fontSize),
+    fontSize: Math.min(Math.max(keyboard.fontSize || 0, 0), FONT_SIZE_MAX),
     panelColor: keyboard.panelColor ?? 0,
     keyColor: keyboard.keyColor ?? 0,
     keyActiveColor: keyboard.keyActiveColor ?? 0,

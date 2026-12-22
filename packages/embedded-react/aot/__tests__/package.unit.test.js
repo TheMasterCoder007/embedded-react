@@ -458,7 +458,10 @@ export function App() {
 
   it('refuses a constant its prop cannot hold, at the element', () => {
     for (const [style, message] of [
-      ['fontSize: 300', /`font_size` is 300, but the engine holds 0 to 255/],
+      [
+        'fontSize: 70000',
+        /`font_size` is 70000, but the engine holds 0 to 65535/,
+      ],
       [
         'width: 40000',
         /`width` is 40000, but the engine holds -32768 to 32767/,
@@ -3187,7 +3190,7 @@ export function App() {
     const {u16, u32, view, tables} = readProgram(program);
     const {offset, length} = tables.get(Table.keyboard);
     const u8 = fieldOffset => view.getUint8(offset + fieldOffset);
-    expect(length).toBe(44 + (2 + 3) * 4 + 5 * 20);
+    expect(length).toBe(48 + (2 + 3) * 4 + 5 * 20);
     expect([0, 2, 4, 6].map(fieldOffset => u16(offset + fieldOffset))).toEqual([
       2, 3, 5, 30,
     ]);
@@ -3205,8 +3208,8 @@ export function App() {
     expect(u16(offset + 42)).toBe(0xffff);
     // Layers name their rows, rows their keys, each after the one before.
     const groups = Array.from({length: 5}, (_, index) => [
-      u16(offset + 44 + index * 4),
-      u16(offset + 46 + index * 4),
+      u16(offset + 48 + index * 4),
+      u16(offset + 50 + index * 4),
     ]);
     expect(groups).toEqual([
       [0, 2],
@@ -3216,7 +3219,7 @@ export function App() {
       [3, 2],
     ]);
     const key = index => {
-      const keyOffset = 64 + index * 20;
+      const keyOffset = 68 + index * 20;
       return [
         u16(offset + keyOffset),
         u16(offset + keyOffset + 2),
@@ -3270,7 +3273,7 @@ export function App() {
     const {u16, view, tables} = readProgram(program);
     const {offset} = tables.get(Table.keyboard);
     // The keys follow the header, the one layer and its one row.
-    const keysOffset = offset + 44 + 2 * 4;
+    const keysOffset = offset + 48 + 2 * 4;
     const labels = [u16(keysOffset), u16(keysOffset + 20)];
     expect(labels).not.toContain(NONE);
     expect(labels[0]).not.toBe(labels[1]);
@@ -3293,7 +3296,7 @@ export function App() {
     const {program} = compilePackage(source, 'app', SCREEN);
     const {u16, u32, tables} = readProgram(program);
     const {offset, length} = tables.get(Table.keyboard);
-    expect(length).toBe(44);
+    expect(length).toBe(48);
     expect([u16(offset), u32(offset + 24), u16(offset + 40)]).toEqual([
       0,
       0xffffffff,
@@ -3317,14 +3320,14 @@ export function App() {
     const {program} = compilePackage(source, 'app', SCREEN);
     const {u16, tables} = readProgram(program);
     const {offset, length} = tables.get(Table.keyboard);
-    expect(length).toBe(44 + (2 + 4 + 5) * 4 + 6 * 20);
+    expect(length).toBe(48 + (2 + 4 + 5) * 4 + 6 * 20);
     // One default layer, 5 rows and 6 keys in all, then 2 layouts of 3 layers.
     expect([0, 2, 4, 36, 38].map(at => u16(offset + at))).toEqual([
       1, 5, 6, 2, 3,
     ]);
     const groups = Array.from({length: 6}, (_, index) => [
-      u16(offset + 44 + index * 4),
-      u16(offset + 46 + index * 4),
+      u16(offset + 48 + index * 4),
+      u16(offset + 50 + index * 4),
     ]);
     expect(groups).toEqual([
       [1, 1],

@@ -597,6 +597,7 @@ async function compileAppPackage(
     app.text,
     appDir,
     assetsConfig,
+    app.locate,
   );
   const file = packPackage(result, assetPack);
   // The same package for a board that already keeps this asset pack.

@@ -21,15 +21,15 @@
 // loads this at runtime and calls er_image_load / er_font_register, so assets hot-reload without a
 // sim rebuild. Little-endian (the simulator is x86). Format:
 //
-//   magic "ERPK" (4 bytes), version u32 (3), n_images u32, n_font_sizes u32
+//   magic "ERPK" (4 bytes), version u32 (4), n_images u32, n_font_sizes u32
 //   images[n_images]:    name(u16 len + bytes), width u32, height u32,
 //                        format u8 (0=ARGB8888, 1=RGB565), zero-pad to 4-byte alignment,
 //                        pixels (w*h * u32 ARGB, or w*h * u16 RGB565 when format=1)
-//   fonts[n_font_sizes]: family(u16 len + bytes), pixel_size/line_height/baseline/format (4*u8),
+//   fonts[n_font_sizes]: family(u16 len + bytes), pixel_size/line_height/baseline (3*u16), format u8,
 //                        first u16, last u16, glyph_count u16, extras_count u16, bitmap_len u32,
 //                        zero-pad to 4-byte alignment,
-//                        glyphs[glyph_count] (12B: off u32, w/h u8, xo/yo i8, adv u8, 3 zero bytes),
-//                        extras[extras_count] (16B: codepoint u32 + the 12B glyph),
+//                        glyphs[glyph_count] (16B: off u32, w/h u16, xo/yo i16, adv u16, 2 zero bytes),
+//                        extras[extras_count] (20B: codepoint u32 + the 16B glyph),
 //                        bitmap (bitmap_len bytes)
 //
 // The engine reads image pixels, glyph tables and glyph bitmaps in place, so a pack must sit on a 4-byte
@@ -39,8 +39,6 @@
 import type {BakedFont, GlyphInfo} from './bake-font.mts';
 import type {BakedImage} from './bake-image.mts';
 
-const INT8_MIN = -128;
-const INT8_MAX = 127;
 const PIXEL_ALIGNMENT = 4;
 const TABLE_ALIGNMENT = 4;
 const FORMAT_ARGB8888 = 0;
@@ -54,14 +52,14 @@ class Writer {
     buffer.writeUInt8(value & 0xff, 0);
     this.chunks.push(buffer);
   }
-  i8(value: number): void {
-    const buffer = Buffer.alloc(1);
-    buffer.writeInt8(Math.max(INT8_MIN, Math.min(INT8_MAX, value | 0)), 0);
-    this.chunks.push(buffer);
-  }
   u16(value: number): void {
     const buffer = Buffer.alloc(2);
     buffer.writeUInt16LE(value & 0xffff, 0);
+    this.chunks.push(buffer);
+  }
+  i16(value: number): void {
+    const buffer = Buffer.alloc(2);
+    buffer.writeInt16LE(value, 0);
     this.chunks.push(buffer);
   }
   u32(value: number): void {
@@ -91,18 +89,15 @@ class Writer {
   }
 }
 
-/** Bytes of padding that end a glyph record, as the engine's GlyphInfo has them. */
-const GLYPH_PADDING = 3;
-
-/** Writes one glyph record (12 bytes, the engine's GlyphInfo). */
+/** Writes one glyph record (16 bytes, the engine's GlyphInfo). */
 function writeGlyph(writer: Writer, glyph: GlyphInfo): void {
   writer.u32(glyph.bitmapOffset);
-  writer.u8(glyph.width);
-  writer.u8(glyph.height);
-  writer.i8(glyph.xOffset);
-  writer.i8(glyph.yOffset);
-  writer.u8(glyph.advance);
-  writer.bytes(new Uint8Array(GLYPH_PADDING));
+  writer.u16(glyph.width);
+  writer.u16(glyph.height);
+  writer.i16(glyph.xOffset);
+  writer.i16(glyph.yOffset);
+  writer.u16(glyph.advance);
+  writer.u16(0); // reserved
 }
 
 /**
@@ -127,7 +122,7 @@ export function emitAssetPack({
   images = [...images].sort(byName('name'));
   fonts = [...fonts].sort(byName('family'));
 
-  const version = 3;
+  const version = 4;
   const writer = new Writer();
   writer.bytes(Buffer.from('ERPK', 'ascii'));
   writer.u32(version);
@@ -155,9 +150,9 @@ export function emitAssetPack({
   for (const font of fonts) {
     for (const size of font.sizes) {
       writer.str(font.family);
-      writer.u8(size.pixelSize);
-      writer.u8(size.lineHeight);
-      writer.u8(size.baseline);
+      writer.u16(size.pixelSize);
+      writer.u16(size.lineHeight);
+      writer.u16(size.baseline);
       writer.u8(size.bpp);
       writer.u16(size.first);
       writer.u16(size.last);
@@ -170,7 +165,7 @@ export function emitAssetPack({
         writer.u32(extra.codepoint);
         writeGlyph(writer, extra.info);
       }
-      writer.bytes(Buffer.from(size.bitmap));
+      writer.bytes(size.bitmap);
     }
   }
 

@@ -61,7 +61,7 @@ embedded-react: 1 font size(s) the app uses are not baked and will render at the
   15px → renders at 16px in the built-in font (baked: 10, 12, 16, 20, 24, 32, 48)
 ```
 
-Either use a baked size, or import your own `.ttf`/`.otf` and list the sizes you need.
+Either use a baked size, or import your own `.ttf`/`.otf` and use any size up to 500 px.
 [Assets](../concepts/assets.md) explains how.
 
 ## Share a build

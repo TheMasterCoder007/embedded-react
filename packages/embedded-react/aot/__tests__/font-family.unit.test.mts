@@ -106,16 +106,17 @@ describe('fontFamily', () => {
     expect(compile('', config('fontSize: 20')).fonts).toEqual([]);
   });
 
-  it("bakes the keyboard's font at the size its package byte gives", () => {
+  it("bakes the keyboard's font at the size the engine draws its labels at", () => {
     const sizes = (fontSize: number): number[] =>
       compile(
         '',
         `import {setKeyboardConfig} from 'embedded-react';
          setKeyboardConfig({fontFamily: Bold, fontSize: ${fontSize}});`,
       ).fonts[0].sizes;
-    expect(sizes(300)).toEqual([44]);
-    expect(sizes(-1)).toEqual([96]);
-    expect(sizes(256)).toEqual([16]);
+    expect(sizes(300)).toEqual([300]);
+    expect(sizes(600)).toEqual([500]);
+    expect(sizes(0)).toEqual([16]);
+    expect(sizes(-1)).toEqual([16]);
   });
 
   it('adds the sizes of spans and the size of a TextInput', () => {

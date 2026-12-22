@@ -35,6 +35,16 @@ title: 22}` bakes what it means, and both arms of a `screen.width` ternary are c
 cannot see, one computed at runtime, gets a warning naming the expression, because on the device
 that text silently snaps to the nearest baked size.
 
+A font can be baked at up to **500 px**. A larger size is baked at 500, and the build says which line asks for it:
+
+```text
+embedded-react: 1 font size(s) are past the 500px limit and will render at 500px:
+  App.tsx:12:5  fontSize: 600
+  fix: use 500 or less
+```
+
+A size past 500 pinned in `assets.config.js` (below) stops the build instead.
+
 Only the glyphs you ask for are baked: printable ASCII plus a named symbol set, and whatever
 characters you add. The build checks the app's text against what was baked and warns about any
 character with no glyph, since the engine draws `?` for it and nothing else would tell you.
@@ -72,6 +82,29 @@ export default {
   },
 };
 ```
+
+## Large text
+
+A glyph's bitmap grows with the square of its size, and every baked size holds the whole glyph set. These are Inter
+Regular's printable ASCII bitmaps:
+
+| Size   | `bpp: 4` (default) | `bpp: 2` | `bpp: 1` |
+| ------ | ------------------ | -------- | -------- |
+| 48 px  | 34 KB              | 18 KB    | 10 KB    |
+| 96 px  | 131 KB             | 67 KB    | 35 KB    |
+| 250 px | 867 KB             | 438 KB   | 223 KB   |
+| 500 px | 3.4 MB             | 1.7 MB   | 873 KB   |
+
+To keep a large size affordable:
+
+- **Lower `bpp`.** Edges are a small part of a large glyph, so 2 bits is usually enough, for half the flash.
+- **Give the readout its own font file.** `bpp` and `sizes` are set per family, so a copy of the file imported under
+  another name, such as `InterReadout.ttf`, can be 2 bits at 250 px while the rest of the app stays at 4 bits.
+- **Pin `sizes` in Flow A.** It bakes every imported font at every size the app uses, so one 250 px readout bakes
+  each font at 250. Flow B bakes a font only at the sizes its own text uses.
+- **Use few large sizes.** Two sizes close together cost twice as much as one.
+- **Draw fixed text as a shape.** A word or a unit that never changes can be an [`<SvgText>`](../api/components.md#text-1),
+  which is stored as outlines.
 
 ## Where assets go
 

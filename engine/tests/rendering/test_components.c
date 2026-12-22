@@ -480,14 +480,15 @@ static void test_text_input_secure(void)
     assert(max_runs_in_box(0xFFFFFFFFU, content_x, content_y, content_width, content_height) != 6
            && "No dots once secureTextEntry is cleared");
 
-    /* A font size past the text renderer's range is clamped for the dots too: 2 dots at 96 px advance 60 each. */
+    /* The dots grow with a large font: 2 dots at 200 px advance 125 each. */
     props.secure_text_entry = 1;
     props.font_size = 200;
+    props.width = 300;
     er_node_set_props(text_input, &props);
     er_text_input_set_text(text_input, "ab");
     er_commit();
-    assert(first_col_in_box(0xFFFF0000U, content_x, content_y, content_width, content_height) == content_x + 2 * 60
-           && "Dots past 96 px must size as at 96 px");
+    assert(first_col_in_box(0xFFFF0000U, content_x, content_y, 300 - 8, content_height) == content_x + 2 * 125
+           && "Dots must size with a 200 px font");
 
     er_text_input_blur();
     printf("PASS: test_text_input_secure\n");

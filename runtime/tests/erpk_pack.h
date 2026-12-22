@@ -18,7 +18,7 @@
 #define ERPK_PACK_H
 
 /*
- * A tiny ERPK v3 writer for tests: 1x1 images and a one-glyph font, in the layout the emitter writes.
+ * A tiny ERPK v4 writer for tests: 1x1 images and a one-glyph font, in the layout the emitter writes.
  */
 
 #include <stddef.h>
@@ -70,7 +70,7 @@ static void tpack_begin(TestPack* pack, uint32_t image_count, uint32_t font_coun
 {
     memcpy(pack->bytes, "ERPK", 4);
     pack->length = 4u;
-    tpack_u32(pack, 3u);
+    tpack_u32(pack, 4u);
     tpack_u32(pack, image_count);
     tpack_u32(pack, font_count);
 }
@@ -101,9 +101,9 @@ static void tpack_image(TestPack* pack, const char* name, uint8_t format)
 static void tpack_font(TestPack* pack, const char* family, uint8_t format)
 {
     tpack_name(pack, family);
-    tpack_u8(pack, 16u); /* pixel size */
-    tpack_u8(pack, 18u); /* line height */
-    tpack_u8(pack, 14u); /* baseline */
+    tpack_u16(pack, 16u); /* pixel size */
+    tpack_u16(pack, 18u); /* line height */
+    tpack_u16(pack, 14u); /* baseline */
     tpack_u8(pack, format);
     tpack_u16(pack, 'A');
     tpack_u16(pack, 'A');
@@ -114,15 +114,13 @@ static void tpack_font(TestPack* pack, const char* family, uint8_t format)
     {
         tpack_u8(pack, 0u);
     }
-    tpack_u32(pack, 0u); /* glyph: bitmap offset, width, height, x and y offsets, advance, padding */
-    tpack_u8(pack, 1u);
-    tpack_u8(pack, 1u);
-    tpack_u8(pack, 0u);
-    tpack_u8(pack, 0u);
-    tpack_u8(pack, 1u);
-    tpack_u8(pack, 0u);
-    tpack_u8(pack, 0u);
-    tpack_u8(pack, 0u);
+    tpack_u32(pack, 0u); /* glyph: bitmap offset, width, height, x and y offsets, advance, reserved */
+    tpack_u16(pack, 1u);
+    tpack_u16(pack, 1u);
+    tpack_u16(pack, 0u);
+    tpack_u16(pack, 0u);
+    tpack_u16(pack, 1u);
+    tpack_u16(pack, 0u);
     tpack_u8(pack, 0xFFu); /* bitmap */
 }
 

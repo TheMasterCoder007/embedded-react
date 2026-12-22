@@ -62,6 +62,9 @@ extern "C"
 /** @brief Maximum length of a TextInput's text, excluding the null terminator. A Text node's has no limit. */
 #define ER_TEXT_MAX 255
 
+/** @brief The largest font size text is drawn at, in pixels. A larger request draws at this one. */
+#define ER_FONT_SIZE_MAX 500
+
 /** @brief Maximum length of a font family's name, excluding the null terminator. */
 #define ER_FONT_FAMILY_MAX 31
 
@@ -102,8 +105,8 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 12
-#define ER_ABI_MIN 12
+#define ER_ABI 13
+#define ER_ABI_MIN 13
 
     /*----------------------------------------------------------------------------------------------------------------------
      - Types
@@ -708,7 +711,7 @@ extern "C"
     {
         const char* text;    /**< Null-terminated UTF-8 text fragment; NULL = empty. Borrowed (see ERProps::text). */
         uint32_t color;      /**< ARGB8888; 0 = inherit parent color. */
-        uint8_t font_size;   /**< Font size in pixels; 0 = inherit parent font_size. */
+        uint16_t font_size;  /**< Font size in pixels; 0 = inherit parent font_size. */
         uint8_t font_weight; /**< 0 = normal, 1 = bold, 0xFF = inherit. */
         uint8_t font_style;  /**< ERFontStyle; 0xFF = inherit. */
         uint8_t text_decoration; /**< ERTextDecoration; 0xFF = inherit. */
@@ -827,7 +830,7 @@ extern "C"
         const char* font_family; /**< Font family name; NULL or "" = built-in Inter. Borrowed by a Text node as
                                       text is; a TextInput copies it. */
         uint32_t color;          /**< Text ARGB8888; 0 defaults to white. */
-        uint8_t font_size;       /**< Font size in pixels. */
+        uint16_t font_size;      /**< Font size in pixels, at most ER_FONT_SIZE_MAX. */
         uint8_t font_weight;     /**< 0 = normal, 1 = bold. */
         uint8_t font_style;      /**< ERFontStyle — default ER_FONT_STYLE_NORMAL. */
         uint8_t text_align;      /**< ERTextAlign — default ER_TEXT_ALIGN_LEFT. */
@@ -2153,7 +2156,7 @@ extern "C"
         uint16_t row_height_px;          /**< height of each key row (0 = auto, ~1/11 of the screen height) */
         uint8_t key_gap_px;              /**< gap inset around each key (0 = 2) */
         uint8_t key_radius_px;           /**< key corner radius (0 = 5) */
-        uint8_t font_size_px;            /**< label font size (0 = 16) */
+        uint16_t font_size_px;           /**< label font size (0 = 16) */
         uint32_t panel_color;            /**< strip backdrop ARGB (0 = default) */
         uint32_t key_color;              /**< key fill ARGB (0 = default) */
         uint32_t key_active_color;       /**< highlighted-key fill ARGB (0 = default) */

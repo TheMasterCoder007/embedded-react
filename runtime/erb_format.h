@@ -35,7 +35,7 @@
 #define ERB_FORMAT_MAJOR 1u
 
 /** @brief Additions within the major. A package's minor may be at most this. */
-#define ERB_FORMAT_MINOR 33u
+#define ERB_FORMAT_MINOR 34u
 
 /** @brief The minor whose table directory names each table's panel. Before it, every table is every panel's. */
 #define ERB_FORMAT_MINOR_PANELS 4u
@@ -106,6 +106,9 @@
 
 /** @brief The minor whose packages can stop a function's timers: TSTOP. */
 #define ERB_FORMAT_MINOR_TIMER_STOP 33u
+
+/** @brief The minor whose keyboard table holds its label size in 16 bits. */
+#define ERB_FORMAT_MINOR_KEYBOARD_FONT_SIZE 34u
 
 /** @brief The container tag of a Flow B package. */
 #define ERB_TAG "erb"
@@ -241,7 +244,8 @@ enum
 #define ERB_NATIVE_EVENT_SIZE 12u
 #define ERB_INPUT_SIZE 4u
 #define ERB_INTERPOLATION_SIZE 72u
-#define ERB_KEYBOARD_HEADER_SIZE 44u
+#define ERB_KEYBOARD_HEADER_SIZE 48u
+#define ERB_KEYBOARD_HEADER_SIZE_BEFORE_FONT_SIZE 44u
 #define ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_LOOK 40u
 #define ERB_KEYBOARD_HEADER_SIZE_BEFORE_LAYOUTS 36u
 #define ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_REPEAT 32u
@@ -414,7 +418,7 @@ enum
 #define ERB_KEYBOARD_GRID_COLUMNS_AT 8u
 #define ERB_KEYBOARD_KEY_GAP_AT 9u
 #define ERB_KEYBOARD_KEY_RADIUS_AT 10u
-#define ERB_KEYBOARD_FONT_SIZE_AT 11u
+#define ERB_KEYBOARD_BYTE_FONT_SIZE_AT 11u /**< Before minor 34. */
 #define ERB_KEYBOARD_PANEL_COLOR_AT 12u
 #define ERB_KEYBOARD_KEY_COLOR_AT 16u
 #define ERB_KEYBOARD_KEY_ACTIVE_COLOR_AT 20u
@@ -427,6 +431,7 @@ enum
 #define ERB_KEYBOARD_FONT_FAMILY_AT 40u         /**< A string, or ERB_NONE for the built-in font, since minor 26. */
 /** Milliseconds, 0 for the engine's and ER_KEYBOARD_NO_SLIDE for no slide, since minor 28. */
 #define ERB_KEYBOARD_SLIDE_DURATION_AT 42u
+#define ERB_KEYBOARD_FONT_SIZE_AT 44u /**< Pixels, since minor 34. Two bytes of padding follow. */
 #define ERB_KEYBOARD_FIRST_AT 0u
 #define ERB_KEYBOARD_COUNT_AT 2u
 #define ERB_KEY_LABEL_AT 0u /**< A string, or ERB_NONE for none. */

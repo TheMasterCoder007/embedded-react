@@ -60,10 +60,9 @@ describe('analyzeFontSizes — literals', () => {
   });
 
   it('ignores a value that resolves but cannot be baked', () => {
-    // Zero/negative are authoring slips and the engine's pixel_size is a uint8 — neither is a size,
-    // and neither is a discovery failure worth reporting.
+    // Zero and negative are authoring slips: neither is a size, nor a discovery failure worth reporting.
     const analysis = analyzeFontSizes(
-      `const a = {fontSize: 0}, b = {fontSize: -4}, c = {fontSize: 900};`,
+      `const a = {fontSize: 0}, b = {fontSize: -4};`,
     );
     expect(analysis.sizes).toEqual([]);
     expect(analysis.dynamic).toEqual([]);
@@ -196,7 +195,53 @@ describe('analyzeFontSizes — what it cannot see', () => {
   });
 
   it('handles an empty source', () => {
-    expect(analyzeFontSizes('')).toEqual({sizes: [], dynamic: []});
+    expect(analyzeFontSizes('')).toEqual({
+      sizes: [],
+      dynamic: [],
+      oversized: [],
+    });
+  });
+});
+
+describe('analyzeFontSizes — past the limit', () => {
+  const locate = (line, column) => `App.tsx:${line}:${column + 1}`;
+
+  it('bakes the limit and says where each one is', () => {
+    const source = `const TYPE = {huge: 600, big: 500};
+const a = {fontSize: TYPE.big};
+const b = {fontSize: TYPE.huge};
+const c = {color: 'red', fontSize: wide ? 700.4 : 48};`;
+    expect(analyzeFontSizes(source, locate)).toEqual({
+      sizes: [48, 500],
+      dynamic: [],
+      oversized: [
+        {size: 600, expr: 'TYPE.huge', position: 'App.tsx:3:12'},
+        {size: 700, expr: 'wide ? 700.4 : 48', position: 'App.tsx:4:26'},
+      ],
+    });
+  });
+
+  it('finds one in a source that will not parse', () => {
+    expect(
+      analyzeFontSizes(`@@@ not js @@@\nconst s = {fontSize: 900};`, locate),
+    ).toEqual({
+      sizes: [500],
+      dynamic: [],
+      oversized: [{size: 900, expr: '900', position: 'App.tsx:2:12'}],
+    });
+  });
+
+  it('warns with the place, the size and the fix', () => {
+    const {oversized} = analyzeFontSizes(
+      `const HUGE = 600;\nconst a = [{fontSize: 501}, {fontSize: HUGE}];`,
+      locate,
+    );
+    expect(formatFontSizeReport({oversized})).toBe(
+      `embedded-react: 2 font size(s) are past the 500px limit and will render at 500px:
+  App.tsx:2:13  fontSize: 501
+  App.tsx:2:30  fontSize: HUGE (600px)
+  fix: use 500 or less`,
+    );
   });
 });
 
@@ -214,6 +259,12 @@ describe('fontSizeSignature', () => {
   it('changes when a size stops being readable, even though the bake would not', () => {
     expect(signature(`const T = {b: 14}; const s = {fontSize: T.b};`)).not.toBe(
       signature(`const T = {b: 14}; const s = {fontSize: p.b};`),
+    );
+  });
+
+  it('changes when a size goes past the limit, though the bake stays at it', () => {
+    expect(signature(`const s = {fontSize: 500};`)).not.toBe(
+      signature(`const s = {fontSize: 501};`),
     );
   });
 

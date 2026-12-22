@@ -136,7 +136,7 @@ On `Text` (and `TextInput`, `ActivityIndicator`): `color` (animatable), `fontSiz
 carries no other weights), `fontStyle` (`'italic'` is a synthetic slant), `textAlign`,
 `textDecorationLine` (`underline`, `line-through`), `lineHeight`, `letterSpacing`.
 
-Only baked font sizes exist on the device; another size snaps to the nearest baked one. See
+Only baked font sizes exist on the device; another size snaps to the nearest baked one. The largest is 500 px. See
 [Assets](../concepts/assets.md). **Flow B:** see [what it does not accept](#flow-b).
 
 Two components add a property of their own: `Modal` reads `backdropColor` for its scrim, and

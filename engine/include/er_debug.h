@@ -35,7 +35,7 @@ extern "C"
 #define ER_DEBUG_MAGIC 0x45445245u
 
 /** @brief Raised when a field of ERDebug or ERDebugPool changes, or a prop of ERDebugProp. */
-#define ER_DEBUG_VERSION 5u
+#define ER_DEBUG_VERSION 6u
 
     /** @brief The engine's pools, in ERDebug::pools. */
     typedef enum

@@ -43,18 +43,17 @@
 /**
  * @brief Metrics and bitmap location for a single glyph.
  *
- * bitmap_offset is a uint32_t so multi-BPP font atlases can address offsets beyond
- * the uint16_t range. The struct is 12 bytes on all targets (4-byte aligned).
+ * The struct is 16 bytes on all targets (4-byte aligned), and an asset pack holds it byte for byte.
  */
 typedef struct
 {
     uint32_t bitmap_offset; /**< Byte offset into the font bitmap array. */
-    uint8_t width;          /**< Glyph bitmap width in pixels. */
-    uint8_t height;         /**< Glyph bitmap height in pixels. */
-    int8_t x_offset;        /**< Horizontal bearing from the cursor origin to the glyph's left edge. */
-    int8_t y_offset;        /**< Vertical bearing from the cursor baseline to the glyph's top edge. */
-    uint8_t advance;        /**< Cursor advance in pixels after drawing this glyph. */
-    uint8_t _pad[3];        /**< Explicit padding to maintain 12-byte struct size. */
+    uint16_t width;         /**< Glyph bitmap width in pixels. */
+    uint16_t height;        /**< Glyph bitmap height in pixels. */
+    int16_t x_offset;       /**< Horizontal bearing from the cursor origin to the glyph's left edge. */
+    int16_t y_offset;       /**< Distance from the top of the line box to the glyph's top edge. */
+    uint16_t advance;       /**< Cursor advance in pixels after drawing this glyph. */
+    uint16_t reserved;      /**< Always 0. */
 } GlyphInfo;
 
 /**
@@ -86,9 +85,9 @@ typedef struct
     uint16_t extras_count;    /**< Number of entries in the extra array. */
     uint16_t first;           /**< First codepoint covered by the dense glyphs array. */
     uint16_t last;            /**< Last codepoint covered by the dense glyphs array. */
-    uint8_t pixel_size;       /**< Nominal font size in pixels (cap height). */
-    uint8_t line_height;      /**< Recommended line height including leading. */
-    uint8_t baseline;         /**< Distance from the top of the line box to the text baseline. */
+    uint16_t pixel_size;      /**< Nominal font size in pixels. */
+    uint16_t line_height;     /**< Recommended line height including leading. */
+    uint16_t baseline;        /**< Distance from the top of the line box to the text baseline. */
     uint8_t format;           /**< Bits per pixel: 1, 2, 4, or 8 (ERUI_FONT_FORMAT_* constants). 0 treated as 1-bit. */
 } BitmapFont;
 

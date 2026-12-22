@@ -200,6 +200,11 @@ export function rasterize(
     }
   }
 
+  // Only the edges a row crosses are looked at: they join in order of their top, and leave past their bottom.
+  edges.sort((left, right) => left.yLow - right.yLow);
+  let nextEdge = 0;
+  let activeEdges: typeof edges = [];
+
   const counts = new Uint16Array(width * height); // covered subsamples per output pixel
   const subsampleWidth = width * supersample;
   for (
@@ -208,15 +213,13 @@ export function rasterize(
     subsampleRow++
   ) {
     const sampleY = originY + (subsampleRow + SAMPLE_CENTER) / supersample;
-    const crossings = [];
-    for (const edge of edges) {
-      if (sampleY >= edge.yLow && sampleY < edge.yHigh) {
-        crossings.push({
-          x: edge.x + (sampleY - edge.yLow) * edge.slope,
-          winding: edge.winding,
-        });
-      }
-    }
+    while (nextEdge < edges.length && edges[nextEdge].yLow <= sampleY)
+      activeEdges.push(edges[nextEdge++]);
+    activeEdges = activeEdges.filter(edge => sampleY < edge.yHigh);
+    const crossings = activeEdges.map(edge => ({
+      x: edge.x + (sampleY - edge.yLow) * edge.slope,
+      winding: edge.winding,
+    }));
     if (crossings.length < 2) continue;
     crossings.sort((left, right) => left.x - right.x);
     const outputRow = (subsampleRow / supersample) | 0;

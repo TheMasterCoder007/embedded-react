@@ -166,6 +166,7 @@ export function transformPersist(code: string, moduleId: string): string {
     babelrc: false,
     configFile: false,
     sourceType: 'module',
+    sourceMaps: 'inline', // esbuild follows it, so the bundle's map leads to the app's own lines
     parserOpts: {plugins: parserPlugins},
     // syntaxJsx only enables jsx parsing; for ts/tsx we drive the parser via parserOpts above instead.
     plugins: [...(isTs ? [] : [syntaxJsx]), [persistPlugin, {moduleId}]],

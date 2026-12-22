@@ -23,6 +23,7 @@ import {describe, it, expect} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {FONT_SIZE_MAX} from '../../assets/font-limits.mts';
 import * as format from '../compiler/package/format.mts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -95,6 +96,7 @@ describe('package format copy', () => {
     expect(format.FORMAT_MINOR).toBe(
       defineValue(formatHeader, 'ERB_FORMAT_MINOR'),
     );
+    expect(FONT_SIZE_MAX).toBe(defineValue(sceneHeader, 'ER_FONT_SIZE_MAX'));
     expect(format.FLAG_DEBUG).toBe(defineValue(formatHeader, 'ERB_FLAG_DEBUG'));
     expect(format.CHECK_STACK).toBe(
       defineValue(formatHeader, 'ERB_CHECK_STACK'),

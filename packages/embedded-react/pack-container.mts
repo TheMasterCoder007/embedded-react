@@ -44,6 +44,7 @@ import {bakeImage} from './assets/bake-image.mts';
 import {bakeFont} from './assets/bake-font.mts';
 import {resolveFontJobs} from './assets/font-config.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
+import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes, warnFontSizes} from './assets/font-sizes.mts';
 import {warnMissingGlyphs} from './assets/glyph-coverage.mts';
 import {emitAssetPack} from './assets/emit-pack.mts';
@@ -145,6 +146,7 @@ await build({
   define: {'process.env.NODE_ENV': '"production"'},
   legalComments: 'none',
   logLevel: 'info',
+  ...POSITION_MAP,
 });
 console.log(`Bundled demo "${demo}" -> dist/app.bundle.js`);
 
@@ -161,7 +163,7 @@ const bytecode = readFileSync(bytecodePath);
 
 // --- Bake imported assets into an ERPK pack (same sizing rules as build.mts / sim.mts) ----------
 const bundleSource = readFileSync(bundlePath, 'utf8');
-const usedSizes = analyzeFontSizes(bundleSource);
+const usedSizes = analyzeFontSizes(bundleSource, readBundleLocator(bundlePath));
 
 let config: AssetsConfig = {};
 const configPath = resolve(demoDir, 'assets.config.js');

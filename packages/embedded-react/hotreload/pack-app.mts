@@ -56,6 +56,8 @@ export async function packAppContainer({
   const {bakeImage} = await import('../assets/bake-image.mts');
   const {bakeFont} = await import('../assets/bake-font.mts');
   const {resolveFontJobs} = await import('../assets/font-config.mts');
+  const {POSITION_MAP, readBundleLocator} =
+    await import('../assets/bundle-positions.mts');
   const {analyzeFontSizes, warnFontSizes} =
     await import('../assets/font-sizes.mts');
   const {warnMissingGlyphs} = await import('../assets/glyph-coverage.mts');
@@ -161,12 +163,16 @@ export async function packAppContainer({
     define: {'process.env.NODE_ENV': '"production"'},
     legalComments: 'none',
     logLevel: 'silent',
+    ...POSITION_MAP,
   });
   const bundleSource = readFileSync(bundlePath, 'utf8');
 
   const bytecode = await compileToBytecode(bundleSource, simDir, {strip});
 
-  const usedSizes = analyzeFontSizes(bundleSource);
+  const usedSizes = analyzeFontSizes(
+    bundleSource,
+    readBundleLocator(bundlePath),
+  );
   let config: AssetsConfig = {};
   const configPath = resolve(projectRoot, 'assets.config.js');
   if (existsSync(configPath))

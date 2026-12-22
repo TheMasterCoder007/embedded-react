@@ -10,6 +10,20 @@ ESP-IDF Component Registry, PlatformIO) — a single version drives every artifa
 See [Releasing](https://embedded-react.dev/internals/releasing) for the release process.
 
 ## [Unreleased]
+### Added
+
+- Text draws at sizes up to 500 px in both flows, from an imported font.
+- The build warns about a font size past 500 px, with the file and line.
+
+### Changed
+
+- The ESP32-P4 example's package slots grow from 4 MB to 13.9 MB each. Flash the whole firmware again to use them.
+- The asset pack, font blob and package formats changed to hold large glyphs, so firmware and apps need rebuilding
+  together.
+
+### Fixed
+
+- `embedded-react flash` no longer leaves the ESP32-P4 hung after writing a package.
 
 ## [0.31.0] - 2026-12-21
 ### Changed

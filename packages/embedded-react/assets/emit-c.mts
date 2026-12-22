@@ -166,7 +166,8 @@ function emitFontSizes(
 ): void {
   for (const size of font.sizes) {
     const prefix = `s_${symbol}_${size.pixelSize}`;
-    const hex = size.bitmap.map(
+    const hex = Array.from(
+      size.bitmap,
       byte =>
         '0x' + byte.toString(16).toUpperCase().padStart(BYTE_HEX_DIGITS, '0'),
     );
