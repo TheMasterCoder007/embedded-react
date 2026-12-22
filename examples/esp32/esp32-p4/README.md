@@ -44,8 +44,8 @@ npx embedded-react build --aot
 npx embedded-react flash --board esp32-p4 --port PORT
 ```
 
-After editing the JSX, repeat steps 2 and 3, or build the firmware with `idf.py -DER_HOTRELOAD=1 build flash` and let
-`npx embedded-react dev --device PORT --aot` send a package on every save. `-DER_DSI_PPA=0` keeps large fills
+After editing the JSX, repeat steps 2 and 3, or build the firmware with `idf.py -DER_BOARD_HOTRELOAD=1 build flash` and let
+`npx embedded-react dev --device PORT --aot` send a package on every save. `-DER_BACKEND_PPA=0` keeps large fills
 and framebuffer copies off the chip's PPA (on by default). The NTP server is
 `CONFIG_ER_SNTP_SERVER` in menuconfig, under **embedded-react: Wi-Fi**. The engine's pools are set in
-`components/engine/CMakeLists.txt`, and `ERB_ARENA_BYTES` is in `main/main.c`.
+`components/engine/CMakeLists.txt`, and `ER_BOARD_ARENA_BYTES` is in `main/main.c`.

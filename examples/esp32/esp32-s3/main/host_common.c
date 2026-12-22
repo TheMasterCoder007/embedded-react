@@ -37,9 +37,9 @@ static const char* TAG = "embedded-react";
 
 void set_display_rotation(void)
 {
-    if (!er_set_display_rotation((ERDisplayRotation)ER_DISPLAY_ROTATION, BOARD_LCD_WIDTH, BOARD_LCD_HEIGHT))
+    if (!er_set_display_rotation((ERDisplayRotation)ER_BOARD_ROTATION, BOARD_LCD_WIDTH, BOARD_LCD_HEIGHT))
     {
-        ESP_LOGE(TAG, "bad ER_DISPLAY_ROTATION %d (must be 0/90/180/270)", ER_DISPLAY_ROTATION);
+        ESP_LOGE(TAG, "bad ER_BOARD_ROTATION %d (must be 0/90/180/270)", ER_BOARD_ROTATION);
     }
 }
 

@@ -38,7 +38,7 @@ Two design rules run through all of it:
 - **Everything is a compile-time flag.** Shadows, 3D transforms, bilinear scaling and gradients
   are `ERUI_*` CMake options that default off, so a board opts into what it uses. The node pool and
   scratch buffer sizes are `ERUI_*` CMake values, and the damage-rectangle budget is the
-  `ER_DAMAGE_RECTS_MAX` define. The RP2040 example runs the same engine as the 800×480 ESP32-S3,
+  `ERUI_MAX_DAMAGE_RECTS` define. The RP2040 example runs the same engine as the 800×480 ESP32-S3,
   with smaller numbers. [Memory](../guides/memory.md) walks through sizing them.
 
 ## Pixels
@@ -58,16 +58,16 @@ uses `dma2d`; any board driving an SPI panel from an RP2040 uses `pico-spi-lcd`.
 is portable, backends are deliberately not: they are where the SDK calls and the DMA descriptors
 live.
 
-| Backend                 | Hardware                                                                                                   | Status           |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------- |
-| `esp32-dsi`             | ESP32-P4 MIPI-DSI panels: RGB888 drawn straight into the panel's framebuffers in PSRAM                     | Runs on hardware |
-| `esp32-lcd`             | ESP32-S3 RGB-parallel and ESP32-P4 MIPI-DSI panels, RGB565 or RGB888, framebuffer in PSRAM                 | Runs on hardware |
-| `esp32-spi-lcd`         | SPI panels on an ESP32 with no PSRAM: two band buffers (`ER_LCD_BANDED=1`) or one internal-RAM framebuffer | Runs on hardware |
-| `pico-spi-lcd`          | SPI panels on the RP2040: one RGB565 framebuffer, dirty-rect flush                                         | Runs on hardware |
-| `dma2d`                 | STM32 Chrom-ART hardware blitter                                                                           | Runs on hardware |
-| `sdl`                   | SDL2 window: the desktop host and the test target                                                          | Working          |
-| `software` + `web`      | A CPU compositor and the WebAssembly present layer behind the browser simulator                            | Working          |
-| `framebuffer`, `opengl` | Linux `/dev/fb0`, OpenGL ES                                                                                | Planned          |
+| Backend                 | Hardware                                                                                                       | Status           |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `esp32-dsi`             | ESP32-P4 MIPI-DSI panels: RGB888 drawn straight into the panel's framebuffers in PSRAM                         | Runs on hardware |
+| `esp32-lcd`             | ESP32-S3 RGB-parallel and ESP32-P4 MIPI-DSI panels, RGB565 or RGB888, framebuffer in PSRAM                     | Runs on hardware |
+| `esp32-spi-lcd`         | SPI panels on an ESP32 with no PSRAM: two band buffers (`ER_BACKEND_BANDED=1`) or one internal-RAM framebuffer | Runs on hardware |
+| `pico-spi-lcd`          | SPI panels on the RP2040: one RGB565 framebuffer, dirty-rect flush                                             | Runs on hardware |
+| `dma2d`                 | STM32 Chrom-ART hardware blitter                                                                               | Runs on hardware |
+| `sdl`                   | SDL2 window: the desktop host and the test target                                                              | Working          |
+| `software` + `web`      | A CPU compositor and the WebAssembly present layer behind the browser simulator                                | Working          |
+| `framebuffer`, `opengl` | Linux `/dev/fb0`, OpenGL ES                                                                                    | Planned          |
 
 ### The interface
 

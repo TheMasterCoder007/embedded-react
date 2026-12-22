@@ -33,7 +33,7 @@
 #include "native_renderer.h"
 #include "er_error_screen.h"
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 #include "driver/usb_serial_jtag.h"
 #include "erb_package_reload.h"
 #endif
@@ -48,8 +48,12 @@
 #define LOG_TAG "MAIN"
 
 // embedded-react arena and storage
-#define ERB_ARENA_BYTES (32 * 1024)
-#define ERB_FONT_COUNT 16
+#ifndef ER_BOARD_ARENA_BYTES
+#define ER_BOARD_ARENA_BYTES (32 * 1024)
+#endif
+#ifndef ER_BOARD_FONT_COUNT
+#define ER_BOARD_FONT_COUNT 16
+#endif
 #define ERROR_MESSAGE_BYTES 160
 
 // hot reload over the USB port
@@ -66,12 +70,14 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 // embedded-react arena and storage
-static uint32_t s_arena[ERB_ARENA_BYTES / sizeof(uint32_t)];
-static BitmapFont s_fonts[ERB_FONT_COUNT];
-static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ERB_FONT_COUNT};
+static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
+#if ER_BOARD_FONT_COUNT > 0
+static BitmapFont s_fonts[ER_BOARD_FONT_COUNT];
+static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
+#endif
 
 // hot reload receiver
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 static ErbPackageReload s_reload;
 static uint32_t s_reload_buffer[ERB_PACKAGE_RELOAD_BUFFER_BYTES(RELOAD_CHUNK_BYTES) / sizeof(uint32_t)];
 #endif
@@ -92,7 +98,7 @@ static void host_log(const char* line, void* context)
     ESP_LOGI(LOG_TAG, "%s", line);
 }
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 /**
  * @brief Readies the receiver and the USB port it reads, after the package has booted.
  *
@@ -198,7 +204,9 @@ static void load_package(esp_lcd_touch_handle_t touch)
     const ErbConfig config = {
         .arena = s_arena,
         .arena_bytes = sizeof(s_arena),
+#if ER_BOARD_FONT_COUNT > 0
         .fonts = &s_font_storage,
+#endif
         .log = host_log,
         .natives = native_modules,
         .native_count = native_module_count,
@@ -231,7 +239,7 @@ static void load_package(esp_lcd_touch_handle_t touch)
         ESP_LOGW(LOG_TAG, "no package running");
     }
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
     // start it even without slots, since the frame loop polls it; it refuses a package it has nowhere to write
     reload_start(&slots, &config, &boot);
 #endif
@@ -324,14 +332,14 @@ void app_main()
             {
                 embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                 touch_down = false;
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
                 // a tap clears a rejected package's error screen
                 erb_package_reload_tap(&s_reload);
 #endif
             }
         }
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
         // receive a hot reload
         reload_poll();
 #endif

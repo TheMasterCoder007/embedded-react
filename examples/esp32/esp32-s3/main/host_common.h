@@ -26,8 +26,8 @@
 
 /* Whole-screen rotation (clockwise): 0 / 90 / 180 / 270. The panel is BOARD_LCD_WIDTH × BOARD_LCD_HEIGHT
    (800×480); at 90/270 the app runs at 480×800, a portrait UI. */
-#ifndef ER_DISPLAY_ROTATION
-#define ER_DISPLAY_ROTATION 0
+#ifndef ER_BOARD_ROTATION
+#define ER_BOARD_ROTATION 0
 #endif
 
 /* Target frame period for the adaptive pacer (~50 fps, just above the RGB panel's ~51 Hz refresh).

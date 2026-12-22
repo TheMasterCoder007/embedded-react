@@ -732,7 +732,7 @@ static int check_degrades_safely(int screen)
 
 int main(void)
 {
-#if !ER_PERF_STATS
+#if !ERUI_PERF_STATS
     /* Compiled out: the contract is that every entry point is callable and reports "nothing". */
     er_perf_set_clock(fake_now_us);
     er_perf_frame_begin();
@@ -745,18 +745,18 @@ int main(void)
     er_perf_note_blit(123U, 456U);
     er_perf_frame_end();
     if (er_perf_now_us() != 0U)
-        return fail("ER_PERF_STATS=0 sampled the clock");
+        return fail("ERUI_PERF_STATS=0 sampled the clock");
     ERPerfFrame perf_frame;
     if (er_perf_get_last(&perf_frame) || er_perf_get_worst(&perf_frame))
-        return fail("ER_PERF_STATS=0 reported a frame");
+        return fail("ERUI_PERF_STATS=0 reported a frame");
     if (perf_frame.frame_us != 0U || perf_frame.raster_us[ER_PERF_RASTER_BLIT] != 0U || perf_frame.blit_pixels != 0U)
-        return fail("ER_PERF_STATS=0 did not zero the out struct");
+        return fail("ERUI_PERF_STATS=0 did not zero the out struct");
     if (perf_frame.js_us[ER_PERF_JS_MARSHAL] != 0U)
-        return fail("ER_PERF_STATS=0 recorded a JS sub-step");
+        return fail("ERUI_PERF_STATS=0 recorded a JS sub-step");
     const char* lines[ER_PERF_OVERLAY_LINES];
     if (er_perf_overlay_lines(lines, ER_PERF_OVERLAY_LINES) != 0)
-        return fail("ER_PERF_STATS=0 produced overlay lines");
-    printf("PASS: ER_PERF_STATS=0 — instrumentation compiled out\n");
+        return fail("ERUI_PERF_STATS=0 produced overlay lines");
+    printf("PASS: ERUI_PERF_STATS=0 — instrumentation compiled out\n");
     return EXIT_SUCCESS;
 #else
     EmbeddedRenderBackend backend = {0};

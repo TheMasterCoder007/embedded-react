@@ -348,7 +348,7 @@ static int compare_to_full_repaint(const char* label)
  */
 static int check_reported_damage(const char* label)
 {
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
     const int rect_count = er_get_dirty_rects(rects, (int)(sizeof rects / sizeof rects[0]));
 
     int uncovered = 0, min_x = FRAMEBUFFER_WIDTH, min_y = FRAMEBUFFER_HEIGHT, max_x = -1, max_y = -1;

@@ -7,12 +7,12 @@ Save a file, see the change. Embedded React has three Flow A loops that do this,
 from the hardware. All three re-run your app rather than patching it, and all three keep your
 component state across the reload, so a counter you had pressed five times still reads five.
 
-| Loop              | Runs on                                      | Command                           | Needs                                    |
-| ----------------- | -------------------------------------------- | --------------------------------- | ---------------------------------------- |
-| Browser simulator | The engine as WebAssembly, in a tab          | `npx embedded-react dev`          | Node.js                                  |
-| SDL simulator     | The engine and QuickJS natively, in a window | `npm run sim` (in the repository) | CMake, SDL2, a C compiler                |
-| On the device     | Your board, over its native USB port         | `npx embedded-react dev --device` | A firmware built with `-DER_HOTRELOAD=1` |
-| Flow B simulator  | The Flow B runtime as WebAssembly, in Node   | `npx embedded-react dev --aot`    | Node.js                                  |
+| Loop              | Runs on                                      | Command                           | Needs                                          |
+| ----------------- | -------------------------------------------- | --------------------------------- | ---------------------------------------------- |
+| Browser simulator | The engine as WebAssembly, in a tab          | `npx embedded-react dev`          | Node.js                                        |
+| SDL simulator     | The engine and QuickJS natively, in a window | `npm run sim` (in the repository) | CMake, SDL2, a C compiler                      |
+| On the device     | Your board, over its native USB port         | `npx embedded-react dev --device` | A firmware built with `-DER_BOARD_HOTRELOAD=1` |
+| Flow B simulator  | The Flow B runtime as WebAssembly, in Node   | `npx embedded-react dev --aot`    | Node.js                                        |
 
 Flow B has its own loops. The Flow B simulator compiles the app to a package on each save and runs it in the runtime
 a board runs, with a page that shows the panel, and an editor can
@@ -53,7 +53,7 @@ The ESP32-S3 example accepts a fresh app over the board's native USB port while 
 running, then swaps to the new one with no reboot and no blank "reloading" moment. It is opt-in:
 
 ```bash
-idf.py -DER_HOTRELOAD=1 build flash     # the receiver is compiled out of a default build
+idf.py -DER_BOARD_HOTRELOAD=1 build flash     # the receiver is compiled out of a default build
 ```
 
 Then, with both of the board's USB ports plugged in (the UART port for flashing, the native USB
@@ -84,7 +84,7 @@ so a reset runs the new code on the same assets. Code that throws isn't kept, an
 loaded.
 
 A save that changes the assets sends the whole app instead, and so does the first save to a board with no app, or
-one whose bytecode outgrows `ER_HOTRELOAD_MAX_BYTES` (512 KB by default). It goes into the slot that isn't running,
+one whose bytecode outgrows `ER_BOARD_HOTRELOAD_MAX_BYTES` (512 KB by default). It goes into the slot that isn't running,
 a chunk at a time, with the panel dark while flash is written, then starts from there with a full reset. State
 written with `usePersistentState` survives that too. The S3's slots hold 5 MB each, so the assets can be far larger
 than the RAM buffer.
@@ -94,20 +94,20 @@ stays on the board with its error on screen, and a reset falls back to the last 
 as the whole app, into the failed one's slot, so the last app that loaded is kept however many fail in a row. If that
 next one doesn't arrive, the board starts the last app that loaded again.
 
-Release firmware should be built without `ER_HOTRELOAD`; ship by building once and writing a slot with
+Release firmware should be built without `ER_BOARD_HOTRELOAD`; ship by building once and writing a slot with
 `embedded-react flash`, as the [ESP32-S3 guide](./boards/esp32-s3.md) describes.
 
 ## On the device with Flow B
 
 The ESP32-S3's Flow B build, the ESP32-P4, the CYD and the RP2040 take a new package over their serial port on every save, with no
-reflash and no reboot. It is opt-in in the same way, so build the firmware with `ER_HOTRELOAD`:
+reflash and no reboot. It is opt-in in the same way, so build the firmware with `ER_BOARD_HOTRELOAD`:
 
-| Board  | Build with                               | Port                   |
-| ------ | ---------------------------------------- | ---------------------- |
-| S3     | `idf.py -DER_HOTRELOAD=1` (Flow B build) | Native USB             |
-| P4     | `idf.py -DER_HOTRELOAD=1`                | USB-C, USB-Serial-JTAG |
-| CYD    | `idf.py -DER_HOTRELOAD=1`                | USB-C, the UART port   |
-| RP2040 | `cmake -DER_HOTRELOAD=1`                 | USB-C, the USB serial  |
+| Board  | Build with                                     | Port                   |
+| ------ | ---------------------------------------------- | ---------------------- |
+| S3     | `idf.py -DER_BOARD_HOTRELOAD=1` (Flow B build) | Native USB             |
+| P4     | `idf.py -DER_BOARD_HOTRELOAD=1`                | USB-C, USB-Serial-JTAG |
+| CYD    | `idf.py -DER_BOARD_HOTRELOAD=1`                | USB-C, the UART port   |
+| RP2040 | `cmake -DER_BOARD_HOTRELOAD=1`                 | USB-C, the USB serial  |
 
 Then, from your project:
 
@@ -145,7 +145,7 @@ The [package format page](../internals/flow-b-packages.md#hot-reload) has the de
 Component state starts over on each reload, since a package's state doesn't carry across yet. Writing flash pauses the
 whole chip for a moment, so the app stutters while a package arrives. The S3's RGB panel can't keep scanning through a
 write, so its backlight goes off until the app has drawn again. Release firmware should be built without
-`ER_HOTRELOAD`, and ship with [`embedded-react flash`](../internals/flow-b-packages.md).
+`ER_BOARD_HOTRELOAD`, and ship with [`embedded-react flash`](../internals/flow-b-packages.md).
 
 ## What survives
 
@@ -156,7 +156,7 @@ bundler rewrites each `useState(init)` in _your_ files (never the library's) to
 `usePersistentState("file::Component#n", init)`, keyed by the component's name and the hook's
 order within it. The store behind that hook lives on the C side of the runtime, outside the
 JavaScript context, so it outlives the reload. The device loop applies the transform too, and an
-`ER_HOTRELOAD` firmware installs the store. A release build has neither, and `useState` is exactly
+`ER_BOARD_HOTRELOAD` firmware installs the store. A release build has neither, and `useState` is exactly
 `useState`.
 
 That keying has consequences worth knowing:

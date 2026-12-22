@@ -58,11 +58,11 @@ extern "C"
 #define ER_FAULT_FILE_BYTES 32
 
 /** @brief Words of the stack a fault record keeps, 4 bytes each: up to 255. */
-#ifndef ER_FAULT_STACK_WORDS
-#define ER_FAULT_STACK_WORDS 32
+#ifndef ERUI_FAULT_STACK_WORDS
+#define ERUI_FAULT_STACK_WORDS 32
 #endif
-#if ER_FAULT_STACK_WORDS > 255
-#error "ER_FAULT_STACK_WORDS is at most 255"
+#if ERUI_FAULT_STACK_WORDS > 255
+#error "ERUI_FAULT_STACK_WORDS is at most 255"
 #endif
 
 /** @brief Fault status registers a fault record keeps. */
@@ -128,7 +128,7 @@ extern "C"
         uint16_t app_panel;                     /**< The package layout running, by index. */
         char app_file[ER_FAULT_FILE_BYTES];     /**< The app's source file, or empty. */
         char reason[ER_FAULT_REASON_BYTES];
-        uint32_t stack[ER_FAULT_STACK_WORDS];
+        uint32_t stack[ERUI_FAULT_STACK_WORDS];
         uint32_t check;
     } ERFaultRecord;
 
@@ -207,7 +207,7 @@ extern "C"
      *
      * @param[in,out] record   The record.
      * @param[in]     words    The words, from the stack pointer up. Every one must be readable.
-     * @param[in]     count    How many; those past ER_FAULT_STACK_WORDS are dropped.
+     * @param[in]     count    How many; those past ERUI_FAULT_STACK_WORDS are dropped.
      * @param[in]     callers  true when they are the callers' addresses, innermost first, from the board's own
      *                         unwinder, not the stack as it lay.
      */

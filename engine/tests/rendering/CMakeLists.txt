@@ -292,7 +292,7 @@ add_test(NAME rendering_reserved_rect COMMAND test_reserved_rect)
 
 # test_perf_overlay_band builds the overlay itself, switched on, whatever the engine was built with.
 add_executable(test_perf_overlay_band test_perf_overlay_band.c ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering/perf_overlay.c)
-target_compile_definitions(test_perf_overlay_band PRIVATE ER_PERF_OVERLAY=1)
+target_compile_definitions(test_perf_overlay_band PRIVATE ERUI_PERF_OVERLAY=1)
 target_link_libraries(test_perf_overlay_band PRIVATE embedded-react)
 target_include_directories(test_perf_overlay_band PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core
         ${CMAKE_CURRENT_SOURCE_DIR}/../../text)

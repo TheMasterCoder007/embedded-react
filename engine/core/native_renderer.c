@@ -16,7 +16,7 @@
 
 #include "native_renderer.h"
 #include "er_error_screen.h"
-#include "er_perf.h" /* per-blit accounting (compiled to nothing when ER_PERF_STATS == 0) */
+#include "er_perf.h" /* per-blit accounting (compiled to nothing when ERUI_PERF_STATS == 0) */
 #include "er_scene.h"
 #include "font_blob.h"
 #include "font_registry.h"
@@ -116,7 +116,7 @@ typedef struct
      * the pixels they were handed. Per-worker because blits run on render-worker threads, where the
      * shared er_perf frame state must not be touched; the compositor resets them at raster begin and
      * collects the sums on the commit thread (er_blit_perf_reset / er_blit_perf_collect). Only ever
-     * written when ER_PERF_STATS is on — otherwise they just sit at zero. */
+     * written when ERUI_PERF_STATS is on — otherwise they just sit at zero. */
     uint32_t perf_blit_us;
     uint32_t perf_blit_pixels;
 } NRCtx;
@@ -135,8 +135,8 @@ static inline NRCtx* rc(void)
  * clamping), so what accumulates is the backend's own pixel-write time and the final pixel count —
  * not the engine-side routing around it. Scratch-buffer writes deliberately do NOT pass through
  * here: they are compositing work and belong to the composite bucket. Two clock reads per backend
- * call when enabled; compiled to nothing when ER_PERF_STATS == 0. */
-#if ER_PERF_STATS
+ * call when enabled; compiled to nothing when ERUI_PERF_STATS == 0. */
+#if ERUI_PERF_STATS
 #define ER_BLIT_PERF_BEGIN() const uint32_t blit_start_us = er_perf_now_us()
 #define ER_BLIT_PERF_END(width, height)                                                                                \
     do                                                                                                                 \

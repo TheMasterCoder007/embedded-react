@@ -6,7 +6,7 @@ CONFIG_IDF_TARGET="esp32"
 # No PSRAM on this board — the framebuffer + engine pools all live in internal DRAM (the whole point of
 # Flow B: no QuickJS heap). If the framebuffer alloc fails at boot, or it boot-loops on
 # `assert failed: vApplicationGetIdleTaskMemory`, free RAM by lowering ERUI_MAX_NODES
-# (components/engine/CMakeLists.txt) or ERB_ARENA_BYTES (main/main.c).
+# (components/engine/CMakeLists.txt) or ER_BOARD_ARENA_BYTES (main/main.c).
 
 # 4 MB flash, and a custom partition table with the two package slots.
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y

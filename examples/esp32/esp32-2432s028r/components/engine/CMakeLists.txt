@@ -61,7 +61,8 @@ idf_component_register(
 
 # Feature flags, the MCU profile and the pools this board sizes past it. PUBLIC so dependents (main) agree on
 # struct layout (er_scene.h)
-target_compile_definitions(${COMPONENT_LIB} PUBLIC
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_engine_flags(${COMPONENT_LIB}
     ERUI_SHADOWS=0
     ERUI_BORDER_AA=1
     ERUI_3D_TRANSFORMS=0
@@ -70,36 +71,32 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
     ERUI_GRADIENT_RADIAL=0
     ERUI_GRADIENT_CONIC=1
     ERUI_ONSCREEN_KEYBOARD=1
-    ERUI_TRANSFORMS_TRANSLATE_ONLY=1
-    ERUI_PROFILE_MCU=1
+    ERUI_TRANSFORMS=TRANSLATE_ONLY
+    ERUI_PROFILE=MCU
     ERUI_MAX_NODES=78           # the thermostat uses 48; each slot is ~0.7 KB of .bss
-    ERUI_IMAGE_REGISTRY_MAX=16  # ~80 B a slot; DRAM here is 93% full
-)
+    ERUI_MAX_IMAGE_REGISTRY=16  # ~80 B a slot; DRAM here is 93% full
 
-# The SVG/vector rasterizer's static pools, past the profile's for the thermostat's arcs
-target_compile_definitions(${COMPONENT_LIB} PRIVATE
-    ERUI_VECTOR_MAX_POINTS=512   # flattened vertices per shape (a 270° wide-stroke arc bakes to cubics → ~200+ pts)
-    ERUI_VECTOR_MAX_EDGES=1376   # stroke-outline edges for the largest single shape. A wide-stroke 240° arc
-                                 # tessellates to >600, and 600 truncated on HW (ERUI_VECTOR_MAX_EDGES
+    # The SVG/vector rasterizer's static pools, past the profile's for the thermostat's arcs
+    ERUI_MAX_VECTOR_POINTS=512   # flattened vertices per shape (a 270° wide-stroke arc bakes to cubics → ~200+ pts)
+    ERUI_MAX_VECTOR_EDGES=1376   # stroke-outline edges for the largest single shape. A wide-stroke 240° arc
+                                 # tessellates to >600, and 600 truncated on HW (ERUI_MAX_VECTOR_EDGES
                                  # exhausted warning), so keep this well clear of the arc's edge count.
-    ERUI_VECTOR_MAX_ROW=224      # coverage row buffer in px. MUST be >= the widest vector node.
+    ERUI_MAX_VECTOR_ROW=224      # coverage row buffer in px. MUST be >= the widest vector node.
     ERUI_VECTOR_MASK_EDGES=128   # clips and masks on an <Svg>: ~3.8 KB of DRAM, taken out of
-                                 # ERUI_VECTOR_MAX_EDGES above (1536 before), since this board boot-loops
+                                 # ERUI_MAX_VECTOR_EDGES above (1536 before), since this board boot-loops
                                  # with any more static data. The keyboard's key colors and icons took
                                  # another 32 edges
-)
 
-# The built-in font sizes the thermostat and the starter use on this panel, beside 16 px, which is on by default.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    # The built-in font sizes the thermostat and the starter use on this panel, beside 16 px, which is on by default.
     ERUI_FONT_INTER_10=1
     ERUI_FONT_INTER_12=1
     ERUI_FONT_INTER_20=1
     ERUI_FONT_INTER_24=1
     ERUI_FONT_INTER_32=1
-)
 
-# Perf overlay off (saves code/RAM); the host doesn't gather metrics either.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_OVERLAY=0)
+    # Perf overlay off (saves code/RAM); the host doesn't gather metrics either.
+    ERUI_PERF_OVERLAY=0
+)
 
 # Engine is platform-neutral C99 vs stricter xtensa GCC + IDF -Werror — keep its diagnostics warnings.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error)

@@ -84,7 +84,7 @@ image is upside down, flip `BOARD_ROTATE_CW` in `main/board.c`.
 stays in flash. If the new one fails verification, the board shows the reason for a few seconds, then runs the
 last good one.
 
-The arena is 4 KB (`ERB_ARENA_BYTES` in `main/main.c`), and the thermostat needs under 1 KB. The build prints what
+The arena is 4 KB (`ER_BOARD_ARENA_BYTES` in `main/main.c`), and the thermostat needs under 1 KB. The build prints what
 a package needs. One that needs more than the firmware reserves is rejected at boot, with both amounts on the error
 screen.
 
@@ -98,7 +98,7 @@ text at a quarter of the RAM.
 
 The engine's pools are trimmed for the board in `components/engine/CMakeLists.txt`: a smaller node
 pool, a small opacity scratch buffer, shadows off. The firmware logs free RAM at boot and after
-start-up. If you run short, in order: shrink the strip height with `ER_LCD_BANDED_ROWS` (less RAM,
+start-up. If you run short, in order: shrink the strip height with `ER_BACKEND_BANDED_ROWS` (less RAM,
 more transfers), lower `ERUI_MAX_NODES`, or rebuild the app with a smaller `ER_AOT_LIST_CAP`.
 [Memory](../memory.md) goes through the numbers.
 
@@ -119,7 +119,7 @@ The table also has the `storage` module, which keeps an app's [saved data](../sa
 The backend, `backends/esp32-spi-lcd`, works with any `esp_lcd` RGB565 SPI panel. The board brings
 the panel up (SPI bus, panel and IO handle, reset, inversion, orientation, backlight) and passes both
 handles to `er_esp32_spi_lcd_backend_init(panel, io, width, height)`; in banded mode there is nothing
-to call per frame. A full-framebuffer mode exists (`ER_LCD_BANDED` unset) for a board with a big
+to call per frame. A full-framebuffer mode exists (`ER_BACKEND_BANDED` unset) for a board with a big
 enough block, with `er_esp32_spi_lcd_present()` called after each `er_commit()`.
 
 ## Tuning for your board
@@ -133,8 +133,8 @@ in the backend component's `CMakeLists.txt`; change one, rebuild, reflash.
 | Red and blue are swapped              | Toggle `BOARD_LCD_BGR`                                                                                                                             |
 | Text or image is mirrored             | Toggle `BOARD_LCD_MIRROR_X` or `_Y`                                                                                                                |
 | Faint lines or glitches               | Lower `LCD_PCLK_HZ` (40 MHz by default; try 30 or 26)                                                                                              |
-| Grey renders green, blue renders pink | The panel wants its colour bytes swapped: `ER_SPI_LCD_SWAP_BGR=1` in the backend's `CMakeLists.txt` (already on for this unit)                     |
-| A shallow gradient shows steps        | Build with `idf.py -DER_LCD_DITHER=1`, which dithers the 16-bit colour (off by default)                                                            |
+| Grey renders green, blue renders pink | The panel wants its colour bytes swapped: `ER_BACKEND_SWAP_BGR=1` in the backend's `CMakeLists.txt` (already on for this unit)                     |
+| A shallow gradient shows steps        | Build with `idf.py -DER_BACKEND_DITHER=1`, which dithers the 16-bit colour (off by default)                                                        |
 | Taps land in the wrong place          | Recalibrate: log the raw values in `board_touch_read`, tap the four corners, set `TOUCH_X_MIN/MAX`, `TOUCH_Y_MIN/MAX` and the `TOUCH_FLIP_*` flags |
 | Older v1/v2 board (ILI9341)           | Swap `esp_lcd_new_panel_st7789` for `esp_lcd_new_panel_ili9341` in `board.c`; the pins are identical                                               |
 

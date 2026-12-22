@@ -2490,7 +2490,7 @@ export function warnVectorCaps(
     console.warn(
       `embedded-react: an <Svg> op-tape is too long (${opsLength} > ${maxOps} floats) and will be truncated — ` +
         `the shape gets cut off. Simplify the path (fewer/coarser curves) or split it across <Svg> nodes; ` +
-        `raising the limit needs ERUI_VECTOR_TAPE_MAX.`,
+        `raising the limit needs ERUI_MAX_VECTOR_TAPE.`,
     );
   }
   const shapes = (paintsLength / PAINT_STRIDE) | 0;
@@ -2498,7 +2498,7 @@ export function warnVectorCaps(
     _warnedVectorPaints = true;
     console.warn(
       `embedded-react: an <Svg> has ${shapes} shapes (> ${maxPaints}) — the extra shapes won't render. ` +
-        `Split them across multiple <Svg> nodes; raising the limit needs ERUI_VECTOR_PAINTS_MAX.`,
+        `Split them across multiple <Svg> nodes; raising the limit needs ERUI_MAX_VECTOR_PAINTS.`,
     );
   }
   if (
@@ -2510,7 +2510,7 @@ export function warnVectorCaps(
     console.warn(
       `embedded-react: an <Svg> references ${gradientsLength} gradients (> ${maxGradients}) — the extra gradients are ` +
         `dropped and shapes that use them fall back to solid fills/strokes. Reuse fewer distinct gradients across ` +
-        `shapes; raising the limit needs ERUI_VECTOR_GRADIENTS_MAX.`,
+        `shapes; raising the limit needs ERUI_MAX_VECTOR_GRADIENTS.`,
     );
   }
 }

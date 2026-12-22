@@ -70,19 +70,19 @@
  * er_perf_overlay_lines() formats the whole thing into short text lines ready to hand to
  * er_perf_overlay_draw(), so a host gets the panel without writing any snprintf of its own.
  *
- * Toggle with ER_PERF_STATS: 0 = compiled out (every entry point becomes a no-op, the getters report
- * false, and no state is linked in), 1 = enabled. It defaults to ER_PERF_OVERLAY, so turning the
+ * Toggle with ERUI_PERF_STATS: 0 = compiled out (every entry point becomes a no-op, the getters report
+ * false, and no state is linked in), 1 = enabled. It defaults to ERUI_PERF_OVERLAY, so turning the
  * overlay on turns the instrumentation on with it; set it explicitly to collect the numbers without
  * drawing a panel (e.g. to log them, or to ship them over a debug link).
  */
 
-#include "perf_overlay.h" /* ER_PERF_OVERLAY — the default for ER_PERF_STATS below */
+#include "perf_overlay.h" /* ERUI_PERF_OVERLAY — the default for ERUI_PERF_STATS below */
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#ifndef ER_PERF_STATS
-#define ER_PERF_STATS ER_PERF_OVERLAY
+#ifndef ERUI_PERF_STATS
+#define ERUI_PERF_STATS ERUI_PERF_OVERLAY
 #endif
 
 /**
@@ -92,7 +92,7 @@
  * even a call to a stub is worth avoiding on an MCU. Every other entry point here can be called
  * unconditionally; these two get macros.
  */
-#if ER_PERF_STATS
+#if ERUI_PERF_STATS
 #define ER_PERF_JS_BEGIN(subphase) er_perf_js_begin(subphase)
 #define ER_PERF_JS_END(subphase) er_perf_js_end(subphase)
 #else
@@ -237,7 +237,7 @@ extern "C"
         uint16_t vector_slots_used;       /**< Vector (Svg) storage slots holding geometry. */
         uint16_t vector_slots_total;      /**< ERUI_MAX_VECTOR_NODES. */
         uint16_t image_slots_used;        /**< Image registry slots holding a registered asset. */
-        uint16_t image_slots_total;       /**< ERUI_IMAGE_REGISTRY_MAX. */
+        uint16_t image_slots_total;       /**< ERUI_MAX_IMAGE_REGISTRY. */
         bool vector_slots_overflow;       /**< A vector node was denied a slot since the last er_reset(): it
                                                holds no geometry and draws NOTHING. Sticky, not per-frame —
                                                the store fails at commit time but the blank node persists. */

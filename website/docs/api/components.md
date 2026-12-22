@@ -565,7 +565,7 @@ its own, so shapes that overlap in a faded `<G>` show through one another. Color
 | `<LinearGradient>`, `<RadialGradient>`, `<Stop>` | Gradients a `fill` or `stroke` names. See [Gradients](#gradients)                                                                                                                                      |
 | `<Defs>`                                         | Holds gradients, clips and masks; nothing in it is drawn                                                                                                                                               |
 
-Limits: 16 shapes per `<Svg>` and 8 vector nodes at once, by default (`ERUI_VECTOR_PAINTS_MAX`,
+Limits: 16 shapes per `<Svg>` and 8 vector nodes at once, by default (`ERUI_MAX_VECTOR_PAINTS`,
 `ERUI_MAX_VECTOR_NODES`). Combine many tick marks into one `<Path>` with several subpaths.
 
 **Flow B:** a state-driven `<Svg>` uses absolute pixels (no `viewBox`, no `<G>`) and literal shape
@@ -806,8 +806,8 @@ is applied; ligatures are not. A file with `<textPath>`, per-glyph positions, `r
 `textLength` falls back to a raster. The raster is drawn with the same font files, never the build machine's fonts.
 
 Outlines are large: a glyph takes roughly 40 to 250 of the 1024 tape values an `<Svg>` holds by default
-(`ERUI_VECTOR_TAPE_MAX`), so a dial's cardinal letters fit and a sentence does not. In Flow B a drawing over the
-limit fails the build; set `ER_AOT_VECTOR_TAPE_MAX` to match a board that changes it.
+(`ERUI_MAX_VECTOR_TAPE`), so a dial's cardinal letters fit and a sentence does not. In Flow B a drawing over the
+limit fails the build; set `ER_AOT_MAX_VECTOR_TAPE` to match a board that changes it.
 
 ### In an `.svg` file
 

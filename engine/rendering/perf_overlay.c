@@ -16,7 +16,7 @@
 
 #include "perf_overlay.h"
 
-#if ER_PERF_OVERLAY
+#if ERUI_PERF_OVERLAY
 
 #include "renderer_internal.h" /* er_blit_fill */
 #include "text_renderer.h"     /* er_text_render / er_text_measure */
@@ -295,7 +295,7 @@ void er_perf_overlay_reset(void)
     s_drawn_panel = (ERRect){0, 0, 0, 0};
 }
 
-#else /* ER_PERF_OVERLAY == 0 : compiled out */
+#else /* ERUI_PERF_OVERLAY == 0 : compiled out */
 
 void er_perf_overlay_draw(int screen_width,
                           int screen_height,

@@ -102,7 +102,7 @@ The same table has the `storage` module, which keeps an app's [saved data](../sa
 
 ## Hot reload over USB
 
-A firmware built with `idf.py -DER_HOTRELOAD=1 build flash` accepts a fresh app over the board's
+A firmware built with `idf.py -DER_BOARD_HOTRELOAD=1 build flash` accepts a fresh app over the board's
 **native USB** port on every save, with the running UI staying on screen until the new one is in and
 component state preserved. A save that changes only code runs from RAM and is kept in the other slot, a short
 write; one that changes the assets goes into that slot whole. The backlight is off while flash is written. Plug in both USB ports, then from your project:
@@ -126,9 +126,9 @@ selects USB. If you adapt the example to a board with the same expander, keep th
 `backends/esp32-lcd` does the fills, copies and blends on the CPU (on the S3's SIMD unit for the
 blend loops) and lets the LCD peripheral DMA the framebuffer out; the host calls
 `er_esp32_lcd_present()` after each `er_commit()`. With an unrotated RGB565 panel that exposes two or
-three framebuffers it can composite straight into them (`ER_LCD_DIRECT`); three framebuffers means
+three framebuffers it can composite straight into them (`ER_BACKEND_DIRECT`); three framebuffers means
 a frame never waits on the display. Before a frame is drawn, the backend copies whatever that
-framebuffer missed while the others were shown from the one shown last (`ER_LCD_BUFFER_SYNC`), so the
+framebuffer missed while the others were shown from the one shown last (`ER_BACKEND_BUFFER_SYNC`), so the
 engine draws only the frame's own changes. A rotated panel or an ARGB8888 build always takes the copy
 path: the engine draws into a separate canonical framebuffer that is copied to the panel on present.
 With two or three panel framebuffers the copy path page flips too: present waits for the last flip,
@@ -144,7 +144,7 @@ panel keeps the canonical framebuffer as well, four in all, 1.5 MB more. Three f
 frame rate at rotation 0: dragging the thermostat dial in Flow A runs at about 47 fps with three or with
 one.
 
-To mount the panel turned, set `ER_DISPLAY_ROTATION` (0, 90, 180, or 270) in `main/CMakeLists.txt`. The
+To mount the panel turned, set `ER_BOARD_ROTATION` (0, 90, 180, or 270) in `main/CMakeLists.txt`. The
 host hands it to `er_set_display_rotation()` before the backend comes up; the backend reads it from the
 engine and turns each region onto the panel with `er_rotate_copy()`, and the touch driver passes its
 points through as read. At 90 and 270 the app runs at 480×800.
@@ -273,7 +273,7 @@ the eFuses alone, set `CONFIG_NVS_ENCRYPTION=n` in `sdkconfig.defaults.wifi` bef
 ## Measuring
 
 The example always draws a metrics panel in the bottom-right corner of the screen with this host's
-own numbers: FPS, CPU load, free PSRAM, and internal RAM. Build with `idf.py -DER_PERF_DETAIL=1` to
+own numbers: FPS, CPU load, free PSRAM, and internal RAM. Build with `idf.py -DER_BOARD_PERF_DETAIL=1` to
 add the engine's frame instrumentation: last and worst frame times, the split between JavaScript, layout,
 raster, and present, and the region the worst frame repainted. `main.c` closes each frame before the
 pacing delay, so `FRM` is work time, the same basis as the CPU-load line.

@@ -29,10 +29,10 @@
  * PAGE FLIPS: with 2 or 3 panel framebuffers the engine draws one that is off screen, and present flips to it at
  * the next frame boundary. The engine's damage replay (er_set_display_buffer_count / er_display_present) keeps
  * every framebuffer current: buffer_sync copies what the back one missed from the one flipped last
- * (ER_DSI_BUFFER_SYNC), so the engine draws each change once.
+ * (ER_BACKEND_BUFFER_SYNC), so the engine draws each change once.
  *
- * PPA (ER_DSI_PPA, default 1): opaque fills of ER_DSI_PPA_FILL_MIN_PIXELS and up, and buffer_sync copies of
- * ER_DSI_PPA_COPY_MIN_PIXELS and up. Blends stay on the CPU: the engine's sources are premultiplied and the PPA
+ * PPA (ER_BACKEND_PPA, default 1): opaque fills of ER_BACKEND_PPA_FILL_MIN_PIXELS and up, and buffer_sync copies of
+ * ER_BACKEND_PPA_COPY_MIN_PIXELS and up. Blends stay on the CPU: the engine's sources are premultiplied and the PPA
  * blends straight alpha only. Each call blocks until the PPA is done. A self-test at init compares each
  * operation with the CPU's result and turns off any that differs.
  *
@@ -55,10 +55,10 @@
 #include <string.h>
 
 /** @brief 1 = large opaque fills and framebuffer copies go through the PPA; 0 = the CPU does everything. */
-#ifndef ER_DSI_PPA
-#define ER_DSI_PPA 1
+#ifndef ER_BACKEND_PPA
+#define ER_BACKEND_PPA 1
 #endif
-#if ER_DSI_PPA && CONFIG_SOC_PPA_SUPPORTED
+#if ER_BACKEND_PPA && CONFIG_SOC_PPA_SUPPORTED
 #define ER_DSI_PPA_ACTIVE 1
 #include "driver/ppa.h"
 #include "esp_cache.h"
@@ -68,18 +68,18 @@
 #endif
 
 /** @brief The PPA takes an opaque fill of this many pixels or more; the CPU is quicker below it. */
-#ifndef ER_DSI_PPA_FILL_MIN_PIXELS
-#define ER_DSI_PPA_FILL_MIN_PIXELS 4096
+#ifndef ER_BACKEND_PPA_FILL_MIN_PIXELS
+#define ER_BACKEND_PPA_FILL_MIN_PIXELS 4096
 #endif
 
 /** @brief The PPA takes a copy between framebuffers of this many pixels or more. */
-#ifndef ER_DSI_PPA_COPY_MIN_PIXELS
-#define ER_DSI_PPA_COPY_MIN_PIXELS 16384
+#ifndef ER_BACKEND_PPA_COPY_MIN_PIXELS
+#define ER_BACKEND_PPA_COPY_MIN_PIXELS 16384
 #endif
 
 /** @brief 1 = copy what the back framebuffer missed from the one flipped last; 0 = the engine redraws it. */
-#ifndef ER_DSI_BUFFER_SYNC
-#define ER_DSI_BUFFER_SYNC 1
+#ifndef ER_BACKEND_BUFFER_SYNC
+#define ER_BACKEND_BUFFER_SYNC 1
 #endif
 
 /** @brief Full scale of an 8-bit color channel. */
@@ -677,7 +677,7 @@ static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ct
     {
 #if ER_DSI_PPA_ACTIVE
         const ERRect block = {x, y, width, height};
-        if (s_ppa.fill && width * height >= ER_DSI_PPA_FILL_MIN_PIXELS
+        if (s_ppa.fill && width * height >= ER_BACKEND_PPA_FILL_MIN_PIXELS
             && ppa_succeeded(ppa_fill_block(s_dsi.target, s_dsi.width, s_dsi.height, argb, &block), &s_ppa.fill))
         {
             mark_dirty(x, y, width, height);
@@ -867,7 +867,7 @@ static void buffer_sync_cb(const ERRect* rects, int count, void* ctx)
         }
         union_rect(&s_dsi.synced, &rect);
 #if ER_DSI_PPA_ACTIVE
-        if (s_ppa.copy && rect.width * rect.height >= ER_DSI_PPA_COPY_MIN_PIXELS
+        if (s_ppa.copy && rect.width * rect.height >= ER_BACKEND_PPA_COPY_MIN_PIXELS
             && ppa_succeeded(ppa_copy_block(source, s_dsi.target, s_dsi.width, s_dsi.height, &rect), &s_ppa.copy))
         {
             continue;
@@ -1035,7 +1035,7 @@ bool er_esp32_dsi_backend_init(esp_lcd_panel_handle_t panel)
     backend.copy_rect = copy_cb;
     backend.copy_rect_format = copy_format_cb;
     backend.blend_rect = blend_cb;
-    backend.buffer_sync = (s_dsi.framebuffer_count > 1 && ER_DSI_BUFFER_SYNC) ? buffer_sync_cb : NULL;
+    backend.buffer_sync = (s_dsi.framebuffer_count > 1 && ER_BACKEND_BUFFER_SYNC) ? buffer_sync_cb : NULL;
     embedded_renderer_set_backend(&backend);
     er_set_display_buffer_count(s_dsi.framebuffer_count);
 

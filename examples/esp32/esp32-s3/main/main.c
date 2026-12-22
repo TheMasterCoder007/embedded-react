@@ -46,7 +46,7 @@
 #include "perf_overlay.h"
 #include "quickjs.h" /* JSMallocFunctions (PSRAM JS heap) */
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 #include "hotreload_usb.h" /* USB-Serial-JTAG receiver shim (this example's transport) */
 #endif
 
@@ -98,7 +98,7 @@ static const char* TAG = "embedded-react";
 #define BYTES_PER_KB 1024U
 #define PERCENT 100U
 
-/* The alive line, and the JS split under ER_PERF_DETAIL, are logged and averaged over this many frames. */
+/* The alive line, and the JS split under ER_BOARD_PERF_DETAIL, are logged and averaged over this many frames. */
 #define LOG_WINDOW_FRAMES 30U
 
 /* The display verdict, kept to be logged once the console is back. */
@@ -106,15 +106,15 @@ static const char* TAG = "embedded-react";
 #define BOOT_REPORT_BYTES (ERB_PACKAGE_SLOT_REJECTION_TEXT_BYTES + 128)
 
 /* On-device hot reload over USB-Serial-JTAG. DEV-ONLY and OFF by default — the standard dev workflow is
- * the web simulator (`npx embedded-react dev`); a project opts a board in by building with ER_HOTRELOAD=1
- * (see CMakeLists). ER_HOTRELOAD_MAX_BYTES sizes the PSRAM buffer a code-only save arrives in: the app's
+ * the web simulator (`npx embedded-react dev`); a project opts a board in by building with ER_BOARD_HOTRELOAD=1
+ * (see CMakeLists). ER_BOARD_HOTRELOAD_MAX_BYTES sizes the PSRAM buffer a code-only save arrives in: the app's
  * bytecode, run against the resident vendor and the assets in the running slot. A save that changes the assets,
  * or bytecode larger than this, goes to the other package slot instead, so this needn't grow with the app. */
-#ifndef ER_HOTRELOAD
-#define ER_HOTRELOAD 0
+#ifndef ER_BOARD_HOTRELOAD
+#define ER_BOARD_HOTRELOAD 0
 #endif
-#ifndef ER_HOTRELOAD_MAX_BYTES
-#define ER_HOTRELOAD_MAX_BYTES (512 * 1024)
+#ifndef ER_BOARD_HOTRELOAD_MAX_BYTES
+#define ER_BOARD_HOTRELOAD_MAX_BYTES (512 * 1024)
 #endif
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -225,21 +225,21 @@ static uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / US_PER_MS);
 }
 
-#if ER_PERF_OVERLAY
+#if ERUI_PERF_OVERLAY
 /*----------------------------------------------------------------------------------------------------------------------
- - Performance overlay metrics (gathered host-side; ER_PERF_OVERLAY only)
+ - Performance overlay metrics (gathered host-side; ERUI_PERF_OVERLAY only)
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /* Engine frame diagnostics on the overlay (timing split + resource counters, er_perf.h) — a debugging
  * aid, OFF by default: the everyday overlay is just the four host lines below. Build with
- * `idf.py -DER_PERF_DETAIL=1` to append the engine's lines; the same switch compiles the engine's
- * per-frame instrumentation in (components/engine/CMakeLists.txt keys ER_PERF_STATS off it), so the
+ * `idf.py -DER_BOARD_PERF_DETAIL=1` to append the engine's lines; the same switch compiles the engine's
+ * per-frame instrumentation in (components/engine/CMakeLists.txt keys ERUI_PERF_STATS off it), so the
  * default build also pays none of its cost. */
-#ifndef ER_PERF_DETAIL
-#define ER_PERF_DETAIL 0
+#ifndef ER_BOARD_PERF_DETAIL
+#define ER_BOARD_PERF_DETAIL 0
 #endif
 
-/** @brief Lines this host formats itself (FPS / CPU / PSRAM / IRAM); ER_PERF_DETAIL appends the engine's. */
+/** @brief Lines this host formats itself (FPS / CPU / PSRAM / IRAM); ER_BOARD_PERF_DETAIL appends the engine's. */
 #define PERF_HOST_LINES 4
 
 /** @brief Bytes of one host line, and how often the lines refresh. */
@@ -299,7 +299,7 @@ static bool perf_overlay_refresh(int64_t frame_start_us)
     {
         s_perf_lines[line] = s_perf_text[line];
     }
-#if ER_PERF_DETAIL
+#if ER_BOARD_PERF_DETAIL
     /* Append the engine's split + counters. This runs before this frame's er_perf_frame_end(), so the
      * numbers are the previous frame's — irrelevant at a 500 ms refresh, and the retained peak (the
      * "PK" lines, which is what a spike hunt actually reads) is unaffected either way. */
@@ -333,7 +333,7 @@ static char s_display_report_text[DISPLAY_REPORT_BYTES];
 
 static void run_app(void)
 {
-    er_perf_set_clock(er_prof_now_us); /* frame instrumentation clock; no-op when ER_PERF_STATS is off */
+    er_perf_set_clock(er_prof_now_us); /* frame instrumentation clock; no-op when ERUI_PERF_STATS is off */
 
     /* Bring up the RGB panel and draw to it; fall back to the no-op backend if it fails so the JS
        stack still runs (and logs why) over UART. */
@@ -415,7 +415,7 @@ static void run_app(void)
         .screen_scale = 1.0f, /* the size comes from the engine's display */
         /* With hot reload wired (Phase 4), install the persist store so usePersistentState survives a
            live reload — the same behavior as the desktop simulator. Off when hot reload is compiled out. */
-        .install_persist = (ER_HOTRELOAD != 0),
+        .install_persist = (ER_BOARD_HOTRELOAD != 0),
         .log = uart_log,
         .malloc_functions = &k_js_malloc_functions, /* JS heap → PSRAM */
         .max_stack_size = ER_JS_MAX_STACK,
@@ -470,11 +470,11 @@ static void run_app(void)
         hold_error_screen(touch);
     }
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
     /* Bring up the hot-reload receiver: `embedded-react dev --device <port>` sends each save over
        USB-Serial-JTAG and the frame loop swaps it in live (see below). Non-fatal if it can't start — the
        installed app still runs. */
-    if (!er_hotreload_usb_start(&slots, &boot, ER_HOTRELOAD_MAX_BYTES))
+    if (!er_hotreload_usb_start(&slots, &boot, ER_BOARD_HOTRELOAD_MAX_BYTES))
     {
         ESP_LOGW(TAG, "hot reload unavailable — running the installed app only");
     }
@@ -539,7 +539,7 @@ static void run_app(void)
             }
         }
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
         /* Take what the host sent, on THIS task (the runtime owner). A code-only save arrives over several
            frames while the old app keeps running; a whole app is waited for here, with the panel dark. */
         er_hotreload_usb_pump();
@@ -565,7 +565,7 @@ static void run_app(void)
         const int64_t pump_end_us = esp_timer_get_time();
         er_commit(); /* lay out (if needed) + paint the changed region into the backend; times itself */
         const int64_t commit_end_us = esp_timer_get_time();
-#if ER_PERF_OVERLAY
+#if ERUI_PERF_OVERLAY
         /* Refresh the overlay when the metrics change (~twice a second): only its changed lines are drawn,
            then snapshotted. The engine leaves the overlay's rect unpainted and the backend sends what
            changed as its own tight region, so the overlay costs nothing between refreshes. */
@@ -606,7 +606,7 @@ static void run_app(void)
         s_trace_present_us += (uint32_t)(present_end_us - commit_end_us);
         s_trace_frames++;
 
-#if ER_PERF_DETAIL
+#if ER_BOARD_PERF_DETAIL
         /* The JS split over the wire, so a drag can be read without a camera on the panel. Averaged
            over the frames React actually re-rendered on — every frame runs the pump, so folding the
            idle ones in would divide an interaction's cost by however long the window was quiet. */
@@ -660,7 +660,7 @@ static void run_app(void)
                      (int)er_esp32_lcd_pie_enabled(),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
             s_trace_pump_us = s_trace_commit_us = s_trace_present_us = s_trace_frames = 0;
-#if ER_PERF_DETAIL
+#if ER_BOARD_PERF_DETAIL
             if (s_js_frames)
             {
                 ERPerfFrame peak;
@@ -688,7 +688,7 @@ static void run_app(void)
            30 ms frame). Always block at least one tick so the idle task runs (watchdog); that floor is
            10 ms at 100 Hz but 1 ms at 1000 Hz, which is why sdkconfig.defaults sets CONFIG_FREERTOS_HZ. */
         const uint32_t used_ms = (uint32_t)((esp_timer_get_time() - frame_start_us) / US_PER_MS);
-#if ER_PERF_OVERLAY
+#if ERUI_PERF_OVERLAY
         s_perf_busy_us = used_ms * US_PER_MS; /* work time (excl. sleep) for the CPU-load metric */
 #endif
         const uint32_t sleep_ms = (used_ms >= ER_TARGET_FRAME_MS) ? 0U : (ER_TARGET_FRAME_MS - used_ms);

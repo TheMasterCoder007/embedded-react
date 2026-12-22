@@ -27,7 +27,7 @@ main/
   main_flow_b.c           the Flow B host: an arena, the active package from its slot, frame loop, touch
   host_common.c           what both hosts share: rotation, the render worker, the error screen's hold
   board.c / board.h       Waveshare 7" bring-up: CH422G expander, RGB panel, GT911 touch
-  hotreload_usb.c         the USB receiver (built only with -DER_HOTRELOAD=1)
+  hotreload_usb.c         the USB receiver (built only with -DER_BOARD_HOTRELOAD=1)
   network_js.c            the __erWifi / __erClock host globals over ../common/network.c (WiFi build)
 components/               CMakeLists-only wrappers that compile the fetched (or in-tree) engine, bridge,
                           QuickJS and esp32-lcd backend sources
@@ -53,8 +53,8 @@ npx embedded-react build                                  # → dist/app.erpkg
 npx embedded-react flash --board esp32-s3 --port PORT
 ```
 
-Optional builds: `idf.py -DER_HOTRELOAD=1 build flash` for hot reload over the native USB port
-(`npx embedded-react dev --device`), `-DER_PERF_DETAIL=1` to add the engine's frame timings to the on-panel metrics, and
+Optional builds: `idf.py -DER_BOARD_HOTRELOAD=1 build flash` for hot reload over the native USB port
+(`npx embedded-react dev --device`), `-DER_BOARD_PERF_DETAIL=1` to add the engine's frame timings to the on-panel metrics, and
 `idf.py --preset wifi build flash` for the Wi-Fi build, in `build-wifi/`.
 
 ## Flow B
@@ -67,7 +67,7 @@ npx embedded-react build --aot                                            # → 
 npx embedded-react flash --board esp32-s3 --port PORT
 ```
 
-Add `-DER_HOTRELOAD=1` to the build to send a package over the native USB port on every save, with
+Add `-DER_BOARD_HOTRELOAD=1` to the build to send a package over the native USB port on every save, with
 `npx embedded-react dev --device --aot`. `-DER_BOARD_CRASH_TEST=1` forces a panic 5 s after boot and `=2` a hang, to
 check the error screen after the reset. After a panic the log has a `fault record:` line, which
 `npx embedded-react decode-fault` traces with the firmware's ELF.

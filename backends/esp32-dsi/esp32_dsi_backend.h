@@ -56,7 +56,7 @@ extern "C"
      */
     void er_esp32_dsi_present(void);
 
-    /** @brief Returns true when any drawing goes through the PPA: ER_DSI_PPA is 1 and its self-test passed. */
+    /** @brief Returns true when any drawing goes through the PPA: ER_BACKEND_PPA is 1 and its self-test passed. */
     bool er_esp32_dsi_ppa_enabled(void);
 
 #ifdef __cplusplus

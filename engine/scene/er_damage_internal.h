@@ -23,7 +23,7 @@
  *
  * Historically every damage source was unioned into ONE bounding box, so a change in the top-left
  * corner plus one in the bottom-right repainted the whole span between them. This set keeps up to
- * ER_DAMAGE_RECTS_MAX rects instead, letting the compositor repaint (and a backend flush) each
+ * ERUI_MAX_DAMAGE_RECTS rects instead, letting the compositor repaint (and a backend flush) each
  * changed area on its own.
  *
  * Invariant: the stored rects are PAIRWISE DISJOINT and non-abutting. This is load-bearing, not an
@@ -46,7 +46,7 @@
  - Types: Private
  ---------------------------------------------------------------------------------------------------------------------*/
 
-/* ER_DAMAGE_RECTS_MAX (the per-set rect budget) is public — defined in er_scene.h next to
+/* ERUI_MAX_DAMAGE_RECTS (the per-set rect budget) is public — defined in er_scene.h next to
  * er_get_dirty_rects(), whose contract it caps. */
 
 /**
@@ -56,8 +56,8 @@
  */
 typedef struct
 {
-    ERRect rects[ER_DAMAGE_RECTS_MAX]; /**< The rects; only the first `count` entries are valid. */
-    uint8_t count;                     /**< Number of valid rects; 0 = empty. */
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS]; /**< The rects; only the first `count` entries are valid. */
+    uint8_t count;                       /**< Number of valid rects; 0 = empty. */
 } ERDamageSet;
 
 /*----------------------------------------------------------------------------------------------------------------------

@@ -899,8 +899,8 @@ static void commit_changes_only_key_q(const char* step)
             }
         }
     }
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     bool key_damaged = false;
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
     {
@@ -2272,8 +2272,8 @@ static void test_keyboard_key_look(void)
 /** @brief The top and bottom rows of the last commit's damage. */
 static void damage_rows(int* top, int* bottom)
 {
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     *top = SCREEN_HEIGHT;
     *bottom = 0;
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
@@ -2316,8 +2316,8 @@ static void test_keyboard_slides(void)
     assert(s_framebuffer[(SLIDE_HALF_TOP - 1) * SCREEN_WIDTH] == SLIDE_BACKGROUND);
     assert(s_framebuffer[SLIDE_HALF_TOP * SCREEN_WIDTH] == SLIDE_PANEL_COLOR && "Halfway in time is 7/8 of the way up");
     /* The cursor's input, at the top of the screen, repaints as well. */
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
         assert((rects[rect_index].y + rects[rect_index].height <= KEYBOARD_TOP
                 || rects[rect_index].y >= SLIDE_HALF_TOP - DAMAGE_MARGIN)
@@ -2470,8 +2470,8 @@ static void test_keyboard_layer_switch_damage(void)
         assert(s_framebuffer[(SWITCH_KEY_Y + 10) * SCREEN_WIDTH + SWITCH_KEY_PITCH / 2]
                    == (layer_index ? SWITCH_UPPER_COLOR : SWITCH_LOWER_COLOR)
                && "The layer must have switched");
-        ERRect rects[ER_DAMAGE_RECTS_MAX];
-        const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+        ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+        const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
         bool damaged[4] = {false, false, false, false};
         for (int rect_index = 0; rect_index < rect_count; rect_index++)
         {
@@ -2517,8 +2517,8 @@ static void read_done_key(uint32_t* pixels)
 /** @brief Whether the last commit repainted the done key and left the character key alone. */
 static bool only_done_key_damaged(void)
 {
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     bool done_damaged = false;
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
     {

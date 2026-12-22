@@ -59,7 +59,11 @@ idf_component_register(
 # ERUI_TRANSFORMS=FULL enables the 2D affine path (scale/rotate) the starter's
 # Animated.timing(scale) logo pulse needs; under TRANSLATE_ONLY that pulse silently does
 # nothing.
-target_compile_definitions(${COMPONENT_LIB} PUBLIC
+if(NOT DEFINED ER_BOARD_PERF_DETAIL)
+    set(ER_BOARD_PERF_DETAIL 0)
+endif()
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_engine_flags(${COMPONENT_LIB}
     ERUI_SHADOWS=0
     ERUI_BORDER_AA=1
     ERUI_3D_TRANSFORMS=0
@@ -67,61 +71,40 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
     ERUI_GRADIENT=1
     ERUI_GRADIENT_RADIAL=0
     ERUI_GRADIENT_CONIC=1
-    ERUI_TRANSFORMS_FULL=1
-    ERUI_PROFILE_MCU_PSRAM=1
+    ERUI_TRANSFORMS=FULL
+    ERUI_PROFILE=MCU_PSRAM
     ERUI_RENDER_WORKERS=2
     ERUI_FADE_CACHE_WIDTH=800
     ERUI_FADE_CACHE_HEIGHT=480
     ERUI_ONSCREEN_KEYBOARD=1
-)
 
-# Vector (SVG) pools — PRIVATE (internal to vector.c / vector_store.c; no public struct impact). NOTE: the
-# per-node STORAGE caps (ERUI_VECTOR_TAPE_MAX / _PAINTS_MAX / _GRADS_MAX) are NOT in this list, and if you
-# add them they must go in the PUBLIC block above: er_scene.h documents them as the sizes a caller marshals
-# into, and the bridge component stages an <Svg> against them — set here they would leave the bridge sized
-# to the header defaults, truncating the op-tape before the engine ever saw it. The
-# per-node op-tape STORAGE pool (vector_store.o) is mapped to PSRAM by linker_psram.lf, so
-# ERUI_MAX_VECTOR_NODES can be raised well past the profile's 8 — handy for icon- or vector-heavy
-# screens. The hot rasterize scratch (vector.o) stays in internal DRAM, so its caps
-# (MAX_PTS / MAX_EDGES / MAX_ROW) keep the profile's sizes. The profile turns the edge cache on.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE
-    ERUI_MAX_VECTOR_NODES=32   # storage lives in PSRAM (see linker_psram.lf); raise as needed for many <Svg> nodes
+    # Vector (SVG) pools. The per-node op-tape storage pool (vector_store.o) is mapped to PSRAM by
+    # linker_psram.lf, so ERUI_MAX_VECTOR_NODES can be raised well past the profile's 8, handy for icon- or
+    # vector-heavy screens. The hot rasterize scratch (vector.o) stays in internal DRAM, so its caps keep
+    # the profile's sizes.
+    ERUI_MAX_VECTOR_NODES=32
     # Edge cache (vector_cache.c): cached rasterizer geometry so a static <Svg> repainted under a moving
-    # sibling's damage skips re-tessellation. The pool also lives in PSRAM (linker_psram.lf) — replay
-    # reads edges through the PSRAM cache, still far cheaper than rebuilding them. ~85 KB per node.
+    # sibling's damage skips re-tessellation. The pool also lives in PSRAM (linker_psram.lf). ~85 KB per node.
     ERUI_VECTOR_CACHE_NODES=2
-    # ER_PROF=1                # uncomment for on-device compositor phase profiling (prints ERPROF lines)
-)
 
-# The built-in font sizes the demos and the starter use, beside 16 px, which is on by default.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    # The built-in font sizes the demos and the starter use, beside 16 px, which is on by default.
     ERUI_FONT_INTER_10=1
     ERUI_FONT_INTER_12=1
     ERUI_FONT_INTER_20=1
     ERUI_FONT_INTER_24=1
     ERUI_FONT_INTER_32=1
     ERUI_FONT_INTER_48=1
+
+    # Performance overlay (FPS/CPU/memory, bottom-right): `idf.py -DERUI_PERF_OVERLAY=0` compiles it out.
+    # main.c gathers the host-side metrics on the same switch.
+    ERUI_PERF_OVERLAY=1
+    # Engine frame instrumentation (perf_stats.c, and the compositor's and bridge's marks). Left to itself
+    # it would follow ERUI_PERF_OVERLAY (see er_perf.h); the board keys it off ER_BOARD_PERF_DETAIL instead, so
+    # the everyday overlay carries no per-frame instrumentation cost. `idf.py -DER_BOARD_PERF_DETAIL=1` turns it
+    # on with main.c's extra overlay lines, and `-DERUI_PERF_STATS=1` turns it on alone.
+    ERUI_PERF_STATS=${ER_BOARD_PERF_DETAIL}
 )
-
-# Performance overlay (FPS/CPU/memory, bottom-right). The actual drawing lives in this component's
-# perf_overlay.c, which is a no-op stub unless ER_PERF_OVERLAY=1 reaches it — so it must be set HERE,
-# not only on the main component (which gathers the host-side metrics). Both read the same switch:
-# `idf.py -DER_PERF_OVERLAY=0` compiles the overlay out entirely.
-if(NOT DEFINED ER_PERF_OVERLAY)
-    set(ER_PERF_OVERLAY 1)
-endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_OVERLAY=${ER_PERF_OVERLAY})
-
-# Engine frame instrumentation (perf_stats.c + the compositor's layout/raster marks). Left to itself
-# ER_PERF_STATS would follow ER_PERF_OVERLAY (see er_perf.h); key it off ER_PERF_DETAIL instead so the
-# everyday overlay carries no per-frame instrumentation cost and shows no engine diagnostic lines —
-# just FPS / CPU / PSRAM / IRAM. Build with `idf.py -DER_PERF_DETAIL=1` when debugging a spike;
-# main/CMakeLists.txt passes the same switch to main.c, which appends the engine's overlay lines
-# (FRM/PK split, PKDRT, VEC/IMG slots) only then.
-if(NOT DEFINED ER_PERF_DETAIL)
-    set(ER_PERF_DETAIL 0)
-endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_STATS=${ER_PERF_DETAIL})
+# target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PROF=1) # on-device compositor phase profiling (ERPROF lines)
 
 # The engine is platform-neutral C99 developed against desktop GCC; the xtensa GCC 14 toolchain is
 # stricter and IDF builds with -Werror. Don't let IDF's policy fail the build on the engine's

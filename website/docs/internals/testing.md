@@ -148,7 +148,7 @@ is why CI runs it.
 Nothing above runs on a board. For a change that touches a backend, the frame loop, memory sizing,
 or anything timing-related, build and flash the relevant example and say so in the pull request:
 what board, what you saw. The perf overlay gives numbers to quote (on the ESP32-S3 it is always on, and
-`idf.py -DER_PERF_DETAIL=1` adds the engine's frame timings), and the ESP32 examples log free RAM
+`idf.py -DER_BOARD_PERF_DETAIL=1` adds the engine's frame timings), and the ESP32 examples log free RAM
 after boot. Host-side benchmarks have misled this
 project more than once (a pixel-move scroll that measured 12 to 28× faster on a laptop gained 15%
 on the board), so a claim about speed is a claim about a board.

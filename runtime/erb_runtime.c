@@ -81,8 +81,8 @@ ErbRuntime g_erb;
 ERProps g_erb_props;
 
 static ErbProgram s_candidate;
-static ERVectorPaint s_paints[ERUI_VECTOR_PAINTS_MAX];
-static ERVectorGradient s_gradients[ERUI_VECTOR_GRADIENTS_MAX];
+static ERVectorPaint s_paints[ERUI_MAX_VECTOR_PAINTS];
+static ERVectorGradient s_gradients[ERUI_MAX_VECTOR_GRADIENTS];
 #if ERUI_ONSCREEN_KEYBOARD
 static ERKeyboardKey s_keyboard_keys[ERB_MAX_KEYBOARD_KEYS];
 static ERKeyboardRow s_keyboard_rows[ERB_MAX_KEYBOARD_ROWS];

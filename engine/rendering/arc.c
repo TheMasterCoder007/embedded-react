@@ -96,7 +96,7 @@ typedef struct
     float fraction;     /**< Fractional part of |row offset| for every row served. */
     uint32_t stamp;     /**< Last-use tick for LRU replacement. */
     uint16_t row_count; /**< Valid entries in half_chords[] (rows 0..row_count-1 intersect the circle). */
-    uint16_t half_chords[ERUI_ARC_MAX_RADIUS + 2];
+    uint16_t half_chords[ERUI_MAX_ARC_RADIUS + 2];
 } ArcSpanEntry;
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -133,7 +133,7 @@ static inline float half_chord_exact(float radius, float row_offset)
 /** @brief Finds or builds the span-cache entry for (radius, fraction); NULL when the radius is too large to cache. */
 static ArcSpanEntry* span_entry(float radius, float fraction)
 {
-    if (radius <= 0.0f || radius >= (float)ERUI_ARC_MAX_RADIUS)
+    if (radius <= 0.0f || radius >= (float)ERUI_MAX_ARC_RADIUS)
         return NULL;
     s_span_tick++;
     ArcSpanEntry* victim = &s_span_cache[0];
@@ -154,7 +154,7 @@ static ArcSpanEntry* span_entry(float radius, float fraction)
     victim->fraction = fraction;
     victim->stamp = s_span_tick;
     uint16_t row_count = 0U;
-    while (row_count < (uint16_t)(ERUI_ARC_MAX_RADIUS + 2))
+    while (row_count < (uint16_t)(ERUI_MAX_ARC_RADIUS + 2))
     {
         const float row_offset = (float)row_count + fraction;
         const float chord = half_chord_exact(radius, row_offset);

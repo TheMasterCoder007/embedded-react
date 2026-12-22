@@ -111,12 +111,12 @@ Keep those reads out of nodes that otherwise depend on a single state.
 ## Measuring on the device
 
 The engine keeps a per-frame timing split and resource counters, retains the **worst frame seen**
-with its whole split, and can draw it in the corner of the panel. Define `ER_PERF_OVERLAY=1` for
-both the engine and the host (a compile definition, not a CMake option); the timing lines follow it.
-The ESP32-S3 example always draws the overlay in the bottom-right corner; `idf.py -DER_PERF_OVERLAY=0`
+with its whole split, and can draw it in the corner of the panel. Set `ERUI_PERF_OVERLAY=1` for
+both the engine and the host; the timing lines follow it.
+The ESP32-S3 example always draws the overlay in the bottom-right corner; `idf.py -DERUI_PERF_OVERLAY=0`
 leaves it out. It costs nothing you can measure: it redraws only the lines whose numbers changed,
 about twice a second, and the app is not drawn under it (`er_set_reserved_rect()`). It adds these
-lines only when built with `idf.py -DER_PERF_DETAIL=1`:
+lines only when built with `idf.py -DER_BOARD_PERF_DETAIL=1`:
 
 ```text
 FRM 18.4 PK 2013.1      last frame / worst frame, ms
@@ -138,8 +138,8 @@ pre-pass (scales with the node pool), the composite (scales with damage area), t
 bandwidth) and the sweep; the JS line into delivering events, React's render, marshalling into the
 engine, and the commit the pump drove.
 
-A host without the overlay can still collect the numbers: `ER_PERF_STATS=1` (the engine's
-`-DERUI_PERF_STATS=ON`) compiles the instrumentation in without drawing, and `er_perf_get_last()`/`er_perf_get_worst()` read it. The
+A host without the overlay can still collect the numbers: `ERUI_PERF_STATS=1` compiles the
+instrumentation in without drawing, and `er_perf_get_last()`/`er_perf_get_worst()` read it. The
 engine has no clock of its own; hand it one with `er_perf_set_clock()` or the phase times read 0.
 
 Two other ways to see cost:
@@ -148,6 +148,39 @@ Two other ways to see cost:
   RAM at boot and after start-up.
 - The simulator is exact about layout and pixels but not about speed: a laptop is orders of
   magnitude faster than the target. Measure on the board.
+
+## Build flags that change speed
+
+Flag names and how to set one are on the [memory page](./memory.md#flag-names), with every flag that
+sizes something. These trade speed for quality, RAM or flash:
+
+| Flag                                                                          | Default       | What it does                                                             |
+| ----------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------ |
+| `ERUI_RENDER_WORKERS`                                                         | 1             | Splits a commit's rows across cores, once the host installs workers      |
+| `ERUI_OCCLUSION_CULLING`                                                      | on            | Skips layers an opaque node covers                                       |
+| `ERUI_FADE_CACHE_WIDTH`, `ERUI_FADE_CACHE_HEIGHT`                             | 0 (off)       | Keeps a fading subtree between frames, roughly doubling fade frame rates |
+| `ERUI_VECTOR_CACHE_NODES`, `ERUI_VECTOR_CACHE_RUN_BYTES`                      | the profile's | Static `<Svg>`s that skip the rasterizer when redrawn                    |
+| `ERUI_BILINEAR_SCALE`, `ERUI_BORDER_AA`                                       | off, on       | Smoother scaled images and rounded corners, for more work a pixel        |
+| `ERUI_SHADOWS`, `ERUI_GRADIENT`, `ERUI_TRANSFORMS=FULL`, `ERUI_3D_TRANSFORMS` | off           | Features that draw through the scratch buffers                           |
+| `ERUI_PERF_OVERLAY`, `ERUI_PERF_STATS`                                        | off           | The overlay and timing above                                             |
+| `ER_BRIDGE_QUICKJS_LITE`                                                      | off           | Flow A: QuickJS with no parser, for bytecode only                        |
+| `ERB_EVENT_BUDGET`                                                            | 100000        | Flow B: instructions one event may run before it is stopped              |
+
+The backends' flags:
+
+| Flag                                                               | Backend                                      | Default     | What it does                                                               |
+| ------------------------------------------------------------------ | -------------------------------------------- | ----------- | -------------------------------------------------------------------------- |
+| `ER_BACKEND_DIRECT`                                                | `esp32-lcd`                                  | 1           | Draws RGB565 straight into the panel's framebuffer                         |
+| `ER_BACKEND_BUFFER_SYNC`                                           | `esp32-lcd`, `esp32-dsi`                     | 1           | Copies what a flipped framebuffer missed; 0 has the engine redraw it       |
+| `ER_BACKEND_PIE`                                                   | `esp32-lcd`                                  | 1           | The ESP32-S3's vector instructions for blends                              |
+| `ER_BACKEND_PPA`                                                   | `esp32-lcd`, `esp32-dsi`                     | 0, 1        | The ESP32-P4's pixel accelerator for fills and copies                      |
+| `ER_BACKEND_PPA_MIN_PIXELS`                                        | `esp32-lcd`                                  | 4096        | The smallest operation sent to it                                          |
+| `ER_BACKEND_PPA_FILL_MIN_PIXELS`, `ER_BACKEND_PPA_COPY_MIN_PIXELS` | `esp32-dsi`                                  | 4096, 16384 | The smallest fill and copy sent to it                                      |
+| `ER_BACKEND_DITHER`                                                | `esp32-lcd`, `esp32-spi-lcd`, `pico-spi-lcd` | 1, 0, 0     | Dithers 8-bit colour down to RGB565, about 100 ns a pixel on SPI           |
+| `ER_BACKEND_BANDED`, `ER_BACKEND_BANDED_ROWS`                      | `esp32-spi-lcd`, `sdl`                       | 0, 40       | Bands in place of a framebuffer: fewer rows is less RAM and more transfers |
+| `ER_BACKEND_FB_RGB565`, `ER_BACKEND_FB8`                           | `esp32-lcd`, `esp32-spi-lcd`                 | 1, 0        | The framebuffer's format: fewer bytes a pixel is less to move              |
+| `ER_BACKEND_BOUNCE_ROWS`                                           | `esp32-spi-lcd`                              | 24          | Rows a transfer sends at once                                              |
+| `ER_BACKEND_SWAP_BGR`                                              | `esp32-spi-lcd`                              | 0           | For a panel that shows red and blue swapped                                |
 
 ## What is fast already
 

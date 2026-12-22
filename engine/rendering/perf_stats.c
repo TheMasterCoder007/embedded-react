@@ -16,9 +16,9 @@
 
 #include "er_perf.h"
 
-#if ER_PERF_STATS
+#if ERUI_PERF_STATS
 
-#include "image_registry.h" /* image_registry_in_use / ERUI_IMAGE_REGISTRY_MAX */
+#include "image_registry.h" /* image_registry_in_use / ERUI_MAX_IMAGE_REGISTRY */
 #include "vector.h"         /* er_vector_slots_in_use / er_vector_slots_total */
 
 #include <stdio.h>
@@ -326,7 +326,7 @@ void er_perf_frame_end(void)
     s_current.vector_slots_used = (uint16_t)er_vector_slots_in_use();
     s_current.vector_slots_total = (uint16_t)er_vector_slots_total();
     s_current.image_slots_used = (uint16_t)image_registry_in_use();
-    s_current.image_slots_total = (uint16_t)ERUI_IMAGE_REGISTRY_MAX;
+    s_current.image_slots_total = (uint16_t)ERUI_MAX_IMAGE_REGISTRY;
     s_current.vector_slots_overflow = er_vector_slots_overflowed();
 
     s_last = s_current;
@@ -501,7 +501,7 @@ int er_perf_overlay_lines(const char** lines, int max_lines)
     return line_count;
 }
 
-#else /* ER_PERF_STATS == 0 : compiled out */
+#else /* ERUI_PERF_STATS == 0 : compiled out */
 
 #include <string.h>
 

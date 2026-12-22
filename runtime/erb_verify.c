@@ -1737,8 +1737,8 @@ static bool check_tapes(ErbProgram* program, ErbError* error)
         const uint16_t gradient_first = erb_u16(tape + ERB_TAPE_GRADIENT_FIRST_AT);
         const uint16_t gradient_count = erb_u16(tape + ERB_TAPE_GRADIENT_COUNT_AT);
         if (!erb_aligned4(floats) || floats < floats_start || !in_bounds(floats, float_count * sizeof(float), paints)
-            || float_count > ERUI_VECTOR_TAPE_MAX || paint_count > ERUI_VECTOR_PAINTS_MAX
-            || gradient_count > ERUI_VECTOR_GRADIENTS_MAX || (uint32_t)paint_first + paint_count > program->paint_count
+            || float_count > ERUI_MAX_VECTOR_TAPE || paint_count > ERUI_MAX_VECTOR_PAINTS
+            || gradient_count > ERUI_MAX_VECTOR_GRADIENTS || (uint32_t)paint_first + paint_count > program->paint_count
             || (uint32_t)gradient_first + gradient_count > program->gradient_count)
         {
             return fail(error, ERB_ERROR_TAPE, "tape floats, paints or gradients out of range");
@@ -2824,7 +2824,7 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
         case ERB_OP_VPAINT:
         {
             const uint8_t type = operand_c == ERB_VECTOR_PAINT_STROKE_WIDTH ? ERB_TYPE_FLOAT : ERB_TYPE_INT;
-            if (!in_pool(operand_b, ERUI_VECTOR_PAINTS_MAX) || operand_c >= ERB_VECTOR_PAINT_COUNT_
+            if (!in_pool(operand_b, ERUI_MAX_VECTOR_PAINTS) || operand_c >= ERB_VECTOR_PAINT_COUNT_
                 || !reg_is(context, operand_a, type))
                 BAD("VPAINT paint, field or register");
             break;
@@ -2837,7 +2837,7 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
                               && operand_c < ERB_VECTOR_GRADIENT_STOPS + 2u * ER_VECTOR_GRADIENT_MAX_STOPS;
             const uint8_t type =
                 geometry || (stop && (operand_c - ERB_VECTOR_GRADIENT_STOPS) % 2u) ? ERB_TYPE_FLOAT : ERB_TYPE_INT;
-            if (!in_pool(operand_b, ERUI_VECTOR_GRADIENTS_MAX) || !(geometry || stop)
+            if (!in_pool(operand_b, ERUI_MAX_VECTOR_GRADIENTS) || !(geometry || stop)
                 || !reg_is(context, operand_a, type))
                 BAD("VGRAD gradient, field or register");
             break;

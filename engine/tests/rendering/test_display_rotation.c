@@ -397,7 +397,7 @@ static void damage_two_corners(ERRect* rects, int* rect_count, ERRect* bounds)
     er_node_set_props(second, &props);
     er_commit();
 
-    *rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    *rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     er_get_dirty_rect(bounds);
 }
 
@@ -408,7 +408,7 @@ static void damage_two_corners(ERRect* rects, int* rect_count, ERRect* bounds)
  */
 static int check_dirty_rects(void)
 {
-    ERRect logical_rects[ER_DAMAGE_RECTS_MAX];
+    ERRect logical_rects[ERUI_MAX_DAMAGE_RECTS];
     ERRect logical_bounds;
     ERRect logical_collapsed;
     int logical_count = 0;
@@ -421,7 +421,7 @@ static int check_dirty_rects(void)
     for (int rotation_index = 1; rotation_index < ROTATION_COUNT; rotation_index++)
     {
         const ERDisplayRotation rotation = s_rotations[rotation_index];
-        ERRect panel_rects[ER_DAMAGE_RECTS_MAX];
+        ERRect panel_rects[ERUI_MAX_DAMAGE_RECTS];
         ERRect panel_bounds;
         int panel_count = 0;
         set_rotation(rotation);

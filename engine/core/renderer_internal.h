@@ -410,7 +410,7 @@ void er_blit_perf_reset(void);
  * @brief Sums every worker's backend-blit accounting since the last er_blit_perf_reset().
  *
  * Reports the time spent inside backend blit callbacks (CPU time, summed across workers) and the
- * pixels handed to them (each call's final post-clip width * height). Both read 0 when ER_PERF_STATS is
+ * pixels handed to them (each call's final post-clip width * height). Both read 0 when ERUI_PERF_STATS is
  * compiled out, and the time alone reads 0 when no er_perf clock is installed.
  *
  * Call only from the commit thread after the render passes have joined.

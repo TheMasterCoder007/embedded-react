@@ -58,7 +58,7 @@ buffer first; a render pass never allocates.
 
 ## Damage
 
-Each commit tracks up to `ER_DAMAGE_RECTS_MAX` (default 16) disjoint dirty rectangles rather than
+Each commit tracks up to `ERUI_MAX_DAMAGE_RECTS` (default 16) disjoint dirty rectangles rather than
 one box. Touching rectangles merge on insert; past the budget the least wasteful pair merges, so
 coverage is never dropped, only coarsened. Hosts read them with `er_get_dirty_rects()` (one transfer
 per region) or `er_get_dirty_rect()` (the covering box); both report the last commit that painted,
@@ -66,8 +66,8 @@ so a Flow A host, whose reconciler already committed inside the pump, still sees
 
 The budget matters on screens full of small independent updaters (a grid of dials): a vector or
 arc node rasterises against the whole active clip, so a merged clip makes every dial redraw its full
-ring. The cost is `ER_DAMAGE_RECTS_MAX × sizeof(ERRect)` per set, and the engine keeps
-`2 + ER_DISPLAY_BUFFERS_MAX` sets (4 → 16 costs about 1.1 KB), plus one clipped render pass per
+ring. The cost is `ERUI_MAX_DAMAGE_RECTS × sizeof(ERRect)` per set, and the engine keeps
+`2 + ERUI_MAX_DISPLAY_BUFFERS` sets (4 → 16 costs about 1.1 KB), plus one clipped render pass per
 rectangle. Boards with few updaters set it to 4.
 
 ## Hidden subtrees
@@ -98,7 +98,7 @@ to include the knob if you need to transform such a dial.
 `<Svg>` arcs share this core: a shape that is exactly an arc or a circle (the tape both flows emit for
 `<Arc>` and `<Circle>`) is routed to the same rasterizer rather than tessellated, so it is
 pixel-identical to a native arc at a fraction of the cost. Half-chords are cached per radius
-(`ERUI_ARC_SPAN_CACHE` entries of `ERUI_ARC_MAX_RADIUS` rows, about 4 KB; a larger radius computes
+(`ERUI_ARC_SPAN_CACHE` entries of `ERUI_MAX_ARC_RADIUS` rows, about 4 KB; a larger radius computes
 its chords directly); the shared cache makes arc nodes single-core, like vector nodes.
 
 ## Frame instrumentation
@@ -162,7 +162,7 @@ PKJ D3 R40 M12 C31               the WORST frame's JS split
 
 For "what did that interaction just cost?", latch the last frame with `dirty_pixels > 0` from
 `er_perf_get_last()` into your own overlay line; most frames repaint nothing. Instrumentation is
-gated by the C define `ER_PERF_STATS`, which defaults to `ER_PERF_OVERLAY` (itself 0 unless defined);
+gated by the C define `ERUI_PERF_STATS`, which defaults to `ERUI_PERF_OVERLAY` (itself 0 unless defined);
 set it explicitly, or configure the engine with `-DERUI_PERF_STATS=ON`, to collect without drawing.
 Set these on the engine target, not only on the host: `perf_stats.c` and `perf_overlay.c` otherwise
 compile to stubs and the overlay stays blank.
@@ -185,9 +185,9 @@ profile's sizes and walks through sizing them for a board.
 | `ERUI_TRANSFORM_WIDTH`, `_H`         | profile          | Transform-source size, when it should differ from the strips                                                                                                                                                                                   |
 | `ERUI_MAX_OPACITY_DEPTH`             | profile          | Nested opacity strips                                                                                                                                                                                                                          |
 | `ERUI_FADE_CACHE_WIDTH`, `_H`        | 0                | The fade cache; 0 disables                                                                                                                                                                                                                     |
-| `ER_DAMAGE_RECTS_MAX`                | profile          | Disjoint dirty rectangles per commit                                                                                                                                                                                                           |
+| `ERUI_MAX_DAMAGE_RECTS`              | profile          | Disjoint dirty rectangles per commit                                                                                                                                                                                                           |
 | `ERUI_MAX_TEXT_INPUTS`               | profile          | `<TextInput>` nodes at once; each holds its text, 257 bytes                                                                                                                                                                                    |
-| `ERUI_IMAGE_REGISTRY_MAX`            | profile          | Registered images, about 80 bytes each. Past it an image is refused and does not draw, so keep it at or above the asset count                                                                                                                  |
+| `ERUI_MAX_IMAGE_REGISTRY`            | profile          | Registered images, about 80 bytes each. Past it an image is refused and does not draw, so keep it at or above the asset count                                                                                                                  |
 | `ERUI_FONT_POOL_BYTES`               | profile          | Pool for fonts loaded at runtime; 0 disables `er_font_load`                                                                                                                                                                                    |
 | `ERUI_FONT_INTER_8` to `_48`         | 16 px only       | One flag per even size of the built-in font; text at a size left out draws at the nearest one built                                                                                                                                            |
 | `ERUI_SHADOWS`                       | 0                | Box shadows                                                                                                                                                                                                                                    |
@@ -197,7 +197,7 @@ profile's sizes and walks through sizing them for a board.
 | `ERUI_BILINEAR_SCALE`                | 0                | Bilinear image scaling (versus nearest-neighbour)                                                                                                                                                                                              |
 | `ERUI_BORDER_AA`                     | 1                | Anti-aliased border-radius edges                                                                                                                                                                                                               |
 | `ERUI_OCCLUSION_CULLING`             | 1                | Skip layers that opaque nodes cover                                                                                                                                                                                                            |
-| `ERUI_PERF_STATS`                    | `OFF`            | CMake option: `ON` compiles in the frame instrumentation (`ER_PERF_STATS=1`) without the overlay. Otherwise `ER_PERF_STATS` follows `ER_PERF_OVERLAY`                                                                                          |
+| `ERUI_PERF_STATS`                    | `OFF`            | CMake option: `ON` compiles in the frame instrumentation (`ERUI_PERF_STATS=1`) without the overlay. Otherwise `ERUI_PERF_STATS` follows `ERUI_PERF_OVERLAY`                                                                                    |
 | `ERUI_ONSCREEN_KEYBOARD`             | 0                | The built-in on-screen keyboard for `TextInput`, for touch-only devices                                                                                                                                                                        |
 | `ERUI_MAX_ANIMATION_VALUES`          | profile          | Standalone `Animated.Value`s on the native driver                                                                                                                                                                                              |
 | `ERUI_RENDER_WORKERS`                | 1                | Render workers for multi-core rendering: the repaint region is sliced per core. The opacity strips are split between workers and each extra worker costs a transform-source buffer; scenes with vector, arc or shadow nodes render single-core |
@@ -212,13 +212,13 @@ plus about 36 KB of per-node storage and 170 KB of edge cache.
 | Flag                          | `MCU` | `MCU_PSRAM` | `DESKTOP` | Bounds                                                                      |
 | ----------------------------- | ----- | ----------- | --------- | --------------------------------------------------------------------------- |
 | `ERUI_MAX_VECTOR_NODES`       | 2     | 8           | 64        | `<Svg>` nodes with geometry at once                                         |
-| `ERUI_VECTOR_PAINTS_MAX`      | 16    | 16          | 128       | Shapes per `<Svg>`                                                          |
-| `ERUI_VECTOR_GRADIENTS_MAX`   | 2     | 8           | 128       | Gradients per `<Svg>`                                                       |
-| `ERUI_VECTOR_TAPE_MAX`        | 256   | 1024        | 8192      | Op-tape floats stored per node                                              |
-| `ERUI_VECTOR_MAX_POINTS`      | 256   | 2048        | 4096      | Flattened vertices in one shape                                             |
-| `ERUI_VECTOR_MAX_EDGES`       | 512   | 2048        | 4096      | Edges in one rasterise pass (about 32 bytes each)                           |
-| `ERUI_VECTOR_MAX_SUBPATHS`    | 8     | 256         | 1024      | Contours or holes in one shape                                              |
-| `ERUI_VECTOR_MAX_ROW`         | 240   | 1024        | 4096      | The widest vector node, in pixels                                           |
+| `ERUI_MAX_VECTOR_PAINTS`      | 16    | 16          | 128       | Shapes per `<Svg>`                                                          |
+| `ERUI_MAX_VECTOR_GRADIENTS`   | 2     | 8           | 128       | Gradients per `<Svg>`                                                       |
+| `ERUI_MAX_VECTOR_TAPE`        | 256   | 1024        | 8192      | Op-tape floats stored per node                                              |
+| `ERUI_MAX_VECTOR_POINTS`      | 256   | 2048        | 4096      | Flattened vertices in one shape                                             |
+| `ERUI_MAX_VECTOR_EDGES`       | 512   | 2048        | 4096      | Edges in one rasterise pass (about 32 bytes each)                           |
+| `ERUI_MAX_VECTOR_SUBPATHS`    | 8     | 256         | 1024      | Contours or holes in one shape                                              |
+| `ERUI_MAX_VECTOR_ROW`         | 240   | 1024        | 4096      | The widest vector node, in pixels                                           |
 | `ERUI_VECTOR_MASK_EDGES`      | 64    | 512         | 512       | Edges of the clips and masks on one shape; 0 compiles them out              |
 | `ERUI_VECTOR_CACHE_NODES`     | 0     | 2           | 2         | Static `<Svg>`s cached at once, about 135 KB each; 0 compiles the cache out |
 | `ERUI_VECTOR_CACHE_RUN_BYTES` | 0     | 49152       | 49152     | Cached coverage per node, so a redraw skips rasterizing; 0 keeps edges only |

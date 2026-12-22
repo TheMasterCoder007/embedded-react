@@ -1,6 +1,6 @@
-# Hot reload over the USB port, for development: `idf.py -DER_HOTRELOAD=1 build flash`, then
+# Hot reload over the USB port, for development: `idf.py -DER_BOARD_HOTRELOAD=1 build flash`, then
 # `npx embedded-react dev --device --aot`. Off by default, so a release firmware carries no receiver.
-option(ER_HOTRELOAD "Enable hot reload over USB (dev only)" OFF)
+option(ER_BOARD_HOTRELOAD "Enable hot reload over USB (dev only)" OFF)
 
 idf_component_register(SRCS "main.c" "touch.c" "display.c" "render_worker.c" "native_modules.c"
         "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common/network.c"
@@ -9,4 +9,8 @@ idf_component_register(SRCS "main.c" "touch.c" "display.c" "render_worker.c" "na
         esp_lcd esp_timer esp_driver_gpio esp_driver_i2c esp_driver_ledc esp_driver_usb_serial_jtag
         esp_wifi esp_netif esp_event nvs_flash)
 
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_HOTRELOAD=$<BOOL:${ER_HOTRELOAD}>)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${ER_BOARD_HOTRELOAD}>)
+
+# The Flow B arena and font table: the defaults are in main.c.
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_ARENA_BYTES ER_BOARD_FONT_COUNT)

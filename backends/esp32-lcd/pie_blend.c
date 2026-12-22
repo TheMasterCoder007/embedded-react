@@ -107,7 +107,7 @@ __attribute__((aligned(16))) static const PieDitherBlock s_dither[ER_PIE_DITHER_
     {ALTERNATE_LANES(ER_PIE_BIAS_HIGH, ER_PIE_BIAS_LOW),
      ALTERNATE_LANES(ER_PIE_BIAS_5BIT_HIGH, ER_PIE_BIAS_5BIT_LOW),
      ALTERNATE_LANES(ER_PIE_BIAS_6BIT_HIGH, ER_PIE_BIAS_6BIT_LOW)},
-    /* uniform: plain round-to-nearest, no source bias (ER_LCD_DITHER=0) */
+    /* uniform: plain round-to-nearest, no source bias (ER_BACKEND_DITHER=0) */
     {ALTERNATE_LANES(ER_PIE_BIAS_ROUND, ER_PIE_BIAS_ROUND), ALTERNATE_LANES(0, 0), ALTERNATE_LANES(0, 0)},
 };
 
@@ -406,7 +406,7 @@ bool er_pie_blend_selftest(void)
     uint32_t seed = SELFTEST_SEED;
 
     const uint8_t global_alphas[] = {255U, 128U, 37U};
-#if defined(ER_LCD_DITHER) && (ER_LCD_DITHER == 0)
+#if defined(ER_BACKEND_DITHER) && (ER_BACKEND_DITHER == 0)
     for (int phase = ER_PIE_DITHER_UNIFORM; phase <= ER_PIE_DITHER_UNIFORM; phase++)
 #else
     for (int phase = 0; phase <= ER_PIE_DITHER_UNIFORM; phase++)

@@ -67,7 +67,7 @@ npx embedded-react flash --board esp32-p4 --port PORT
 
 ## Hot reload
 
-A firmware built with `idf.py -DER_HOTRELOAD=1 build flash` takes a new package over the same USB port on every
+A firmware built with `idf.py -DER_BOARD_HOTRELOAD=1 build flash` takes a new package over the same USB port on every
 save, with the running app on screen until the new one is in:
 
 ```bash
@@ -94,7 +94,7 @@ ESP-IDF marks the option experimental and lists the flash chips it supports, thi
 board with another chip, check that list, or keep both slots below 16 MB. A build folder made before the option was
 in `sdkconfig.defaults` needs its `sdkconfig` deleted, and the whole firmware flashed again.
 
-The arena is 32 KB (`ERB_ARENA_BYTES` in `main/main.c`). The build prints what a package needs, and one that needs
+The arena is 32 KB (`ER_BOARD_ARENA_BYTES` in `main/main.c`). The build prints what a package needs, and one that needs
 more than the firmware reserves is rejected at boot, with both amounts on the error screen.
 
 ## The backend
@@ -113,7 +113,7 @@ The engine's pools in `components/engine/CMakeLists.txt` are sized for the panel
 between the main task and a worker pinned to the other core (`main/render_worker.c`).
 
 Large opaque fills and the copy between framebuffers go through the P4's PPA, its 2D accelerator, which writes
-PSRAM several times faster than the CPU. `-DER_DSI_PPA=0` turns it off.
+PSRAM several times faster than the CPU. `-DER_BACKEND_PPA=0` turns it off.
 
 ## Wi-Fi
 

@@ -172,7 +172,7 @@ bool er_host_start(const ErHostConfig* config, ErHost* host)
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return false;
     }
-    er_perf_set_clock(host_now_us); /* frame timing split; a no-op when ER_PERF_STATS is off */
+    er_perf_set_clock(host_now_us); /* frame timing split; a no-op when ERUI_PERF_STATS is off */
 
     Uint32 window_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI;
     if (env_flag("ER_NO_HIDPI"))

@@ -868,7 +868,7 @@ static void test_tapes(void)
     s_package_spec.stops[1] = (TStop){COLOR_BLACK, 1.0f};
     s_package_spec.stop_count = 2u;
     EXPECT(ERB_OK, "a gradient with two stops passes");
-    base()->tapes[0].paint_count = ERUI_VECTOR_PAINTS_MAX + 1u;
+    base()->tapes[0].paint_count = ERUI_MAX_VECTOR_PAINTS + 1u;
     EXPECT(ERB_ERROR_TAPE, "more paints than the firmware keeps");
 }
 
@@ -890,10 +890,10 @@ static void test_vector_code(void)
     EXPECT_VECTOR_CODE(ERB_ERROR_BYTECODE, "a fill from a float", OP_ABC(VPAINT, 1, 0, ERB_VECTOR_PAINT_FILL));
     EXPECT_VECTOR_CODE(ERB_ERROR_BYTECODE, "an unknown paint field", OP_ABC(VPAINT, 0, 0, ERB_VECTOR_PAINT_COUNT_));
     /* A byte indexes every paint of a firmware with more than 255. */
-#if ERUI_VECTOR_PAINTS_MAX <= 255
+#if ERUI_MAX_VECTOR_PAINTS <= 255
     EXPECT_VECTOR_CODE(ERB_ERROR_BYTECODE,
                        "a paint past the firmware's",
-                       OP_ABC(VPAINT, 0, ERUI_VECTOR_PAINTS_MAX, ERB_VECTOR_PAINT_FILL));
+                       OP_ABC(VPAINT, 0, ERUI_MAX_VECTOR_PAINTS, ERB_VECTOR_PAINT_FILL));
 #else
     EXPECT_VECTOR_CODE(ERB_OK, "the last paint a byte indexes", OP_ABC(VPAINT, 0, 255u, ERB_VECTOR_PAINT_FILL));
 #endif
@@ -906,10 +906,10 @@ static void test_vector_code(void)
     EXPECT_VECTOR_CODE(ERB_ERROR_BYTECODE,
                        "a stop past the gradient's",
                        OP_ABC(VGRAD, 0, 0, ERB_VECTOR_GRADIENT_STOPS + 2u * ER_VECTOR_GRADIENT_MAX_STOPS));
-#if ERUI_VECTOR_GRADIENTS_MAX <= 255
+#if ERUI_MAX_VECTOR_GRADIENTS <= 255
     EXPECT_VECTOR_CODE(ERB_ERROR_BYTECODE,
                        "a gradient past the firmware's",
-                       OP_ABC(VGRAD, 1, ERUI_VECTOR_GRADIENTS_MAX, ERB_VECTOR_GRADIENT_AX));
+                       OP_ABC(VGRAD, 1, ERUI_MAX_VECTOR_GRADIENTS, ERB_VECTOR_GRADIENT_AX));
 #else
     EXPECT_VECTOR_CODE(ERB_OK, "the last gradient a byte indexes", OP_ABC(VGRAD, 1, 255u, ERB_VECTOR_GRADIENT_AX));
 #endif

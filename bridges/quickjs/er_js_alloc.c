@@ -31,16 +31,16 @@
 /* -DER_BRIDGE_JS_USABLE_SIZE=native|shim forces one; otherwise pick by platform. The "native" set is
  * exactly the platforms QuickJS's own cutils.h implements, plus Emscripten (whose libc does provide
  * malloc_usable_size — QuickJS just never asks for it, which is why the simulator had no GC either). */
-#if !defined(ER_JS_USABLE_SIZE_NATIVE) && !defined(ER_JS_USABLE_SIZE_SHIM)
+#if !defined(ER_BRIDGE_JS_USABLE_SIZE_NATIVE) && !defined(ER_BRIDGE_JS_USABLE_SIZE_SHIM)
 #if defined(__APPLE__) || defined(_WIN32) || defined(__linux__) || defined(__ANDROID__) || defined(__CYGWIN__)         \
     || defined(__FreeBSD__) || defined(__GLIBC__) || defined(__EMSCRIPTEN__)
-#define ER_JS_USABLE_SIZE_NATIVE 1
+#define ER_BRIDGE_JS_USABLE_SIZE_NATIVE 1
 #else
-#define ER_JS_USABLE_SIZE_SHIM 1
+#define ER_BRIDGE_JS_USABLE_SIZE_SHIM 1
 #endif
 #endif
 
-#if defined(ER_JS_USABLE_SIZE_NATIVE)
+#if defined(ER_BRIDGE_JS_USABLE_SIZE_NATIVE)
 #if defined(__APPLE__)
 #include <malloc/malloc.h>
 #elif defined(__FreeBSD__)
@@ -64,7 +64,7 @@
  - Functions: Private — native (platform reports the usable size)
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#if defined(ER_JS_USABLE_SIZE_NATIVE)
+#if defined(ER_BRIDGE_JS_USABLE_SIZE_NATIVE)
 
 /** @brief Zeroed JS-heap allocation. @param opaque Unused. @param count Element count. @param size Element size. */
 static void* er_js_native_calloc(void* opaque, size_t count, size_t size)
@@ -114,7 +114,7 @@ static const JSMallocFunctions s_er_js_malloc_functions = {
     er_js_native_usable_size,
 };
 
-#else /* ER_JS_USABLE_SIZE_SHIM */
+#else /* ER_BRIDGE_JS_USABLE_SIZE_SHIM */
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private — size-prefix shim (we report the size, so the heap underneath need not)
@@ -252,7 +252,7 @@ const JSMallocFunctions* er_js_default_malloc_functions(void)
 
 const char* er_js_usable_size_mode(void)
 {
-#if defined(ER_JS_USABLE_SIZE_NATIVE)
+#if defined(ER_BRIDGE_JS_USABLE_SIZE_NATIVE)
     return "native";
 #else
     return "shim";

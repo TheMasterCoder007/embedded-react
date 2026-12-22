@@ -73,9 +73,9 @@
 
 /**
  * @brief Most images a package's asset pack may have: as many as the engine's image registry holds. Sizes the
- *        verifier's image name index (4 bytes each). It follows ERUI_IMAGE_REGISTRY_MAX; set that, not this.
+ *        verifier's image name index (4 bytes each). It follows ERUI_MAX_IMAGE_REGISTRY; set that, not this.
  */
-#define ERB_MAX_IMAGES ERUI_IMAGE_REGISTRY_MAX
+#define ERB_MAX_IMAGES ERUI_MAX_IMAGE_REGISTRY
 
 /** @brief Most keys a package's keyboard layouts may have, in all their layers. Sizes the runtime's copy of the layout
  *         when the engine has its on-screen keyboard (24 bytes a key on a 32-bit MCU). */

@@ -22,7 +22,7 @@
  *
  *   - ONE canonical framebuffer in internal RAM. The engine hands ARGB8888 sources (straight-alpha
  *     fills, premultiplied copy/blend); fill/copy/blend composite over the framebuffer in full 8-bit precision.
- *     PIXEL FORMAT is selectable (ER_SPI_LCD_FB8): RGB565 (2 B/px, default) or RGB332 (1 B/px). On the
+ *     PIXEL FORMAT is selectable (ER_BACKEND_FB8): RGB565 (2 B/px, default) or RGB332 (1 B/px). On the
  *     original ESP32 the internal DRAM is FRAGMENTED — the largest contiguous block is ~110 KB — so a
  *     full 240x320 RGB565 framebuffer (150 KB) does NOT fit; RGB332 (75 KB) does. Quality drops (256 colors,
  *     banding on anti-aliased text) but it renders. RGB565 is for boards with a big enough block.
@@ -46,34 +46,34 @@
 #include <string.h>
 
 /** @brief 0 = RGB565 canonical framebuffer (2 B/px); 1 = RGB332 (1 B/px — fits a small internal-RAM block). */
-#ifndef ER_SPI_LCD_FB8
-#define ER_SPI_LCD_FB8 0
+#ifndef ER_BACKEND_FB8
+#define ER_BACKEND_FB8 0
 #endif
 
 /** @brief Rows per DMA bounce chunk. The big framebuffer needn't be DMA-able — only this small buffer. */
-#ifndef ER_SPI_LCD_BOUNCE_ROWS
-#define ER_SPI_LCD_BOUNCE_ROWS 24
+#ifndef ER_BACKEND_BOUNCE_ROWS
+#define ER_BACKEND_BOUNCE_ROWS 24
 #endif
 
 /**
  * @brief Banded rendering: render in horizontal strips through a small RGB565 band buffer instead of a
  * full-screen canonical framebuffer. The panel's own GRAM retains everything outside the dirty rows, so
- * only ER_LCD_BANDED_ROWS rows live in RAM at once — the way a no-PSRAM panel affords full 16-bit color.
+ * only ER_BACKEND_BANDED_ROWS rows live in RAM at once — the way a no-PSRAM panel affords full 16-bit color.
  * The engine drives the strips (band_begin/band_flush below); each strip is full screen width so the
  * band buffer flushes straight to the panel via one draw_bitmap (no bounce). Implies RGB565 — the whole
- * point is 16-bit color — so ER_SPI_LCD_FB8 is ignored when banded.
+ * point is 16-bit color — so ER_BACKEND_FB8 is ignored when banded.
  */
-#ifndef ER_LCD_BANDED
-#define ER_LCD_BANDED 0
+#ifndef ER_BACKEND_BANDED
+#define ER_BACKEND_BANDED 0
 #endif
 
-/** @brief Rows per band buffer when ER_LCD_BANDED is enabled (RAM = screen width * rows * 2 bytes). */
-#ifndef ER_LCD_BANDED_ROWS
-#define ER_LCD_BANDED_ROWS 40
+/** @brief Rows per band buffer when ER_BACKEND_BANDED is enabled (RAM = screen width * rows * 2 bytes). */
+#ifndef ER_BACKEND_BANDED_ROWS
+#define ER_BACKEND_BANDED_ROWS 40
 #endif
 
 /** @brief RGB332 canonical pixel only applies to the full-framebuffer FB8 path; banded is always RGB565. */
-#if ER_SPI_LCD_FB8 && !ER_LCD_BANDED
+#if ER_BACKEND_FB8 && !ER_BACKEND_BANDED
 #define ER_SPI_LCD_FB332 1
 #else
 #define ER_SPI_LCD_FB332 0
@@ -86,19 +86,19 @@
  * notably the DIYmall "Cheap Yellow Display" ST7789, which wants the two color bytes swapped AND red/blue
  * in BGR order. Set this per board (the CYD example does). Has no effect on the RGB332 path.
  */
-#ifndef ER_SPI_LCD_SWAP_BGR
-#define ER_SPI_LCD_SWAP_BGR 0
+#ifndef ER_BACKEND_SWAP_BGR
+#define ER_BACKEND_SWAP_BGR 0
 #endif
 
 /**
  * @brief 1 = ordered dither where ARGB8888 is reduced to RGB565, so a slow colour change shows no steps.
  * 0 = truncate. Has no effect on the RGB332 path.
  */
-#ifndef ER_LCD_DITHER
-#define ER_LCD_DITHER 0
+#ifndef ER_BACKEND_DITHER
+#define ER_BACKEND_DITHER 0
 #endif
 
-#if ER_LCD_DITHER && !ER_SPI_LCD_FB332
+#if ER_BACKEND_DITHER && !ER_SPI_LCD_FB332
 #define LCD_DITHER_ACTIVE 1
 #else
 #define LCD_DITHER_ACTIVE 0
@@ -165,13 +165,13 @@ static inline void fb_to_565_row(uint16_t* destination, const fbpx_t* source, in
 typedef uint16_t fbpx_t;
 
 /*
- * fb_store / fb_load pack to (and unpack from) the panel's pixel order. With ER_SPI_LCD_SWAP_BGR the
+ * fb_store / fb_load pack to (and unpack from) the panel's pixel order. With ER_BACKEND_SWAP_BGR the
  * stored word is pre-compensated for a panel that displays it as BGR(byteswap(word)) — pack BGR
  * (B5 [15:11], G6 [10:5], R5 [4:0]) then byte-swap — so the panel's transform lands on the intended
  * color. Otherwise standard RGB565. fb_load is the exact inverse of fb_store so compositing read-back
  * (alpha blends that sample the destination) stays correct.
  */
-#if ER_SPI_LCD_SWAP_BGR
+#if ER_BACKEND_SWAP_BGR
 static inline fbpx_t fb_store(uint32_t argb)
 {
     const uint16_t bgr = (uint16_t)(((argb & 0xF8U) << 8)             /* B5 -> [15:11] */
@@ -207,7 +207,7 @@ static inline void fb_to_565_row(uint16_t* destination, const fbpx_t* source, in
 
 #endif
 
-#if ER_SPI_LCD_FB332 || ER_SPI_LCD_SWAP_BGR
+#if ER_SPI_LCD_FB332 || ER_BACKEND_SWAP_BGR
 /** @brief Repacks a standard RGB565 word (R5 [15:11], G6 [10:5], B5 [4:0]) into the framebuffer's stored form. */
 static inline fbpx_t fb_store_565(uint16_t rgb)
 {
@@ -307,7 +307,8 @@ typedef struct
     esp_lcd_panel_handle_t panel;
     int width;
     int height;
-    int framebuffer_rows; /**< Rows in the canonical framebuffer: height (full-screen) or ER_LCD_BANDED_ROWS (banded).
+    int framebuffer_rows; /**< Rows in the canonical framebuffer: height (full-screen) or ER_BACKEND_BANDED_ROWS
+                           * (banded).
                            */
     fbpx_t* framebuffer;  /**< Canonical framebuffer (full-framebuffer path) or the band buffer CURRENTLY being
                       composited (banded path = bank[current_bank]). All draw callbacks target this. */
@@ -480,7 +481,7 @@ static void copy_cb(const void* source, int source_stride_bytes, int x, int y, i
  *  The engine only routes buffers its registration-time opacity scan proved opaque (RGB565 is opaque
  *  by construction), so pixels replace outright: no fb_load read-back and no over_premul math — the
  *  fast path that makes 16-bit-baked backgrounds cheap on a blend-bound panel. An RGB565 source row
- *  is a straight memcpy when the framebuffer stores standard RGB565; with ER_SPI_LCD_SWAP_BGR or RGB332 it is
+ *  is a straight memcpy when the framebuffer stores standard RGB565; with ER_BACKEND_SWAP_BGR or RGB332 it is
  *  a 16-bit repack per pixel — still far cheaper than the blend path's load/composite/store. */
 static void copy_fmt_cb(
     const void* source, int source_stride_bytes, ERImageFormat format, int x, int y, int width, int height, void* ctx)
@@ -501,7 +502,7 @@ static void copy_fmt_cb(
             const uint16_t* source_row =
                 (const uint16_t*)((const uint8_t*)source + (size_t)(skip_y + row) * source_stride_bytes) + skip_x;
             fbpx_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
-#if ER_SPI_LCD_FB332 || ER_SPI_LCD_SWAP_BGR
+#if ER_SPI_LCD_FB332 || ER_BACKEND_SWAP_BGR
             for (int column = 0; column < width; column++)
             {
                 destination_row[column] = fb_store_565(source_row[column]);
@@ -568,7 +569,7 @@ blend_cb(const void* source, int source_stride_bytes, uint8_t alpha, int x, int 
     mark_dirty(x, y, width, height);
 }
 
-#if ER_LCD_BANDED
+#if ER_BACKEND_BANDED
 /**
  * @brief Begins a strip: records its screen rect and clears the band buffer rows it will fill.
  *
@@ -579,7 +580,7 @@ blend_cb(const void* source, int source_stride_bytes, uint8_t alpha, int x, int 
  * @param[in] x    Strip left edge in screen space (0).
  * @param[in] y    Strip top edge in screen space.
  * @param[in] width    Strip width in pixels (screen width).
- * @param[in] height    Strip height in pixels (<= ER_LCD_BANDED_ROWS).
+ * @param[in] height    Strip height in pixels (<= ER_BACKEND_BANDED_ROWS).
  * @param[in] ctx  Unused.
  */
 static void band_begin_cb(int x, int y, int width, int height, void* ctx)
@@ -628,7 +629,7 @@ static void band_flush_cb(void* ctx)
     s_lcd.strip_in_flight = true;
     s_lcd.current_bank ^= 1; /* next strip composites into the other bank while this one DMAs */
 }
-#endif /* ER_LCD_BANDED */
+#endif /* ER_BACKEND_BANDED */
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Present + init
@@ -636,7 +637,7 @@ static void band_flush_cb(void* ctx)
 
 void er_esp32_spi_lcd_present(void)
 {
-#if ER_LCD_BANDED
+#if ER_BACKEND_BANDED
     /* Banded mode flushes each strip inside band_flush() during er_commit(); nothing to do per frame. */
     return;
 #else
@@ -660,9 +661,9 @@ void er_esp32_spi_lcd_present(void)
 
     /* Push the full-width band [0..width-1] x [y0..y1] in DMA-sized chunks: each chunk's rows are contiguous
      * in the framebuffer, so one convert/copy fills the RGB565 bounce, then draw_bitmap DMAs it to the panel. */
-    for (int chunk_y = y0; chunk_y <= y1; chunk_y += ER_SPI_LCD_BOUNCE_ROWS)
+    for (int chunk_y = y0; chunk_y <= y1; chunk_y += ER_BACKEND_BOUNCE_ROWS)
     {
-        const int rows = (chunk_y + ER_SPI_LCD_BOUNCE_ROWS - 1 <= y1) ? ER_SPI_LCD_BOUNCE_ROWS : (y1 - chunk_y + 1);
+        const int rows = (chunk_y + ER_BACKEND_BOUNCE_ROWS - 1 <= y1) ? ER_BACKEND_BOUNCE_ROWS : (y1 - chunk_y + 1);
         fb_to_565_row(s_lcd.bounce, s_lcd.framebuffer + (size_t)chunk_y * s_lcd.width, rows * s_lcd.width);
         esp_lcd_panel_draw_bitmap(s_lcd.panel, 0, chunk_y, s_lcd.width, chunk_y + rows, s_lcd.bounce);
         /* draw_bitmap is async (SPI DMA); wait for THIS band before overwriting the shared bounce. */
@@ -673,7 +674,7 @@ void er_esp32_spi_lcd_present(void)
     s_lcd.dirty_y0 = s_lcd.height;
     s_lcd.dirty_x_end = 0;
     s_lcd.dirty_y_end = 0;
-#endif /* !ER_LCD_BANDED */
+#endif /* !ER_BACKEND_BANDED */
 }
 
 bool er_esp32_spi_lcd_backend_init(esp_lcd_panel_handle_t panel, esp_lcd_panel_io_handle_t io, int width, int height)
@@ -697,12 +698,12 @@ bool er_esp32_spi_lcd_backend_init(esp_lcd_panel_handle_t panel, esp_lcd_panel_i
     const esp_lcd_panel_io_callbacks_t callbacks = {.on_color_trans_done = on_trans_done};
     esp_lcd_panel_io_register_event_callbacks(io, &callbacks, NULL);
 
-#if ER_LCD_BANDED
+#if ER_BACKEND_BANDED
     /* Banded: only small RGB565 band buffers live in RAM; the panel's own GRAM retains the rest of the
      * frame. TWO ping-pong buffers (both DMA-capable, flushed straight to the panel — no bounce): the
      * engine composites the next strip into one while the panel DMAs the previous from the other. */
-    s_lcd.framebuffer_rows = ER_LCD_BANDED_ROWS;
-    const size_t bytes = (size_t)width * (size_t)ER_LCD_BANDED_ROWS * sizeof(fbpx_t);
+    s_lcd.framebuffer_rows = ER_BACKEND_BANDED_ROWS;
+    const size_t bytes = (size_t)width * (size_t)ER_BACKEND_BANDED_ROWS * sizeof(fbpx_t);
     for (int bank_index = 0; bank_index < BAND_BANK_COUNT; bank_index++)
     {
         s_lcd.bank[bank_index] = (fbpx_t*)heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
@@ -736,7 +737,7 @@ bool er_esp32_spi_lcd_backend_init(esp_lcd_panel_handle_t panel, esp_lcd_panel_i
     memset(s_lcd.framebuffer, 0, bytes); /* opaque black */
 
     /* Small DMA-capable RGB565 bounce buffer for the per-band flush. */
-    const size_t bounce_bytes = (size_t)width * ER_SPI_LCD_BOUNCE_ROWS * sizeof(uint16_t);
+    const size_t bounce_bytes = (size_t)width * ER_BACKEND_BOUNCE_ROWS * sizeof(uint16_t);
     s_lcd.bounce = (uint16_t*)heap_caps_malloc(bounce_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!s_lcd.bounce)
     {
@@ -756,20 +757,20 @@ bool er_esp32_spi_lcd_backend_init(esp_lcd_panel_handle_t panel, esp_lcd_panel_i
     backend.wait = NULL;
     backend.frame_ready = NULL;
     backend.context = NULL;
-#if ER_LCD_BANDED
-    backend.band_height = ER_LCD_BANDED_ROWS;
+#if ER_BACKEND_BANDED
+    backend.band_height = ER_BACKEND_BANDED_ROWS;
     backend.band_begin = band_begin_cb;
     backend.band_flush = band_flush_cb;
 #endif
     embedded_renderer_set_backend(&backend);
 
-#if ER_LCD_BANDED
+#if ER_BACKEND_BANDED
     ESP_LOGI(TAG,
              "SPI LCD backend ready: %dx%d, RGB565 BANDED (2 x %d-row ping-pong buffers, %d KB DMA RAM) — panel GRAM "
              "retains the frame",
              width,
              height,
-             ER_LCD_BANDED_ROWS,
+             ER_BACKEND_BANDED_ROWS,
              (int)(BAND_BANK_COUNT * bytes / BYTES_PER_KB));
 #else
     ESP_LOGI(TAG,

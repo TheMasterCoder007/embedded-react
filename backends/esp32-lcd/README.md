@@ -14,21 +14,21 @@ framebuffers) at init.
 **Docs:** [ESP32-S3 guide, the backend](https://embedded-react.dev/guides/boards/esp32-s3#the-backend) and
 [ESP32-P4 guide, the backend](https://embedded-react.dev/guides/boards/esp32-p4#the-backend).
 
-An RGB888 panel needs the ARGB8888 canonical framebuffer (`ER_LCD_FB_RGB565=0`, the ESP32-P4 default):
+An RGB888 panel needs the ARGB8888 canonical framebuffer (`ER_BACKEND_FB_RGB565=0`, the ESP32-P4 default):
 the engine composites in 8-bit color and present converts the changed region to the panel's format, so
 nothing is cut to 16 bits. Direct mode is RGB565 only.
 
-On the ESP32-P4, `ER_LCD_PPA=1` sends opaque fills, opaque copies and present's conversion through the
-pixel processing accelerator at `ER_LCD_PPA_MIN_PIXELS` (default 4096) and up. Blends stay on the CPU:
+On the ESP32-P4, `ER_BACKEND_PPA=1` sends opaque fills, opaque copies and present's conversion through the
+pixel processing accelerator at `ER_BACKEND_PPA_MIN_PIXELS` (default 4096) and up. Blends stay on the CPU:
 the engine's sources are premultiplied, and the PPA blends straight alpha only. The PPA writes whole
 cache lines and the CPU the columns either side, and a self-test at init turns off any operation whose
 pixels differ from the CPU's. RGB565 copies are one: the PPA widens them differently from the engine, so
 they stay on the CPU. It's off by default: on a 1024x600 RGB888 test scene it took about 5% off the
 commit and 8% off present. The component needs `esp_driver_ppa` and `esp_mm`.
 
-Options: `ER_LCD_DIRECT` (default 1), `ER_LCD_BUFFER_SYNC` (default 1; 0 has the engine redraw what a
-framebuffer missed instead of copying it), `ER_LCD_FB_RGB565` (default 1, 0 on the ESP32-P4; 0 for an
-ARGB8888 canonical build), `ER_LCD_PIE` (default 1; an init-time self-test falls back to the scalar path
-on any mismatch), `ER_LCD_PPA` (default 0).
+Options: `ER_BACKEND_DIRECT` (default 1), `ER_BACKEND_BUFFER_SYNC` (default 1; 0 has the engine redraw what a
+framebuffer missed instead of copying it), `ER_BACKEND_FB_RGB565` (default 1, 0 on the ESP32-P4; 0 for an
+ARGB8888 canonical build), `ER_BACKEND_PIE` (default 1; an init-time self-test falls back to the scalar path
+on any mismatch), `ER_BACKEND_PPA` (default 0).
 Used by `examples/esp32/esp32-s3`. An unrotated RGB888 DSI panel draws faster through
 [`backends/esp32-dsi`](../esp32-dsi), which `examples/esp32/esp32-p4` uses.

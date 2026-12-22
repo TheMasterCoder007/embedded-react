@@ -7,10 +7,28 @@ Everything the engine needs is allocated before the first frame, sized by compil
 nothing is allocated while rendering. That makes a board's memory budget a list of numbers you
 choose rather than a thing you discover under load. This page is the list.
 
+## Flag names
+
+A flag's prefix says which layer reads it:
+
+| Prefix        | Layer                     | Set where                                 |
+| ------------- | ------------------------- | ----------------------------------------- |
+| `ERUI_`       | The engine                | The firmware build                        |
+| `ERB_`        | The Flow B runtime        | The firmware build                        |
+| `ER_BACKEND_` | A display backend         | The firmware build                        |
+| `ER_BRIDGE_`  | The QuickJS bridge        | The firmware build                        |
+| `ER_BOARD_`   | An example's own firmware | The firmware build                        |
+| `ER_AOT_`     | The Flow B compiler       | The environment of `npm run aot` or `dev` |
+
+Every firmware flag is set the same way, by name: `-D<FLAG>=<value>` when CMake configures (`idf.py
+-D<FLAG>=<value>` on ESP-IDF), or `set(<FLAG> <value>)` before the engine is added. A build with no
+CMake, such as PlatformIO, passes the same name as a compile definition. In a name that has
+`MAX`, it comes first after the prefix. The example firmwares take a flag the same way: one set with `-D`
+wins over the value the board's build files give it.
+
 ## The engine's pools
 
-Set these as CMake options before the engine is added (or as compile definitions at the ESP-IDF
-component level). Every build picks a **profile**, which sizes every pool for a class of board;
+Every build picks a **profile**, which sizes every pool for a class of board;
 a build that names none stops with an error listing them. Any flag you set yourself wins over the
 profile's value.
 
@@ -35,18 +53,32 @@ full transforms stay off until you turn them on. `engine/include/er_pools.h` hol
 | `ERUI_SCRATCH_BAND_HEIGHT`                                      | 8        | 10          | 512       | Strip height; shrink it to render tall fades in more, smaller passes                                                                                |
 | `ERUI_TRANSFORM_WIDTH`, `ERUI_TRANSFORM_HEIGHT`                 | 8, 8     | 240, 240    | 512, 512  | The transform source, which cannot be banded; only `ERUI_TRANSFORMS=FULL` uses it. Most `<Svg>` and `<Image>` nodes skip it                         |
 | `ERUI_MAX_IMAGE_ROW_PIXELS`                                     | 240      | 800         | 4096      | The row buffer images and gradients are drawn through; a wider row takes more passes                                                                |
-| `ER_DAMAGE_RECTS_MAX`                                           | 4        | 16          | 16        | Disjoint dirty rectangles per commit; 4 → 16 costs about 1.1 KB                                                                                     |
+| `ERUI_MAX_DAMAGE_RECTS`                                         | 4        | 16          | 16        | Disjoint dirty rectangles per commit; 4 → 16 costs about 1.1 KB                                                                                     |
 | `ERUI_MAX_ANIMATIONS`, `_ANIMATION_VALUES`, `_ANIMATION_GROUPS` | 16, 8, 4 | 64, 16, 8   | 64, 64, 8 | Running animations, animated values and parallel or sequence groups                                                                                 |
 | `ERUI_MAX_VALUE_BINDINGS`                                       | 4        | 4           | 16        | Node properties one animated value drives at once, 88 bytes each for every value in the pool. Past it a binding is refused and its node stays still |
-| `ERUI_IMAGE_REGISTRY_MAX`                                       | 8        | 128         | 128       | Registered images, about 80 bytes each. Past the limit an image is refused and does not draw, so keep it at or above the asset count                |
+| `ERUI_MAX_IMAGE_REGISTRY`                                       | 8        | 128         | 128       | Registered images, about 80 bytes each. Past the limit an image is refused and does not draw, so keep it at or above the asset count                |
 | `ERUI_FONT_POOL_BYTES`                                          | 0        | 0           | 1 MB      | A static pool for fonts loaded at runtime; 0 disables `er_font_load`                                                                                |
 
 Flags no profile sets:
 
-| Flag                                                                         | Default | What it sizes                                                                                                           |
-| ---------------------------------------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `ERUI_FADE_CACHE_WIDTH`, `ERUI_FADE_CACHE_HEIGHT`                            | 0 (off) | Caches a translucent subtree during a pure opacity animation, roughly doubling fade frame rates; put it in external RAM |
-| `ERUI_SHADOWS`, `ERUI_3D_TRANSFORMS`, `ERUI_GRADIENT`, `ERUI_BILINEAR_SCALE` | off     | Features that cost code and scratch; off is free                                                                        |
+| Flag                                                                         | Default                  | What it sizes                                                                                                           |
+| ---------------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `ERUI_FADE_CACHE_WIDTH`, `ERUI_FADE_CACHE_HEIGHT`                            | 0 (off)                  | Caches a translucent subtree during a pure opacity animation, roughly doubling fade frame rates; put it in external RAM |
+| `ERUI_SHADOWS`, `ERUI_3D_TRANSFORMS`, `ERUI_GRADIENT`, `ERUI_BILINEAR_SCALE` | off                      | Features that cost code and scratch; off is free                                                                        |
+| `ERUI_GRADIENT_RADIAL`, `ERUI_GRADIENT_CONIC`                                | off                      | Radial and conic gradients, on top of `ERUI_GRADIENT`                                                                   |
+| `ERUI_TRANSFORMS`                                                            | `TRANSLATE_ONLY`         | `FULL` adds scale, rotate and skew, drawn through the transform source                                                  |
+| `ERUI_ONSCREEN_KEYBOARD`                                                     | off                      | The built-in keyboard for `<TextInput>`                                                                                 |
+| `ERUI_BORDER_AA`, `ERUI_OCCLUSION_CULLING`                                   | on                       | Smooth rounded corners, and skipping layers an opaque node covers                                                       |
+| `ERUI_RENDER_WORKERS`                                                        | 1                        | Render workers; each one past the first adds its own scratch buffers                                                    |
+| `ERUI_MAX_DISPLAY_BUFFERS`                                                   | 4                        | Framebuffers a page-flipping backend may cycle through, one damage record each                                          |
+| `ERUI_MAX_LAYOUT_ANIMATIONS`                                                 | 16                       | Layout animations running at once                                                                                       |
+| `ERUI_MAX_GROUP_ENTRIES`                                                     | 8                        | Animations in one parallel or sequence group                                                                            |
+| `ERUI_ERROR_SCREEN_LINE_BYTES`, `ERUI_ERROR_SCREEN_DETAIL_BYTES`             | 128, 512                 | The longest line and detail the error screen keeps                                                                      |
+| `ERUI_FAULT_STACK_WORDS`                                                     | 32                       | Words of the stack a fault record keeps                                                                                 |
+| `ERUI_CORTEX_M_FAULT_STACK_BYTES`                                            | 256                      | The Cortex-M fault handler's own stack                                                                                  |
+| `ERUI_DIAGNOSTICS`                                                           | 1 in release, 2 in debug | How much the engine reports: 0 compiles its messages out                                                                |
+| `ERUI_PERF_OVERLAY`, `ERUI_PERF_STATS`                                       | off                      | The [perf overlay and frame timing](./performance.md#measuring-on-the-device)                                           |
+| `ERUI_LAYOUT_VERIFY`                                                         | off                      | Tests only: checks each subtree layout pass against a whole one                                                         |
 
 The vector rasterize has its own pools, and unlike the pixel scratch they must live in **internal
 RAM** on a PSRAM board, because the scanline loops touch them per pixel:
@@ -54,20 +86,29 @@ RAM** on a PSRAM board, because the scanline loops touch them per pixel:
 | Flag                                              | `MCU`    | `MCU_PSRAM` | `DESKTOP`  | Bounds                                                                                                         |
 | ------------------------------------------------- | -------- | ----------- | ---------- | -------------------------------------------------------------------------------------------------------------- |
 | `ERUI_MAX_VECTOR_NODES`                           | 2        | 8           | 64         | `<Svg>` nodes with geometry at once                                                                            |
-| `ERUI_VECTOR_PAINTS_MAX`                          | 16       | 16          | 128        | Shapes per `<Svg>`                                                                                             |
-| `ERUI_VECTOR_TAPE_MAX`                            | 256      | 1024        | 8192       | Drawing instructions stored per `<Svg>`, in floats                                                             |
-| `ERUI_VECTOR_GRADIENTS_MAX`                       | 2        | 8           | 128        | Gradients per `<Svg>`                                                                                          |
-| `ERUI_VECTOR_MAX_POINTS`, `ERUI_VECTOR_MAX_EDGES` | 256, 512 | 2048, 2048  | 4096, 4096 | Flattened points, and edges, in one shape                                                                      |
-| `ERUI_VECTOR_MAX_SUBPATHS`                        | 8        | 256         | 1024       | Contours and holes in one shape                                                                                |
-| `ERUI_VECTOR_MAX_ROW`                             | 240      | 1024        | 4096       | The widest vector node, in pixels                                                                              |
+| `ERUI_MAX_VECTOR_PAINTS`                          | 16       | 16          | 128        | Shapes per `<Svg>`                                                                                             |
+| `ERUI_MAX_VECTOR_TAPE`                            | 256      | 1024        | 8192       | Drawing instructions stored per `<Svg>`, in floats                                                             |
+| `ERUI_MAX_VECTOR_GRADIENTS`                       | 2        | 8           | 128        | Gradients per `<Svg>`                                                                                          |
+| `ERUI_MAX_VECTOR_POINTS`, `ERUI_MAX_VECTOR_EDGES` | 256, 512 | 2048, 2048  | 4096, 4096 | Flattened points, and edges, in one shape                                                                      |
+| `ERUI_MAX_VECTOR_SUBPATHS`                        | 8        | 256         | 1024       | Contours and holes in one shape                                                                                |
+| `ERUI_MAX_VECTOR_ROW`                             | 240      | 1024        | 4096       | The widest vector node, in pixels                                                                              |
 | `ERUI_VECTOR_MASK_EDGES`                          | 64       | 512         | 512        | Edges of the clips and masks on one shape; 0 compiles them out                                                 |
 | `ERUI_VECTOR_CACHE_NODES`                         | 0        | 2           | 2          | Static `<Svg>`s that keep their edges and coverage between frames, about 135 KB each; 0 compiles the cache out |
 | `ERUI_VECTOR_CACHE_RUN_BYTES`                     | 0        | 49152       | 49152      | Coverage each cached `<Svg>` keeps, so redrawing it skips the rasterizer; 0 keeps edges only                   |
-| `ERUI_ARC_MAX_RADIUS`, `ERUI_ARC_SPAN_CACHE`      | 255, 8   | 255, 8      | 255, 8     | The arc widget's shared span cache, about 4 KB                                                                 |
+| `ERUI_MAX_ARC_RADIUS`, `ERUI_ARC_SPAN_CACHE`      | 255, 8   | 255, 8      | 255, 8     | The arc widget's shared span cache, about 4 KB                                                                 |
+
+Vector flags no profile sets:
+
+| Flag                                                  | Default  | What it sizes                                                            |
+| ----------------------------------------------------- | -------- | ------------------------------------------------------------------------ |
+| `ERUI_VECTOR_CACHE_EDGES`, `ERUI_VECTOR_CACHE_PASSES` | 4096, 48 | Edges and rasterize passes each cached `<Svg>` keeps                     |
+| `ERUI_VECTOR_GRAD_LUT`                                | 256      | Colours in a gradient's lookup table, 1 KB at 256                        |
+| `ERUI_VECTOR_SORT_BUCKETS`                            | 256      | Buckets in the edge sort                                                 |
+| `ERUI_VECTOR_ANALYTIC_ARC`                            | 1        | Draws arc-shaped paths through the arc widget's code; 0 tessellates them |
 
 Widths are in the app's frame. On a panel mounted at 90 or 270 (`er_set_display_rotation()`), a
 screen-wide node is as wide as the panel is tall. A board that rotates while the app runs sizes
-`ERUI_SCRATCH_WIDTH`, `ERUI_MAX_IMAGE_ROW_PIXELS` and `ERUI_VECTOR_MAX_ROW` for the panel's longer
+`ERUI_SCRATCH_WIDTH`, `ERUI_MAX_IMAGE_ROW_PIXELS` and `ERUI_MAX_VECTOR_ROW` for the panel's longer
 side, since the app is that wide in one of its two orientations.
 
 Turn the perf overlay on and its `VEC n/8 IMG n/128` line shows the pools filling; a screen missing an
@@ -102,7 +143,41 @@ The biggest single number on most boards, and the backend's to choose:
 - **Banded.** A backend with no room for a framebuffer keeps a band of `band_height` rows and lets
   the panel's memory retain the rest. The CYD example's two 40-row RGB565 strips are about 19 KB
   each, in place of a 150 KB framebuffer, and they ping-pong so drawing overlaps the SPI transfer.
-  `ER_LCD_BANDED_ROWS` sets the height: smaller is less RAM and more transfers.
+  `ER_BACKEND_BANDED_ROWS` sets the height: smaller is less RAM and more transfers.
+
+The backends' flags that size it:
+
+| Flag                                          | Backend                | Default | What it does                                                      |
+| --------------------------------------------- | ---------------------- | ------- | ----------------------------------------------------------------- |
+| `ER_BACKEND_FB_RGB565`                        | `esp32-lcd`            | 1       | An RGB565 framebuffer, 2 bytes a pixel; 0 keeps ARGB8888, 4 bytes |
+| `ER_BACKEND_FB8`                              | `esp32-spi-lcd`        | 0       | 1 keeps an RGB332 framebuffer, 1 byte a pixel                     |
+| `ER_BACKEND_BANDED`, `ER_BACKEND_BANDED_ROWS` | `esp32-spi-lcd`, `sdl` | 0, 40   | Draws through a band of rows in place of a framebuffer            |
+| `ER_BACKEND_BOUNCE_ROWS`                      | `esp32-spi-lcd`        | 24      | Rows in the DMA buffer a framebuffer is sent through              |
+
+## Flow B: the runtime's limits
+
+The Flow B runtime's flags say how large an app the firmware accepts. Most size the verifier's fixed
+scratch, and a package past one is refused with the reason.
+
+| Flag                      | Default                    | What it sizes                                                                  |
+| ------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
+| `ERB_EVENT_BUDGET`        | 100000                     | Instructions one run of an entry point may execute                             |
+| `ERB_MAX_FUNCTIONS`       | 256                        | Functions in a package, 8 bytes of scratch each                                |
+| `ERB_MAX_FUNCTION_WORDS`  | 16384                      | Instruction words in a function, 1 bit of scratch each                         |
+| `ERB_MAX_LOOPS`           | 32                         | Loops in a function                                                            |
+| `ERB_MAX_IMPORTS`         | 32                         | Native methods a package imports                                               |
+| `ERB_MAX_NATIVE_EVENTS`   | 32                         | Native events a package subscribes to, 2 bytes each                            |
+| `ERB_MAX_KEYBOARD_KEYS`   | 128                        | Keys in a package's keyboard layout, 24 bytes each with the on-screen keyboard |
+| `ERB_MAX_TEMPLATE_DEPTH`  | 32                         | How deeply a template nests                                                    |
+| `ERB_REPORT_PLACES`       | 32                         | Places a limit is reported from before repeats stop being filtered             |
+| `ERB_DEBUG_HOOK`          | off                        | The [debugger's hook](./debugging.md) in the VM                                |
+| `ERB_DEBUG_STOPS`         | 16                         | Breakpoints the hook holds, 8 bytes each                                       |
+| `ERB_DEBUG_LOG_BYTES`     | 1024 with the hook, else 0 | Console lines kept for a debugger to read while the board runs                 |
+| `ERB_DEBUG_TRACE_ENTRIES` | 64 with the hook, else 0   | Entries of what each event did, 32 bytes each                                  |
+| `ERB_DEBUG_HOST`          | off                        | For a host that serves a debugger itself, as the simulator does                |
+
+The compiler's `ER_AOT_` options size the package's arena, and are listed with
+[the Flow B limits](./aot-subset.md).
 
 ## Flow A: the JavaScript heap
 
@@ -127,6 +202,10 @@ The interpreter's **stack** is the C stack of the task that calls into it: every
 lives there. Keep that task's stack in internal RAM and size it generously; the ESP32-S3 example uses
 a 64 KB main task stack and sets `max_stack_size` to three quarters of it. A JS "stack overflow" or
 an RTOS stack panic means raise it.
+
+The bridge's own flags: `ER_BRIDGE_MAX_TIMERS` (64) is how many timers run at once,
+`ER_BRIDGE_QUICKJS_LITE` builds QuickJS with no parser for a device that only runs bytecode, and
+`ER_BRIDGE_JS_USABLE_SIZE` (`auto`, `native` or `shim`) picks how the heap's block sizes are counted.
 
 Sizes to plan around, measured on the ESP32-S3 with the thermostat: the vendor bytecode (React, the
 reconciler and the library) is about 140 KB in the container, and the QuickJS bridge's own tables
@@ -158,8 +237,8 @@ The CYD logs free RAM at boot and again after start-up, the ESP32-S3 once after 
 
 | Symptom                                                              | Likely cause                                                                                                                                                                 |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An image draws as a hole; `IMG` reads full in the overlay            | The image registry is full: raise `ERUI_IMAGE_REGISTRY_MAX`                                                                                                                  |
-| A `<Svg>` stops drawing; `VEC` shows `!FULL`                         | More vector nodes than `ERUI_MAX_VECTOR_NODES`, or more shapes than `ERUI_VECTOR_PAINTS_MAX` in one                                                                          |
+| An image draws as a hole; `IMG` reads full in the overlay            | The image registry is full: raise `ERUI_MAX_IMAGE_REGISTRY`                                                                                                                  |
+| A `<Svg>` stops drawing; `VEC` shows `!FULL`                         | More vector nodes than `ERUI_MAX_VECTOR_NODES`, or more shapes than `ERUI_MAX_VECTOR_PAINTS` in one                                                                          |
 | A fade or rotation is clipped, or a node will not fade at all        | The node is larger than the scratch buffer: raise `ERUI_SCRATCH_WIDTH` and `ERUI_SCRATCH_HEIGHT` or `ERUI_TRANSFORM_WIDTH` and `ERUI_TRANSFORM_HEIGHT`, or shrink the node   |
 | JS "stack overflow", or an RTOS stack-overflow panic                 | The host task's stack is too small for the reconciler's recursion                                                                                                            |
 | The RP2040 reboots and logs `rebooted by the watchdog`               | A frame or a driver hung, or the stack overflowed into its guard; a debug `stack=` heartbeat near 8192 points at the stack                                                   |
@@ -168,4 +247,4 @@ The CYD logs free RAM at boot and again after start-up, the ESP32-S3 once after 
 | An animated node stays where it was laid out                         | Its value drives more node properties than `ERUI_MAX_VALUE_BINDINGS`; a debug build warns once, naming the flag                                                              |
 | A long list stops adding rows                                        | The node pool is full (`ERUI_MAX_NODES`), or in Flow B the list is past `ER_AOT_LIST_CAP`                                                                                    |
 | A Flow B package is refused: `needs more than the firmware reserves` | The app needs more of the arena or a pool than the firmware gives it. `erb error` through a probe names what ran out and by how much: [Debugging on a board](./debugging.md) |
-| A no-PSRAM ESP32 fails to allocate its band buffers                  | Internal RAM is fragmented: shrink `ER_LCD_BANDED_ROWS`, or free DMA-capable RAM elsewhere                                                                                   |
+| A no-PSRAM ESP32 fails to allocate its band buffers                  | Internal RAM is fragmented: shrink `ER_BACKEND_BANDED_ROWS`, or free DMA-capable RAM elsewhere                                                                               |

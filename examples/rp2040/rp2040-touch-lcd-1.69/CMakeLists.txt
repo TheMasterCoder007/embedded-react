@@ -88,46 +88,38 @@ target_include_directories(er_engine PUBLIC "${E}/include")
 target_include_directories(er_engine PRIVATE
     "${E}/core" "${E}/scene" "${E}/layout" "${E}/rendering" "${E}/text" "${E}/animation" "${E}/font")
 
-# PUBLIC so dependents (the runtime, main) agree on struct layout (er_scene.h).
-target_compile_definitions(er_engine PUBLIC
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_engine_flags(er_engine
     ERUI_SHADOWS=0
     ERUI_BORDER_AA=1
     ERUI_3D_TRANSFORMS=0
     ERUI_BILINEAR_SCALE=0
     ERUI_GRADIENT=0
     ERUI_ONSCREEN_KEYBOARD=0
-    ERUI_TRANSFORMS_TRANSLATE_ONLY=1
-    ERUI_PROFILE_MCU=1 # the pools for a board with no external RAM (engine/include/er_pools.h)
+    ERUI_TRANSFORMS=TRANSLATE_ONLY
+    ERUI_PROFILE=MCU   # the pools for a board with no external RAM (engine/include/er_pools.h)
     ERUI_MAX_NODES=88  # two-page pager (watch face + level page) is 38 nodes; each node is ~0.7 KB of .bss
                        # (plus per-node layout work-arrays), so keep this trimmed to fit beside the framebuffer
-)
-# The built-in font sizes the watch face uses, beside 16 px, which is on by default.
-target_compile_definitions(er_engine PRIVATE
+
+    # The built-in font sizes the watch face uses, beside 16 px, which is on by default.
     ERUI_FONT_INTER_10=1
     ERUI_FONT_INTER_12=1
     ERUI_FONT_INTER_20=1
     ERUI_FONT_INTER_24=1
     ERUI_FONT_INTER_48=1
-)
 
-# Vector rasterizer pools (internal to vector.c → PRIVATE), below the profile's. The current digital watch
-# face uses NO <Svg>, so these are sized to the floor — just enough that the pools exist. Bump them if a demo
-# brings back vector art (e.g. an analog dial): the edge pool + its three edge-sized work arrays are the
-# second-biggest .bss cost after the node pool, so shrinking them here buys back a lot of headroom beside
-# the framebuffer.
-target_compile_definitions(er_engine PRIVATE
-    ERUI_VECTOR_MAX_POINTS=64
-    ERUI_VECTOR_MAX_EDGES=256
+    # Vector rasterizer pools, below the profile's. The current digital watch face uses NO <Svg>, so these are
+    # sized to the floor, just enough that the pools exist. Bump them if a demo brings back vector art (e.g. an
+    # analog dial): the edge pool + its three edge-sized work arrays are the second-biggest .bss cost after the
+    # node pool, so shrinking them here buys back a lot of headroom beside the framebuffer.
+    ERUI_MAX_VECTOR_POINTS=64
+    ERUI_MAX_VECTOR_EDGES=256
     ERUI_MAX_VECTOR_NODES=1
-    ER_PERF_OVERLAY=0
-)
-# The per-node STORAGE caps are PUBLIC, unlike the rasterizer scratch above: er_scene.h documents them as
-# the sizes a CALLER marshals into, so anything linking the engine has to see the values this board was
-# actually built with rather than the header's defaults.
-target_compile_definitions(er_engine PUBLIC
-    ERUI_VECTOR_TAPE_MAX=64
-    ERUI_VECTOR_PAINTS_MAX=8
-    ERUI_VECTOR_GRADIENTS_MAX=1
+    ERUI_MAX_VECTOR_TAPE=64
+    ERUI_MAX_VECTOR_PAINTS=8
+    ERUI_MAX_VECTOR_GRADIENTS=1
+
+    ERUI_PERF_OVERLAY=0
 )
 
 # --- Flow B runtime --------------------------------------------------------------------------------
@@ -150,19 +142,20 @@ add_library(er_runtime STATIC
 target_include_directories(er_runtime PUBLIC "${R}")
 target_link_libraries(er_runtime PUBLIC er_engine)
 # How large an app this firmware accepts: most of these size the verifier's fixed scratch, beside the framebuffer.
-# PUBLIC, since erb_internal.h sizes structs by them.
-target_compile_definitions(er_runtime PUBLIC
+# -DERB_DEBUG_HOOK=1 adds the VM's hook for breakpoints and stepping from GDB. It holds 8 places and keeps no
+# logged lines or trace for the debugger: the defaults, 16 places, 1024 bytes and 64 entries, don't fit beside the
+# framebuffer.
+set(debug_flags "")
+if(ERB_DEBUG_HOOK)
+    set(debug_flags ERB_DEBUG_STOPS=8u ERB_DEBUG_LOG_BYTES=0u ERB_DEBUG_TRACE_ENTRIES=0u)
+endif()
+er_runtime_flags(er_runtime
     ERB_MAX_FUNCTIONS=64
     ERB_MAX_FUNCTION_WORDS=4096
     ERB_MAX_LOOPS=16
     ERB_REPORT_PLACES=16
+    ${debug_flags}
 )
-# -DERB_DEBUG_HOOK=1 adds the VM's hook for breakpoints and stepping from GDB. It holds 8 places and keeps no
-# logged lines or trace for the debugger: the defaults, 16 places, 1024 bytes and 64 entries, don't fit beside the
-# framebuffer.
-if(ERB_DEBUG_HOOK)
-    target_compile_definitions(er_runtime PUBLIC ERB_DEBUG_HOOK=1 ERB_DEBUG_STOPS=8u ERB_DEBUG_LOG_BYTES=0u ERB_DEBUG_TRACE_ENTRIES=0u)
-endif()
 # The VM's dispatch loop stays in flash: at about 12 KB it doesn't fit in SRAM beside the framebuffer.
 
 # --- firmware --------------------------------------------------------------------------------------
@@ -214,27 +207,23 @@ target_link_options(embedded-react-watch PRIVATE
 )
 
 # Ordered dither in the backend where ARGB8888 is reduced to RGB565, so a slow colour change shows no steps:
-# 1 = on, 0 = off (default). Build with -DER_LCD_DITHER=1 to compare.
-if(NOT DEFINED ER_LCD_DITHER)
-    set(ER_LCD_DITHER 0)
-endif()
-target_compile_definitions(embedded-react-watch PRIVATE ER_LCD_DITHER=${ER_LCD_DITHER})
+# 1 = on, 0 = off (default). Build with -DER_BACKEND_DITHER=1 to compare.
+er_flags(embedded-react-watch PRIVATE ER_BACKEND_DITHER=0)
 
 # Bring-up debug aids (see main.c): -DER_BOARD_DEBUG=1 waits for USB + heartbeat-logs; =2 also holds
 # a color-bar test pattern at boot.
-if(DEFINED ER_BOARD_DEBUG)
-    target_compile_definitions(embedded-react-watch PRIVATE ER_BOARD_DEBUG=${ER_BOARD_DEBUG})
-endif()
+er_flags(embedded-react-watch PRIVATE ER_BOARD_DEBUG)
 
 # On-device hot reload over the USB serial port (dev only): `embedded-react dev --device <port> --aot`. A release
-# firmware shouldn't carry the receiver, so it is off unless you build with -DER_HOTRELOAD=1.
-option(ER_HOTRELOAD "Enable on-device hot reload over USB (dev only)" OFF)
-target_compile_definitions(embedded-react-watch PRIVATE ER_HOTRELOAD=$<BOOL:${ER_HOTRELOAD}>)
+# firmware shouldn't carry the receiver, so it is off unless you build with -DER_BOARD_HOTRELOAD=1.
+option(ER_BOARD_HOTRELOAD "Enable on-device hot reload over USB (dev only)" OFF)
+target_compile_definitions(embedded-react-watch PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${ER_BOARD_HOTRELOAD}>)
 
 # A forced failure, to check the error screen on hardware (see main.c): 1 = a hard fault, 2 = a hang.
-if(DEFINED ER_BOARD_CRASH_TEST)
-    target_compile_definitions(embedded-react-watch PRIVATE ER_BOARD_CRASH_TEST=${ER_BOARD_CRASH_TEST})
-endif()
+er_flags(embedded-react-watch PRIVATE ER_BOARD_CRASH_TEST)
+
+# The Flow B arena and font table: the defaults are in main.c.
+er_flags(embedded-react-watch PRIVATE ER_BOARD_ARENA_BYTES ER_BOARD_FONT_COUNT)
 
 # Log over USB CDC (the board's only exposed port); UART pins aren't broken out usefully here.
 pico_enable_stdio_usb(embedded-react-watch 1)
