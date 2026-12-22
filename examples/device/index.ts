@@ -103,6 +103,12 @@ export interface Wifi {
   };
 }
 
+/** Screen Brightness: Handles the LCD screen brightness (0-100) */
+export interface ScreenBrightness {
+  getBrightness(): Int;
+  setBrightness(brightness: Int): boolean;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Export Native Modules
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -111,3 +117,4 @@ export const Chip = nativeModule<Chip>('chip', 1);
 export const Thermometer = nativeModule.optional<Thermometer>('thermometer', 1);
 export const Motion = nativeModule.optional<Motion>('motion', 1);
 export const Wifi = nativeModule.optional<Wifi>('wifi', 1);
+export const ScreenBrightness = nativeModule.optional<ScreenBrightness>('screenBrightness', 1);

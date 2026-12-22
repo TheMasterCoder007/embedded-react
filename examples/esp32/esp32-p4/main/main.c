@@ -289,6 +289,9 @@ void app_main()
         ESP_LOGW(LOG_TAG, "touch init failed, input disabled: %s", touch_last_error());
     }
 
+    // initialize the native modules
+    native_modules_init();
+
     // load the package
     load_package(touch);
 
@@ -360,7 +363,7 @@ void app_main()
         // backlight
         if (!backlight_on)
         {
-            display_set_backlight(100);
+            native_modules_backlight_on();
             backlight_on = true;
         }
 

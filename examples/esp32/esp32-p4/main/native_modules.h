@@ -31,9 +31,20 @@ extern const uint16_t native_module_count;
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
+ * @brief Initialize native modules. It must run before an app loads
+ */
+void native_modules_init();
+
+/**
  * @brief Post what changed since the last frame: the Wi-Fi status and a finished scan's networks. Call it once per
  *        frame, before erb_tick().
  */
 void native_modules_frame();
+
+/**
+ * @brief Turn the backlight on at the level the app last set, or full when it set none. Call it once the first
+ *        frame is presented.
+ */
+void native_modules_backlight_on();
 
 #endif //ESP32_P4_NATIVE_MODULES_H
