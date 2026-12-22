@@ -386,6 +386,21 @@ describe('analyzeFontSizes — text in the default family', () => {
     expect(defaultSizes(element)).toEqual([]);
   });
 
+  it('counts a text input with no size at the size the engine draws it', () => {
+    expect(defaultSizes(text('value', 'TextInput'))).toEqual([16]);
+    expect(
+      defaultSizes(text('style: big && styles.plain', 'TextInput')),
+    ).toEqual([16, 48]);
+    expect(defaultSizes(text('style: FONT', 'TextInput'))).toEqual([]);
+    expect(defaultSizes(text('style: {fontSize: size}', 'TextInput'))).toEqual(
+      [],
+    );
+  });
+
+  it('leaves out text with no size, which takes the smallest there is', () => {
+    expect(defaultSizes(text('children: "a"'))).toEqual([]);
+  });
+
   it('re-checks when only the family changes', () => {
     const signature = (style: string) =>
       fontSizeSignature(
@@ -467,6 +482,17 @@ describe('findSizeGaps', () => {
         baked: [...BUILTIN_DEFAULT_SIZES],
       },
       {size: 72, family: 'Inter', snapsTo: 64, baked: [64]},
+    ]);
+  });
+
+  it("checks a text input's own size when the app imports no font", () => {
+    const {gaps} = findSizeGaps({
+      sizes: [24],
+      defaultFamilySizes: [16, 24],
+      builtinSizes: [24],
+    });
+    expect(gaps).toEqual([
+      {size: 16, family: BUILTIN_FAMILY, snapsTo: 24, baked: [24]},
     ]);
   });
 

@@ -61,7 +61,8 @@ export interface OversizedSize {
 export interface FontSizeUsage {
   /** Ascending, de-duplicated. */
   sizes: number[];
-  /** Those of `sizes` drawn by text that sets no fontFamily, so in the built-in font. Ascending. */
+  /** The sizes of text that sets no fontFamily, so drawn in the built-in font. Ascending. A <TextInput> that
+   *  names no size is here at the engine's default, which `sizes` leaves out. */
   defaultFamilySizes: number[];
   dynamic: DynamicSize[];
   /** In source order. Each renders at FONT_SIZE_MAX, which `sizes` has for it. */
@@ -517,6 +518,8 @@ function buildScope(ast: File): FoldScope {
 
 const JSX_CALL = /^(?:jsx|jsxs|jsxDEV|createElement)\d*$/;
 const TEXT_TAGS = new Set(['Text', 'TextInput']);
+/** The size the engine draws a <TextInput> at when its style names none. */
+const INPUT_FONT_SIZE = 16;
 const NO_STYLE: TextStyleReading = {
   setsFamily: false,
   sizes: [],
@@ -537,22 +540,22 @@ function calledName(node: Node): string | null {
   return null;
 }
 
-/** Whether an element's type is the library's text: bundled in, read from the package, or animated. */
-function isTextTag(node: Node, scope: FoldScope): boolean {
-  if (node.type === 'StringLiteral') return TEXT_TAGS.has(node.value);
+/** 'Text' or 'TextInput' when an element's type is the library's: bundled in, read from the package, or animated. */
+function textTag(node: Node, scope: FoldScope): string | null {
+  const known = (name: string | null) =>
+    name !== null && TEXT_TAGS.has(name) ? name : null;
+  if (node.type === 'StringLiteral') return known(node.value);
   if (node.type === 'Identifier') {
     const initializer = scope.initializers.get(node.name);
-    return (
-      initializer?.type === 'StringLiteral' && TEXT_TAGS.has(initializer.value)
-    );
+    return initializer?.type === 'StringLiteral'
+      ? known(initializer.value)
+      : null;
   }
-  if (node.type !== 'MemberExpression') return false;
+  if (node.type !== 'MemberExpression') return null;
   const owner = calledName(node.object);
-  return (
-    TEXT_TAGS.has(calledName(node) ?? '') &&
-    owner !== null &&
-    /^(?:Animated|import_embedded_react)\d*$/.test(owner)
-  );
+  return owner !== null && /^(?:Animated|import_embedded_react)\d*$/.test(owner)
+    ? known(calledName(node))
+    : null;
 }
 
 /** The argument of StyleSheet.create() or StyleSheet.flatten(), which both give back the same styles. */
@@ -705,7 +708,10 @@ function readElementStyle(
   return style;
 }
 
-/** The sizes of the text a bundle draws in the built-in font, as far as its styles can be read. */
+/**
+ * The sizes of the text a bundle draws in the built-in font, as far as its styles can be read. A <Text> that
+ * names no size adds none: it takes the smallest the font has.
+ */
 function findDefaultFamilySizes(program: Node, scope: FoldScope): number[] {
   const sizes: number[] = [];
   // `outer` is whether the <Text> around a node draws in the built-in font: text inside another takes its family.
@@ -725,10 +731,15 @@ function findDefaultFamilySizes(program: Node, scope: FoldScope): number[] {
       JSX_CALL.test(calledName(call.callee) ?? '')
     ) {
       inner = null;
-      if (isTextTag(call.arguments[0], scope)) {
+      const tag = textTag(call.arguments[0], scope);
+      if (tag) {
         const style = readElementStyle(call.arguments[1], scope);
         inner = outer ?? (style !== null && !style.setsFamily);
-        if (inner && style) sizes.push(...style.sizes);
+        if (inner && style) {
+          sizes.push(...style.sizes);
+          if (tag === 'TextInput' && !style.alwaysSized)
+            sizes.push(INPUT_FONT_SIZE);
+        }
       }
     }
     for (const key of Object.keys(fields)) {
@@ -936,7 +947,7 @@ export function findSizeGaps({
 }: {
   /** Sizes the app uses (from analyzeFontSizes). */
   sizes?: number[];
-  /** Those of them its text draws in no named family (from analyzeFontSizes). */
+  /** The sizes of its text in no named family (from analyzeFontSizes). */
   defaultFamilySizes?: number[];
   /** bakeFont() results or jobs; empty means built-in font only. */
   fonts?: SizedFont[];
@@ -957,7 +968,7 @@ export function findSizeGaps({
       ? (usedBy.get(BUILTIN_FAMILY) ?? [])
       : fonts.length
         ? defaultFamilySizes
-        : sizes,
+        : [...new Set([...sizes, ...defaultFamilySizes])],
   });
 
   const gaps: SizeGap[] = [];
