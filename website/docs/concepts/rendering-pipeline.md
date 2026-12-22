@@ -54,7 +54,7 @@ within a pass so a deep tree does not re-measure the same string on the way down
 state rewrites often, such as a clock or a counter, give it a width and `numberOfLines={1}` so its
 updates skip layout.
 
-**Damage.** The engine tracks up to 16 **disjoint** dirty rectangles per commit (`ER_DAMAGE_RECTS_MAX`),
+**Damage.** The engine tracks up to 16 **disjoint** dirty rectangles per commit (`ERUI_MAX_DAMAGE_RECTS`),
 not one bounding box. A dial updating in the top-left corner and a clock in the bottom-right
 repaint two small areas, not the span between them. Overlapping or touching rectangles merge on
 insert; past the budget, the least wasteful pair merges, so coverage is never dropped, only

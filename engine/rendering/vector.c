@@ -69,11 +69,11 @@
 /* These back STATIC working buffers that the rasterizer touches per-pixel/per-scanline, so on a
  * PSRAM-bss target (ESP32) they must stay in INTERNAL RAM (see the engine component's linker fragment)
  * — sized to fit there. Raise them (and the internal-RAM budget) for very complex paths. */
-/* ERUI_VECTOR_MAX_POINTS, _SUBPATHS, _EDGES, _ROW and _MASK_EDGES come from the profile (er_pools.h). A mask
+/* ERUI_MAX_VECTOR_POINTS, _SUBPATHS, _EDGES, _ROW and _MASK_EDGES come from the profile (er_pools.h). A mask
  * edge count of 0 compiles masks out: their shapes are skipped and the rest draws unmasked. */
-#if ERUI_VECTOR_MASK_EDGES > ERUI_VECTOR_MAX_EDGES
+#if ERUI_VECTOR_MASK_EDGES > ERUI_MAX_VECTOR_EDGES
 #undef ERUI_VECTOR_MASK_EDGES
-#define ERUI_VECTOR_MASK_EDGES ERUI_VECTOR_MAX_EDGES /* a mask row shares the crossing lists */
+#define ERUI_VECTOR_MASK_EDGES ERUI_MAX_VECTOR_EDGES /* a mask row shares the crossing lists */
 #endif
 #ifndef ERUI_VECTOR_SORT_BUCKETS
 #define ERUI_VECTOR_SORT_BUCKETS                                                                                       \
@@ -82,7 +82,7 @@
            early, so this is a memory knob, not a correctness one. */
 #endif
 
-/* The per-node STORAGE pools (ERUI_MAX_VECTOR_NODES / ERUI_VECTOR_TAPE_MAX / ERUI_VECTOR_PAINTS_MAX) live
+/* The per-node STORAGE pools (ERUI_MAX_VECTOR_NODES / ERUI_MAX_VECTOR_TAPE / ERUI_MAX_VECTOR_PAINTS) live
  * with that pool in vector_store.c so it can be placed in PSRAM independently of this file's hot scratch. */
 
 #define VEC_SUBSAMPLES 4             /**< Vertical AA sub-scanlines per pixel row. */
@@ -95,7 +95,7 @@
                                     ring and shifts its edge by a visible quarter pixel — not worth it). */
 #define VEC_JOIN_TOLERANCE 0.05f /**< How far (px) a merged stroke corner may stray from the join it replaces. */
 /* Round caps and round joins are polygons, and their vertex counts are what keeps a stroke inside
- * ERUI_VECTOR_MAX_EDGES: a path with many round joins spends its edge budget here first. */
+ * ERUI_MAX_VECTOR_EDGES: a path with many round joins spends its edge budget here first. */
 #define VEC_DISC_SEGMENTS_PER_PX 1.5f /**< Cap-disc segments per pixel of radius, before the clamps. */
 #define VEC_DISC_SEGMENTS_MIN 8       /**< Below this a small cap reads as a visible polygon. */
 #define VEC_DISC_SEGMENTS_MAX 28      /**< Above this a large cap costs edges without looking rounder. */
@@ -181,10 +181,10 @@ typedef struct
     int closed;
 } VecSub;
 
-static float s_point_x[ERUI_VECTOR_MAX_POINTS];
-static float s_point_y[ERUI_VECTOR_MAX_POINTS];
+static float s_point_x[ERUI_MAX_VECTOR_POINTS];
+static float s_point_y[ERUI_MAX_VECTOR_POINTS];
 static int s_point_count;
-static VecSub s_subpaths[ERUI_VECTOR_MAX_SUBPATHS];
+static VecSub s_subpaths[ERUI_MAX_VECTOR_SUBPATHS];
 static int s_subpath_count;
 
 /* The dash pattern of the shape being built: dash, gap, dash, gap. */
@@ -194,7 +194,7 @@ static float s_dash_offset;      /**< How far into the pattern the shape's strok
 static float s_dash_scale;       /**< How much of the node's dash offset the shape adds to that. */
 static float s_node_dash_offset; /**< The dash offset of the node being rendered. */
 
-static ERVecEdge s_edges[ERUI_VECTOR_MAX_EDGES];
+static ERVecEdge s_edges[ERUI_MAX_VECTOR_EDGES];
 static int s_edge_count;
 static bool s_edge_truncated; /**< The current build dropped an edge on the pool cap (recording aborts). */
 static float s_edge_shift_x, s_edge_shift_y; /**< Added to every edge before the transform: a repeated copy's move. */
@@ -215,25 +215,25 @@ static int s_paint_move_x, s_paint_move_y;
 /* Edge ordering for the active-edge table: a counting sort writes indices into s_order, and s_buckets ends
  * up holding each bucket's END offset (see rasterize). Indices, not edges, so the sort moves 2 bytes
  * per edge instead of 20 — this is hot per-frame internal RAM. */
-#if ERUI_VECTOR_MAX_EDGES <= UINT16_MAX
+#if ERUI_MAX_VECTOR_EDGES <= UINT16_MAX
 typedef uint16_t VecIdx;
 #else
 typedef uint32_t VecIdx;
 #endif
-static VecIdx s_order[ERUI_VECTOR_MAX_EDGES];
+static VecIdx s_order[ERUI_MAX_VECTOR_EDGES];
 static VecIdx s_buckets[ERUI_VECTOR_SORT_BUCKETS];
 
-static float s_cover[ERUI_VECTOR_MAX_ROW]; /**< Per-pixel coverage accumulator for the current row. */
+static float s_cover[ERUI_MAX_VECTOR_ROW]; /**< Per-pixel coverage accumulator for the current row. */
 static int s_row_low, s_row_high;          /**< Touched x-range (clip-local, [lo,hi)) in s_cover for the current row. */
 
 /* One row of PREMULTIPLIED ARGB8888 — the AA path's staging buffer, handed to the backend by emit_row
  * as a single er_blit_blend per covered stretch. Sized like the coverage row (one entry per clip
  * column); the solid and gradient fills share it, so it costs one buffer either way. */
-static uint32_t s_row[ERUI_VECTOR_MAX_ROW];
+static uint32_t s_row[ERUI_MAX_VECTOR_ROW];
 
 /* Crossing list reused per sub-scanline. */
-static float s_cross_x[ERUI_VECTOR_MAX_EDGES];
-static int s_cross_direction[ERUI_VECTOR_MAX_EDGES];
+static float s_cross_x[ERUI_MAX_VECTOR_EDGES];
+static int s_cross_direction[ERUI_MAX_VECTOR_EDGES];
 
 /**
  * @brief Puts the first @p cross_count crossings nearly in order by x, with insertion passes over elements a gap
@@ -288,8 +288,8 @@ static int s_mask_layer_count;
 static VecMaskGroup s_mask_groups[ER_VECTOR_MASK_GROUPS_MAX];
 static int s_mask_origin_x, s_mask_origin_y; /**< The node origin, which a layer's gradient is placed from. */
 /* The masks' value for the row being drawn, 0 to 255 per clip column, and one group's on its way into it. */
-static uint8_t s_mask_row[ERUI_VECTOR_MAX_ROW];
-static uint8_t s_mask_group_row[ERUI_VECTOR_MAX_ROW];
+static uint8_t s_mask_row[ERUI_MAX_VECTOR_ROW];
+static uint8_t s_mask_group_row[ERUI_MAX_VECTOR_ROW];
 #endif
 static int s_mask_group_count; /**< Masks in force; 0 draws unmasked. */
 static int s_mask_shape_count; /**< Shapes across them. */
@@ -333,9 +333,9 @@ static bool s_recording_failed; /**< The recording overflowed/truncated; entry w
 /** @brief Appends a vertex to the current subpath (last entry of s_subpaths). */
 static void pt_add(float x, float y)
 {
-    if (s_point_count >= ERUI_VECTOR_MAX_POINTS)
+    if (s_point_count >= ERUI_MAX_VECTOR_POINTS)
     {
-        ERUI_VECTOR_WARN_ONCE("ERUI_VECTOR_MAX_POINTS", ERUI_VECTOR_MAX_POINTS);
+        ERUI_VECTOR_WARN_ONCE("ERUI_MAX_VECTOR_POINTS", ERUI_MAX_VECTOR_POINTS);
         return;
     }
     if (s_subpath_count == 0)
@@ -357,9 +357,9 @@ static void pt_add(float x, float y)
 /** @brief Starts a new subpath at (x,y). */
 static void sub_begin(float x, float y)
 {
-    if (s_subpath_count >= ERUI_VECTOR_MAX_SUBPATHS)
+    if (s_subpath_count >= ERUI_MAX_VECTOR_SUBPATHS)
     {
-        ERUI_VECTOR_WARN_ONCE("ERUI_VECTOR_MAX_SUBPATHS", ERUI_VECTOR_MAX_SUBPATHS);
+        ERUI_VECTOR_WARN_ONCE("ERUI_MAX_VECTOR_SUBPATHS", ERUI_MAX_VECTOR_SUBPATHS);
         return;
     }
     s_subpaths[s_subpath_count].start = s_point_count;
@@ -513,10 +513,10 @@ static void edge_add(float x0, float y0, float x1, float y1)
 
     if ((y0 <= s_edge_y_top && y1 <= s_edge_y_top) || (y0 >= s_edge_y_bottom && y1 >= s_edge_y_bottom))
         return;
-    if (s_edge_count >= ERUI_VECTOR_MAX_EDGES)
+    if (s_edge_count >= ERUI_MAX_VECTOR_EDGES)
     {
         if (!s_edge_batched)
-            ERUI_VECTOR_WARN_ONCE("ERUI_VECTOR_MAX_EDGES", ERUI_VECTOR_MAX_EDGES);
+            ERUI_VECTOR_WARN_ONCE("ERUI_MAX_VECTOR_EDGES", ERUI_MAX_VECTOR_EDGES);
         s_edge_truncated = true;
         return;
     }
@@ -1281,12 +1281,12 @@ static bool run_box(float bounds_x0, float bounds_y0, float bounds_x1, float bou
     box[1] = (int)floorf(bounds_y0 - margin);
     box[2] = (int)ceilf(bounds_x1 + margin) + 1;
     box[3] = (int)ceilf(bounds_y1 + margin) + 1;
-    return box[2] - box[0] <= ERUI_VECTOR_MAX_ROW;
+    return box[2] - box[0] <= ERUI_MAX_VECTOR_ROW;
 }
 #endif /* VEC_RUNS */
 
 /* Indices of edges crossing the current scanline (the active-edge table). */
-static int s_active[ERUI_VECTOR_MAX_EDGES];
+static int s_active[ERUI_MAX_VECTOR_EDGES];
 
 /** @brief Works out the screen corners of the active transform's box. */
 static void box_corners_update(void)
@@ -1334,7 +1334,7 @@ static bool box_span(float sample_y, float* span_start, float* span_end)
  *
  * @p edges is normally this file's own scratch (s_edges) just built for the pass, but a cache replay
  * hands in a recorded list instead — the pointer indirection is what lets replay skip the geometry
- * build entirely. @p edge_count must not exceed ERUI_VECTOR_MAX_EDGES (the sort/active tables are sized
+ * build entirely. @p edge_count must not exceed ERUI_MAX_VECTOR_EDGES (the sort/active tables are sized
  * to it); every producer — the build path and the cache recorder — enforces that cap.
  */
 static void rasterize(const ERVecEdge* edges,
@@ -1353,9 +1353,9 @@ static void rasterize(const ERVecEdge* edges,
     const int width = clip_x1 - clip_x0;
     if (width <= 0)
         return;
-    if (width > ERUI_VECTOR_MAX_ROW)
+    if (width > ERUI_MAX_VECTOR_ROW)
     {
-        ERUI_VECTOR_WARN_ONCE("ERUI_VECTOR_MAX_ROW", ERUI_VECTOR_MAX_ROW);
+        ERUI_VECTOR_WARN_ONCE("ERUI_MAX_VECTOR_ROW", ERUI_MAX_VECTOR_ROW);
         return;
     }
 #if ERUI_GRADIENT
@@ -2094,9 +2094,9 @@ typedef struct
 static void dash_point(VecDash* dash, float x, float y)
 {
     const int index = dash->start + dash->count;
-    if (index >= ERUI_VECTOR_MAX_POINTS)
+    if (index >= ERUI_MAX_VECTOR_POINTS)
     {
-        ERUI_VECTOR_WARN_ONCE("ERUI_VECTOR_MAX_POINTS", ERUI_VECTOR_MAX_POINTS);
+        ERUI_VECTOR_WARN_ONCE("ERUI_MAX_VECTOR_POINTS", ERUI_MAX_VECTOR_POINTS);
         return;
     }
     if (dash->count > 0 && s_point_x[index - 1] == x && s_point_y[index - 1] == y)
@@ -2116,7 +2116,7 @@ static void dash_point(VecDash* dash, float x, float y)
  */
 static void dash_stroke(VecDash* dash, float unit_x, float unit_y, float stroke_width, int cap, int join, float miter)
 {
-    if (dash->count == 1 && cap == ER_VECTOR_CAP_SQUARE && dash->start + 1 < ERUI_VECTOR_MAX_POINTS)
+    if (dash->count == 1 && cap == ER_VECTOR_CAP_SQUARE && dash->start + 1 < ERUI_MAX_VECTOR_POINTS)
     {
         const float center_x = s_point_x[dash->start], center_y = s_point_y[dash->start];
         s_point_x[dash->start] = center_x - unit_x * VEC_DASH_DOT_LENGTH;
@@ -2848,7 +2848,7 @@ static int build_subpaths(const float* ops, int op_index, int op_count, int orig
     {
         const float opcode = ops[op_index++];
         /* Verify this op's args fit within the tape before reading them. A tape truncated mid-op —
-         * e.g. the JS bridge capping it at ERUI_VECTOR_TAPE_MAX, or any malformed input — would
+         * e.g. the JS bridge capping it at ERUI_MAX_VECTOR_TAPE, or any malformed input — would
          * otherwise read past op_count into adjacent memory, producing NaN/garbage coordinates that
          * index s_cover[] out of bounds and crash. Stop parsing the shape's tail instead. */
         const int argument_count = (opcode == ER_VECTOR_OP_MOVE || opcode == ER_VECTOR_OP_LINE)   ? VEC_POINT_ARGS
@@ -4131,9 +4131,9 @@ static void runs_replay(const ERVecCache* entry,
     const int width = clip_x1 - clip_x0;
     if (width <= 0)
         return;
-    if (width > ERUI_VECTOR_MAX_ROW)
+    if (width > ERUI_MAX_VECTOR_ROW)
     {
-        ERUI_VECTOR_WARN_ONCE("ERUI_VECTOR_MAX_ROW", ERUI_VECTOR_MAX_ROW);
+        ERUI_VECTOR_WARN_ONCE("ERUI_MAX_VECTOR_ROW", ERUI_MAX_VECTOR_ROW);
         return;
     }
 #if ERUI_GRADIENT
@@ -4247,7 +4247,7 @@ static void runs_replay_arc(const ERVecCache* entry,
             }
             for (int pixel = start; pixel < end; pixel++)
             {
-                if (staged_count == ERUI_VECTOR_MAX_ROW)
+                if (staged_count == ERUI_MAX_VECTOR_ROW)
                 {
                     flush_row(stretch_start, staged_count, row_y, 0);
                     staged_count = 0;

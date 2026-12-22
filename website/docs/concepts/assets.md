@@ -148,10 +148,10 @@ place.
 The compiler knows which family draws each text, so Flow B bakes a font only at the sizes its own
 text uses, and leaves out a font no text reaches. Each family and size takes one small struct (about
 24 bytes) in storage the firmware reserves, `ErbConfig::fonts`. The board examples size it with
-`ERB_FONT_COUNT` in their `main` file, 16 by default. A package with more fonts is rejected at boot,
+`ER_BOARD_FONT_COUNT` in their `main` file, 16 by default. A package with more fonts is rejected at boot,
 with both counts on the error screen.
 
-Either way the engine holds each image in a registry slot (`ERUI_IMAGE_REGISTRY_MAX`, 128 by
+Either way the engine holds each image in a registry slot (`ERUI_MAX_IMAGE_REGISTRY`, 128 by
 default, about 80 bytes each). Past the limit, registration is refused and the image simply does not
 draw, so a board that shrinks the registry should keep it at or above its asset count.
 

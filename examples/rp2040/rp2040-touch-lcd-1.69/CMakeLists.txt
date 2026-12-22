@@ -116,18 +116,18 @@ target_compile_definitions(er_engine PRIVATE
 # second-biggest .bss cost after the node pool, so shrinking them here buys back a lot of headroom beside
 # the framebuffer.
 target_compile_definitions(er_engine PRIVATE
-    ERUI_VECTOR_MAX_POINTS=64
-    ERUI_VECTOR_MAX_EDGES=256
+    ERUI_MAX_VECTOR_POINTS=64
+    ERUI_MAX_VECTOR_EDGES=256
     ERUI_MAX_VECTOR_NODES=1
-    ER_PERF_OVERLAY=0
+    ERUI_PERF_OVERLAY=0
 )
 # The per-node STORAGE caps are PUBLIC, unlike the rasterizer scratch above: er_scene.h documents them as
 # the sizes a CALLER marshals into, so anything linking the engine has to see the values this board was
 # actually built with rather than the header's defaults.
 target_compile_definitions(er_engine PUBLIC
-    ERUI_VECTOR_TAPE_MAX=64
-    ERUI_VECTOR_PAINTS_MAX=8
-    ERUI_VECTOR_GRADIENTS_MAX=1
+    ERUI_MAX_VECTOR_TAPE=64
+    ERUI_MAX_VECTOR_PAINTS=8
+    ERUI_MAX_VECTOR_GRADIENTS=1
 )
 
 # --- Flow B runtime --------------------------------------------------------------------------------
@@ -214,11 +214,11 @@ target_link_options(embedded-react-watch PRIVATE
 )
 
 # Ordered dither in the backend where ARGB8888 is reduced to RGB565, so a slow colour change shows no steps:
-# 1 = on, 0 = off (default). Build with -DER_LCD_DITHER=1 to compare.
-if(NOT DEFINED ER_LCD_DITHER)
-    set(ER_LCD_DITHER 0)
+# 1 = on, 0 = off (default). Build with -DER_BACKEND_DITHER=1 to compare.
+if(NOT DEFINED ER_BACKEND_DITHER)
+    set(ER_BACKEND_DITHER 0)
 endif()
-target_compile_definitions(embedded-react-watch PRIVATE ER_LCD_DITHER=${ER_LCD_DITHER})
+target_compile_definitions(embedded-react-watch PRIVATE ER_BACKEND_DITHER=${ER_BACKEND_DITHER})
 
 # Bring-up debug aids (see main.c): -DER_BOARD_DEBUG=1 waits for USB + heartbeat-logs; =2 also holds
 # a color-bar test pattern at boot.
@@ -227,9 +227,9 @@ if(DEFINED ER_BOARD_DEBUG)
 endif()
 
 # On-device hot reload over the USB serial port (dev only): `embedded-react dev --device <port> --aot`. A release
-# firmware shouldn't carry the receiver, so it is off unless you build with -DER_HOTRELOAD=1.
-option(ER_HOTRELOAD "Enable on-device hot reload over USB (dev only)" OFF)
-target_compile_definitions(embedded-react-watch PRIVATE ER_HOTRELOAD=$<BOOL:${ER_HOTRELOAD}>)
+# firmware shouldn't carry the receiver, so it is off unless you build with -DER_BOARD_HOTRELOAD=1.
+option(ER_BOARD_HOTRELOAD "Enable on-device hot reload over USB (dev only)" OFF)
+target_compile_definitions(embedded-react-watch PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${ER_BOARD_HOTRELOAD}>)
 
 # A forced failure, to check the error screen on hardware (see main.c): 1 = a hard fault, 2 = a hang.
 if(DEFINED ER_BOARD_CRASH_TEST)

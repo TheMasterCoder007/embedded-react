@@ -38,7 +38,7 @@
 #include "pedometer.h"
 #include "pico_spi_lcd_backend.h"
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 #include "erb_package_reload.h"
 #endif
 
@@ -53,23 +53,23 @@
 #include <string.h>
 
 /** @brief The app's mutable state. A package states what it needs, and the watch face takes about 0.5 KB. */
-#ifndef ERB_ARENA_BYTES
-#define ERB_ARENA_BYTES (4 * 1024)
+#ifndef ER_BOARD_ARENA_BYTES
+#define ER_BOARD_ARENA_BYTES (4 * 1024)
 #endif
 
-static uint32_t s_arena[ERB_ARENA_BYTES / sizeof(uint32_t)];
+static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 
 /**
  * @brief Fonts a package may bring, one per family and size. Each takes a BitmapFont here; its glyph tables and
  *        bitmaps stay in flash. 0 leaves the storage out.
  */
-#ifndef ERB_FONT_COUNT
-#define ERB_FONT_COUNT 16
+#ifndef ER_BOARD_FONT_COUNT
+#define ER_BOARD_FONT_COUNT 16
 #endif
 
-#if ERB_FONT_COUNT > 0
-static BitmapFont s_fonts[ERB_FONT_COUNT];
-static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ERB_FONT_COUNT};
+#if ER_BOARD_FONT_COUNT > 0
+static BitmapFont s_fonts[ER_BOARD_FONT_COUNT];
+static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
 #endif
 
 /** @brief Room for one line of erb_error_message(). */
@@ -369,7 +369,7 @@ static void host_log(const char* line, void* context)
     printf("%s\n", line);
 }
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 /** @brief Chunk size: the USB serial port is quick, so a small chunk is fine and costs little RAM beside the
  *  framebuffer. */
 #define RELOAD_CHUNK_BYTES 1024U
@@ -443,14 +443,14 @@ static void load_package(bool touch)
             },
         .invalidate = invalidate_slot,
         .program = program_slot,
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
         .erase = erase_slot,
 #endif
     };
     const ErbConfig config = {
         .arena = s_arena,
         .arena_bytes = sizeof(s_arena),
-#if ERB_FONT_COUNT > 0
+#if ER_BOARD_FONT_COUNT > 0
         .fonts = &s_font_storage,
 #endif
         .screen_width = BOARD_LCD_WIDTH,
@@ -487,7 +487,7 @@ static void load_package(bool touch)
             hold_error_screen(touch);
         }
     }
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
     erb_package_reload_init(&s_reload, &slots, &config, &boot, s_reload_buffer, RELOAD_CHUNK_BYTES, host_log, NULL);
 #endif
 }
@@ -632,7 +632,7 @@ int main(void)
                 {
                     embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                     touch_down = false;
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
                     erb_package_reload_tap(&s_reload);
 #endif
                 }
@@ -707,7 +707,7 @@ int main(void)
 
         /* Adaptive pacing: sleep the remainder up to the target frame period. */
         const uint32_t used = now_ms() - frame_start;
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
         /* The USB port's buffer is small, so the spare time goes to emptying it. */
         const absolute_time_t frame_end =
             make_timeout_time_ms(used < ER_TARGET_FRAME_MS ? ER_TARGET_FRAME_MS - used : 0U);

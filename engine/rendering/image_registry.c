@@ -34,10 +34,10 @@
  - Variables: Private
  ---------------------------------------------------------------------------------------------------------------------*/
 
-static ImageEntry s_entries[ERUI_IMAGE_REGISTRY_MAX];
+static ImageEntry s_entries[ERUI_MAX_IMAGE_REGISTRY];
 
 /** @brief The pool, for er_debug. */
-const ERDebugPool er_debug_image_pool = ER_DEBUG_POOL(s_entries, ERUI_IMAGE_REGISTRY_MAX, ImageEntry, in_use);
+const ERDebugPool er_debug_image_pool = ER_DEBUG_POOL(s_entries, ERUI_MAX_IMAGE_REGISTRY, ImageEntry, in_use);
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
@@ -70,7 +70,7 @@ static bool scan_opaque(const void* pixels, int width, int height, ERImageFormat
 /** @brief Finds the slot holding a name, or NULL. */
 static ImageEntry* find_entry(const char* name)
 {
-    for (int entry_index = 0; entry_index < (int)ERUI_IMAGE_REGISTRY_MAX; entry_index++)
+    for (int entry_index = 0; entry_index < (int)ERUI_MAX_IMAGE_REGISTRY; entry_index++)
     {
         if (s_entries[entry_index].in_use && strncmp(s_entries[entry_index].name, name, IMAGE_NAME_MAX) == 0)
             return &s_entries[entry_index];
@@ -81,7 +81,7 @@ static ImageEntry* find_entry(const char* name)
 /** @brief Finds the first free slot, or NULL when the registry is full. */
 static ImageEntry* find_free_entry(void)
 {
-    for (int entry_index = 0; entry_index < (int)ERUI_IMAGE_REGISTRY_MAX; entry_index++)
+    for (int entry_index = 0; entry_index < (int)ERUI_MAX_IMAGE_REGISTRY; entry_index++)
     {
         if (!s_entries[entry_index].in_use)
             return &s_entries[entry_index];
@@ -119,8 +119,8 @@ store_entry(const char* name, const void* pixels, int width, int height, ERImage
         if (!entry)
         {
             ERUI_WARN_ONCE("embedded-react image: registry full (%d slots) - \"%s\" and later images will not draw; "
-                           "raise ERUI_IMAGE_REGISTRY_MAX.\n",
-                           (int)ERUI_IMAGE_REGISTRY_MAX,
+                           "raise ERUI_MAX_IMAGE_REGISTRY.\n",
+                           (int)ERUI_MAX_IMAGE_REGISTRY,
                            name);
             return false;
         }
@@ -162,7 +162,7 @@ bool image_registry_remove(const char* name)
 unsigned image_registry_in_use(void)
 {
     unsigned in_use_count = 0U;
-    for (int entry_index = 0; entry_index < (int)ERUI_IMAGE_REGISTRY_MAX; entry_index++)
+    for (int entry_index = 0; entry_index < (int)ERUI_MAX_IMAGE_REGISTRY; entry_index++)
         if (s_entries[entry_index].in_use)
             in_use_count++;
     return in_use_count;

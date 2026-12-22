@@ -328,9 +328,9 @@ static void test_fault_record(void)
     record.program_counter ^= 1u;
     CHECK(!er_fault_recorded(&record), "a changed record fails its check");
     record.program_counter ^= 1u;
-    record.stack[ER_FAULT_STACK_WORDS - 1] ^= 1u;
+    record.stack[ERUI_FAULT_STACK_WORDS - 1] ^= 1u;
     CHECK(!er_fault_recorded(&record), "in any field");
-    record.stack[ER_FAULT_STACK_WORDS - 1] ^= 1u;
+    record.stack[ERUI_FAULT_STACK_WORDS - 1] ^= 1u;
 
     const uint32_t status[] = {0x00008200u, 0x40000000u, 0u, 0x20u, 0xDEADu};
     er_fault_record_registers(&record, ER_FAULT_CORE_CORTEX_M, 0x10000235u, 0x20001000u, status, 5u);
@@ -340,14 +340,15 @@ static void test_fault_record(void)
           "and are kept");
     CHECK(record.status[0] == 0x00008200u && record.status[3] == 0x20u, "with the status words that fit");
 
-    uint32_t words[ER_FAULT_STACK_WORDS + 4];
-    for (unsigned index = 0u; index < ER_FAULT_STACK_WORDS + 4u; index++)
+    uint32_t words[ERUI_FAULT_STACK_WORDS + 4];
+    for (unsigned index = 0u; index < ERUI_FAULT_STACK_WORDS + 4u; index++)
     {
         words[index] = 0x1000u + index;
     }
-    er_fault_record_stack(&record, words, ER_FAULT_STACK_WORDS + 4u, false);
-    CHECK(er_fault_recorded(&record) && record.stack_count == ER_FAULT_STACK_WORDS, "stack words are cut to fit");
-    CHECK(record.stack[0] == 0x1000u && record.stack[ER_FAULT_STACK_WORDS - 1] == 0x1000u + ER_FAULT_STACK_WORDS - 1u,
+    er_fault_record_stack(&record, words, ERUI_FAULT_STACK_WORDS + 4u, false);
+    CHECK(er_fault_recorded(&record) && record.stack_count == ERUI_FAULT_STACK_WORDS, "stack words are cut to fit");
+    CHECK(record.stack[0] == 0x1000u
+              && record.stack[ERUI_FAULT_STACK_WORDS - 1] == 0x1000u + ERUI_FAULT_STACK_WORDS - 1u,
           "and kept in order");
     er_fault_record_stack(&record, words, 3u, true);
     CHECK(record.stack_count == 3u && (record.flags & ER_FAULT_FLAG_CALLERS), "callers are flagged");
@@ -440,7 +441,8 @@ static void test_cortex_m_fault(void)
     frame[7] = 0x01000200u;
     er_cortex_m_fault_fill(&config, frame, 0xFFFFFFE9u, NULL);
     CHECK(record.stack_pointer == (uint32_t)(uintptr_t)(frame + 27), "float registers and padding are stepped over");
-    CHECK(record.stack_count == ER_FAULT_STACK_WORDS && record.stack[0] == frame[27], "a deep stack fills the record");
+    CHECK(record.stack_count == ERUI_FAULT_STACK_WORDS && record.stack[0] == frame[27],
+          "a deep stack fills the record");
     CHECK(strcmp(record.reason, "hard fault") == 0 && record.status[0] == 0u, "a core without status has none");
 
     /* A stack pointer outside the stack is never read. */

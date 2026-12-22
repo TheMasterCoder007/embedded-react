@@ -50,11 +50,11 @@
  * @brief 1 = ordered dither where ARGB8888 is reduced to RGB565, so a slow colour change shows no steps.
  * 0 = truncate.
  */
-#ifndef ER_LCD_DITHER
-#define ER_LCD_DITHER 0
+#ifndef ER_BACKEND_DITHER
+#define ER_BACKEND_DITHER 0
 #endif
 
-#define LCD_DITHER_ACTIVE ER_LCD_DITHER
+#define LCD_DITHER_ACTIVE ER_BACKEND_DITHER
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Pixel helpers (full-precision compositing; pack to / unpack from the panel's byte order)

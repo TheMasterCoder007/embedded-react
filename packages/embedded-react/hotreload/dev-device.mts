@@ -177,7 +177,7 @@ export async function runDeviceDevServer({
   let frameBytes = 0; // the payload of the Flow A frame in flight
   // Track whether the board is alive at all (any log line) and whether a hot-reload RECEIVER is actually
   // running (it prints a "hot reload: …" or "dropped frame: …" line per frame). Firmware built WITHOUT
-  // ER_HOTRELOAD still prints normal logs but never those — that's how we flag a disabled build below.
+  // ER_BOARD_HOTRELOAD still prints normal logs but never those — that's how we flag a disabled build below.
   let sawAnyLog = false;
   let sawReceiverAck = false;
   let closing = false; // set on Ctrl-C so we don't surface errors from a write canceled by the shutdown
@@ -224,8 +224,8 @@ export async function runDeviceDevServer({
   );
   console.log(
     compilePackage
-      ? '  sending Flow B packages; the device must be running a Flow B firmware built with ER_HOTRELOAD=1.'
-      : '  sending each save as code alone, or as the whole app when its assets changed; the device must be running a Flow A firmware built with ER_HOTRELOAD=1.',
+      ? '  sending Flow B packages; the device must be running a Flow B firmware built with ER_BOARD_HOTRELOAD=1.'
+      : '  sending each save as code alone, or as the whole app when its assets changed; the device must be running a Flow A firmware built with ER_BOARD_HOTRELOAD=1.',
   );
 
   const APPLY_TIMEOUT_MS = 15000; // a normal reload settles in ~3-4 s; this only catches a stuck device

@@ -184,12 +184,12 @@ export function App() {
     ).not.toThrow();
   });
 
-  it('takes the limit from ER_AOT_VECTOR_TAPE_MAX, and 1024 without it', () => {
-    vi.stubEnv('ER_AOT_VECTOR_TAPE_MAX', '28');
+  it('takes the limit from ER_AOT_MAX_VECTOR_TAPE, and 1024 without it', () => {
+    vi.stubEnv('ER_AOT_MAX_VECTOR_TAPE', '28');
     expect(() => compilePackage(drawing, 'tape', {screen})).toThrow(
       /holds at most 28/,
     );
-    vi.stubEnv('ER_AOT_VECTOR_TAPE_MAX', undefined);
+    vi.stubEnv('ER_AOT_MAX_VECTOR_TAPE', undefined);
     const sentence = bakeSvgTextPaths(
       app(`<SvgText fontFamily={Inter}>A sentence of outlined text</SvgText>`),
       FONTS,

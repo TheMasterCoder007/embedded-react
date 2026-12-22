@@ -36,7 +36,7 @@
 #include "native_modules.h"
 #include "native_renderer.h"
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 #include "driver/uart.h"
 #include "erb_package_reload.h"
 #endif
@@ -53,23 +53,23 @@
 static const char* TAG = "embedded-react";
 
 /** @brief The app's mutable state. A package states what it needs, and the thermostat takes under 1 KB. */
-#ifndef ERB_ARENA_BYTES
-#define ERB_ARENA_BYTES (4 * 1024)
+#ifndef ER_BOARD_ARENA_BYTES
+#define ER_BOARD_ARENA_BYTES (4 * 1024)
 #endif
 
-static uint32_t s_arena[ERB_ARENA_BYTES / sizeof(uint32_t)];
+static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 
 /**
  * @brief Fonts a package may bring, one per family and size. Each takes a BitmapFont here; its glyph tables and
  *        bitmaps stay in flash. 0 leaves the storage out.
  */
-#ifndef ERB_FONT_COUNT
-#define ERB_FONT_COUNT 16
+#ifndef ER_BOARD_FONT_COUNT
+#define ER_BOARD_FONT_COUNT 16
 #endif
 
-#if ERB_FONT_COUNT > 0
-static BitmapFont s_fonts[ERB_FONT_COUNT];
-static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ERB_FONT_COUNT};
+#if ER_BOARD_FONT_COUNT > 0
+static BitmapFont s_fonts[ER_BOARD_FONT_COUNT];
+static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
 #endif
 
 /** @brief Longest a rejected package's reason or a fault stays on screen at boot; a tap ends it sooner. */
@@ -106,7 +106,7 @@ static void host_log(const char* line, void* context)
     ESP_LOGI(TAG, "%s", line);
 }
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 /* The UART moves to the host's speed once the board is up, so the console reads at this rate from then on. Its RX ring
  * is drained as a chunk comes in, and the host waits for each reply, so nothing arrives while flash is being written.
  */
@@ -218,7 +218,7 @@ static void load_package(bool touch)
     const ErbConfig config = {
         .arena = s_arena,
         .arena_bytes = sizeof(s_arena),
-#if ERB_FONT_COUNT > 0
+#if ER_BOARD_FONT_COUNT > 0
         .fonts = &s_font_storage,
 #endif
         .screen_width = BOARD_LCD_WIDTH,
@@ -259,7 +259,7 @@ static void load_package(bool touch)
             hold_error_screen(touch);
         }
     }
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
     ErbPackageReload* reload = malloc(sizeof(*reload));
     uint32_t* reload_buffer = malloc(ERB_PACKAGE_RELOAD_BUFFER_BYTES(RELOAD_CHUNK_BYTES));
     const bool installed =
@@ -342,7 +342,7 @@ static void run_app(void)
                 {
                     embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                     touch_down = false;
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
                     if (s_reload)
                     {
                         erb_package_reload_tap(s_reload);
@@ -366,7 +366,7 @@ static void run_app(void)
         crash_test(now - boot_ms);
 #endif
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
         reload_poll();
 #endif
 

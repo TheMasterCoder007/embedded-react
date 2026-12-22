@@ -28,7 +28,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /*
- * ERUI_IMAGE_REGISTRY_MAX (er_pools.h) caps the images registered at once. Registration past it is refused
+ * ERUI_MAX_IMAGE_REGISTRY (er_pools.h) caps the images registered at once. Registration past it is refused
  * and those images never draw, so keep it at or above the asset count. Cost is ~80 B a slot on a 32-bit
  * target, most of it the 64-byte name; lookups skip free slots, so unused slots cost only .bss.
  */
@@ -125,9 +125,9 @@ const ImageEntry* image_registry_get(const char* name);
  * @brief Counts the registry slots currently holding an asset.
  *
  * The perf overlay's "image slots in use" counter — a screen that silently fails to show an image
- * because the registry filled up reads as ERUI_IMAGE_REGISTRY_MAX here.
+ * because the registry filled up reads as ERUI_MAX_IMAGE_REGISTRY here.
  *
- * @return Number of occupied slots, 0 to ERUI_IMAGE_REGISTRY_MAX.
+ * @return Number of occupied slots, 0 to ERUI_MAX_IMAGE_REGISTRY.
  */
 unsigned image_registry_in_use(void);
 

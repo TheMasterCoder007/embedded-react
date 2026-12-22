@@ -364,8 +364,8 @@ static int check_inner_mutation(int outer_x, int outer_y, float rotation, Mutati
 
     er_commit(); /* the damage-clipped commit under test */
 
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
 
     static uint32_t incremental[FRAMEBUFFER_PIXELS];
     memcpy(incremental, s_framebuffer, sizeof(incremental));
@@ -498,8 +498,8 @@ static int check_noninvertible_outer(int screen)
     er_node_set_props(leaf, &leaf_props);
     er_commit();
 
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     static uint32_t incremental[FRAMEBUFFER_PIXELS];
     memcpy(incremental, s_framebuffer, sizeof(incremental));
 

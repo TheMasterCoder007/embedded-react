@@ -83,7 +83,7 @@ add_library(erb-runtime STATIC
 
 # Flow B limits: how large an app this firmware accepts. Most size the verifier's fixed scratch, and a package
 # past one is rejected with the reason. The engine's pool sizes are its own ERUI_* options, which the runtime
-# reads at load time; its image index follows ERUI_IMAGE_REGISTRY_MAX.
+# reads at load time; its image index follows ERUI_MAX_IMAGE_REGISTRY.
 set(ERB_EVENT_BUDGET "100000" CACHE STRING "Flow B: instructions one run of an entry point may execute (ErbConfig::budget overrides it)")
 set(ERB_MAX_FUNCTIONS "256" CACHE STRING "Flow B: functions per package (8 B of verifier scratch each)")
 set(ERB_MAX_FUNCTION_WORDS "16384" CACHE STRING "Flow B: instruction words per function (1 bit of verifier scratch each)")
@@ -138,16 +138,16 @@ target_include_directories(er-runtime
 
 # ---------------------------------------------------------------------------
 # Tests — on by default when this folder is the top-level project. A parent that wants them run by its
-# own ctest (the QuickJS bridge does) sets ER_RUNTIME_TESTS and calls enable_testing() first.
+# own ctest (the QuickJS bridge does) sets ERB_TESTS and calls enable_testing() first.
 # ---------------------------------------------------------------------------
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(_er_runtime_top_level ON)
 else ()
     set(_er_runtime_top_level OFF)
 endif ()
-option(ER_RUNTIME_TESTS "Build and register the runtime tests" ${_er_runtime_top_level})
+option(ERB_TESTS "Build and register the runtime tests" ${_er_runtime_top_level})
 
-if (ER_RUNTIME_TESTS)
+if (ERB_TESTS)
     enable_testing()
     add_executable(er-runtime-container-test tests/container_test.c)
     target_link_libraries(er-runtime-container-test PRIVATE er-runtime)

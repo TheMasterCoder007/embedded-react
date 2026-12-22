@@ -72,7 +72,7 @@ static void record_panic(const panic_info_t* info)
     if (frame)
     {
         /* The callers, as the panic's own backtrace finds them. */
-        uint32_t callers[ER_FAULT_STACK_WORDS];
+        uint32_t callers[ERUI_FAULT_STACK_WORDS];
         unsigned count = 0u;
         esp_backtrace_frame_t walk = {
             .pc = (uint32_t)frame->pc,
@@ -80,7 +80,7 @@ static void record_panic(const panic_info_t* info)
             .next_pc = (uint32_t)frame->a0,
             .exc_frame = frame,
         };
-        while (count < ER_FAULT_STACK_WORDS && walk.next_pc != 0u && esp_backtrace_get_next_frame(&walk))
+        while (count < ERUI_FAULT_STACK_WORDS && walk.next_pc != 0u && esp_backtrace_get_next_frame(&walk))
         {
             callers[count++] = esp_cpu_process_stack_pc(walk.pc);
         }

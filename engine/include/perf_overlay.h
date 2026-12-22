@@ -21,14 +21,14 @@
  * Built-in performance overlay. A small metrics panel — FPS, CPU load, free memory —
  * drawn in the bottom-right corner of the framebuffer, on top of the app.
  *
- * Toggle with the ER_PERF_OVERLAY preprocessor define: 0 = compiled out (zero cost), 1 = enabled.
- * Override it from the build (e.g. -DER_PERF_OVERLAY=1, or a component compile definition) or by
+ * Toggle with the ERUI_PERF_OVERLAY preprocessor define: 0 = compiled out (zero cost), 1 = enabled.
+ * Override it from the build (e.g. -DERUI_PERF_OVERLAY=1, or a component compile definition) or by
  * editing the default below. The metrics themselves are platform-specific, so the host gathers them
  * (frame timing, heap stats) and feeds formatted lines to er_perf_overlay_draw(); the engine only
  * renders the panel via its font + the active render backend.
  */
-#ifndef ER_PERF_OVERLAY
-#define ER_PERF_OVERLAY 0
+#ifndef ERUI_PERF_OVERLAY
+#define ERUI_PERF_OVERLAY 0
 #endif
 
 #include "er_scene.h" /* ERRect */
@@ -49,7 +49,7 @@ extern "C"
      * when the panel's size changes, and otherwise just the lines whose text changed. The rest of the
      * panel must still be in the framebuffer from the last call.
      *
-     * Compiles to a no-op when ER_PERF_OVERLAY == 0.
+     * Compiles to a no-op when ERUI_PERF_OVERLAY == 0.
      *
      * @param[in]  screen_width   Framebuffer width in pixels.
      * @param[in]  screen_height  Framebuffer height in pixels.

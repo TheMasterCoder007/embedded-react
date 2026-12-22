@@ -445,8 +445,8 @@ the same loader and the same verifier, so there is one set of semantics, not two
 Everything mutable that belongs to the app lives in one block the firmware reserves at compile time:
 
 ```c
-#define ERB_ARENA_BYTES (24 * 1024)
-static uint32_t s_arena[ERB_ARENA_BYTES / 4];
+#define ER_BOARD_ARENA_BYTES (24 * 1024)
+static uint32_t s_arena[ER_BOARD_ARENA_BYTES / 4];
 ```
 
 The compiler lays the arena out completely: every region's offset and size is in the `arena` table,
@@ -783,7 +783,7 @@ build a package that breaks one rule and check it is rejected with that reason.
 | Bindings  | Each event bound to a function of the matching kind; each animated binding to an animated-value slot and an animatable prop that isn't a color; each interpolated one to an interpolation onto colors exactly when its prop is a color; each tape index valid                                | bad binding                                                                                        |
 | Interps   | An animated-value slot; 2 to `ER_INTERPOLATE_MAX_POINTS` points; known flags and extrapolation modes                                                                                                                                                                                         | bad animation                                                                                      |
 | Anims     | A known kind and easing; a group's children are later records and no child has two parents; at most `ERUI_MAX_GROUP_ENTRIES` children; the target a `node` or `anim` slot; the prop animatable                                                                                               | bad animation                                                                                      |
-| Tapes     | Each tape's floats parse as ops with their argument counts and fit `ERUI_VECTOR_TAPE_MAX`; paint and gradient counts within the firmware's caps; every paint, gradient and stop index in range; 2 to `ER_VECTOR_GRADIENT_MAX_STOPS` stops                                                    | bad vector tape                                                                                    |
+| Tapes     | Each tape's floats parse as ops with their argument counts and fit `ERUI_MAX_VECTOR_TAPE`; paint and gradient counts within the firmware's caps; every paint, gradient and stop index in range; 2 to `ER_VECTOR_GRADIENT_MAX_STOPS` stops                                                    | bad vector tape                                                                                    |
 | Functions | Code in bounds; register count and types valid; parameters and result typed; ends in `RET` or `TRAP`, so it can't run off its end; at most one resize function                                                                                                                               | bad function                                                                                       |
 | Code      | Every opcode known to this format; every register operand below the frame size and of the type the opcode takes; `int64`, `double` and `node` registers on an even cell                                                                                                                      | bad bytecode                                                                                       |
 | Code      | Every slot, constant, string, enum, prop, template, animation, tape and import index in range, and of the kind the opcode takes; `SET` only to writable slots; an enum write from the slot's own set                                                                                         | bad bytecode                                                                                       |
@@ -878,7 +878,7 @@ What the design takes from an early spike that hand-translated the thermostat's 
 ```c
 #include "erb_runtime.h"
 
-static uint32_t s_arena[ERB_ARENA_BYTES / 4];
+static uint32_t s_arena[ER_BOARD_ARENA_BYTES / 4];
 
 static bool sensors_read(const int32_t* args, int32_t* result, void* context)
 {
@@ -928,7 +928,7 @@ package that fails to load leaves a running app under it until the next good loa
 `ERB_MAX_KEYBOARD_KEYS`, `ERB_MAX_TEMPLATE_DEPTH` and `ERB_REPORT_PLACES`. The defaults suit most apps,
 and a package past one is rejected with the reason. The engine's pool sizes stay the engine's `ERUI_*`
 options. The runtime reads them at load time, so each is set once; its image name index follows
-`ERUI_IMAGE_REGISTRY_MAX`.
+`ERUI_MAX_IMAGE_REGISTRY`.
 
 A firmware with a package built into its image can keep that package's asset pack for hot reload, so
 [code-only saves](#hot-reload) leave the pack out:
@@ -1116,7 +1116,7 @@ An app can't cause a hard fault, but firmware, a driver or a native module can. 
 
 - the program counter, the link register, the stack pointer and the address the fault touched,
 - the core's fault status registers (CFSR, HFSR, MMFAR and BFAR on a Cortex-M3 or later),
-- `ER_FAULT_STACK_WORDS` words of the stack (32 by default),
+- `ERUI_FAULT_STACK_WORDS` words of the stack (32 by default),
 - and, when the fault came while the app's code ran, its function, offset, layout and `build_id`, with its
   source line when the package has a debug table. `erb_fault_record_app()` adds these.
 
@@ -1322,7 +1322,7 @@ reset.
 
 The firmware gives `ErbPackageSlots` the `erase` and `program` functions, which only hot reload uses, and a buffer for
 one chunk. After a reload, anything it looked up in the old app, such as `erb_input_find()`, needs looking up again.
-The receiver is compiled in with `ER_HOTRELOAD`, and is off in a release firmware.
+The receiver is compiled in with `ER_BOARD_HOTRELOAD`, and is off in a release firmware.
 
 ## Left for later
 

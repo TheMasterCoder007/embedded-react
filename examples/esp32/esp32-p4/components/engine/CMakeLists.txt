@@ -73,7 +73,7 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
 
 # Vector (SVG) pools — PRIVATE (internal to vector.c / vector_store.c; no public struct impact).
 
-# NOTE: the per-node STORAGE caps (ERUI_VECTOR_TAPE_MAX / _PAINTS_MAX / _GRADS_MAX) are NOT in this list,
+# NOTE: the per-node STORAGE caps (ERUI_MAX_VECTOR_TAPE / _PAINTS_MAX / _GRADS_MAX) are NOT in this list,
 # and if you add them they must go in the PUBLIC block above:
 #
 # The per-node op-tape STORAGE pool (vector_store.o) is mapped to PSRAM by linker_psram.lf, so
@@ -97,16 +97,16 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
 )
 
 # Performance overlay (FPS/CPU/memory, bottom-right)
-if (NOT DEFINED ER_PERF_OVERLAY)
-    set(ER_PERF_OVERLAY 0)
+if (NOT DEFINED ERUI_PERF_OVERLAY)
+    set(ERUI_PERF_OVERLAY 0)
 endif ()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_OVERLAY=${ER_PERF_OVERLAY})
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ERUI_PERF_OVERLAY=${ERUI_PERF_OVERLAY})
 
 # Engine frame instrumentation (perf_stats.c + the compositor's layout/raster marks)
-if (NOT DEFINED ER_PERF_DETAIL)
-    set(ER_PERF_DETAIL 0)
+if (NOT DEFINED ER_BOARD_PERF_DETAIL)
+    set(ER_BOARD_PERF_DETAIL 0)
 endif ()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_STATS=${ER_PERF_DETAIL})
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ERUI_PERF_STATS=${ER_BOARD_PERF_DETAIL})
 
 # The engine is platform-neutral C99 developed against desktop GCC; the xtensa GCC 14 toolchain is
 # stricter and IDF builds with -Werror. Don't let IDF's policy fail the build on the engine's

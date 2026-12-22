@@ -54,8 +54,8 @@ extern "C"
 #endif
 
 /** @brief The handler's own stack, in bytes: a multiple of 8. Recording takes about 100 on a Cortex-M0+. */
-#ifndef ER_CORTEX_M_FAULT_STACK_BYTES
-#define ER_CORTEX_M_FAULT_STACK_BYTES 256
+#ifndef ERUI_CORTEX_M_FAULT_STACK_BYTES
+#define ERUI_CORTEX_M_FAULT_STACK_BYTES 256
 #endif
 
     /** @brief RAM that holds stacks: a main stack, an RTOS's task stacks, a stack the firmware switches to. */

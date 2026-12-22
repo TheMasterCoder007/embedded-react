@@ -53,7 +53,7 @@ version it was built for, so a mismatched build shows an error panel rather than
 - Everything JavaScript can express. State, effects, timers, promises, dynamic component trees.
 - **UI updates without reflashing.** The firmware and the app are separate artifacts. To ship a new
   UI, write a new `app.erpkg`; the firmware stays as it is.
-- **Hot reload on the device.** A firmware built with `-DER_HOTRELOAD=1` accepts a fresh container
+- **Hot reload on the device.** A firmware built with `-DER_BOARD_HOTRELOAD=1` accepts a fresh container
   over USB on every save, with state preserved. See [Hot reload](../guides/hot-reload.md).
 - The browser simulator _is_ Flow A, so what you see there is what runs on the chip.
 

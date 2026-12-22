@@ -405,7 +405,7 @@ static int s_display_buffer_count = 1;
  * OTHER buffer is being shown — exactly what it must replay when it next comes around. This is robust to
  * any commit:present cadence (React drives commits in bursts; the host drives presents), unlike a
  * commit-counting ring. Index [0] is the sole slot used when count == 1 (pure incremental). */
-static ERDamageSlot s_buffer_debt[ER_DISPLAY_BUFFERS_MAX];
+static ERDamageSlot s_buffer_debt[ERUI_MAX_DISPLAY_BUFFERS];
 
 /* Index of the buffer currently being rendered; advanced by er_display_present() at each page-flip. */
 static int s_current_buffer = 0;
@@ -709,7 +709,7 @@ static void union_dirty_rect(int x, int y, int width, int height)
 }
 
 /** @brief Most rects one buffer_sync call is given once the commit's own damage is cut out of the debt. */
-#define SYNC_RECTS_MAX (2 * ER_DAMAGE_RECTS_MAX)
+#define SYNC_RECTS_MAX (2 * ERUI_MAX_DAMAGE_RECTS)
 
 /**
  * @brief Cuts a set of damage rects out of a list of rects, in place.
@@ -785,7 +785,7 @@ static bool cut_reserved_rect(ERDamageSet* set)
     s_hole.count = 1U;
     memcpy(s_pieces, set->rects, (size_t)set->count * sizeof(ERRect));
     const int piece_count = rects_subtract(s_pieces, set->count, &s_hole);
-    if (piece_count < 0 || piece_count > ER_DAMAGE_RECTS_MAX)
+    if (piece_count < 0 || piece_count > ERUI_MAX_DAMAGE_RECTS)
         return false;
     memcpy(set->rects, s_pieces, (size_t)piece_count * sizeof(ERRect));
     set->count = (uint8_t)piece_count;
@@ -801,7 +801,7 @@ void er_force_full_repaint(void)
  * request): each buffer repaints fully the next time it is rendered, then reverts to incremental. */
 static void debt_reset_all_full(void)
 {
-    for (int buffer_index = 0; buffer_index < ER_DISPLAY_BUFFERS_MAX; buffer_index++)
+    for (int buffer_index = 0; buffer_index < ERUI_MAX_DISPLAY_BUFFERS; buffer_index++)
     {
         s_buffer_debt[buffer_index].full = true;
         er_damage_set_clear(&s_buffer_debt[buffer_index].set);
@@ -812,8 +812,8 @@ void er_set_display_buffer_count(int count)
 {
     if (count < 1)
         count = 1;
-    if (count > ER_DISPLAY_BUFFERS_MAX)
-        count = ER_DISPLAY_BUFFERS_MAX;
+    if (count > ERUI_MAX_DISPLAY_BUFFERS)
+        count = ERUI_MAX_DISPLAY_BUFFERS;
     s_display_buffer_count = count;
     s_current_buffer = 0;
     debt_reset_all_full(); /* every rotating buffer must start from a full frame */
@@ -2133,7 +2133,7 @@ static bool s_prune_ok = false;
 
 /* Damage-rect budget used for the render passes when subtree pruning is off. Without pruning every
  * clipped pass walks the whole tree, so the fixed per-pass cost — not the damage area — dominates and
- * the full ER_DAMAGE_RECTS_MAX budget would multiply it. Coarser rects repaint a little extra area
+ * the full ERUI_MAX_DAMAGE_RECTS budget would multiply it. Coarser rects repaint a little extra area
  * instead, which is the cheaper half of that trade during a layout animation (where the whole scene
  * is moving anyway, so the damage is already broad). Trimming only ever lowers the count, and the
  * coarsened rects still cover every changed pixel. */
@@ -2265,7 +2265,7 @@ static void refresh_subtree_bounds_from(ERNode* subtree)
  * here (screen space) so the subtree-bounds prune can skip untransformed subtrees that miss
  * it, and so nested composites can bound their own region to the tile. It is deliberately
  * NOT a clip-stack entry — clipping the walk would truncate nested transform-source captures
- * at the seam (same rule as the ER_LCD_BANDED backend band). */
+ * at the seam (same rule as the ER_BACKEND_BANDED backend band). */
 /* Fade cache: the composited subtree of ONE translucent group, kept across commits. During a
  * pure opacity animation the subtree's content is identical every frame — only the blend alpha
  * changes — so after a first full capture, each frame is a single blend of this buffer at the
@@ -2336,8 +2336,8 @@ static uint32_t s_prof_composites = 0; /* composite_with_opacity calls that comp
 
 /* Frame instrumentation (er_perf.h): the commit reports its own layout/raster split and the region it
  * repainted, so a spike can be attributed without the host guessing. The entry points are no-op stubs
- * when ER_PERF_STATS == 0, but the macros drop even the calls so a disabled build is byte-identical. */
-#if ER_PERF_STATS
+ * when ERUI_PERF_STATS == 0, but the macros drop even the calls so a disabled build is byte-identical. */
+#if ERUI_PERF_STATS
 #define ER_PERF_BEGIN(phase) er_perf_phase_begin(phase)
 #define ER_PERF_END(phase) er_perf_phase_end(phase)
 #define ER_PERF_REPAINT(x, y, width, height) er_perf_note_repaint((x), (y), (width), (height))
@@ -4679,7 +4679,7 @@ void er_pool_limits(ERPoolLimits* limits)
     memset(limits, 0, sizeof(*limits));
     limits->nodes = (uint16_t)ERUI_MAX_NODES;
     limits->vector_nodes = (uint16_t)er_vector_capacity();
-    limits->images = (uint16_t)ERUI_IMAGE_REGISTRY_MAX;
+    limits->images = (uint16_t)ERUI_MAX_IMAGE_REGISTRY;
     limits->text_inputs = (uint16_t)ERUI_MAX_TEXT_INPUTS;
     limits->font_families = (uint16_t)FONT_REGISTRY_MAX;
     limits->font_sizes = (uint16_t)FONT_FAMILY_MAX_SIZES;
@@ -8912,8 +8912,8 @@ void er_commit(void)
              * extra horizontal fill is negligible. The damage rects still bound the dirty rows: strips
              * run only over the set's merged row ranges, so two changes far apart vertically skip the
              * clean rows between them (retained by panel GRAM), instead of sweeping the whole span. */
-            int range_tops[ER_DAMAGE_RECTS_MAX];
-            int range_bottoms[ER_DAMAGE_RECTS_MAX];
+            int range_tops[ERUI_MAX_DAMAGE_RECTS];
+            int range_bottoms[ERUI_MAX_DAMAGE_RECTS];
             int range_count = 0;
             if (render_full)
             {
@@ -8923,7 +8923,7 @@ void er_commit(void)
             }
             else
             {
-                /* Collect each rect's row interval (insertion sort by y0 — count <= ER_DAMAGE_RECTS_MAX),
+                /* Collect each rect's row interval (insertion sort by y0 — count <= ERUI_MAX_DAMAGE_RECTS),
                  * then merge overlapping/adjacent intervals: disjoint rects can still share rows (side by
                  * side). */
                 for (uint8_t rect_index = 0U; rect_index < damage.count; rect_index++)

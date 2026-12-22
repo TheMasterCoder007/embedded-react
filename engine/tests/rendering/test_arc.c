@@ -823,9 +823,9 @@ static void test_span_cache(void)
           "cached half-chord is exact to 1/256");
     CHECK(er_arc_half_chord(50.0f, 50.5f) < 0.0f, "rows past the radius miss the circle");
 
-    /* A radius past ERUI_ARC_MAX_RADIUS is not cacheable and falls back to an exact per-row sqrt —
+    /* A radius past ERUI_MAX_ARC_RADIUS is not cacheable and falls back to an exact per-row sqrt —
      * reachable on a big panel (a full-width dial on an 800 px screen), so it must still be right. */
-    const float big = (float)ERUI_ARC_MAX_RADIUS + 40.0f;
+    const float big = (float)ERUI_MAX_ARC_RADIUS + 40.0f;
     const uint32_t misses_after = er_arc_span_cache_misses();
     CHECK(fabsf(er_arc_half_chord(big, 10.5f) - sqrtf(big * big - 10.5f * 10.5f)) < 0.01f,
           "an uncacheable radius still returns the exact half-chord");
@@ -1516,18 +1516,18 @@ static void test_grid_damage(void)
         }
     er_commit();
 
-    /* ER_DAMAGE_RECTS_MAX is a build-time budget constrained targets legitimately lower (the CYD and
+    /* ERUI_MAX_DAMAGE_RECTS is a build-time budget constrained targets legitimately lower (the CYD and
      * RP2040 examples pin it to 4). Under one rect per dial the engine is SUPPOSED to saturate and
      * merge, so the per-dial claims below are gated on a full budget; the coverage and full-repaint
      * equivalence checks run at any budget. */
-    const bool full_budget = (ER_DAMAGE_RECTS_MAX >= GRID * GRID);
+    const bool full_budget = (ERUI_MAX_DAMAGE_RECTS >= GRID * GRID);
 
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     if (full_budget)
         CHECK(rect_count == GRID * GRID, "every dial in the grid keeps its own damage rect");
     else
-        CHECK(rect_count >= 1 && rect_count <= ER_DAMAGE_RECTS_MAX,
+        CHECK(rect_count >= 1 && rect_count <= ERUI_MAX_DAMAGE_RECTS,
               "the saturated grid stays within the configured budget");
     uint32_t damage = 0U;
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
@@ -1542,7 +1542,7 @@ static void test_grid_damage(void)
         fprintf(stderr,
                 "grid: %d rects (budget %d), damage %u px, touched %u px\n",
                 rect_count,
-                (int)ER_DAMAGE_RECTS_MAX,
+                (int)ERUI_MAX_DAMAGE_RECTS,
                 damage,
                 touched);
     if (full_budget)

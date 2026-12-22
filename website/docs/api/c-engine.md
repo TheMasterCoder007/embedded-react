@@ -106,7 +106,7 @@ Flow B, call `erb_set_screen_size(0, 0)`, and `erb_load()` again when it returns
 picks another of the package's layouts, which starts over. The
 backend has to follow too, since its logical buffer changes shape: esp32-lcd does on
 `er_esp32_lcd_backend_rotation_changed()`, called between the two. A board that turns live sizes
-`ERUI_SCRATCH_WIDTH`, `ERUI_MAX_IMAGE_ROW_PIXELS` and `ERUI_VECTOR_MAX_ROW` for the panel's longer
+`ERUI_SCRATCH_WIDTH`, `ERUI_MAX_IMAGE_ROW_PIXELS` and `ERUI_MAX_VECTOR_ROW` for the panel's longer
 side.
 
 ## Events and input

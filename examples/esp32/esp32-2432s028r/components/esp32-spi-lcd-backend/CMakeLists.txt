@@ -13,16 +13,16 @@ idf_component_register(
 # DRAM (largest block ~110 KB). Instead the engine renders the dirty rows in horizontal strips through a
 # small RGB565 band buffer (240 x 40 = ~19 KB, DMA-capable); the ST7789's own GRAM retains the rest of
 # the frame. Result: full 16-bit color (crisp anti-aliased text) at LESS RAM than the old RGB332 fb
-# (75 KB). Tune the strip height with ER_LCD_BANDED_ROWS (default 40). For a PSRAM board you could drop
+# (75 KB). Tune the strip height with ER_BACKEND_BANDED_ROWS (default 40). For a PSRAM board you could drop
 # banding and use a full RGB565 fb instead.
-# ER_SPI_LCD_SWAP_BGR: this CYD's ST7789 displays a stored RGB565 word as BGR(byteswap(word)) — it wants
+# ER_BACKEND_SWAP_BGR: this CYD's ST7789 displays a stored RGB565 word as BGR(byteswap(word)) — it wants
 # the two color bytes swapped AND red/blue in BGR order. Verified on-device (without it, gray renders
 # pastel-green and blue renders pink). A panel-specific quirk, so it lives here, not in the engine.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_LCD_BANDED=1 ER_LCD_BANDED_ROWS=40 ER_SPI_LCD_SWAP_BGR=1)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BACKEND_BANDED=1 ER_BACKEND_BANDED_ROWS=40 ER_BACKEND_SWAP_BGR=1)
 
 # Ordered dither where ARGB8888 is reduced to RGB565, so a slow colour change shows no steps: 1 = on,
-# 0 = off (default). Build with -DER_LCD_DITHER=1 to compare.
-if(NOT DEFINED ER_LCD_DITHER)
-    set(ER_LCD_DITHER 0)
+# 0 = off (default). Build with -DER_BACKEND_DITHER=1 to compare.
+if(NOT DEFINED ER_BACKEND_DITHER)
+    set(ER_BACKEND_DITHER 0)
 endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_LCD_DITHER=${ER_LCD_DITHER})
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BACKEND_DITHER=${ER_BACKEND_DITHER})

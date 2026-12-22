@@ -11,9 +11,9 @@
 # On-device hot reload over USB-Serial-JTAG (DEV ONLY) — `embedded-react dev --device <port>` sends each
 # save, and the frame loop swaps it in live. OFF by default: the standard dev
 # workflow is the web simulator (`npx embedded-react dev`), and a release firmware should not carry the
-# receiver. Opt a board in at build time with `idf.py -DER_HOTRELOAD=1 build` (or flip the default below).
+# receiver. Opt a board in at build time with `idf.py -DER_BOARD_HOTRELOAD=1 build` (or flip the default below).
 # When off, the firmware only runs the app installed in a package slot.
-option(ER_HOTRELOAD "Enable on-device hot reload over USB (dev only)" OFF)
+option(ER_BOARD_HOTRELOAD "Enable on-device hot reload over USB (dev only)" OFF)
 
 # The receiver source (hotreload_usb.c) compiles ONLY when hot reload is enabled — a default/release
 # firmware carries none of the receiver code. It gates on the normal CMake pass, which sees this option.
@@ -25,7 +25,7 @@ set(fault_srcs "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common/fault_record.c")
 set(storage_srcs "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common/storage_nvs.c")
 
 set(host_srcs "main.c" "board.c" "host_common.c" "native_modules.c" ${fault_srcs} ${storage_srcs})
-if(ER_HOTRELOAD)
+if(ER_BOARD_HOTRELOAD)
     list(APPEND host_srcs "hotreload_usb.c")
 endif()
 
@@ -56,29 +56,29 @@ idf_component_register(
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
 
 # The on-screen performance overlay (FPS / CPU / free memory), on unless built with
-# `idf.py -DER_PERF_OVERLAY=0`. main.c gates its host-side metric gathering on ER_PERF_OVERLAY; the
+# `idf.py -DERUI_PERF_OVERLAY=0`. main.c gates its host-side metric gathering on ERUI_PERF_OVERLAY; the
 # engine component reads the same switch so the renderer draws the panel.
-if(NOT DEFINED ER_PERF_OVERLAY)
-    set(ER_PERF_OVERLAY 1)
+if(NOT DEFINED ERUI_PERF_OVERLAY)
+    set(ERUI_PERF_OVERLAY 1)
 endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_OVERLAY=${ER_PERF_OVERLAY})
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ERUI_PERF_OVERLAY=${ERUI_PERF_OVERLAY})
 
 # Engine frame diagnostics (timing split + resource counters) on the overlay — a debugging aid, OFF
 # by default: the everyday overlay shows only FPS / CPU / PSRAM / IRAM. Build with
-# `idf.py -DER_PERF_DETAIL=1` when hunting a spike; components/engine/CMakeLists.txt keys the
-# engine's ER_PERF_STATS instrumentation off the same switch.
-if(NOT DEFINED ER_PERF_DETAIL)
-    set(ER_PERF_DETAIL 0)
+# `idf.py -DER_BOARD_PERF_DETAIL=1` when hunting a spike; components/engine/CMakeLists.txt keys the
+# engine's ERUI_PERF_STATS instrumentation off the same switch.
+if(NOT DEFINED ER_BOARD_PERF_DETAIL)
+    set(ER_BOARD_PERF_DETAIL 0)
 endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_DETAIL=${ER_PERF_DETAIL})
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_PERF_DETAIL=${ER_BOARD_PERF_DETAIL})
 
 # Pass the hot-reload switch through to the C (main.c gates the receiver start + persist install on it).
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_HOTRELOAD=$<BOOL:${ER_HOTRELOAD}>)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${ER_BOARD_HOTRELOAD}>)
 
 # Whole-screen rotation (clockwise): 0 / 90 / 180 / 270. Change this for a differently-mounted panel;
 # 0 (the default) is the fast path (the engine draws straight into the panel framebuffers). 90/270 give
 # a portrait UI on the landscape panel; the thermostat demo stacks its layout for the narrower width.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_DISPLAY_ROTATION=0)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_ROTATION=0)
 
 # A forced failure, to check the error screen on hardware (see main_flow_b.c): 1 = a panic, 2 = a hang, and
 # 3 = a panic when an app calls Chip.freeMemory() (see native_modules.c).

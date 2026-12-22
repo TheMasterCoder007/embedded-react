@@ -15,9 +15,9 @@ idf_component_register(
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
 
 # On-device hot reload over the UART port (dev only): `embedded-react dev --device <port> --aot`. A release firmware
-# shouldn't carry the receiver, so it is off unless you build with `idf.py -DER_HOTRELOAD=1`.
-option(ER_HOTRELOAD "Enable on-device hot reload over the UART (dev only)" OFF)
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_HOTRELOAD=$<BOOL:${ER_HOTRELOAD}>)
+# shouldn't carry the receiver, so it is off unless you build with `idf.py -DER_BOARD_HOTRELOAD=1`.
+option(ER_BOARD_HOTRELOAD "Enable on-device hot reload over the UART (dev only)" OFF)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${ER_BOARD_HOTRELOAD}>)
 
 # A forced panic 5 s after boot, to check the error screen on hardware (see main.c): -DER_BOARD_CRASH_TEST=1.
 if(DEFINED ER_BOARD_CRASH_TEST)

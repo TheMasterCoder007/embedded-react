@@ -76,7 +76,7 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
 )
 
 # Vector (SVG) pools — PRIVATE (internal to vector.c / vector_store.c; no public struct impact). NOTE: the
-# per-node STORAGE caps (ERUI_VECTOR_TAPE_MAX / _PAINTS_MAX / _GRADS_MAX) are NOT in this list, and if you
+# per-node STORAGE caps (ERUI_MAX_VECTOR_TAPE / _PAINTS_MAX / _GRADS_MAX) are NOT in this list, and if you
 # add them they must go in the PUBLIC block above: er_scene.h documents them as the sizes a caller marshals
 # into, and the bridge component stages an <Svg> against them — set here they would leave the bridge sized
 # to the header defaults, truncating the op-tape before the engine ever saw it. The
@@ -104,24 +104,24 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
 )
 
 # Performance overlay (FPS/CPU/memory, bottom-right). The actual drawing lives in this component's
-# perf_overlay.c, which is a no-op stub unless ER_PERF_OVERLAY=1 reaches it — so it must be set HERE,
+# perf_overlay.c, which is a no-op stub unless ERUI_PERF_OVERLAY=1 reaches it — so it must be set HERE,
 # not only on the main component (which gathers the host-side metrics). Both read the same switch:
-# `idf.py -DER_PERF_OVERLAY=0` compiles the overlay out entirely.
-if(NOT DEFINED ER_PERF_OVERLAY)
-    set(ER_PERF_OVERLAY 1)
+# `idf.py -DERUI_PERF_OVERLAY=0` compiles the overlay out entirely.
+if(NOT DEFINED ERUI_PERF_OVERLAY)
+    set(ERUI_PERF_OVERLAY 1)
 endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_OVERLAY=${ER_PERF_OVERLAY})
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ERUI_PERF_OVERLAY=${ERUI_PERF_OVERLAY})
 
 # Engine frame instrumentation (perf_stats.c + the compositor's layout/raster marks). Left to itself
-# ER_PERF_STATS would follow ER_PERF_OVERLAY (see er_perf.h); key it off ER_PERF_DETAIL instead so the
+# ERUI_PERF_STATS would follow ERUI_PERF_OVERLAY (see er_perf.h); key it off ER_BOARD_PERF_DETAIL instead so the
 # everyday overlay carries no per-frame instrumentation cost and shows no engine diagnostic lines —
-# just FPS / CPU / PSRAM / IRAM. Build with `idf.py -DER_PERF_DETAIL=1` when debugging a spike;
+# just FPS / CPU / PSRAM / IRAM. Build with `idf.py -DER_BOARD_PERF_DETAIL=1` when debugging a spike;
 # main/CMakeLists.txt passes the same switch to main.c, which appends the engine's overlay lines
 # (FRM/PK split, PKDRT, VEC/IMG slots) only then.
-if(NOT DEFINED ER_PERF_DETAIL)
-    set(ER_PERF_DETAIL 0)
+if(NOT DEFINED ER_BOARD_PERF_DETAIL)
+    set(ER_BOARD_PERF_DETAIL 0)
 endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_STATS=${ER_PERF_DETAIL})
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ERUI_PERF_STATS=${ER_BOARD_PERF_DETAIL})
 
 # The engine is platform-neutral C99 developed against desktop GCC; the xtensa GCC 14 toolchain is
 # stricter and IDF builds with -Werror. Don't let IDF's policy fail the build on the engine's

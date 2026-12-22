@@ -34,7 +34,7 @@
 #include "native_modules.h"
 #include "native_renderer.h"
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 #include "driver/usb_serial_jtag.h"
 #include "erb_package_reload.h"
 #endif
@@ -51,23 +51,23 @@
 static const char* TAG = "embedded-react";
 
 /** @brief The app's mutable state, in fast internal RAM since the VM's registers live here. */
-#ifndef ERB_ARENA_BYTES
-#define ERB_ARENA_BYTES (32 * 1024)
+#ifndef ER_BOARD_ARENA_BYTES
+#define ER_BOARD_ARENA_BYTES (32 * 1024)
 #endif
 
-static uint32_t s_arena[ERB_ARENA_BYTES / sizeof(uint32_t)];
+static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 
 /**
  * @brief Fonts a package may bring, one per family and size. Each takes a BitmapFont here; its glyph tables and
  *        bitmaps stay in flash. 0 leaves the storage out.
  */
-#ifndef ERB_FONT_COUNT
-#define ERB_FONT_COUNT 16
+#ifndef ER_BOARD_FONT_COUNT
+#define ER_BOARD_FONT_COUNT 16
 #endif
 
-#if ERB_FONT_COUNT > 0
-static BitmapFont s_fonts[ERB_FONT_COUNT];
-static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ERB_FONT_COUNT};
+#if ER_BOARD_FONT_COUNT > 0
+static BitmapFont s_fonts[ER_BOARD_FONT_COUNT];
+static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
 #endif
 
 /** @brief Room for one line of erb_error_message(). */
@@ -121,7 +121,7 @@ static void host_log(const char* line, void* context)
     ESP_LOGI(TAG, "%s", line);
 }
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 /* The native USB port carries the logs out and the reload in, as it does in the Flow A host (hotreload_usb.c). */
 #define RELOAD_CHUNK_BYTES 4096U
 #define RELOAD_USB_RX_BYTES 8192U
@@ -212,7 +212,7 @@ static void load_package(bool touch)
     const ErbConfig config = {
         .arena = s_arena,
         .arena_bytes = sizeof(s_arena),
-#if ERB_FONT_COUNT > 0
+#if ER_BOARD_FONT_COUNT > 0
         .fonts = &s_font_storage,
 #endif
         .natives = native_modules,
@@ -249,7 +249,7 @@ static void load_package(bool touch)
     {
         snprintf(s_boot_report, sizeof(s_boot_report), "package not loaded: %s", message);
     }
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
     s_flash_slots = slots;
     ErbPackageSlots reload_slots = slots;
     reload_slots.erase = dark_erase;
@@ -328,7 +328,7 @@ static void run_app(void)
                 {
                     embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                     touch_down = false;
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
                     erb_package_reload_tap(&s_reload);
 #endif
                 }
@@ -345,7 +345,7 @@ static void run_app(void)
         previous_ms = now;
         native_modules_frame(now, erb_native_post);
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
         reload_poll();
 #endif
 

@@ -26,7 +26,7 @@
  * analog of the premultiplied-ARGB8888 buffer er_image_load() takes. */
 #include "font_bitmap.h"
 
-/* The pool sizes: ERUI_MAX_NODES, ER_DAMAGE_RECTS_MAX and the per-node vector storage caps below among them. */
+/* The pool sizes: ERUI_MAX_NODES, ERUI_MAX_DAMAGE_RECTS and the per-node vector storage caps below among them. */
 #include "er_pools.h"
 
 #ifdef __cplusplus
@@ -80,8 +80,8 @@ extern "C"
  * The engine stores per-buffer damage “debt” slots in a fixed-size array, so this caps the maximum supported buffer
  * count. Real page-flip hardware uses 2 (double buffer) or 3 (triple buffer); the default remains 1.
  */
-#ifndef ER_DISPLAY_BUFFERS_MAX
-#define ER_DISPLAY_BUFFERS_MAX 4
+#ifndef ERUI_MAX_DISPLAY_BUFFERS
+#define ERUI_MAX_DISPLAY_BUFFERS 4
 #endif
 
 /**
@@ -92,7 +92,7 @@ extern "C"
  * screen of small scattered updates (a grid of dials, each damaging only its swept sub-arc) into a
  * near-full repaint, because the merged box then also becomes the clip a vector node rasterizes
  * against. Raise it for many small independent widgets that could each draw at the same time; lower it
- * on a tight board — the engine keeps 2 + ER_DISPLAY_BUFFERS_MAX sets, so each rect of budget costs
+ * on a tight board — the engine keeps 2 + ERUI_MAX_DISPLAY_BUFFERS sets, so each rect of budget costs
  * 6 * sizeof(ERRect) of .bss. Its default comes from the profile (er_pools.h).
  *
  * ERUI_MAX_NODES, the scene-graph node pool size, is part of the ABI too: a compiled (Flow B) app checks its
@@ -145,7 +145,7 @@ extern "C"
         uint16_t animation_groups; /**< ERUI_MAX_ANIMATION_GROUPS. */
         uint16_t value_bindings;   /**< ERUI_MAX_VALUE_BINDINGS: node properties one animated value drives. */
         uint16_t group_entries;    /**< ERUI_MAX_GROUP_ENTRIES. */
-        uint16_t images;           /**< ERUI_IMAGE_REGISTRY_MAX. */
+        uint16_t images;           /**< ERUI_MAX_IMAGE_REGISTRY. */
         uint16_t font_families;    /**< Font families the registry holds. */
         uint16_t font_sizes;       /**< Sizes the registry holds per family. */
         uint16_t text_inputs;      /**< ERUI_MAX_TEXT_INPUTS. */
@@ -493,7 +493,7 @@ extern "C"
  * than an engine detail because a caller marshals into them: a bridge or a language binding sizes its own
  * staging buffers from these, and one that stages LESS truncates the op-tape before the engine ever sees
  * it — a shape silently missing from the drawing, with the engine's own cap never reached. They are
- * ERUI_VECTOR_TAPE_MAX, ERUI_VECTOR_PAINTS_MAX and ERUI_VECTOR_GRADIENTS_MAX, sized by the profile
+ * ERUI_MAX_VECTOR_TAPE, ERUI_MAX_VECTOR_PAINTS and ERUI_MAX_VECTOR_GRADIENTS, sized by the profile
  * (er_pools.h), so a consumer derives rather than guesses.
  */
 
@@ -1313,7 +1313,7 @@ extern "C"
      * copy are needed. The engine needs no knowledge of the framebuffer addresses or vblank — only the buffer
      * count and a present tick per flip.
      *
-     * @param[in] count  Number of rotating display buffers (>= 1). Clamped to [1, ER_DISPLAY_BUFFERS_MAX];
+     * @param[in] count  Number of rotating display buffers (>= 1). Clamped to [1, ERUI_MAX_DISPLAY_BUFFERS];
      *               1 restores the default single-buffer (pure incremental) behaviour.
      */
     void er_set_display_buffer_count(int count);
@@ -1530,7 +1530,7 @@ extern "C"
      * The pixel buffer is caller-owned and referenced by pointer, never copied, so it must
      * stay live for as long as any Image node uses the name. Registering an existing name
      * replaces its buffer/dimensions in place (no engine-side memory is leaked); each
-     * distinct name occupies one of ERUI_IMAGE_REGISTRY_MAX slots.
+     * distinct name occupies one of ERUI_MAX_IMAGE_REGISTRY slots.
      *
      * @param[in] name         Null-terminated image asset name.
      * @param[in] argb_pixels  Pointer to the premultiplied ARGB8888 pixel data (row-major).
@@ -1956,7 +1956,7 @@ extern "C"
      * the previous answer in place rather than clearing it; er_reset() clears it.
      *
      * @param[in,out] out        Receives up to @p max_rects rectangles. Pass NULL to query the count.
-     * @param[in]     max_rects  Capacity of @p out. At most ER_DAMAGE_RECTS_MAX rects exist.
+     * @param[in]     max_rects  Capacity of @p out. At most ERUI_MAX_DAMAGE_RECTS rects exist.
      *
      * @return Number of rects written (0 when nothing has been repainted since the last er_reset());
      *         with @p out NULL or @p max_rects <= 0, the number of rects available.

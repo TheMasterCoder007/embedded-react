@@ -16,7 +16,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 include(${CMAKE_CURRENT_SOURCE_DIR}/engine-features.cmake)
 # For the pixels each frame repaints, which a scenario can check.
 set(ERUI_PERF_STATS ON CACHE BOOL "" FORCE)
-set(ER_RUNTIME_TESTS OFF CACHE BOOL "" FORCE)
+set(ERB_TESTS OFF CACHE BOOL "" FORCE)
 
 # The golden images are recorded on one machine and checked on others, so a multiply-add can't be fused on some.
 if (NOT MSVC)

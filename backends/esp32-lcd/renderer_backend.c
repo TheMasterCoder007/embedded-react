@@ -25,7 +25,7 @@
  * PANEL PIXEL FORMAT is a parameter of init (ERLcdPixelFormat): RGB565 or RGB888. Everything that
  * touches a panel framebuffer goes by its bytes per pixel.
  *
- * PIXEL FORMAT OF THE CANONICAL FRAMEBUFFER is selectable via ER_LCD_FB_RGB565 (default 1, 0 on the
+ * PIXEL FORMAT OF THE CANONICAL FRAMEBUFFER is selectable via ER_BACKEND_FB_RGB565 (default 1, 0 on the
  * ESP32-P4):
  *   - 1 (RGB565): the canonical framebuffer is itself RGB565, and so must the panel be. Compositing unpacks
  *     the dst to 8-bit, blends in full precision, and packs back to 565. Present is then a plain 565→565
@@ -35,19 +35,19 @@
  *     panel's format. With an RGB888 panel nothing is cut to 16 bits, so gradients and shadows show no
  *     banding. The ESP32-P4 default.
  *
- * PPA (ER_LCD_PPA, default 0, ESP32-P4 with an ARGB8888 canonical framebuffer): opaque fills, opaque
- * copies and present's conversion go through the pixel processing accelerator at ER_LCD_PPA_MIN_PIXELS
+ * PPA (ER_BACKEND_PPA, default 0, ESP32-P4 with an ARGB8888 canonical framebuffer): opaque fills, opaque
+ * copies and present's conversion go through the pixel processing accelerator at ER_BACKEND_PPA_MIN_PIXELS
  * and up. Blends stay on the CPU: the engine's sources are premultiplied and the PPA blends straight
  * alpha only. Each call blocks until the PPA is done. The PPA driver invalidates the cache lines its
  * output touches, so the PPA takes only the columns that cover whole cache lines and the CPU draws the
  * few either side; nothing the CPU wrote is ever dropped, and no extra cache sync is needed. A self-test
  * at init compares each operation with the CPU's result and turns off any that differ.
  *
- * DIRECT MODE (ER_LCD_DIRECT, default 1): when the canonical format is RGB565, the display rotation
+ * DIRECT MODE (ER_BACKEND_DIRECT, default 1): when the canonical format is RGB565, the display rotation
  * is 0, and the panel exposes 2–3 rotating framebuffers, the engine composites STRAIGHT into the panel
  * framebuffers — no canonical framebuffer and no present copy. The engine's multi-buffer damage
  * replay (er_set_display_buffer_count / er_display_present) brings each buffer up to date: the
- * backend's buffer_sync copies what it missed from the buffer flipped last (ER_LCD_BUFFER_SYNC), so
+ * backend's buffer_sync copies what it missed from the buffer flipped last (ER_BACKEND_BUFFER_SYNC), so
  * the engine draws only each commit's own changes. Present is then just a cache writeback of the
  * dirty window plus a buffer flip; with three framebuffers (num_fbs=3) there is always a swapped-out
  * buffer ready to draw into, so the flip never blocks. The canonical-framebuffer path below remains
@@ -88,20 +88,20 @@
 #include <string.h>
 
 /** @brief 1 = canonical framebuffer is RGB565 (no convert pass); 0 = ARGB8888 (convert at present). */
-#ifndef ER_LCD_FB_RGB565
+#ifndef ER_BACKEND_FB_RGB565
 #if CONFIG_IDF_TARGET_ESP32P4
-#define ER_LCD_FB_RGB565 0
+#define ER_BACKEND_FB_RGB565 0
 #else
-#define ER_LCD_FB_RGB565 1
+#define ER_BACKEND_FB_RGB565 1
 #endif
 #endif
 
 /** @brief 1 = opaque fills, opaque copies and present's conversion go through the ESP32-P4's PPA.
  *         Needs the ARGB8888 canonical format; 0 = the CPU does everything. */
-#ifndef ER_LCD_PPA
-#define ER_LCD_PPA 0
+#ifndef ER_BACKEND_PPA
+#define ER_BACKEND_PPA 0
 #endif
-#if ER_LCD_PPA && !ER_LCD_FB_RGB565 && CONFIG_SOC_PPA_SUPPORTED
+#if ER_BACKEND_PPA && !ER_BACKEND_FB_RGB565 && CONFIG_SOC_PPA_SUPPORTED
 #define ER_LCD_PPA_ACTIVE 1
 #include "driver/ppa.h"
 #include "esp_cache.h"
@@ -112,8 +112,8 @@
 #endif
 
 /** @brief The PPA takes an operation of this many pixels or more; the CPU is quicker below it. */
-#ifndef ER_LCD_PPA_MIN_PIXELS
-#define ER_LCD_PPA_MIN_PIXELS 4096
+#ifndef ER_BACKEND_PPA_MIN_PIXELS
+#define ER_BACKEND_PPA_MIN_PIXELS 4096
 #endif
 
 /**
@@ -122,25 +122,25 @@
  *         present copy — the engine's multi-buffer damage replay keeps every panel buffer current.
  *         0 = always use the canonical-framebuffer path.
  */
-#ifndef ER_LCD_DIRECT
-#define ER_LCD_DIRECT 1
+#ifndef ER_BACKEND_DIRECT
+#define ER_BACKEND_DIRECT 1
 #endif
 
 /**
  * @brief 1 = in direct mode, copy what the back framebuffer missed from the one flipped last
  *         (buffer_sync) instead of having the engine redraw it. 0 = the engine redraws it.
  */
-#ifndef ER_LCD_BUFFER_SYNC
-#define ER_LCD_BUFFER_SYNC 1
+#ifndef ER_BACKEND_BUFFER_SYNC
+#define ER_BACKEND_BUFFER_SYNC 1
 #endif
 
 /** @brief 1 = use the ESP32-S3 PIE 128-bit SIMD blend routines (8 px/iteration) for the hot
  *         source-over paths, verified against the scalar reference by a self-test at init.
  *         Requires the RGB565 canonical format; 0 = always use the scalar C loops. */
-#ifndef ER_LCD_PIE
-#define ER_LCD_PIE 1
+#ifndef ER_BACKEND_PIE
+#define ER_BACKEND_PIE 1
 #endif
-#if ER_LCD_PIE && ER_LCD_FB_RGB565 && defined(CONFIG_IDF_TARGET_ESP32S3)
+#if ER_BACKEND_PIE && ER_BACKEND_FB_RGB565 && defined(CONFIG_IDF_TARGET_ESP32S3)
 #define ER_LCD_PIE_ACTIVE 1
 #include "pie_blend.h"
 #else
@@ -150,8 +150,8 @@
 /** @brief 1 = 2x2 ordered dithering in the SIMD blend paths (default): the RGB565 quantization
  *         error becomes a fine, spatially stable checkerboard instead of a frame-to-frame
  *         shimmer on animated fades. 0 = uniform round-to-nearest. PIE paths only. */
-#ifndef ER_LCD_DITHER
-#define ER_LCD_DITHER 1
+#ifndef ER_BACKEND_DITHER
+#define ER_BACKEND_DITHER 1
 #endif
 
 /** @brief Full scale of an 8-bit color channel. */
@@ -185,7 +185,7 @@
  - Pixel-format abstraction (canonical framebuffer)
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#if ER_LCD_FB_RGB565
+#if ER_BACKEND_FB_RGB565
 
 typedef uint16_t fbpx_t; /**< Canonical framebuffer pixel: RGB565. */
 
@@ -283,7 +283,7 @@ static inline void fb_to_panel_row(uint8_t* destination, const fbpx_t* source, i
 
 #define FB_CLEAR_PX ((fbpx_t)ARGB_OPAQUE_ALPHA) /* opaque black */
 
-#endif /* ER_LCD_FB_RGB565 */
+#endif /* ER_BACKEND_FB_RGB565 */
 
 /*----------------------------------------------------------------------------------------------------------------------
  - State
@@ -308,7 +308,7 @@ typedef struct
     int panel_height; /**< Panel height as it scans. */
     fbpx_t*
         framebuffer; /**< Composite target: the canonical framebuffer, or (direct mode) the back panel framebuffer. */
-#if !ER_LCD_FB_RGB565
+#if !ER_BACKEND_FB_RGB565
     uint8_t* shadow; /**< Rotated only: logical-shape copy of the canonical framebuffer in the panel's format, what
                           er_rotate_copy() reads. */
 #endif
@@ -744,7 +744,7 @@ static bool ppa_whole_lines(const PpaPicture* picture, int x, int width, int hei
     const int line_bytes = (int)s_ppa.line_bytes;
     const int row_bytes = picture->width * picture->bytes_per_pixel;
     /* Every row has to start on a cache line. */
-    if (width * height < ER_LCD_PPA_MIN_PIXELS || ((uintptr_t)picture->pixels % (uintptr_t)line_bytes) != 0U
+    if (width * height < ER_BACKEND_PPA_MIN_PIXELS || ((uintptr_t)picture->pixels % (uintptr_t)line_bytes) != 0U
         || (row_bytes % line_bytes) != 0)
     {
         return false;
@@ -761,7 +761,7 @@ static bool ppa_whole_lines(const PpaPicture* picture, int x, int width, int hei
     const int step = line_bytes / shared;
     const int start = ((x + step - 1) / step) * step;
     const int end = ((x + width) / step) * step;
-    if (end <= start || (end - start) * height < ER_LCD_PPA_MIN_PIXELS)
+    if (end <= start || (end - start) * height < ER_BACKEND_PPA_MIN_PIXELS)
     {
         return false;
     }
@@ -962,7 +962,7 @@ static void* allocate_psram(size_t bytes)
 #endif
 }
 
-#if !ER_LCD_FB_RGB565
+#if !ER_BACKEND_FB_RGB565
 
 /** @brief Converts columns of the canonical framebuffer into a logical-shape buffer in the panel's format, on the CPU.
  */
@@ -1005,7 +1005,7 @@ static void convert_region(uint8_t* destination, const ERRect* region)
     convert_columns(destination, region->x, region->y, region->width, region->height);
 }
 
-#endif /* !ER_LCD_FB_RGB565 */
+#endif /* !ER_BACKEND_FB_RGB565 */
 
 /**
  * @brief Copies what a panel framebuffer missed from the one flipped last (copy path, page flips).
@@ -1045,7 +1045,7 @@ static void present_region(uint8_t* destination, const ERRect* region, ERRect* b
     const int pixel_bytes = s_lcd.panel_bytes_per_pixel;
     ERRect panel_rect = *region;
     er_display_rect_to_panel(&panel_rect);
-#if ER_LCD_FB_RGB565
+#if ER_BACKEND_FB_RGB565
     const uint8_t* source = (const uint8_t*)s_lcd.framebuffer;
 #else
     if (!s_lcd.rotated)
@@ -1326,7 +1326,7 @@ static void copy_fmt_columns(const void* source,
             const uint16_t* source_row =
                 (const uint16_t*)((const uint8_t*)source + (size_t)(skip_y + row) * source_stride_bytes) + skip_x;
             fbpx_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
-#if ER_LCD_FB_RGB565
+#if ER_BACKEND_FB_RGB565
             memcpy(destination_row, source_row, (size_t)width * sizeof(fbpx_t));
 #else
             for (int column = 0; column < width; column++)
@@ -1437,7 +1437,7 @@ blend_cb(const void* source, int source_stride_bytes, uint8_t alpha, int x, int 
             const int group_count = width / ER_PIE_LANES;
             /* Dither phase = (x + y) parity of the row's first pixel, so the checkerboard is
              * anchored to screen coordinates (spatially stable across frames and regions). */
-            const int dither_phase = ER_LCD_DITHER ? ((x + y + row) & 1) : ER_PIE_DITHER_UNIFORM;
+            const int dither_phase = ER_BACKEND_DITHER ? ((x + y + row) & 1) : ER_PIE_DITHER_UNIFORM;
             er_pie_blend_row_565(stage, simd_source, group_count, (uint8_t)global_alpha, dither_phase);
 
             for (int column = group_count * ER_PIE_LANES; column < width; column++)
@@ -1831,7 +1831,7 @@ static esp_err_t register_frame_callback(void)
  */
 static bool ensure_shadow(int width, int height)
 {
-#if ER_LCD_FB_RGB565
+#if ER_BACKEND_FB_RGB565
     (void)width;
     (void)height;
     return true;
@@ -1899,9 +1899,9 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
         ESP_LOGE(TAG, "unknown panel pixel format %d", (int)panel_format);
         return false;
     }
-    if (ER_LCD_FB_RGB565 && panel_format != ER_LCD_PIXEL_RGB565)
+    if (ER_BACKEND_FB_RGB565 && panel_format != ER_LCD_PIXEL_RGB565)
     {
-        ESP_LOGE(TAG, "an RGB888 panel needs the ARGB8888 canonical framebuffer: build with ER_LCD_FB_RGB565=0");
+        ESP_LOGE(TAG, "an RGB888 panel needs the ARGB8888 canonical framebuffer: build with ER_BACKEND_FB_RGB565=0");
         return false;
     }
     const ERDisplayRotation rotation = er_get_display_rotation();
@@ -1987,7 +1987,7 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
      * the panel format (RGB565), an identity rotation (blits land at panel coordinates), and two or
      * more panel framebuffers. The engine's multi-buffer damage replay brings each one up to date, so
      * no canonical framebuffer is required at all. */
-    s_lcd.direct = (ER_LCD_DIRECT != 0) && (ER_LCD_FB_RGB565 != 0) && panel_format == ER_LCD_PIXEL_RGB565
+    s_lcd.direct = (ER_BACKEND_DIRECT != 0) && (ER_BACKEND_FB_RGB565 != 0) && panel_format == ER_LCD_PIXEL_RGB565
                    && rotation == ER_ROTATION_0 && s_lcd.panel_framebuffer_count > 1;
 
 #if ER_LCD_PPA_ACTIVE
@@ -2036,7 +2036,7 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
     backend.blend_rect = blend_cb;
     backend.wait = NULL;
     backend.frame_ready = NULL; /* engine doesn't auto-present; the host calls er_esp32_lcd_present() */
-    backend.buffer_sync = (s_lcd.direct && ER_LCD_BUFFER_SYNC) ? buffer_sync_cb : NULL;
+    backend.buffer_sync = (s_lcd.direct && ER_BACKEND_BUFFER_SYNC) ? buffer_sync_cb : NULL;
     s_lcd.synced = (ERRect){0, 0, 0, 0};
     backend.context = NULL;
     embedded_renderer_set_backend(&backend);
@@ -2067,9 +2067,9 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
              (int)rotation,
              s_lcd.panel_framebuffer_count,
              s_lcd.direct ? "DIRECT to panel fbs," : "canonical fb",
-             s_lcd.direct       ? "no canonical fb"
-             : ER_LCD_FB_RGB565 ? "RGB565"
-                                : "ARGB8888");
+             s_lcd.direct           ? "no canonical fb"
+             : ER_BACKEND_FB_RGB565 ? "RGB565"
+                                    : "ARGB8888");
     return true;
 }
 

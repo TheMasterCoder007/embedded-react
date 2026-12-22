@@ -284,8 +284,8 @@ static int matches_full_repaint(const char* label)
 /** @brief True when the reported damage covers @p (x,y) — what a partial-update host would flush. */
 static int reported_covers(int x, int y)
 {
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
         if (x >= rects[rect_index].x && y >= rects[rect_index].y && x < rects[rect_index].x + rects[rect_index].width
             && y < rects[rect_index].y + rects[rect_index].height)

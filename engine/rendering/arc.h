@@ -31,8 +31,8 @@
 #endif
 
 /** @brief Largest radius (px) the row-span cache serves; larger circles fall back to a per-row sqrt. */
-#ifndef ERUI_ARC_MAX_RADIUS
-#define ERUI_ARC_MAX_RADIUS 255
+#ifndef ERUI_MAX_ARC_RADIUS
+#define ERUI_MAX_ARC_RADIUS 255
 #endif
 
 /*----------------------------------------------------------------------------------------------------------------------

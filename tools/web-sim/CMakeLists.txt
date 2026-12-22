@@ -51,8 +51,8 @@ set(ERUI_FADE_CACHE_HEIGHT "1024"    CACHE STRING "" FORCE)  # composited-subtre
 
 # Vector pools past the profile's so imported SVGs (which can have many shapes) render in the browser
 # preview without truncating — the desktop-class faithful preview. Tune the per-board caps separately.
-set(ERUI_VECTOR_PAINTS_MAX    "1024" CACHE STRING "" FORCE)  # a designer dial face is ~100 shapes = ~700 paints
-set(ERUI_VECTOR_GRADIENTS_MAX "256"  CACHE STRING "" FORCE)  # gradient entries per node (linear/radial/conic)
+set(ERUI_MAX_VECTOR_PAINTS    "1024" CACHE STRING "" FORCE)  # a designer dial face is ~100 shapes = ~700 paints
+set(ERUI_MAX_VECTOR_GRADIENTS "256"  CACHE STRING "" FORCE)  # gradient entries per node (linear/radial/conic)
 set(ERUI_VECTOR_GRAD_LUT      "1024" CACHE STRING "" FORCE)  # gradient colour-LUT entries (smoother ramps)
 
 set(ER_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
@@ -74,9 +74,9 @@ add_subdirectory(${ER_ROOT}/bridges/quickjs ${CMAKE_CURRENT_BINARY_DIR}/bridges/
 # pools by themselves; timers and its copy of the vector op-tape are set here.
 target_compile_definitions(er-bridge-quickjs PRIVATE
         ER_BRIDGE_MAX_TIMERS=256
-        VEC_BRIDGE_MAX_OPS=8192               # >= ERUI_VECTOR_TAPE_MAX
-        VEC_BRIDGE_MAX_PAINTS=1024            # >= ERUI_VECTOR_PAINTS_MAX
-        VEC_BRIDGE_MAX_GRADS=${ERUI_VECTOR_GRADIENTS_MAX})
+        VEC_BRIDGE_MAX_OPS=8192               # >= ERUI_MAX_VECTOR_TAPE
+        VEC_BRIDGE_MAX_PAINTS=1024            # >= ERUI_MAX_VECTOR_PAINTS
+        VEC_BRIDGE_MAX_GRADS=${ERUI_MAX_VECTOR_GRADIENTS})
 # The wasm module: software compositor + web present layer/ABI, linked against the bridge. The target is
 # named `websim` (the engine library already owns the `embedded-react` target name) but emits
 # embedded-react.{js,wasm} via OUTPUT_NAME.

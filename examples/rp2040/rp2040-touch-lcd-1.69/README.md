@@ -34,7 +34,7 @@ npx embedded-react flash --board rp2040-touch-lcd-1.69
 npx embedded-react pack --board rp2040-touch-lcd-1.69
 ```
 
-To send a package on every save instead, build the firmware with `-DER_HOTRELOAD=1` and run
+To send a package on every save instead, build the firmware with `-DER_BOARD_HOTRELOAD=1` and run
 `npx embedded-react dev --device PORT --aot`.
 
 ## How it is put together

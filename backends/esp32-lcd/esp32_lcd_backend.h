@@ -41,7 +41,7 @@ extern "C"
      * Board-agnostic: it keeps a persistent "canonical" framebuffer in PSRAM that the engine's
      * fill/copy/blend composite into, and on each frame flushes the changed (dirty) region to the
      * supplied esp_lcd panel via esp_lcd_panel_draw_bitmap. The canonical framebuffer's pixel format
-     * is selectable with ER_LCD_FB_RGB565 (default 1, 0 on the ESP32-P4): RGB565 makes present a plain
+     * is selectable with ER_BACKEND_FB_RGB565 (default 1, 0 on the ESP32-P4): RGB565 makes present a plain
      * 565→565 copy (no per-frame conversion, half the bandwidth/footprint) and needs an RGB565 panel;
      * ARGB8888 (0) keeps a full-precision buffer and converts to the panel's format at present. The
      * caller owns the panel (init it first — pins, timings, reset, backlight) and must keep it alive
@@ -105,7 +105,7 @@ extern "C"
     bool er_esp32_lcd_pie_enabled(void);
 
     /**
-     * @brief Returns true when any drawing goes through the ESP32-P4's PPA (built with ER_LCD_PPA=1, an
+     * @brief Returns true when any drawing goes through the ESP32-P4's PPA (built with ER_BACKEND_PPA=1, an
      *        ARGB8888 canonical framebuffer, and at least one operation passed the init-time self-test).
      */
     bool er_esp32_lcd_ppa_enabled(void);

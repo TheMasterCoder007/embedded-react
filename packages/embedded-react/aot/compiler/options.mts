@@ -158,8 +158,8 @@ function wholeInRange(
  *                                                  engine's ER_TEXT_MAX_SPANS.
  *   maxTimers     ER_AOT_MAX_TIMERS       8        Timers that run at once. Sizes the package's timer
  *                                                  table.
- *   maxVectorTape ER_AOT_VECTOR_TAPE_MAX  1024     Tape values one <Svg> holds. Must match the engine's
- *                                                  ERUI_VECTOR_TAPE_MAX.
+ *   maxVectorTape ER_AOT_MAX_VECTOR_TAPE  1024     Tape values one <Svg> holds. Must match the engine's
+ *                                                  ERUI_MAX_VECTOR_TAPE.
  *   maxValueBindings ER_AOT_MAX_VALUE_BINDINGS 4   Node properties one animated value drives at once. Must
  *                                                  match the engine's ERUI_MAX_VALUE_BINDINGS.
  *   maxImports    ER_AOT_MAX_IMPORTS      32       Native methods the package may import. Must be no more
@@ -243,7 +243,7 @@ export function resolveOptions(options: CompileOptions): ResolvedOptions {
       maxVectorTape: fromOption(
         options.maxVectorTape,
         'maxVectorTape',
-        'ER_AOT_VECTOR_TAPE_MAX',
+        'ER_AOT_MAX_VECTOR_TAPE',
         DEFAULT_VECTOR_TAPE,
         MAX_VECTOR_TAPE,
       ),

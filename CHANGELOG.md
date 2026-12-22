@@ -20,6 +20,19 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Changed
 
+- Build flags follow one naming scheme, with no aliases for the old names: `ERUI_` for the engine, `ERB_` for the Flow B
+  runtime, `ER_BACKEND_` for backends, `ER_BRIDGE_` for the QuickJS bridge, `ER_BOARD_` for the examples and `ER_AOT_`
+  for the compiler. A size limit starts with `MAX_`, and every firmware flag is a CMake option. The renamed flags:
+  - `ER_DAMAGE_RECTS_MAX` is `ERUI_MAX_DAMAGE_RECTS`, `ER_DISPLAY_BUFFERS_MAX` is `ERUI_MAX_DISPLAY_BUFFERS`, and
+    `ER_PERF_OVERLAY`, `ER_PERF_STATS`, `ER_FAULT_STACK_WORDS` and `ER_CORTEX_M_FAULT_STACK_BYTES` take `ERUI_`.
+  - `ERUI_VECTOR_PAINTS_MAX`, `_GRADIENTS_MAX` and `_TAPE_MAX` are `ERUI_MAX_VECTOR_PAINTS`, `_GRADIENTS` and `_TAPE`;
+    `ERUI_VECTOR_MAX_POINTS`, `_SUBPATHS`, `_EDGES` and `_ROW` are `ERUI_MAX_VECTOR_POINTS` and so on;
+    `ERUI_IMAGE_REGISTRY_MAX` is `ERUI_MAX_IMAGE_REGISTRY` and `ERUI_ARC_MAX_RADIUS` is `ERUI_MAX_ARC_RADIUS`.
+  - `ER_LCD_*`, `ER_SPI_LCD_*` and `ER_DSI_*` are `ER_BACKEND_*`: `ER_LCD_DITHER` is `ER_BACKEND_DITHER`.
+  - `ER_AOT_VECTOR_TAPE_MAX` is `ER_AOT_MAX_VECTOR_TAPE`, and `ER_RUNTIME_TESTS` is `ERB_TESTS`.
+  - In the examples, `ER_HOTRELOAD` is `ER_BOARD_HOTRELOAD`, `ER_PERF_DETAIL` is `ER_BOARD_PERF_DETAIL`,
+    `ER_DISPLAY_ROTATION` is `ER_BOARD_ROTATION`, and `ERB_ARENA_BYTES` and `ERB_FONT_COUNT` are `ER_BOARD_ARENA_BYTES`
+    and `ER_BOARD_FONT_COUNT`.
 - The ESP32-P4 example's package slots grow from 4 MB to 13.9 MB each. Flash the whole firmware again to use them.
 - Firmware has the built-in font at 16 px only, unless its build turns on more sizes. Text at another size draws at the
   nearest one built.

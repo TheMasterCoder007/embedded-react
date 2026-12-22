@@ -234,8 +234,8 @@ static int check_corner_isolation(void)
     frame();
 
     /* The reported repaint: exactly two disjoint rects, one per corner. */
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     printf("corner recolour: %d dirty rects\n", rect_count);
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
         printf("  rect[%d] = (%d,%d %dx%d)\n",
@@ -449,16 +449,16 @@ static int check_scattered_grid(void)
     touched_reset();
     frame();
 
-    /* ER_DAMAGE_RECTS_MAX is a build-time budget that constrained targets legitimately lower (the CYD
+    /* ERUI_MAX_DAMAGE_RECTS is a build-time budget that constrained targets legitimately lower (the CYD
      * and RP2040 examples pin it to 4). Below one rect per cell the engine is SUPPOSED to saturate and
      * merge, so only the tightness claims are gated on a full budget — every correctness check below
      * (coverage, containment, full-repaint equivalence) runs at any budget. */
     const int cells = GRID_ROWS * GRID_COLUMNS;
-    const bool full_budget = (ER_DAMAGE_RECTS_MAX >= cells);
+    const bool full_budget = (ERUI_MAX_DAMAGE_RECTS >= cells);
 
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
-    printf("scattered grid: %d dirty rects for %d cells (budget %d)\n", rect_count, cells, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
+    printf("scattered grid: %d dirty rects for %d cells (budget %d)\n", rect_count, cells, ERUI_MAX_DAMAGE_RECTS);
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
         printf("  rect[%d] = (%d,%d %dx%d)\n",
                rect_index,
@@ -471,7 +471,7 @@ static int check_scattered_grid(void)
         if (rect_count != cells)
             return fail("the scattered grid did not report one rect per cell");
     }
-    else if (rect_count < 1 || rect_count > ER_DAMAGE_RECTS_MAX)
+    else if (rect_count < 1 || rect_count > ERUI_MAX_DAMAGE_RECTS)
     {
         /* Saturated: merging is expected, but never past the budget and never down to nothing. */
         return fail("the saturated grid reported a rect count outside the configured budget");

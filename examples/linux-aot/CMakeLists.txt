@@ -29,8 +29,8 @@ set(ERUI_TRANSFORMS      "FULL" CACHE STRING "" FORCE)
 set(ERUI_PROFILE      "DESKTOP" CACHE STRING "" FORCE)
 # A Flow B package with more paints than the firmware allows fails to load, so take a baked <Svg source>
 # with many shapes. Gradients stay at 8 so a vector node's storage stays under 64 KB.
-set(ERUI_VECTOR_PAINTS_MAX    "1024" CACHE STRING "" FORCE)
-set(ERUI_VECTOR_GRADIENTS_MAX "8"    CACHE STRING "" FORCE)
+set(ERUI_MAX_VECTOR_PAINTS    "1024" CACHE STRING "" FORCE)
+set(ERUI_MAX_VECTOR_GRADIENTS "8"    CACHE STRING "" FORCE)
 
 # Every size of the built-in font.
 foreach (size RANGE 8 48 2)
@@ -40,7 +40,7 @@ endforeach ()
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../engine       ${CMAKE_CURRENT_BINARY_DIR}/engine)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../backends/sdl ${CMAKE_CURRENT_BINARY_DIR}/backends/sdl)
 
-set(ER_RUNTIME_TESTS OFF CACHE BOOL "" FORCE)
+set(ERB_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../runtime ${CMAKE_CURRENT_BINARY_DIR}/runtime)
 
 # The package is read at run time, so changing the app needs no rebuild.

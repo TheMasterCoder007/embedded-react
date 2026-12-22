@@ -66,7 +66,7 @@
  * bracket by hand — so the macro renames the body and puts a timed shim in front of it. With the
  * instrumentation compiled out it expands to the plain signature and nothing is generated at all.
  */
-#if ER_PERF_STATS
+#if ERUI_PERF_STATS
 #define ER_BRIDGE_MARSHAL_FN(name)                                                                                     \
     static JSValue name##_body(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);                   \
     static JSValue name(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)                           \
@@ -3262,7 +3262,7 @@ static JSValue js_run_pump_body(JSContext* ctx, JSValueConst this_val, int argc,
  - Functions: Private — NativeUI methods
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#if ER_PERF_STATS
+#if ERUI_PERF_STATS
 /*
  * Splitting the JS phase into "the callback" and "React's render" cannot be done from C: the render
  * runs whenever React decides to flush, which is not reliably the batcher call this code can see
@@ -4168,19 +4168,19 @@ static JSValue js_keyboard_frame(JSContext* ctx, JSValueConst this_val, int argc
  * (e.g. to stage a large imported SVG on a build whose engine caps were raised separately); the asserts hold
  * the "at least the engine's" rule either way. */
 #ifndef VEC_BRIDGE_MAX_OPS
-#define VEC_BRIDGE_MAX_OPS ERUI_VECTOR_TAPE_MAX
+#define VEC_BRIDGE_MAX_OPS ERUI_MAX_VECTOR_TAPE
 #endif
 #ifndef VEC_BRIDGE_MAX_PAINTS
-#define VEC_BRIDGE_MAX_PAINTS ERUI_VECTOR_PAINTS_MAX
+#define VEC_BRIDGE_MAX_PAINTS ERUI_MAX_VECTOR_PAINTS
 #endif
 #ifndef VEC_BRIDGE_MAX_GRADS
-#define VEC_BRIDGE_MAX_GRADS ERUI_VECTOR_GRADIENTS_MAX
+#define VEC_BRIDGE_MAX_GRADS ERUI_MAX_VECTOR_GRADIENTS
 #endif
-_Static_assert(VEC_BRIDGE_MAX_OPS >= ERUI_VECTOR_TAPE_MAX, "VEC_BRIDGE_MAX_OPS must be >= ERUI_VECTOR_TAPE_MAX");
-_Static_assert(VEC_BRIDGE_MAX_PAINTS >= ERUI_VECTOR_PAINTS_MAX,
-               "VEC_BRIDGE_MAX_PAINTS must be >= ERUI_VECTOR_PAINTS_MAX");
-_Static_assert(VEC_BRIDGE_MAX_GRADS >= ERUI_VECTOR_GRADIENTS_MAX,
-               "VEC_BRIDGE_MAX_GRADS must be >= ERUI_VECTOR_GRADIENTS_MAX");
+_Static_assert(VEC_BRIDGE_MAX_OPS >= ERUI_MAX_VECTOR_TAPE, "VEC_BRIDGE_MAX_OPS must be >= ERUI_MAX_VECTOR_TAPE");
+_Static_assert(VEC_BRIDGE_MAX_PAINTS >= ERUI_MAX_VECTOR_PAINTS,
+               "VEC_BRIDGE_MAX_PAINTS must be >= ERUI_MAX_VECTOR_PAINTS");
+_Static_assert(VEC_BRIDGE_MAX_GRADS >= ERUI_MAX_VECTOR_GRADIENTS,
+               "VEC_BRIDGE_MAX_GRADS must be >= ERUI_MAX_VECTOR_GRADIENTS");
 /* JS paint record (kept in sync with svg-ops.mts PAINT_STRIDE): the 7 base fields + fill_gradient + stroke_gradient. */
 #define VEC_PAINT_FILL 0
 #define VEC_PAINT_STROKE 1
@@ -5567,7 +5567,7 @@ void er_bridge_install(JSContext* ctx)
     JS_SetPropertyStr(ctx, native_ui, "scrollTo", JS_NewCFunction(ctx, js_scroll_to, "scrollTo", 4));
     JS_SetPropertyStr(ctx, native_ui, "commit", JS_NewCFunction(ctx, js_commit, "commit", 0));
     JS_SetPropertyStr(ctx, native_ui, "setBatcher", JS_NewCFunction(ctx, js_set_batcher, "setBatcher", 1));
-#if ER_PERF_STATS
+#if ERUI_PERF_STATS
     JS_SetPropertyStr(
         ctx, native_ui, "perfCallbackBegin", JS_NewCFunction(ctx, js_perf_callback_begin, "perfCallbackBegin", 0));
     JS_SetPropertyStr(

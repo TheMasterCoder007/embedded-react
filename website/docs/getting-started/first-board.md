@@ -68,7 +68,7 @@ npx embedded-react flash --board esp32-s3 --port PORT
 `app running from slot a`. From now on, repeat only step 2.
 
 :::info[Hot reload on the device]
-Firmware built with `-DER_HOTRELOAD=1` accepts live updates over USB: `npm run dev:device`
+Firmware built with `-DER_BOARD_HOTRELOAD=1` accepts live updates over USB: `npm run dev:device`
 re-packs and streams your app on every save. It is a development-only option, off by default. See
 [Hot reload](../guides/hot-reload.md).
 :::

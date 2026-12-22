@@ -22,7 +22,7 @@
  * a linker fragment mapping vector_store.o's .bss to external RAM — while vector.o's hot scratch stays in
  * fast internal RAM. On a target without that mapping it simply links alongside the rest of the engine.
  *
- * Footprint: ERUI_MAX_VECTOR_NODES × (ERUI_VECTOR_TAPE_MAX × 4 + ERUI_VECTOR_PAINTS_MAX × sizeof(paint)).
+ * Footprint: ERUI_MAX_VECTOR_NODES × (ERUI_MAX_VECTOR_TAPE × 4 + ERUI_MAX_VECTOR_PAINTS × sizeof(paint)).
  * With the pool in PSRAM, ERUI_MAX_VECTOR_NODES can be raised well past the internal-RAM-bound default.
  */
 
@@ -38,7 +38,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /* ERUI_MAX_VECTOR_NODES is in vector.h, since the edge cache sizes by it too.
- * ERUI_VECTOR_TAPE_MAX / _PAINTS_MAX / _GRADS_MAX are declared in er_scene.h (via vector.h): callers
+ * ERUI_MAX_VECTOR_TAPE / _PAINTS_MAX / _GRADS_MAX are declared in er_scene.h (via vector.h): callers
  * marshal into them, so they are published rather than private to this pool. */
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -48,13 +48,13 @@
 typedef struct
 {
     bool used;
-    float ops[ERUI_VECTOR_TAPE_MAX];
+    float ops[ERUI_MAX_VECTOR_TAPE];
     int op_count;
-    ERVectorPaint paints[ERUI_VECTOR_PAINTS_MAX];
+    ERVectorPaint paints[ERUI_MAX_VECTOR_PAINTS];
     int paint_count;
 #if ERUI_GRADIENT
     ERVectorGradient
-        gradients[ERUI_VECTOR_GRADIENTS_MAX]; /**< Gradient table; a paint's fill_gradient indexes it (1-based). */
+        gradients[ERUI_MAX_VECTOR_GRADIENTS]; /**< Gradient table; a paint's fill_gradient indexes it (1-based). */
     int gradient_count;
 #endif
 } VecSlot;
@@ -115,26 +115,26 @@ int er_vector_store(int slot,
 
     VecSlot* stored = &s_slots[slot];
     stored->used = true;
-    if (op_count > ERUI_VECTOR_TAPE_MAX)
-        ERUI_VECTOR_WARN_ONCE("ERUI_VECTOR_TAPE_MAX", ERUI_VECTOR_TAPE_MAX);
-    int stored_op_count = (op_count < 0) ? 0 : (op_count > ERUI_VECTOR_TAPE_MAX ? ERUI_VECTOR_TAPE_MAX : op_count);
+    if (op_count > ERUI_MAX_VECTOR_TAPE)
+        ERUI_VECTOR_WARN_ONCE("ERUI_MAX_VECTOR_TAPE", ERUI_MAX_VECTOR_TAPE);
+    int stored_op_count = (op_count < 0) ? 0 : (op_count > ERUI_MAX_VECTOR_TAPE ? ERUI_MAX_VECTOR_TAPE : op_count);
     if (ops && stored_op_count > 0)
         memcpy(stored->ops, ops, (size_t)stored_op_count * sizeof(float));
     stored->op_count = stored_op_count;
-    if (paint_count > ERUI_VECTOR_PAINTS_MAX)
-        ERUI_VECTOR_WARN_ONCE("ERUI_VECTOR_PAINTS_MAX", ERUI_VECTOR_PAINTS_MAX);
+    if (paint_count > ERUI_MAX_VECTOR_PAINTS)
+        ERUI_VECTOR_WARN_ONCE("ERUI_MAX_VECTOR_PAINTS", ERUI_MAX_VECTOR_PAINTS);
     int stored_paint_count =
-        (paint_count < 0) ? 0 : (paint_count > ERUI_VECTOR_PAINTS_MAX ? ERUI_VECTOR_PAINTS_MAX : paint_count);
+        (paint_count < 0) ? 0 : (paint_count > ERUI_MAX_VECTOR_PAINTS ? ERUI_MAX_VECTOR_PAINTS : paint_count);
     if (paints && stored_paint_count > 0)
         memcpy(stored->paints, paints, (size_t)stored_paint_count * sizeof(ERVectorPaint));
     stored->paint_count = stored_paint_count;
 #if ERUI_GRADIENT
-    if (gradient_count > ERUI_VECTOR_GRADIENTS_MAX)
-        ERUI_VECTOR_WARN_ONCE("ERUI_VECTOR_GRADIENTS_MAX", ERUI_VECTOR_GRADIENTS_MAX);
+    if (gradient_count > ERUI_MAX_VECTOR_GRADIENTS)
+        ERUI_VECTOR_WARN_ONCE("ERUI_MAX_VECTOR_GRADIENTS", ERUI_MAX_VECTOR_GRADIENTS);
     int stored_gradient_count =
         (gradient_count < 0)
             ? 0
-            : (gradient_count > ERUI_VECTOR_GRADIENTS_MAX ? ERUI_VECTOR_GRADIENTS_MAX : gradient_count);
+            : (gradient_count > ERUI_MAX_VECTOR_GRADIENTS ? ERUI_MAX_VECTOR_GRADIENTS : gradient_count);
     if (gradients && stored_gradient_count > 0)
         memcpy(stored->gradients, gradients, (size_t)stored_gradient_count * sizeof(ERVectorGradient));
     stored->gradient_count = stored_gradient_count;

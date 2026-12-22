@@ -113,7 +113,7 @@ static bool frame_blank(void)
  - Tapes
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#define TAPE_MAX ERUI_VECTOR_TAPE_MAX
+#define TAPE_MAX ERUI_MAX_VECTOR_TAPE
 
 static float s_tape[TAPE_MAX];
 static int s_tape_count;

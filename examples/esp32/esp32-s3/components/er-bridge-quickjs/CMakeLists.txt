@@ -48,10 +48,10 @@ idf_component_register(
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error)
 
 # The bridge marks the JS phase's own split (dispatch / reconcile / marshalling / commit, er_perf.h),
-# and those marks compile out unless ER_PERF_STATS reaches THIS component too — the engine component
-# sets it only on itself. Same ER_PERF_DETAIL switch, so `idf.py -DER_PERF_DETAIL=1` lights up the
+# and those marks compile out unless ERUI_PERF_STATS reaches THIS component too — the engine component
+# sets it only on itself. Same ER_BOARD_PERF_DETAIL switch, so `idf.py -DER_BOARD_PERF_DETAIL=1` lights up the
 # whole frame split at once and the default build carries none of it.
-if(NOT DEFINED ER_PERF_DETAIL)
-    set(ER_PERF_DETAIL 0)
+if(NOT DEFINED ER_BOARD_PERF_DETAIL)
+    set(ER_BOARD_PERF_DETAIL 0)
 endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PERF_STATS=${ER_PERF_DETAIL})
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ERUI_PERF_STATS=${ER_BOARD_PERF_DETAIL})
