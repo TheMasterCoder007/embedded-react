@@ -209,6 +209,8 @@ extern "C"
      *
      * A no-op in builds with ERUI_RENDER_WORKERS == 1 (the default): the renderer then always
      * runs single-core, exactly as if this function were never called.
+     *
+     * @warning Experimental.
      */
     void er_set_workers(const ERWorkers* workers);
 
@@ -217,6 +219,8 @@ extern "C"
      *
      * Called by the HOST from worker k's thread in response to a dispatch(k) — never by
      * application code directly, and never for worker 0.
+     *
+     * @warning Experimental.
      */
     void er_render_worker_execute(int worker);
 

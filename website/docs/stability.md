@@ -28,11 +28,15 @@ Breaking means a firmware or an app that built and ran on one release of a major
 differently, on a later release of that major. Behavior that goes against these docs is a bug, and fixing it is
 not a breaking change.
 
+The C API is frozen as source. A firmware compiles the engine, the runtime, and its own code against one release's
+headers, so a struct may grow in a minor release. Linking a library built from one release against the headers of
+another is not supported.
+
 ## What is not covered
 
 These can change in any release:
 
-- **Internal headers and sources.** Anything in `engine/src`, `runtime/erb_internal.h`, `runtime/erb_format.h`,
+- **Internal headers and sources.** Everything in `engine/` outside `engine/include`, `runtime/erb_internal.h`, `runtime/erb_format.h`,
   `runtime/erb_props.h`, `runtime/er_assets_internal.h`, the bridge's `native_ui_bridge.h` and `er_js_alloc.h`, and a
   file under `packages/embedded-react` that the package doesn't export. The layout of a struct in a public header,
   beyond its documented fields.
@@ -71,8 +75,8 @@ together.
 
 **A minor release** (1.x.0) adds things and breaks nothing that is frozen. It may:
 
-- Add a function, a type, a constant, or a field at the end of a struct the engine fills in or reads through
-  `er_props_default()` or a zeroed initializer.
+- Add a function, a type or a constant, or a field to a struct that is set up through `er_props_default()` or a
+  zeroed initializer.
 - Add a component, a prop, a style property, a hook, or an export.
 - Widen the Flow B subset. Source the compiler refused may start to compile; that is the plan for the subset, and
   not a break. Code should not depend on something being refused.
@@ -88,8 +92,8 @@ listed in the changelog, and what it removes was deprecated in an earlier minor 
 
 ## Packages and firmware
 
-Firmware in the field keeps loading apps built after it shipped, and new firmware keeps loading the apps already
-out there. A package that can't run is refused with a reason on the screen and in the log. It is never run wrongly.
+The aim is that firmware in the field keeps loading apps built after it shipped, and new firmware keeps loading the
+apps already out there. The rules below say when that holds for each flow. A package that can't run is refused with a reason on the screen and in the log. It is never run wrongly.
 
 **Flow B.** A package carries its format version and its engine ABI level.
 
