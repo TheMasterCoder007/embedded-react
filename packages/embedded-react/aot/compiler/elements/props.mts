@@ -154,6 +154,7 @@ const TEXT_STYLE = [
   'fontWeight',
   'lineHeight',
   'letterSpacing',
+  'textAlign',
   'opacity',
 ];
 

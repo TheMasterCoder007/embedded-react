@@ -167,14 +167,13 @@ state. Any other key takes a constant or a ternary of constants. A whole style c
 
 The AOT compiler rejects a style key it cannot lower. Beyond the limits above, Flow B does not accept
 `aspectRatio`, `alignContent`, `overflow`, `pointerEvents`, `borderStyle`, the per-side
-border widths and colors, `fontStyle`, `textAlign` or
-`textDecorationLine`. `fontFamily` must be an imported font, or a ternary of them.
+border widths and colors, `fontStyle` or `textDecorationLine`. `fontFamily` must be an imported font, or a ternary of them.
 
 It also rejects a key the engine does not draw on that element, which Flow A ignores without a word.
 The layout keys, `transform` and `transformOrigin` work everywhere. `backgroundColor`, the borders and `opacity` work on
 `View`, `ScrollView`, `Pressable`, `TouchableOpacity` and `Modal`, and on `TextInput` without the
 per-corner radii. `backgroundImage` works on the first five. `borderRadius`, the per-corner radii and `opacity` work on `Image`. `color`,
-`fontSize`, `fontWeight`, `lineHeight`, `letterSpacing` and `opacity` work on `Text`;
+`fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`, `textAlign` and `opacity` work on `Text`;
 `TextInput` takes `color` and `fontSize`, and `ActivityIndicator` takes `color` as its tint. A nested
 `<Text>` span takes `color`, `fontSize`, `fontWeight` and `letterSpacing` only.
 

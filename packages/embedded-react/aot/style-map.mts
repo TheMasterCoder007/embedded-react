@@ -85,6 +85,13 @@ const POSITION: EnumTable = {
   absolute: 'ER_POSITION_ABSOLUTE',
 };
 const DISPLAY: EnumTable = {flex: 'ER_DISPLAY_FLEX', none: 'ER_DISPLAY_NONE'};
+// `auto` is left: the engine draws left to right only.
+const TEXT_ALIGN: EnumTable = {
+  auto: 'ER_TEXT_ALIGN_LEFT',
+  left: 'ER_TEXT_ALIGN_LEFT',
+  center: 'ER_TEXT_ALIGN_CENTER',
+  right: 'ER_TEXT_ALIGN_RIGHT',
+};
 
 /** Maps a JSX host tag to its ERNodeType enum, for the components the generic node emitter handles. */
 export const NODE_TYPES: Record<string, string> = {
@@ -138,7 +145,7 @@ const NUMBER_FIELDS: Record<string, string> = {
 
 /**
  * Enum style keys that can be state-driven: the value (a string literal or a ternary of them) lowers to the
- * matching ER_* constant via its table. Changing one in an update re-runs layout (props_hash covers it).
+ * matching ER_* constant via its table. Changing a layout one in an update re-runs layout (props_hash covers it).
  */
 const ENUM_FIELDS: Record<string, {field: string; table: EnumTable}> = {
   flexDirection: {field: 'flex_direction', table: FLEX_DIRECTION},
@@ -148,6 +155,7 @@ const ENUM_FIELDS: Record<string, {field: string; table: EnumTable}> = {
   justifyContent: {field: 'justify_content', table: JUSTIFY},
   position: {field: 'position', table: POSITION},
   display: {field: 'display', table: DISPLAY},
+  textAlign: {field: 'text_align', table: TEXT_ALIGN},
 };
 
 /**
@@ -679,6 +687,9 @@ const KEYS: Record<string, StyleLowering> = {
   ],
   letterSpacing: spacing => [
     {field: 'letter_spacing', value: dimension(spacing)},
+  ],
+  textAlign: alignment => [
+    {field: 'text_align', value: enumKey(TEXT_ALIGN, 'textAlign')(alignment)},
   ],
 };
 

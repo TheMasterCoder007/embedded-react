@@ -2255,6 +2255,21 @@ const SCENARIOS: Scenario[] = [
     taps: '100,32',
     flowA: true,
   },
+  // Text aligned each way, a centred paragraph and a Button's label.
+  {
+    name: 'text-align',
+    file: fixture('text-align'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // move, which sends the last line to the right
+  {
+    name: 'text-align-moved',
+    file: fixture('text-align'),
+    screen: PORTRAIT,
+    taps: '36,32',
+    flowA: true,
+  },
   // A spinner's angle moves with the clock, so two frames apart differ.
   {name: 'activity', file: fixture('activity'), screen: PORTRAIT},
   {

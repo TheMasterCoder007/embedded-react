@@ -39,14 +39,15 @@ import type {EmitOptions, Env, Scope, StateTable} from '../types.mts';
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
 
-// Button.mts's styles. Flow B has no textAlign, so the Pressable centres the label instead.
-const BUTTON_STYLE = {
-  backgroundColor: '#2196F3',
-  borderRadius: 2,
-  alignItems: 'center',
-};
+// Button.mts's styles.
+const BUTTON_STYLE = {backgroundColor: '#2196F3', borderRadius: 2};
 const BUTTON_DISABLED_STYLE = {backgroundColor: '#dfdfdf'};
-const TEXT_STYLE = {color: '#ffffff', padding: 8, fontWeight: '500'};
+const TEXT_STYLE = {
+  color: '#ffffff',
+  textAlign: 'center',
+  padding: 8,
+  fontWeight: '500',
+};
 const TEXT_DISABLED_STYLE = {color: '#a1a1a1'};
 
 /*----------------------------------------------------------------------------------------------------------------------
