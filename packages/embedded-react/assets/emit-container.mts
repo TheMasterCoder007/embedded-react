@@ -33,6 +33,8 @@
 //   section_count  u32
 //   sections[section_count]: type u32, len u32, bytes
 //     type 0 = alignment padding (zero bytes — carries no payload, skipped by loaders)
+//     type 7 = a signature over every byte from the tag to this section's header; last, and optional
+//              (signaturePayload and attachSignature, below)
 //     type 1 = QuickJS bytecode (the app — run last)
 //     type 2 = ERPK asset pack (registered before the app mounts)
 //     type 3 = QuickJS vendor bytecode (react + reconciler + lib — run FIRST, before the app). Optional;
@@ -45,8 +47,7 @@
 // itself starts on a 4-byte boundary — so the emitter inserts a type-0 padding section before the
 // asset pack whenever needed to 4-align the pack's first byte RELATIVE TO THE CONTAINER, and the host
 // must place the container at a 4-byte-aligned base address (linker scripts typically give 16; malloc
-// guarantees it). Loaders bounds-walk every section and dispatch only on types they know, so old
-// loaders skip the padding section untouched — no format version bump.
+// guarantees it). A loader refuses a container with a section type it doesn't know.
 
 /** A section's type and its bytes. */
 type Section = [type: number, data: Uint8Array];
@@ -208,6 +209,7 @@ export function emitContainer({
 export const SECTION_PROGRAM = 4;
 export const SECTION_DEBUG = 5;
 export const SECTION_ASSETS_REFERENCE = 6;
+export const SECTION_SIGNATURE = 7;
 
 const ASSETS_REFERENCE_BYTES = 8; // crc32 + bytes
 
@@ -310,4 +312,104 @@ export function emitPackageContainer({
   header.u32(FORMAT_VERSION);
   header.u32(crc32(bodyBytes));
   return {bytes: Buffer.concat([header.done(), bodyBytes]), sections: placed};
+}
+
+/**
+ * A container's body with no signature section, and how many sections that leaves.
+ *
+ * @throws When the bytes aren't a container, or its signature section isn't the last.
+ */
+function unsignedBody(container: Uint8Array): {
+  body: Buffer;
+  sectionCountOffset: number;
+  sectionCount: number;
+} {
+  const bytes = Buffer.from(container);
+  if (
+    bytes.length < HEADER_BYTES + TAG_LENGTH_BYTES + SECTION_COUNT_BYTES ||
+    bytes.toString('ascii', 0, 4) !== 'ERCF' ||
+    bytes.readUInt32LE(4) !== FORMAT_VERSION
+  )
+    throw new Error('not an ERCF container');
+  const sectionCountOffset =
+    HEADER_BYTES + TAG_LENGTH_BYTES + bytes.readUInt16LE(HEADER_BYTES);
+  if (sectionCountOffset + SECTION_COUNT_BYTES > bytes.length)
+    throw new Error('not an ERCF container');
+  const sectionCount = bytes.readUInt32LE(sectionCountOffset);
+  let offset = sectionCountOffset + SECTION_COUNT_BYTES;
+  for (let index = 0; index < sectionCount; index++) {
+    if (offset + SECTION_HEADER_BYTES > bytes.length)
+      throw new Error('a section past the end of the container');
+    const type = bytes.readUInt32LE(offset);
+    const sectionEnd =
+      offset + SECTION_HEADER_BYTES + bytes.readUInt32LE(offset + 4);
+    if (sectionEnd > bytes.length)
+      throw new Error('a section past the end of the container');
+    if (type === SECTION_SIGNATURE) {
+      if (index !== sectionCount - 1)
+        throw new Error('a signature section that is not the last');
+      return {
+        body: bytes.subarray(HEADER_BYTES, offset),
+        sectionCountOffset: sectionCountOffset - HEADER_BYTES,
+        sectionCount: sectionCount - 1,
+      };
+    }
+    offset = sectionEnd;
+  }
+  return {
+    body: bytes.subarray(HEADER_BYTES, offset),
+    sectionCountOffset: sectionCountOffset - HEADER_BYTES,
+    sectionCount,
+  };
+}
+
+/**
+ * The bytes a container's signature covers: what the firmware's verify hook is given as the signed bytes once
+ * attachSignature has added the signature. A signature the container already has is left out.
+ *
+ * @returns The bytes to sign.
+ */
+export function signaturePayload(container: Uint8Array): Buffer {
+  const {body, sectionCountOffset, sectionCount} = unsignedBody(container);
+  // The signature's bytes start 4-aligned in the container, behind a padding section when they wouldn't.
+  const end = HEADER_BYTES + body.length;
+  const padded = (end + SECTION_HEADER_BYTES) % SECTION_ALIGNMENT !== 0;
+  const padding = padded
+    ? (SECTION_ALIGNMENT -
+        ((end + 2 * SECTION_HEADER_BYTES) % SECTION_ALIGNMENT)) %
+      SECTION_ALIGNMENT
+    : 0;
+  const payload = Buffer.concat([
+    body,
+    padded ? Buffer.alloc(SECTION_HEADER_BYTES + padding) : Buffer.alloc(0),
+  ]);
+  if (padded) payload.writeUInt32LE(padding, body.length + 4);
+  payload.writeUInt32LE(sectionCount + (padded ? 2 : 1), sectionCountOffset);
+  return payload;
+}
+
+/**
+ * Adds a signature section to a container, in place of any it has. The signature is over signaturePayload()'s
+ * bytes, by whatever scheme the firmware's verify hook checks.
+ *
+ * @returns The signed container.
+ */
+export function attachSignature(
+  container: Uint8Array,
+  signature: Uint8Array,
+): Buffer {
+  if (!signature.length) throw new Error('attachSignature: an empty signature');
+  const section = new Writer();
+  section.u32(SECTION_SIGNATURE);
+  section.u32(signature.length);
+  section.bytes(signature);
+  const bodyBytes = Buffer.concat([
+    signaturePayload(container),
+    section.done(),
+  ]);
+  const header = new Writer();
+  header.bytes(Buffer.from('ERCF', 'ascii'));
+  header.u32(FORMAT_VERSION);
+  header.u32(crc32(bodyBytes));
+  return Buffer.concat([header.done(), bodyBytes]);
 }

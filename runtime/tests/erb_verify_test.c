@@ -170,6 +170,73 @@ static void test_container(void)
     bool ok_null;
     error = verify_bytes(NULL, 0, &ok_null);
     CHECK(!ok_null && error.status == ERB_ERROR_NO_PACKAGE, "no package");
+
+    base()->extra_section_type = ER_SECTION_SIGNATURE + 1u;
+    EXPECT(ERB_ERROR_NOT_FLOW_B, "a section type this runtime doesn't know");
+}
+
+/** @brief What the verify hook was last given, and what it answers. */
+static struct
+{
+    size_t signature_length;
+    uint8_t first_signed;
+    void* context;
+    bool answer;
+    int calls;
+} s_hook;
+
+static bool hook(
+    const uint8_t* signed_bytes, size_t signed_length, const uint8_t* signature, size_t signature_length, void* context)
+{
+    s_hook.signature_length = signature && signature[0] == 0x5Au ? signature_length : 0u;
+    s_hook.first_signed = signed_length ? signed_bytes[0] : 0u;
+    s_hook.context = context;
+    s_hook.calls++;
+    return s_hook.answer;
+}
+
+static void test_signature(void)
+{
+    base()->signature_length = 64u;
+    EXPECT(ERB_OK, "a signed package, on a firmware with no hook");
+
+    base()->signature_length = 64u;
+    s_config.verify = hook;
+    s_config.context = &s_hook;
+    s_hook.answer = true;
+    EXPECT(ERB_OK, "a signature the firmware's hook takes");
+    CHECK(s_hook.calls == 1 && s_hook.signature_length == 64u && s_hook.context == &s_hook,
+          "the hook is given the signature and the firmware's context");
+    CHECK(s_hook.first_signed == 3u, "and the container from its tag's length");
+
+    base()->signature_length = 64u;
+    s_config.verify = hook;
+    s_hook.answer = false;
+    EXPECT(ERB_ERROR_SIGNATURE, "a signature the hook refuses");
+
+    base();
+    s_config.verify = hook;
+    s_hook.answer = false;
+    EXPECT(ERB_ERROR_SIGNATURE, "an unsigned package, on a firmware that takes only signed ones");
+    CHECK(s_hook.signature_length == 0u, "the hook is told it has no signature");
+
+    /* The hook runs before the package is checked: a malformed one doesn't reach the verifier. */
+    base()->major = ERB_FORMAT_MAJOR + 1u;
+    s_config.verify = hook;
+    s_hook.answer = false;
+    EXPECT(ERB_ERROR_SIGNATURE, "a refused package that is also malformed");
+
+    base()->signature_length = 64u;
+    s_package_spec.signature_early = true;
+    s_hook.calls = 0;
+    s_config.verify = hook;
+    s_hook.answer = true;
+    EXPECT(ERB_ERROR_CORRUPT, "a signature section the program follows");
+    CHECK(s_hook.calls == 0, "which the hook isn't asked about");
+
+    base()->signature_length = 64u;
+    s_package_spec.signature_unaligned = true;
+    EXPECT(ERB_ERROR_NOT_FLOW_B, "a signature section that doesn't start 4-aligned");
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -297,10 +364,6 @@ static void test_panel_tables(void)
     s_package_spec.extra_table_id = ERB_TABLE_CODE;
     s_package_spec.extra_table_panel = 1u;
     EXPECT(ERB_ERROR_TABLE, "a required table only another panel has");
-    two_panels()->panel_field_zero = true;
-    s_package_spec.minor = ERB_FORMAT_MINOR_PANELS - 1u;
-    s_config.screen_width = TPKG_SCREEN + 80u;
-    EXPECT(ERB_OK, "an older package's tables on its second panel");
     two_panels()->panel_field_zero = true;
     s_config.screen_width = TPKG_SCREEN + 80u;
     EXPECT(ERB_ERROR_TABLE, "panel 0's tables only, on the second panel");
@@ -464,13 +527,6 @@ static void test_layout_checks(void)
     EXPECT(ERB_ERROR_TOO_BIG, "the chosen layout's need that doesn't fit");
     base()->need_panels[0] = 1u;
     EXPECT(ERB_ERROR_TABLE, "a need for a panel the package doesn't declare");
-
-    /* A package before minor 6 still matches its exact sizes. */
-    base()->minor = ERB_FORMAT_MINOR_CHECKS - 1u;
-    EXPECT(ERB_OK, "an older package on its size");
-    base()->minor = ERB_FORMAT_MINOR_CHECKS - 1u;
-    s_config.screen_width = TPKG_SCREEN + 1u;
-    EXPECT(ERB_ERROR_NO_PANEL, "an older package on another size");
 }
 
 static void test_strings(void)
@@ -958,21 +1014,6 @@ static void test_keyboard(void)
     base()->has_keyboard = true;
     s_package_spec.keyboard.colors[1] = COLOR_BLUE;
     EXPECT(ERB_OK, "a keyboard's look over the built-in layout");
-    keyboard();
-    base()->minor = ERB_FORMAT_MINOR_KEY_PRESSED - 1u;
-    EXPECT(ERB_OK, "a keyboard from before the pressed key's color");
-    keyboard();
-    base()->minor = ERB_FORMAT_MINOR_KEY_REPEAT - 1u;
-    EXPECT(ERB_OK, "a keyboard from before key repeat");
-    keyboard();
-    base()->minor = ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS - 1u;
-    EXPECT(ERB_OK, "a keyboard from before named layouts");
-    keyboard();
-    base()->minor = ERB_FORMAT_MINOR_KEY_LOOK - 1u;
-    EXPECT(ERB_OK, "a keyboard from before a key's own look");
-    keyboard()->font_size = 250u;
-    base()->minor = ERB_FORMAT_MINOR_KEYBOARD_FONT_SIZE - 1u;
-    EXPECT(ERB_OK, "a keyboard from before a 16-bit label size");
     keyboard()->font_size = 500u;
     EXPECT(ERB_OK, "a keyboard with labels past 255 px");
     TKeyboard* layout = keyboard();
@@ -1014,11 +1055,6 @@ static void test_keyboard(void)
     EXPECT(ERB_ERROR_TABLE, "a one-shot byte that isn't 0 or 1");
     keyboard()->keys[1].one_shot = 1;
     EXPECT(ERB_ERROR_TABLE, "a one-shot key that isn't a layer key");
-    keyboard()->keys[1].one_shot = 1;
-    base()->minor = ERB_FORMAT_MINOR_KEY_ONE_SHOT - 1u;
-    EXPECT(ERB_OK, "a keyboard from before one-shot layer keys");
-    base()->minor = ERB_FORMAT_MINOR;
-    keyboard()->keys[1].one_shot = 0;
     keyboard()->slide_duration = 300;
     EXPECT(ERB_OK, "a slide duration");
     keyboard()->slide_duration = 0;
@@ -1928,15 +1964,6 @@ static void test_optional_modules(void)
     s_package_spec.native_events[0].optional = ERB_MAX_OPTIONAL_MODULES + 1u;
     EXPECT(ERB_ERROR_TABLE, "an event's optional module past the most");
 
-    /* Before minor 12 an import's module field is reserved and written as 0, which isn't optional module 0. */
-    base()->imports[0].optional = 1u;
-    s_package_spec.minor = ERB_FORMAT_MINOR_OPTIONAL - 1u;
-    s_config.native_count = 0;
-    EXPECT(ERB_ERROR_IMPORT, "a missing import before minor 12, whatever its reserved field");
-    subscribe(base(), ERB_TYPE_INT, ERB_TYPE_BOOL);
-    s_package_spec.minor = ERB_FORMAT_MINOR_OPTIONAL - 1u;
-    EXPECT(ERB_ERROR_TABLE, "a native events table before minor 12, whose records were 8 bytes");
-
     subscribe(base(), ERB_TYPE_INT, ERB_TYPE_BOOL);
     s_package_spec.strings[s_package_spec.native_events[0].signature] = "v:iz";
     s_package_spec.native_events[0].optional = 1u;
@@ -1979,9 +2006,6 @@ static void test_debug(void)
     EXPECT(ERB_ERROR_DEBUG, "a malformed debug string");
     base()->has_debug = false;
     EXPECT(ERB_OK, "no debug table is fine");
-    base()->minor = ERB_FORMAT_MINOR_DEBUG_PANELS - 1u;
-    EXPECT(ERB_OK, "an older package's debug table");
-    CHECK(s_program.debug_entry_count == 1u, "is used");
 }
 
 static void test_panel_debug(void)
@@ -2007,6 +2031,233 @@ static void test_panel_debug(void)
 }
 
 /** @brief A package that leaves its pack out, and the pack the firmware keeps for it. */
+/*----------------------------------------------------------------------------------------------------------------------
+ - Reserved fields
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+static uint32_t s_built_length;
+
+/** @brief Builds the spec's package and finds one of the panel's tables in it; table 0 is the debug section. */
+static uint8_t* built_table(uint16_t table_id)
+{
+    uint8_t* package = (uint8_t*)s_package;
+    s_built_length = tpkg_build(&s_package_spec, package);
+    ErContainer container;
+    if (er_container_scan(package, s_built_length, &container) != ER_CONTAINER_OK)
+    {
+        return NULL;
+    }
+    uint8_t* program = NULL;
+    for (uint32_t index = 0; index < container.section_count; index++)
+    {
+        uint8_t* data = package + (container.sections[index].data - package);
+        if (container.sections[index].type == ERB_SECTION_DEBUG && table_id == 0u)
+        {
+            return data;
+        }
+        if (container.sections[index].type == ERB_SECTION_PROGRAM)
+        {
+            program = data;
+        }
+    }
+    if (!program || table_id == 0u)
+    {
+        return NULL;
+    }
+    const uint8_t* directory = program + ERB_HEADER_SIZE + erb_u16(program + ERB_HEADER_PANEL_COUNT_AT) * ERB_PANEL_SIZE
+                               + erb_u16(program + ERB_HEADER_NEED_COUNT_AT) * ERB_NEED_SIZE;
+    for (uint32_t index = 0; index < erb_u16(program + ERB_HEADER_TABLE_COUNT_AT); index++)
+    {
+        const uint8_t* entry = directory + index * ERB_DIRECTORY_SIZE;
+        if (erb_u16(entry + ERB_DIRECTORY_ID_AT) == table_id)
+        {
+            return program + erb_u32(entry + ERB_DIRECTORY_OFFSET_AT);
+        }
+    }
+    return NULL;
+}
+
+/** @brief Sets one reserved byte of the package built_table() built, and checks the package is refused for it. */
+static void expect_reserved(uint8_t* field, ErbStatus expected, const char* what, int line)
+{
+    s_checked++;
+    if (!field)
+    {
+        printf("FAIL line %d (%s): the package has no such table\n", line, what);
+        s_failed = 1;
+        return;
+    }
+    bool ok;
+    ErbError error = verify_bytes(s_package, s_built_length, &ok);
+    if (!ok)
+    {
+        printf("FAIL line %d (%s): refused before the field was set (%s)\n", line, what, error.detail);
+        s_failed = 1;
+        return;
+    }
+    *field = 1u;
+    tb_put32((uint8_t*)s_package + 8, er_crc32((const uint8_t*)s_package + 12, s_built_length - 12u));
+    error = verify_bytes(s_package, s_built_length, &ok);
+    if (ok || error.status != expected)
+    {
+        printf("FAIL line %d (%s): expected %s, got %s\n",
+               line,
+               what,
+               erb_status_name(expected),
+               ok ? "ok" : erb_status_name(error.status));
+        s_failed = 1;
+    }
+}
+
+#define EXPECT_RESERVED(field, status, what) expect_reserved(field, status, what, __LINE__)
+
+/** @brief table + offset, or NULL with no table. */
+static uint8_t* field_at(uint8_t* table, uint32_t offset)
+{
+    return table ? table + offset : NULL;
+}
+
+static void test_reserved_fields(void)
+{
+    uint8_t* table;
+    base();
+    table = built_table(ERB_TABLE_ROWS);
+    EXPECT_RESERVED(field_at(table, ERB_HEADERS_FIRST_AT + ERB_ROW_RESERVED_AT), ERB_ERROR_STATE, "a row layout");
+    base();
+    table = built_table(ERB_TABLE_ROWS);
+    EXPECT_RESERVED(
+        field_at(table, ERB_HEADERS_FIRST_AT + s_package_spec.row_count * ERB_ROW_SIZE + ERB_FIELD_RESERVED_AT),
+        ERB_ERROR_STATE,
+        "a row field");
+    base();
+    table = built_table(ERB_TABLE_PROPS);
+    EXPECT_RESERVED(
+        field_at(table, ERB_HEADERS_FIRST_AT + s_package_spec.prop_set_count * ERB_SET_SIZE + ERB_PROP_RESERVED_AT),
+        ERB_ERROR_PROP,
+        "a prop entry");
+    base();
+    table = built_table(ERB_TABLE_TEMPLATES);
+    EXPECT_RESERVED(field_at(table, ERB_HEADERS_FIRST_AT + ERB_TEMPLATE_RESERVED_AT), ERB_ERROR_TEMPLATE, "a template");
+    base();
+    table = built_table(ERB_TABLE_TEMPLATES);
+    EXPECT_RESERVED(field_at(table, ERB_HEADERS_FIRST_AT + erb_u32(table) * ERB_TEMPLATE_SIZE + ERB_NODE_RESERVED_AT),
+                    ERB_ERROR_TEMPLATE,
+                    "a template node");
+    base();
+    table = built_table(ERB_TABLE_ANIMATIONS);
+    EXPECT_RESERVED(field_at(table, ERB_ANIMATION_RESERVED_AT), ERB_ERROR_ANIMATION, "an animation");
+    base();
+    table = built_table(ERB_TABLE_TAPES);
+    EXPECT_RESERVED(field_at(table, ERB_TAPE_HEADER_SIZE + ERB_TAPE_RESERVED_AT), ERB_ERROR_TAPE, "a tape");
+    base();
+    table = built_table(ERB_TABLE_TAPES);
+    EXPECT_RESERVED(field_at(table, (table ? erb_u32(table + ERB_TAPES_PAINTS_AT) : 0u) + ERB_PAINT_RESERVED_AT),
+                    ERB_ERROR_TAPE,
+                    "a paint");
+    keyboard();
+    table = built_table(ERB_TABLE_KEYBOARD);
+    EXPECT_RESERVED(field_at(table, ERB_KEYBOARD_RESERVED_AT), ERB_ERROR_TABLE, "the keyboard header's spare byte");
+    keyboard();
+    table = built_table(ERB_TABLE_KEYBOARD);
+    EXPECT_RESERVED(field_at(table, ERB_KEYBOARD_END_RESERVED_AT), ERB_ERROR_TABLE, "the keyboard header's end");
+    const TKeyboard* layout = keyboard();
+    table = built_table(ERB_TABLE_KEYBOARD);
+    EXPECT_RESERVED(
+        field_at(table,
+                 ERB_KEYBOARD_HEADER_SIZE
+                     + (layout->layout_count + layout->layer_count + layout->row_count) * ERB_KEYBOARD_GROUP_SIZE
+                     + ERB_KEY_RESERVED_AT),
+        ERB_ERROR_TABLE,
+        "a keyboard key");
+    subscribe(base(), ERB_TYPE_INT, ERB_TYPE_BOOL);
+    table = built_table(ERB_TABLE_NATIVE_EVENTS);
+    EXPECT_RESERVED(field_at(table, ERB_NATIVE_EVENT_RESERVED_AT), ERB_ERROR_TABLE, "a native event");
+    base();
+    table = built_table(ERB_TABLE_INTERPOLATIONS);
+    EXPECT_RESERVED(field_at(table, ERB_INTERPOLATION_RESERVED_AT), ERB_ERROR_ANIMATION, "an interpolation");
+    base();
+    table = built_table(0u);
+    EXPECT_RESERVED(
+        field_at(table, ERB_DEBUG_HEADER_SIZE + ERB_DEBUG_ENTRY_RESERVED_AT), ERB_ERROR_DEBUG, "a debug entry");
+}
+
+/** @brief Adds a helper with @p registers registers, so a table whose size follows the functions can be made odd. */
+static void add_helper(TPkg* package, uint8_t registers)
+{
+    const uint8_t types[] = {ERB_TYPE_INT, ERB_TYPE_INT, ERB_TYPE_INT};
+    const uint32_t code[] = {OP_ABC(RET, 0, 0, 0)};
+    package->debug_names[package->function_count] = 0u;
+    tpkg_function(package, ERB_FUNCTION_KIND_HELPER, 0, 0, types, registers, code, 1);
+}
+
+static uint32_t strings_bytes(const char* const* strings, uint32_t count)
+{
+    uint32_t bytes = 4u + count * 4u;
+    for (uint32_t index = 0; index < count; index++)
+    {
+        bytes += (uint32_t)strlen(strings[index]) + 1u;
+    }
+    return bytes;
+}
+
+static void test_table_padding(void)
+{
+    uint8_t* table;
+
+    /* A third value makes the enum values an odd count, so the table ends in a padding u16. */
+    base()->enum_values[2] = STRING_ON;
+    s_package_spec.enum_value_count = 3;
+    s_package_spec.enum_sets[0].count = 3;
+    table = built_table(ERB_TABLE_ENUMS);
+    EXPECT_RESERVED(
+        field_at(table, ERB_HEADERS_FIRST_AT + ERB_SET_SIZE + 3u * sizeof(uint16_t)), ERB_ERROR_TABLE, "enums padding");
+    base()->enum_values[2] = STRING_ON;
+    s_package_spec.enum_value_count = 5;
+    s_package_spec.enum_sets[0].count = 3;
+    EXPECT(ERB_ERROR_TABLE, "enum values no set names");
+
+    with_callbacks();
+    s_package_spec.callback_members[2] = s_package_spec.callback_members[0];
+    s_package_spec.callback_member_count = 3;
+    s_package_spec.callback_sets[0].count = 3;
+    table = built_table(ERB_TABLE_CALLBACKS);
+    EXPECT_RESERVED(field_at(table, ERB_HEADERS_FIRST_AT + ERB_SET_SIZE + 3u * sizeof(uint16_t)),
+                    ERB_ERROR_TABLE,
+                    "callbacks padding");
+
+    if ((strings_bytes(base()->strings, s_package_spec.string_count) & 3u) == 0u)
+    {
+        s_package_spec.strings[s_package_spec.string_count++] = "a";
+    }
+    table = built_table(ERB_TABLE_STRINGS);
+    EXPECT_RESERVED(field_at(table, strings_bytes(s_package_spec.strings, s_package_spec.string_count)),
+                    ERB_ERROR_STRING,
+                    "strings padding");
+
+    if ((base()->function_count & 1u) == 0u)
+    {
+        add_helper(&s_package_spec, 1);
+    }
+    table = built_table(0u);
+    EXPECT_RESERVED(field_at(table,
+                             ERB_DEBUG_HEADER_SIZE + s_package_spec.debug_entry_count * ERB_DEBUG_ENTRY_SIZE
+                                 + s_package_spec.function_count * (uint32_t)sizeof(uint16_t)),
+                    ERB_ERROR_DEBUG,
+                    "debug function name padding");
+
+    if ((strings_bytes(base()->debug_strings, s_package_spec.debug_string_count) & 3u) == 0u)
+    {
+        s_package_spec.debug_strings[s_package_spec.debug_string_count++] = "a";
+    }
+    table = built_table(0u);
+    EXPECT_RESERVED(field_at(table,
+                             ERB_DEBUG_HEADER_SIZE + s_package_spec.debug_entry_count * ERB_DEBUG_ENTRY_SIZE
+                                 + ((s_package_spec.function_count * (uint32_t)sizeof(uint16_t) + 3u) & ~3u)
+                                 + strings_bytes(s_package_spec.debug_strings, s_package_spec.debug_string_count)),
+                    ERB_ERROR_DEBUG,
+                    "debug strings padding");
+}
+
 static TPkg* base_by_reference(void)
 {
     static uint32_t kept[256];
@@ -2041,13 +2292,21 @@ static void test_assets_reference(void)
     const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
     const void* assets = NULL;
     uint32_t assets_bytes = 0u;
-    CHECK(erb_package_assets(s_package, length, &assets, &assets_bytes), "a package's pack is found");
+    CHECK(erb_package_assets(s_package, length, NULL, &assets, &assets_bytes), "a package's pack is found");
     CHECK(assets_bytes == s_package_spec.assets_length && memcmp(assets, s_package_spec.assets, assets_bytes) == 0,
           "in place, whole");
+    s_config.verify = hook;
+    s_config.context = &s_hook;
+    s_hook.answer = false;
+    CHECK(!erb_package_assets(s_package, length, &s_config, &assets, &assets_bytes),
+          "but not in a package the firmware's hook refuses");
+    s_hook.answer = true;
+    CHECK(erb_package_assets(s_package, length, &s_config, &assets, &assets_bytes), "only in one it takes");
     base()->assets_length = 0u;
-    CHECK(!erb_package_assets(s_package, tpkg_build(&s_package_spec, (uint8_t*)s_package), &assets, &assets_bytes),
-          "a package with none has none to find");
-    CHECK(!erb_package_assets(NULL, 0u, &assets, &assets_bytes), "nor has no package");
+    CHECK(
+        !erb_package_assets(s_package, tpkg_build(&s_package_spec, (uint8_t*)s_package), NULL, &assets, &assets_bytes),
+        "a package with none has none to find");
+    CHECK(!erb_package_assets(NULL, 0u, NULL, &assets, &assets_bytes), "nor has no package");
 }
 
 static void test_assets(void)
@@ -2428,6 +2687,9 @@ int main(void)
 {
     test_baseline_passes();
     test_container();
+    test_signature();
+    test_reserved_fields();
+    test_table_padding();
     test_header();
     test_panel_and_needs();
     test_directory();

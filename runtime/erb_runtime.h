@@ -149,6 +149,8 @@ typedef enum
     ERB_ERROR_OTHER_ASSETS, /**< Sent without its asset pack, and the firmware doesn't keep that pack. */
     /* Run, added later too */
     ERB_ERROR_NO_FUNCTION, /**< A call through a function reference that names no function. */
+    /* Load */
+    ERB_ERROR_SIGNATURE, /**< The firmware's verify hook refused the package. */
     ERB_STATUS_COUNT_,
 } ErbStatus;
 
@@ -195,6 +197,8 @@ typedef struct
         the firmware has none. erb_package_assets() finds the one in a package. */
     const void* assets;
     uint32_t assets_bytes; /**< Its length. */
+    /** Checks a package's signature, before anything else in it is read; NULL loads any package. Takes context. */
+    ErContainerVerify verify;
 } ErbConfig;
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -224,12 +228,14 @@ void erb_unload(void);
  *
  * @param[in]  package        The container, 4-byte aligned.
  * @param[in]  package_bytes  Its length, or an upper bound.
+ * @param[in]  config         The firmware's config, for its verify hook, which must take the package. NULL for no hook.
  * @param[out] assets         Receives the pack, in place in the package.
  * @param[out] assets_bytes   Receives its length.
  *
  * @return true when @p package is a whole Flow B package with an asset pack.
  */
-bool erb_package_assets(const void* package, size_t package_bytes, const void** assets, uint32_t* assets_bytes);
+bool erb_package_assets(
+    const void* package, size_t package_bytes, const ErbConfig* config, const void** assets, uint32_t* assets_bytes);
 
 /** @brief Advances the app's timers. Call each frame, before er_commit(). */
 void erb_tick(uint32_t elapsed_ms);
@@ -248,8 +254,8 @@ void erb_tick(uint32_t elapsed_ms);
  * @param[in] width   The app's new width; 0 takes er_get_display_size().
  * @param[in] height  The app's new height.
  *
- * @return false, with the app left as it was, when the size picks another layout or the package was built before
- *         format minor 17: load the package again for the new size. Also false when no app runs (an error screen
+ * @return false, with the app left as it was, when the size picks another layout: load the package again for the
+ *         new size. Also false when no app runs (an error screen
  *         that is up takes the size), when there is no size to take, and from inside a native call.
  */
 bool erb_set_screen_size(int width, int height);

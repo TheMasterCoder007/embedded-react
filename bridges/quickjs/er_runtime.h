@@ -155,6 +155,9 @@ typedef struct
                                    ErbConfig::natives takes, so both flows share it. NULL = none. */
     uint16_t native_count;
     void* native_context; /**< Passed to natives. */
+    /** Checks a container's signature, before anything else in it is read; NULL loads any container. */
+    ErContainerVerify verify;
+    void* verify_context; /**< Passed to verify. */
 } ErRuntimeConfig;
 
 /*----------------------------------------------------------------------------------------------------------------------

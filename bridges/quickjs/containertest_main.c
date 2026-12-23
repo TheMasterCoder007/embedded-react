@@ -471,6 +471,59 @@ static void test_app_that_registers_nothing_says_so(void)
  - Main
  ---------------------------------------------------------------------------------------------------------------------*/
 
+/** @brief Whether the verify hook refuses, and the signature it was last given. */
+static bool s_hook_refuses;
+static size_t s_hook_signature_length;
+
+static bool hook(
+    const uint8_t* signed_bytes, size_t signed_length, const uint8_t* signature, size_t signature_length, void* context)
+{
+    (void)signed_bytes;
+    (void)signed_length;
+    (void)signature;
+    (void)context;
+    s_hook_signature_length = signature_length;
+    return !s_hook_refuses;
+}
+
+/* The bytecode fails to load, so a container that passes every check ends in LOAD_FAILED. */
+static void test_sections_and_signature(void)
+{
+    static const uint8_t signature[4] = {1u, 2u, 3u, 4u};
+    container_begin(2u);
+    container_section(ER_SECTION_BYTECODE, s_bytecode, sizeof(s_bytecode));
+    container_section(ER_SECTION_SIGNATURE + 1u, s_bytecode, sizeof(s_bytecode));
+    container_seal();
+    CHECK(er_runtime_load_container(s_container, s_container_length) == ER_CONTAINER_BAD_VERSION,
+          "a section type this loader doesn't know");
+    container_begin(2u);
+    container_section(ER_SECTION_BYTECODE, s_bytecode, sizeof(s_bytecode));
+    container_section(ER_SECTION_PROGRAM, s_bytecode, sizeof(s_bytecode));
+    container_seal();
+    CHECK(er_runtime_load_container(s_container, s_container_length) == ER_CONTAINER_BAD_VERSION,
+          "a Flow B program section");
+
+    container_begin(2u);
+    container_section(ER_SECTION_BYTECODE, s_bytecode, sizeof(s_bytecode));
+    container_section(ER_SECTION_SIGNATURE, signature, sizeof(signature));
+    container_seal();
+    CHECK(er_runtime_load_container(s_container, s_container_length) == ER_CONTAINER_LOAD_FAILED,
+          "a signature the hook takes");
+    CHECK(s_hook_signature_length == sizeof(signature), "which the hook was given");
+    s_hook_refuses = true;
+    CHECK(er_runtime_load_container(s_container, s_container_length) == ER_CONTAINER_BAD_SIGNATURE,
+          "a signature the hook refuses");
+    CHECK(strcmp(er_runtime_container_status_name(ER_CONTAINER_BAD_SIGNATURE), "unknown") != 0, "which has a name");
+    s_hook_refuses = false;
+
+    container_begin(2u);
+    container_section(ER_SECTION_SIGNATURE, signature, sizeof(signature));
+    container_section(ER_SECTION_BYTECODE, s_bytecode, sizeof(s_bytecode));
+    container_seal();
+    CHECK(er_runtime_load_container(s_container, s_container_length) == ER_CONTAINER_BAD_VERSION,
+          "a signature section the bytecode follows");
+}
+
 int main(void)
 {
     /* A runtime to load into, so a pack that wrongly passes reaches the bytecode instead of crashing. */
@@ -481,6 +534,7 @@ int main(void)
     config.screen_height = TEST_SCREEN_HEIGHT;
     config.screen_scale = 1.0f;
     config.log = log_line;
+    config.verify = hook;
     if (!er_runtime_init(&config))
     {
         printf("FAIL: er_runtime_init\n");
@@ -488,6 +542,7 @@ int main(void)
     }
 
     test_assets_reference();
+    test_sections_and_signature();
     test_bad_pack_fails_the_load();
     test_too_many_font_families_fails_the_load();
     test_packs_are_counted_together();

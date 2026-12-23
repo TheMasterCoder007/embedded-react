@@ -414,7 +414,7 @@ static void test_screen_resize(void)
     erb_unload();
 }
 
-/** @brief A size the running layout doesn't take, or a package from before minor 17, leaves the app as it was. */
+/** @brief A size the running layout doesn't take leaves the app as it was. */
 static void test_screen_resize_refused(void)
 {
     /* The base package's check takes its own size only. */
@@ -427,18 +427,6 @@ static void test_screen_resize_refused(void)
     ERNode* root = slot_node(SLOT_ROOT, 0);
     CHECK(root && root->layout.width == TPKG_SCREEN, "the root kept its size");
     CHECK(erb_running(), "the app still runs");
-    erb_unload();
-
-    static const uint32_t any_size[] = {ERB_CHECK_OP_WIDTH, ERB_CHECK_OP_END};
-    base();
-    s_package_spec.minor = ERB_FORMAT_MINOR_RESIZE - 1u;
-    s_package_spec.check_words = any_size;
-    s_package_spec.check_word_count = 2u;
-    s_package_spec.panel_checks[0] = 0u;
-    CHECK(load(), "a minor 16 package loads");
-    CHECK(!erb_set_screen_size(200, 300), "a package from before resizing");
-    root = slot_node(SLOT_ROOT, 0);
-    CHECK(root && root->layout.width == TPKG_SCREEN, "its root kept its size");
     erb_unload();
 }
 
@@ -1661,7 +1649,7 @@ static void test_vectors(void)
     tape = er_vector_slot_ops(node->vector_slot, &count);
     CHECK(s_status == ERB_OK && tape[6] == 10.0f
               && er_vector_slot_paints(node->vector_slot, &count)[0].fill == COLOR_WHITE,
-          "VCOMMIT commits the tape's own paints, as before minor 3");
+          "VCOMMIT commits the tape's own paints");
 
     /* A package's keyboard loads and is let go of with the app. */
     base()->has_keyboard = true;

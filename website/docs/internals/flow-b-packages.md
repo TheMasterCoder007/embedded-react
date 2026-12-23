@@ -43,21 +43,33 @@ The goals that shape every choice below:
 ## The container
 
 A package is an ERCF container, the same `.erpkg` format Flow A uses, read by the same
-`er_container_read()` in `runtime/`. The container format stays at version 1; Flow B only adds
-section types, and loaders already skip types they don't know.
+`er_container_read()` in `runtime/`. Everything is little-endian.
 
-| Field                       | Flow B value                                                                                                                                    |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Magic, version, CRC         | Unchanged: `ERCF`, 1, CRC-32 over everything after the CRC field                                                                                |
-| Tag                         | `erb`. A Flow A firmware rejects it at its tag check, and the Flow B runtime rejects anything else                                              |
-| Section 0, padding          | As today                                                                                                                                        |
-| Section 2, assets           | The ERPK asset pack, unchanged, registered in place                                                                                             |
-| Section 4, program          | **New.** The Flow B program, described below. Exactly one                                                                                       |
-| Section 5, debug            | **New, optional.** Bytecode offsets to source lines, for each panel. `--release` leaves it out                                                  |
-| Section 6, assets reference | **New, optional.** In place of section 2: `crc32 u32`, `bytes u32` of the asset pack the package was built against, which the firmware supplies |
+| Offset | Type  | Field            | Meaning                                                       |
+| ------ | ----- | ---------------- | ------------------------------------------------------------- |
+| 0      | 4     | magic            | `ERCF`                                                        |
+| 4      | `u32` | `format_version` | 1                                                             |
+| 8      | `u32` | `crc32`          | CRC-32/IEEE over every byte after this field                  |
+| 12     | `u16` | `tag_length`     | The tag's bytes                                               |
+| 14     |       | tag              | What the container was built for. A Flow B package's is `erb` |
+|        | `u32` | `section_count`  | At most 8                                                     |
+|        |       | sections         | Each `type u32`, `length u32`, then `length` bytes            |
 
-Sections 1 and 3 (QuickJS bytecode) never appear in a Flow B container. The emitter writes the asset
-pack, then the program, then the debug table.
+| Section | Holds               | In a Flow B package                                                                                                                    |
+| ------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 0       | Padding, zero bytes | Before a section that would not start on a 4-byte boundary                                                                             |
+| 1, 3    | QuickJS bytecode    | Never. They are Flow A's                                                                                                               |
+| 2       | The ERPK asset pack | At most one, registered in place                                                                                                       |
+| 4       | The program         | Exactly one, described below                                                                                                           |
+| 5       | The debug tables    | Optional: bytecode offsets to source lines, for each panel. `--release` leaves it out                                                  |
+| 6       | An assets reference | Optional, in place of section 2: `crc32 u32`, `bytes u32` of the asset pack the package was built against, which the firmware supplies |
+| 7       | A signature         | Optional and last. See [Signed packages](#signed-packages)                                                                             |
+
+A Flow A firmware rejects the `erb` tag, and the Flow B runtime rejects any other. The emitter writes the asset
+pack, then the program, then the debug tables.
+
+**A section type the loader doesn't know refuses the package**, with "not a Flow B package". So a later
+section type needs no new container version: a firmware from before it says so cleanly.
 
 **A package without its assets.** [Hot reload](#hot-reload) sends a package with section 6 in place of section 2
 when the firmware already keeps the pack it was built against, so a save that changes only code doesn't send the
@@ -66,13 +78,46 @@ the section's, and uses it as it would the package's own. Any other pack, or non
 "built against an asset pack this firmware doesn't keep". A package has section 2 or section 6, never both.
 `embedded-react build` always writes the whole package.
 
-**Alignment.** Every section that is read in place now starts on a 4-byte boundary relative to the
-container, not just the asset pack, and the emitter inserts padding sections to get there. The host
-places the container at a 4-byte-aligned address, as it already must. Inside the program section,
+**Alignment.** Every section starts on a 4-byte boundary relative to the container, and the emitter inserts
+padding sections to get there. The host places the container at a 4-byte-aligned address. Inside the program section,
 every table starts 4-aligned and every record is a multiple of 4 bytes. This is not a nicety: the
 RP2040's Cortex-M0+ faults on an unaligned word load, and the VM reads words straight from flash.
-Little-endian throughout, like the rest of ERCF. A 64-bit value is stored as two 32-bit words, low
-word first, so it never needs 8-byte alignment.
+A 64-bit value is stored as two 32-bit words, low word first, so it never needs 8-byte alignment.
+
+### Signed packages
+
+The CRC catches a corrupt package, not one from someone else. A firmware that must run only its maker's
+packages gives the runtime a verify hook, `ErbConfig::verify`, and the loader calls it once the CRC has passed,
+before it reads anything else in the package:
+
+```c
+static bool verify(const uint8_t* signed_bytes, size_t signed_length,
+                   const uint8_t* signature, size_t signature_length, void* context)
+{
+    return signature && my_ed25519_verify(MY_PUBLIC_KEY, signed_bytes, signed_length, signature, signature_length);
+}
+```
+
+`signed_bytes` runs from the tag's length (offset 12) to the header of the signature section, so it covers the
+tag, the section count and every other section. `signature` is section 7's bytes, or `NULL` for a package with
+none, and the hook decides whether that loads. A hook that returns false refuses the package with "not signed for
+this firmware". The scheme, the key and the signature's layout are the firmware's: the runtime ships no
+cryptography. A signature section that isn't the last section is refused as corrupt, and with no hook a
+signature is carried and not looked at. Flow A's loader takes the same hook in `ErRuntimeConfig::verify`.
+
+`embedded-react sign` adds the section with a signature your own tool makes:
+
+```bash
+embedded-react sign dist/app.erpkg --payload dist/app.payload
+my-signing-tool dist/app.payload > dist/app.sig
+embedded-react sign dist/app.erpkg --signature dist/app.sig
+```
+
+`--payload` writes exactly the bytes the hook is given as `signed_bytes`. `signaturePayload()` and
+`attachSignature()` in `assets/emit-container.mts` do the same from a script. A hot reload's package goes through
+the same hook, so a firmware that takes only signed packages leaves the receiver out or signs what it sends.
+So does a package whose asset pack another one reads: `erb_package_assets()` finds no pack in a package the hook
+refuses.
 
 ## The program section
 
@@ -84,8 +129,8 @@ section.
 
 | Offset | Type  | Field          | Meaning                                                                                      |
 | ------ | ----- | -------------- | -------------------------------------------------------------------------------------------- |
-| 0      | `u16` | `format_major` | Package format and instruction set. The runtime accepts only its own major                   |
-| 2      | `u16` | `format_minor` | Additions within a major. The runtime accepts a minor up to its own                          |
+| 0      | `u16` | `format_major` | Package format and instruction set: 2. The runtime accepts only its own major                |
+| 2      | `u16` | `format_minor` | Additions within the major, from 0. The runtime accepts a minor up to its own                |
 | 4      | `u16` | `engine_abi`   | The engine ABI level the package was built against (see below)                               |
 | 6      | `u16` | `flags`        | Bit 0: debug build (decides the stale-handle policy). Other bits must be 0                   |
 | 8      | `u32` | `build_id`     | CRC-32 of the program section with this field as 0. The debug section carries the same value |
@@ -100,23 +145,31 @@ Then, in order:
 - **Panels**, 16 bytes each: `check u32`, `arena_bytes u32`, `node_count u16`, `root_template u16`,
   `boot_function u16`, `update_function u16` (`0xFFFF` for none). One entry per layout, the first whose
   [check](#layout-checks) passes being the one the panel runs. `check` is that check's first word in the
-  `checks` table, or `0xFFFFFFFF` for a layout that takes any screen. Before minor 6 it was `width u16`,
-  `height u16`, and a panel ran on that exact size. Tables that are the same for every panel are stored
+  `checks` table, or `0xFFFFFFFF` for a layout that takes any screen. Tables that are the same for every panel are stored
   once and shared; one that differs, such as a panel's templates, is stored per panel. Every panel's
   functions point into one `code` and one `types` table, so a function body that is the same in several
   panels is stored once.
-- **Needs**, 8 bytes each: `resource u16`, `panel u16`, `amount u32`. `panel` (since minor 6) is the panel
-  the need is for, or `0xFFFF` for every panel, since only the chosen layout's needs have to fit. Before
-  minor 6 it was reserved. The engine pools the package uses besides nodes: vector nodes (1), animation values (2), concurrent animations (3), animation
+- **Needs**, 8 bytes each: `resource u16`, `panel u16`, `amount u32`. `panel` is the panel
+  the need is for, or `0xFFFF` for every panel, since only the chosen layout's needs have to fit. The engine pools the package uses besides nodes: vector nodes (1), animation values (2), concurrent animations (3), animation
   groups (4), registered images (5), fonts (6), the most node properties one animated value drives at
-  once (7) and, since minor 31, TextInputs (8), each at most once.
+  once (7) and TextInputs (8), each at most once.
   A firmware that doesn't know a resource id rejects the package, so a later pool can be added
   without a format change.
 - **Table directory**, 12 bytes each: `id u16`, `panel u16`, `offset u32`, `length u32`. `panel`
-  (since minor 4) is the panel the table is for, or `0xFFFF` for every panel. A panel sees at most one
+  is the panel the table is for, or `0xFFFF` for every panel. A panel sees at most one
   table of each id, its own or the shared one, and the runtime skips the rest. Panels whose copies of a
-  table are the same list one entry each, at the same bytes. Before minor 4 the field was reserved, and
-  every table is every panel's.
+  table are the same list one entry each, at the same bytes. A table id the runtime doesn't know refuses the
+  package, as a resource id does.
+
+**Versions.** Format 2.0 is the format this page describes, and the one frozen at the 1.0 release. A minor adds
+to it: an instruction, a table, a resource, a flag bit, a meaning for a reserved field. A firmware runs every
+package of its major with a minor up to its own, and refuses a newer one with "built for a newer runtime". Anything
+that changes what an existing package means is a new major.
+
+**Reserved fields** are written as 0, and so is padding inside a record. The verifier refuses a package with
+anything else there, so a later minor can give one a meaning. The zeros that pad a section or a table are checked
+the same way: a padding section, the end of a `strings`, `enums` or `callbacks` table, and the end of a debug
+table's function names. The `types` table is the exception, since its last bytes can be another panel's.
 
 **The engine ABI level** is a number the engine bumps when it adds a prop, node type, event, animated
 property, or enum value, and it raises its oldest supported level when one is removed or changes
@@ -169,29 +222,29 @@ Every record's size is a multiple of 4. A table with a header array starts with 
 `count u32`, and its records follow the array. A table whose bytes don't end on a multiple of 4
 (`strings`, `types`) is padded with zeros.
 
-| Id  | Table       | Records                                                                                                                                                                                                                                                                                                                                 |
-| --- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `strings`   | `count u32`, then `count` offsets (`u32`), then the bytes. Each string is UTF-8 and NUL-terminated, so it can be handed to the engine in place                                                                                                                                                                                          |
-| 2   | `const32`   | 32-bit constants, int or float bits. The instruction that loads one says which                                                                                                                                                                                                                                                          |
-| 3   | `const64`   | 64-bit constants, two words each                                                                                                                                                                                                                                                                                                        |
-| 4   | `arena`     | The arena's regions: `kind u16`, `count u16`, `offset u32`, `bytes u32`. See [The arena](#the-arena)                                                                                                                                                                                                                                    |
-| 5   | `slots`     | One per state value, ref, boot value and runtime bookkeeping value: `type u8`, `flags u8`, `dirty_bit u16`, `offset u32`, `init u32`, `cap u16`, `aux u16`. `init` is an immediate, a constant index or a string index, by type. `aux` names an enum set, a row layout or, for a function slot, a callback set                          |
-| 6   | `enums`     | Interned string sets: a header array of `first u16`, `count u16`, then the sets' string indices (`u16`), padded to a multiple of 4                                                                                                                                                                                                      |
-| 7   | `rows`      | List row layouts: a header array of `size u16`, `first u16`, `field_count u16`, `reserved u16`, then 8-byte fields: `type u8`, `reserved u8`, `cap u16`, `offset u32`                                                                                                                                                                   |
-| 8   | `props`     | Constant prop sets: a header array of `first u16`, `count u16`, then 8-byte entries: `prop u16`, `kind u8`, `reserved u8`, `value u32`                                                                                                                                                                                                  |
-| 9   | `templates` | Tree templates: a header array of `first_node u16`, `node_count u16`, `kind u16` (root, branch or list row), `reserved u16`, then 12-byte node records                                                                                                                                                                                  |
-| 10  | `bindings`  | What a template node is wired to: `kind u8`, `event u8`, `target u16`. An event to a function, a responder query to a predicate, an animated value to a prop, a vector tape                                                                                                                                                             |
-| 11  | `functions` | `code u32` (word offset into `code`), `words u32`, `types u32` (offset into `types`), `registers u8`, `params u8`, `result u8`, `kind u8`                                                                                                                                                                                               |
-| 12  | `types`     | Register types, one byte per register, for every function                                                                                                                                                                                                                                                                               |
-| 13  | `code`      | The bytecode, 32-bit words                                                                                                                                                                                                                                                                                                              |
-| 14  | `anims`     | Animation descriptors, 40 bytes each. See [Animations and vector tapes](#animations-and-vector-tapes)                                                                                                                                                                                                                                   |
-| 15  | `tapes`     | A tape directory, then the op-tape floats, paints, gradients and stops. See [Animations and vector tapes](#animations-and-vector-tapes)                                                                                                                                                                                                 |
-| 16  | `imports`   | Native functions the package calls: `name u16`, `version u16`, `signature u16` (string indices and a version number), `module u16` (its optional module, or `0xFFFF`; since minor 12)                                                                                                                                                   |
-| 17  | `inputs`    | Host-fed values (`useHostValue`): `name u16`, `slot u16`                                                                                                                                                                                                                                                                                |
-| 18  | `interps`   | Interpolations an animated value is bound through, 72 bytes each (since minor 1). See [Animations and vector tapes](#animations-and-vector-tapes)                                                                                                                                                                                       |
-| 19  | `keyboard`  | The on-screen keyboard's look and layout (since minor 3). See [The keyboard](#the-keyboard)                                                                                                                                                                                                                                             |
-| 21  | `events`    | Native events the package subscribes to (since minor 12; minor 11's 8-byte records aren't read): `name u16`, `version u16`, `signature u16` (the event, as the firmware registers it), `function u16` (its handler, or `0xFFFF` for an optional module's event nothing subscribes to), `module u16` (as an import's) and `reserved u16` |
-| 22  | `callbacks` | Callback sets (since minor 32): a `u32` count, then a `first u16`, `count u16` header for each set, then every set's functions, `u16` each. A function slot, row field or register holds a callback's place in its set, or `0xFFFF` for none                                                                                            |
+| Id  | Table       | Records                                                                                                                                                                                                                                                                                                        |
+| --- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `strings`   | `count u32`, then `count` offsets (`u32`), then the bytes. Each string is UTF-8 and NUL-terminated, so it can be handed to the engine in place                                                                                                                                                                 |
+| 2   | `const32`   | 32-bit constants, int or float bits. The instruction that loads one says which                                                                                                                                                                                                                                 |
+| 3   | `const64`   | 64-bit constants, two words each                                                                                                                                                                                                                                                                               |
+| 4   | `arena`     | The arena's regions: `kind u16`, `count u16`, `offset u32`, `bytes u32`. See [The arena](#the-arena)                                                                                                                                                                                                           |
+| 5   | `slots`     | One per state value, ref, boot value and runtime bookkeeping value: `type u8`, `flags u8`, `dirty_bit u16`, `offset u32`, `init u32`, `cap u16`, `aux u16`. `init` is an immediate, a constant index or a string index, by type. `aux` names an enum set, a row layout or, for a function slot, a callback set |
+| 6   | `enums`     | Interned string sets: a header array of `first u16`, `count u16`, then the sets' string indices (`u16`), padded to a multiple of 4                                                                                                                                                                             |
+| 7   | `rows`      | List row layouts: a header array of `size u16`, `first u16`, `field_count u16`, `reserved u16`, then 8-byte fields: `type u8`, `reserved u8`, `cap u16`, `offset u32`                                                                                                                                          |
+| 8   | `props`     | Constant prop sets: a header array of `first u16`, `count u16`, then 8-byte entries: `prop u16`, `kind u8`, `reserved u8`, `value u32`                                                                                                                                                                         |
+| 9   | `templates` | Tree templates: a header array of `first_node u16`, `node_count u16`, `kind u16` (root, branch or list row), `reserved u16`, then 12-byte node records                                                                                                                                                         |
+| 10  | `bindings`  | What a template node is wired to: `kind u8`, `event u8`, `target u16`. An event to a function, a responder query to a predicate, an animated value to a prop, a vector tape                                                                                                                                    |
+| 11  | `functions` | `code u32` (word offset into `code`), `words u32`, `types u32` (offset into `types`), `registers u8`, `params u8`, `result u8`, `kind u8`                                                                                                                                                                      |
+| 12  | `types`     | Register types, one byte per register, for every function                                                                                                                                                                                                                                                      |
+| 13  | `code`      | The bytecode, 32-bit words                                                                                                                                                                                                                                                                                     |
+| 14  | `anims`     | Animation descriptors, 40 bytes each. See [Animations and vector tapes](#animations-and-vector-tapes)                                                                                                                                                                                                          |
+| 15  | `tapes`     | A tape directory, then the op-tape floats, paints, gradients and stops. See [Animations and vector tapes](#animations-and-vector-tapes)                                                                                                                                                                        |
+| 16  | `imports`   | Native functions the package calls: `name u16`, `version u16`, `signature u16` (string indices and a version number), `module u16` (its optional module, or `0xFFFF`)                                                                                                                                          |
+| 17  | `inputs`    | Host-fed values (`useHostValue`): `name u16`, `slot u16`                                                                                                                                                                                                                                                       |
+| 18  | `interps`   | Interpolations an animated value is bound through, 72 bytes each. See [Animations and vector tapes](#animations-and-vector-tapes)                                                                                                                                                                              |
+| 19  | `keyboard`  | The on-screen keyboard's look and layout. See [The keyboard](#the-keyboard)                                                                                                                                                                                                                                    |
+| 21  | `events`    | Native events the package subscribes to: `name u16`, `version u16`, `signature u16` (the event, as the firmware registers it), `function u16` (its handler, or `0xFFFF` for an optional module's event nothing subscribes to), `module u16` (as an import's) and `reserved u16`                                |
+| 22  | `callbacks` | Callback sets: a `u32` count, then a `first u16`, `count u16` header for each set, then every set's functions, `u16` each. A function slot, row field or register holds a callback's place in its set, or `0xFFFF` for none                                                                                    |
 
 A template node record is `type u8`, `flags u8`, `children u16`, `props u16`, `handle u16`,
 `bindings u16`, `binding_count u8`, `reserved u8`. Nodes are listed in pre-order with a child count,
@@ -221,7 +274,7 @@ The codes these records hold, as `runtime/erb_format.h` defines them:
 
 - **Strings** are in order: each starts after the previous one's NUL, so checking them is one pass.
 - **Value types**, for slots and registers: int (1), bool (2), float (3), int64 (4), double (5),
-  string (6), enum (7), node (8), anim (9), function (12, since minor 32: a stored callback); slots also have animated value (10) and list (11). In the
+  string (6), enum (7), node (8), anim (9), function (12: a stored callback); slots also have animated value (10) and list (11). In the
   `types` table, 0 marks the second cell of a 64-bit register.
 - **Slot flags**: bit 0 tracked (has a dirty bit), bit 1 written only by the boot function and the resize
   function.
@@ -231,12 +284,11 @@ The codes these records hold, as `runtime/erb_format.h` defines them:
   event queue (10, 32 bytes each). Each kind at most once, in ascending order.
 - **Bindings**: an event (1; `event` is the `EREventType`), a responder query (2), an animated value
   (3; `event` is the prop id, `target` the value's slot), a tape committed when the node is built (4),
-  and an animated value through an interpolation (5, since minor 1; `event` is the prop id, `target` the
+  and an animated value through an interpolation (5; `event` is the prop id, `target` the
   interpolation). A color prop takes only an interpolation onto colors, as the engine binds one.
 - **Function kinds**: below `0x40`, a handler for that `EREventType`; `0x40` plus an
   `ERResponderQuery`, a query (returns a bool); then timer (`0x80`), effect (`0x81`), update
-  (`0x82`), boot (`0x83`), helper (`0x84`), animation done (`0x85`), native event (`0x86`, since
-  minor 11), resize (`0x87`, since minor 17; a panel has at most one) and callback (`0x88`, since minor 32: a
+  (`0x82`), boot (`0x83`), helper (`0x84`), animation done (`0x85`), native event (`0x86`), resize (`0x87`; a panel has at most one) and callback (`0x88`: a
   function a callback set names, which takes what its set's calls pass and gives nothing back). Only a helper can be called by `CALL`, and only a callback by `CALLI`. An entry point takes no parameters, except a handler's or
   query's one int, the row instance it was built for, and a native event handler's values, in its
   event's types. `params` counts register cells.
@@ -303,7 +355,7 @@ commits a tape, so the package doesn't depend on how the firmware lays those str
 
 A drawing state drives is a tape too, its constant floats, paints and gradients in place, and the rest 0. The
 update copies it into the scratch with `VTAPE`, writes each float state drives with `VSET`, and commits it.
-When state drives a paint or a gradient too, it sets those fields of the scratch's copy (since minor 3) and
+When state drives a paint or a gradient too, it sets those fields of the scratch's copy and
 commits with `VCOMMITP`, which keeps them:
 
 - `VPAINT A, B, C` sets field `C` of paint `B` to register `A`: the fill (0) and stroke (1) colors, the stroke
@@ -314,15 +366,11 @@ commits with `VCOMMITP`, which keeps them:
 ### The keyboard
 
 The `keyboard` table is `setKeyboardConfig`: a 48-byte header, `layer_count u16`, `row_count u16`,
-`key_count u16`, `row_height u16`, `grid_columns u8`, `key_gap u8`, `key_radius u8`, a byte that is 0, then the
+`key_count u16`, `row_height u16`, `grid_columns u8`, `key_gap u8`, `key_radius u8`, a reserved byte, then the
 panel, key, active key, label and pressed key colors (`u32` each), `key_repeat_delay u16` and
 `key_repeat_interval u16` in milliseconds, `layout_count u16` and `layout_layer_count u16`, and
 `font_family u16` (a string, or `0xFFFF` for the built-in font) and `slide_duration u16` in milliseconds
-(`0xFFFF` for no slide), and `font_size u16` and two bytes of padding. Before minor 34 the header is 44 bytes and
-the byte after `key_radius` is the font size. Before minor 28 `slide_duration` is padding. Before minor 26 the
-header is 40 bytes, with no font family; before minor 25 it is 36 bytes, with no named layouts either; before
-minor 24 it is 32 bytes, with no key repeat times either,
-and before minor 23 it is 28 bytes, with no pressed key color. A 0 size, color or time is the engine's default.
+(`0xFFFF` for no slide), and `font_size u16` and two reserved bytes. A 0 size, color or time is the engine's default.
 
 `layer_count` is the default layout's layers, and 0 keeps the engine's built-in layout. `layout_count` is the
 named layouts, in `setKeyboardConfig`'s order, and `layout_layer_count` the layers they have in all. After the
@@ -332,14 +380,13 @@ layers are first, so the first named layout starts at `layer_count`. Then `key_c
 `label u16` and `text u16` (strings, or `0xFFFF` for none), `type u8` (the engine's `ERKeyboardKeyType`),
 `layer u8` (counted within the key's own layout), `span u8`, `highlight u8` (`0xFF` for never), `fill_color u32`
 and `label_color u32` (0 for the keyboard's), `icon u8` (the engine's `ERKeyboardIcon`, 0 for the label),
-`one_shot u8` (1 on a layer key that returns after the next character) and two bytes of padding. Before minor 27
-`one_shot` is padding, and before minor 26 a key is its first 8 bytes.
+`one_shot u8` (1 on a layer key that returns after the next character) and two reserved bytes.
 
 A `<TextInput keyboardType>` is the input's `keyboard_type` prop: 0 for the default layout, 1 for the engine's
 number pad, and 2 plus the layout's index (`ER_KEYBOARD_TYPE_CUSTOM`) for a named layout. Its `maxLength` is the
-`max_length` prop, 0 for no limit, and its `returnKeyType` the `return_key_type` prop, an `ER_RETURN_KEY_*` value
-(both since minor 29). Its `multiline` is the `multiline` prop and its `submitBehavior` the `submit_behavior`
-prop, an `ER_SUBMIT_BEHAVIOR_*` value (both since minor 30).
+`max_length` prop, 0 for no limit, and its `returnKeyType` the `return_key_type` prop, an `ER_RETURN_KEY_*` value.
+Its `multiline` is the `multiline` prop and its `submitBehavior` the `submit_behavior` prop, an
+`ER_SUBMIT_BEHAVIOR_*` value.
 
 The runtime copies the layout into the engine's structs, the strings left in place, and hands it to
 `er_keyboard_set_config()` once the root is built. It hands the
@@ -361,9 +408,6 @@ for every panel, or for one panel when the panels' tables differ. Each table has
 4. The string table, laid out like the program's `strings` table. `file` and the function names are
    0-based indices into it. A file is named by its path from the entry's folder: `App.tsx`, or
    `components/Card.tsx` for a file the entry imports.
-
-Before format minor 5, the section is one table for all panels, with a 16-byte header that has a
-`function_count u32` and no `panel` or `length`.
 
 The error screen uses the panel's table to turn a fault's function and offset into `App.jsx:41`, or
 `components/Card.jsx:12` in a file the entry imports. Without
@@ -535,31 +579,30 @@ Each opcode has one fixed form and length, from one opcode list the compiler and
 So the verifier walks a function from its first word and knows where every instruction starts; an
 extension word is never an instruction, and a branch into one is rejected. The families:
 
-| Family        | Instructions                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Moves         | `MOVE`, `LOADI` (signed 16-bit immediate), `LOADK`, `LOADK64`, `LOADS` (a string constant), `LOADE` (an enum value)                                                                                                                                                                                                                                                                                                             |
-| Slots         | `GET`, `SET` per slot type. `SET` on a tracked slot sets its dirty bit when the value changes                                                                                                                                                                                                                                                                                                                                   |
-| Lists         | `LEN`, `ROWGET`, `ROWSET`, `APPEND` (a row from consecutive registers), `CLEAR`, `POP`, `KEEP`, `SLICE`; since minor 8, `REMOVE` (one row); since minor 10, `SPLIT` (a string's pieces)                                                                                                                                                                                                                                         |
-| Whole numbers | `ADD`, `SUB`, `MUL`, `NEG`, `ABS`, `MIN`, `MAX`, `DIV`, `FLOORDIV`, `CEILDIV`, `ROUNDDIV`, `MOD`, each in 32 and 64 bits                                                                                                                                                                                                                                                                                                        |
-| Floats        | `FADD`, `FSUB`, `FMUL`, `FDIV`, `FNEG`, and `FMATH` with a function: `sin`, `cos`, `tan`, `sqrt`, `abs`, `round`, `floor`, `ceil`, `min`, `max`, `atan2`, `pow`, `mod`; the same set on `double`                                                                                                                                                                                                                                |
-| Conversions   | `ITOF`, `FTOI`, `LTOF`, `ITOL`, `LTOI`, `DTOI`, `FTOD`, `DTOF`                                                                                                                                                                                                                                                                                                                                                                  |
-| Comparisons   | `EQ`, `LT`, `LE` per numeric type, `SEQ` for strings, `NOT`, giving a `bool`; since minor 7, `SHAS` (a string includes another); since minor 9, `SCMP` (two strings' order)                                                                                                                                                                                                                                                     |
-| Control       | `JMP`, `JT`, `JF` (forward only), `JDIRTY` (any bit of a dirty set), `LOOPSET`, `LOOP` (the only backward branch), `RET`                                                                                                                                                                                                                                                                                                        |
-| Calls         | `CALL` a package function, `CALLN` a native import; since minor 12, `AVAIL` (whether an optional module is there); since minor 13, `CALLNS` (a native import whose string result it copies into a string slot); since minor 32, `LOADFN` (a callback of a set, or none, into a function register) and `CALLI` (the callback a function register names, with its arguments in consecutive registers; a fault when it holds none) |
-| Text          | `FMT` into a string buffer or a text node's slot: literal, int, int64, float (as JS prints it), string, boolean word; `toFixed`, `padStart`; since minor 7, `slice` and `toUpperCase`                                                                                                                                                                                                                                           |
-| Logging       | `FMTLOG` (the text built so far, as one line to `ErbConfig::log`: a `console.*` call; since minor 15)                                                                                                                                                                                                                                                                                                                           |
-| Props         | `PROPS` (start the scratch from a constant prop set), `PSET` per value kind, `SPANS`, `COMMIT` (to a node)                                                                                                                                                                                                                                                                                                                      |
-| Nodes         | `BUILD` (a branch or row template), `DESTROY`, `SCROLL`, `FOCUS`, `BLUR`, `INPUT` (read a text input); since minor 16, `SCROLLAT` (a scroll position and its range); since minor 22, `SCROLLE` (a scroll that eases there)                                                                                                                                                                                                      |
-| Timers        | `TSTART` (function, ms, repeat; gives an id), `TCLEAR`; since minor 33, `TSTOP` (every timer that runs a function)                                                                                                                                                                                                                                                                                                              |
-| Animation     | `ASTART` (a descriptor, with `toValue`s from registers), `ASTOP`, `AVSET`, `AVGET`                                                                                                                                                                                                                                                                                                                                              |
-| Vectors       | `VTAPE` (a tape and its paints into the scratch), `VSET` (a float of it), `VCOMMIT` (to a node, with the tape's paints), `VDIRTY`; since minor 3, `VPAINT`, `VGRAD`, `VCOMMITP`                                                                                                                                                                                                                                                 |
-| The panel     | `SCREEN` (the real width or height, since minor 6)                                                                                                                                                                                                                                                                                                                                                                              |
-| Event data    | `EVT` (`x`, `y`, `dx`, `dy`, `vx`, `vy`, the fingers down since minor 2, a layout field), `NOW`, `DATENOW`                                                                                                                                                                                                                                                                                                                      |
-| Faults        | `TRAP`, with a reason: what a lowered `throw` or an unreachable branch becomes                                                                                                                                                                                                                                                                                                                                                  |
-| Effects       | `EFFECT` (queue an effect to run after this update pass)                                                                                                                                                                                                                                                                                                                                                                        |
+| Family        | Instructions                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Moves         | `MOVE`, `LOADI` (signed 16-bit immediate), `LOADK`, `LOADK64`, `LOADS` (a string constant), `LOADE` (an enum value)                                                                                                                                                                                                                                                             |
+| Slots         | `GET`, `SET` per slot type. `SET` on a tracked slot sets its dirty bit when the value changes                                                                                                                                                                                                                                                                                   |
+| Lists         | `LEN`, `ROWGET`, `ROWSET`, `APPEND` (a row from consecutive registers), `CLEAR`, `POP`, `KEEP`, `SLICE`, `REMOVE` (one row), `SPLIT` (a string's pieces)                                                                                                                                                                                                                        |
+| Whole numbers | `ADD`, `SUB`, `MUL`, `NEG`, `ABS`, `MIN`, `MAX`, `DIV`, `FLOORDIV`, `CEILDIV`, `ROUNDDIV`, `MOD`, each in 32 and 64 bits                                                                                                                                                                                                                                                        |
+| Floats        | `FADD`, `FSUB`, `FMUL`, `FDIV`, `FNEG`, and `FMATH` with a function: `sin`, `cos`, `tan`, `sqrt`, `abs`, `round`, `floor`, `ceil`, `min`, `max`, `atan2`, `pow`, `mod`; the same set on `double`                                                                                                                                                                                |
+| Conversions   | `ITOF`, `FTOI`, `LTOF`, `ITOL`, `LTOI`, `DTOI`, `FTOD`, `DTOF`                                                                                                                                                                                                                                                                                                                  |
+| Comparisons   | `EQ`, `LT`, `LE` per numeric type, `SEQ` for strings, `NOT`, giving a `bool`; `SHAS` (a string includes another), `SCMP` (two strings' order)                                                                                                                                                                                                                                   |
+| Control       | `JMP`, `JT`, `JF` (forward only), `JDIRTY` (any bit of a dirty set), `LOOPSET`, `LOOP` (the only backward branch), `RET`                                                                                                                                                                                                                                                        |
+| Calls         | `CALL` a package function, `CALLN` a native import, `AVAIL` (whether an optional module is there), `CALLNS` (a native import whose string result it copies into a string slot), `LOADFN` (a callback of a set, or none, into a function register) and `CALLI` (the callback a function register names, with its arguments in consecutive registers; a fault when it holds none) |
+| Text          | `FMT` into a string buffer or a text node's slot: literal, int, int64, float (as JS prints it), string, boolean word; `toFixed`, `padStart`, `slice` and `toUpperCase`                                                                                                                                                                                                          |
+| Logging       | `FMTLOG` (the text built so far, as one line to `ErbConfig::log`: a `console.*` call)                                                                                                                                                                                                                                                                                           |
+| Props         | `PROPS` (start the scratch from a constant prop set), `PSET` per value kind, `SPANS`, `COMMIT` (to a node)                                                                                                                                                                                                                                                                      |
+| Nodes         | `BUILD` (a branch or row template), `DESTROY`, `SCROLL`, `FOCUS`, `BLUR`, `INPUT` (read a text input), `SCROLLAT` (a scroll position and its range), `SCROLLE` (a scroll that eases there)                                                                                                                                                                                      |
+| Timers        | `TSTART` (function, ms, repeat; gives an id), `TCLEAR`, `TSTOP` (every timer that runs a function)                                                                                                                                                                                                                                                                              |
+| Animation     | `ASTART` (a descriptor, with `toValue`s from registers), `ASTOP`, `AVSET`, `AVGET`                                                                                                                                                                                                                                                                                              |
+| Vectors       | `VTAPE` (a tape and its paints into the scratch), `VSET` (a float of it), `VCOMMIT` (to a node, with the tape's paints), `VDIRTY`, `VPAINT`, `VGRAD`, `VCOMMITP`                                                                                                                                                                                                                |
+| The panel     | `SCREEN` (the real width or height)                                                                                                                                                                                                                                                                                                                                             |
+| Event data    | `EVT` (`x`, `y`, `dx`, `dy`, `vx`, `vy`, the fingers down, a layout field), `NOW`, `DATENOW`                                                                                                                                                                                                                                                                                    |
+| Faults        | `TRAP`, with a reason: what a lowered `throw` or an unreachable branch becomes                                                                                                                                                                                                                                                                                                  |
+| Effects       | `EFFECT` (queue an effect to run after this update pass)                                                                                                                                                                                                                                                                                                                        |
 
-The set covers what the compiler lowers today and what the parity work adds. A new instruction is a
-minor version bump; an old runtime rejects a package that uses one at its version check.
+A new instruction is a minor version bump; an old runtime rejects a package that uses one at its version check.
 
 `PSET` converts: a float dimension to a whole pixel, an opacity to the engine's byte, a color as ARGB. The engine's own range checks still apply on top.
 
@@ -595,7 +638,7 @@ the register stack holds the deepest path from any function; a frame is its regi
 of bookkeeping. A stack overflow can't happen at run time.
 
 A native import is called with its arguments as 32-bit cells from consecutive registers, and its result
-goes in the register after them, so it can be of another type. A record, since minor 14, is its fields one by one,
+goes in the register after them, so it can be of another type. A record is its fields one by one,
 in order, as an argument and as a result, whose fields go in the registers after the arguments. An int64 starts on
 an even register, as every 64-bit register does, so the registers may have a gap the cells don't. A string argument
 goes as a cell that holds it in place. A string result is copied into the string slot `CALLNS` names, which the
@@ -674,7 +717,7 @@ goes through `FMT` into a string buffer, and each buffer has a cap. Past the cap
 the string is cut short and reported. A constant string is never copied:
 the engine gets a pointer to it in flash.
 
-The engine keeps no text of its own, so a node's text is one of two pointers (since minor 31). A constant
+The engine keeps no text of its own, so a node's text is one of two pointers. A constant
 text is a string prop, and the node points at it in the package. A text the update builds has a string slot
 of its own in the arena, sized by the compiler to the most it can hold: `FMTTEXT` writes it there and
 points the props at the slot. Each row of a list has its own. A span's text is constant, and `SPANTEXT`
@@ -702,9 +745,10 @@ slot.
 `erb_load()` does everything below in order, and builds nothing until every check has passed. Steps 1
 to 6 only read the new package, so a reload that fails there leaves the running app exactly as it was.
 
-1. Read the container: magic, version, section bounds, CRC (`er_container_read`).
-2. Check the tag, and that there is exactly one program section and at most one asset pack and debug
-   section. A package with an assets reference in the pack's place takes the firmware's pack, once its
+1. Read the container: magic, version, section bounds, CRC (`er_container_read`). Then ask the firmware's
+   [verify hook](#signed-packages), if it has one.
+2. Check the tag, that every section is of a known type, and that there is exactly one program section and at most
+   one asset pack and debug section. A package with an assets reference in the pack's place takes the firmware's pack, once its
    length and CRC match.
 3. Check the header: format, ABI level, flags.
 4. Pick the first panel whose [check](#layout-checks) passes for the size the firmware passes. A size no
@@ -742,7 +786,7 @@ panel that is running:
    whose deps changed runs, and mount effects don't.
 
 An app that reads no screen size has no resize function, and only step 1 happens. When the checks pick another
-panel, or none, or the package is older than minor 17, the call returns false and changes nothing, and the
+panel, or none, the call returns false and changes nothing, and the
 firmware loads the package again with `erb_load()`, which starts the app over at the new size.
 
 **Teardown**, for a reload or a failed load: cancel the timers, stop the animations, destroy the
@@ -766,14 +810,15 @@ build a package that breaks one rule and check it is rejected with that reason.
 
 | Area      | Rule                                                                                                                                                                                                                                                                                         | Reason shown                                                                                       |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Container | `ERCF` magic, version 1, every section in bounds, the CRC matches                                                                                                                                                                                                                            | not a package / corrupt                                                                            |
-| Container | The tag is `erb`; one program section; at most one asset pack and one debug section; each 4-aligned                                                                                                                                                                                          | not a Flow B package                                                                               |
+| Container | `ERCF` magic, version 1, every section in bounds, the CRC matches; padding sections are zeros; a signature section is the last                                                                                                                                                               | not a package / corrupt                                                                            |
+| Container | The firmware's verify hook, when it has one, takes the package                                                                                                                                                                                                                               | not signed for this firmware                                                                       |
+| Container | The tag is `erb`; one program section; at most one asset pack and one debug section; each of them, and a signature section, 4-aligned; no section of an unknown type                                                                                                                         | not a Flow B package                                                                               |
 | Header    | `format_major` equal, `format_minor` not newer, flag bits known                                                                                                                                                                                                                              | built for a newer runtime                                                                          |
 | Header    | `engine_abi` within the firmware's range                                                                                                                                                                                                                                                     | built for engine ABI _n_                                                                           |
 | Header    | A check passes for the real size, and every check run is well formed                                                                                                                                                                                                                         | no layout for _w_ × _h_                                                                            |
 | Header    | The panel's arena bytes, nodes and each need fit what the firmware reserves; every resource id is known and named once                                                                                                                                                                       | needs _n_ B, firmware reserves _m_                                                                 |
 | Tables    | Every table in the section's bounds, 4-aligned, for a declared panel or every panel; none of the panel's tables overlapping another or listed twice; a length that is a whole number of records                                                                                              | malformed table                                                                                    |
-| Tables    | The required tables are present (`arena`, `slots`, `templates`, `functions`, `types`, `code`); no unknown table id                                                                                                                                                                           | malformed table                                                                                    |
+| Tables    | The required tables are present (`arena`, `slots`, `templates`, `functions`, `types`, `code`); no unknown table id; every reserved field 0 (reported with its record's reason)                                                                                                               | malformed table                                                                                    |
 | Strings   | Every offset in bounds and in order; every string NUL-terminated inside the table and valid UTF-8                                                                                                                                                                                            | malformed string                                                                                   |
 | Arena     | Regions inside `arena_bytes`, aligned, not overlapping; their sum is what the panel declares                                                                                                                                                                                                 | bad arena layout                                                                                   |
 | Slots     | A known type; inside its region, aligned to its type; not overlapping; a dirty bit in range for tracked slots; a valid `init` for the type; an enum set or row layout that exists; no more animated values than the needs declare                                                            | bad state layout                                                                                   |
@@ -936,7 +981,7 @@ A firmware with a package built into its image can keep that package's asset pac
 ```c
 const void* assets;
 uint32_t assets_bytes;
-if (erb_package_assets(built_in_package, built_in_bytes, &assets, &assets_bytes))
+if (erb_package_assets(built_in_package, built_in_bytes, &config, &assets, &assets_bytes))
 {
     config.assets = assets;
     config.assets_bytes = assets_bytes;

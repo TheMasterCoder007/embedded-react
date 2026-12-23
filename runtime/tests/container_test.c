@@ -219,6 +219,89 @@ static void test_rejects_too_many_sections(void)
  - Main
  ---------------------------------------------------------------------------------------------------------------------*/
 
+/** @brief What the verify hook was last called with, and what it answers. */
+static struct
+{
+    const uint8_t* signed_bytes;
+    size_t signed_length;
+    const uint8_t* signature;
+    size_t signature_length;
+    void* context;
+    bool answer;
+    int calls;
+} s_hook;
+
+static void test_padding_is_zero(void)
+{
+    uint8_t buffer[BUFFER_BYTES];
+    const size_t container_size = build(buffer, 1);
+    uint8_t* section = buffer + 12u + 2u + TEST_TAG_LENGTH + 4u;
+    ErContainer container;
+    put_u32_le(section, ER_SECTION_PADDING);
+    seal(buffer, container_size);
+    CHECK(er_container_read(buffer, container_size, &container) == ER_CONTAINER_OK, "zero padding reads");
+    section[8] = 1u;
+    seal(buffer, container_size);
+    CHECK(er_container_read(buffer, container_size, &container) == ER_CONTAINER_BAD_VERSION,
+          "a padding section with a byte that isn't 0 is refused");
+}
+
+static bool hook(
+    const uint8_t* signed_bytes, size_t signed_length, const uint8_t* signature, size_t signature_length, void* context)
+{
+    s_hook.signed_bytes = signed_bytes;
+    s_hook.signed_length = signed_length;
+    s_hook.signature = signature;
+    s_hook.signature_length = signature_length;
+    s_hook.context = context;
+    s_hook.calls++;
+    return s_hook.answer;
+}
+
+static void test_signature(void)
+{
+    uint8_t buffer[BUFFER_BYTES];
+    ErContainer container;
+    int context = 0;
+
+    /* No signature section: the hook sees the whole container after the CRC, and decides. */
+    size_t container_size = build(buffer, 3);
+    CHECK(er_container_read(buffer, container_size, &container) == ER_CONTAINER_OK, "an unsigned container reads");
+    CHECK(er_container_verify(buffer, &container, NULL, NULL) == ER_CONTAINER_OK, "no hook loads any container");
+    s_hook.answer = true;
+    CHECK(er_container_verify(buffer, &container, hook, &context) == ER_CONTAINER_OK, "a hook that takes unsigned");
+    CHECK(s_hook.calls == 1 && s_hook.signature == NULL && s_hook.signature_length == 0u && s_hook.context == &context,
+          "the hook is told there is no signature");
+    CHECK(s_hook.signed_bytes == buffer + 12 && s_hook.signed_length == container_size - 12u,
+          "and is given everything after the CRC");
+    s_hook.answer = false;
+    CHECK(er_container_verify(buffer, &container, hook, &context) == ER_CONTAINER_BAD_SIGNATURE,
+          "a hook that refuses unsigned");
+
+    /* build()'s seventh section has the signature's type: 7 bytes of value 6, after an 8-byte header. */
+    container_size = build(buffer, ER_SECTION_SIGNATURE);
+    CHECK(er_container_read(buffer, container_size, &container) == ER_CONTAINER_OK, "a signed container reads");
+    s_hook.answer = true;
+    CHECK(er_container_verify(buffer, &container, hook, &context) == ER_CONTAINER_OK, "a signature the hook takes");
+    CHECK(s_hook.signature == buffer + container_size - 7u && s_hook.signature_length == 7u
+              && s_hook.signature[0] == 6u,
+          "the hook is given the signature section's bytes");
+    CHECK(s_hook.signed_bytes == buffer + 12 && s_hook.signed_length == container_size - 7u - 8u - 12u,
+          "and the bytes from the tag to that section's header");
+    s_hook.answer = false;
+    CHECK(er_container_verify(buffer, &container, hook, &context) == ER_CONTAINER_BAD_SIGNATURE,
+          "a signature the hook refuses");
+
+    /* A signature that something follows doesn't cover it. */
+    container_size = build(buffer, ER_SECTION_SIGNATURE + 1u);
+    CHECK(er_container_read(buffer, container_size, &container) == ER_CONTAINER_OK, "eight sections read");
+    s_hook.calls = 0;
+    CHECK(er_container_verify(buffer, &container, hook, &context) == ER_CONTAINER_BAD_VERSION,
+          "a signature section that isn't last");
+    CHECK(er_container_verify(buffer, &container, NULL, NULL) == ER_CONTAINER_BAD_VERSION, "with no hook either");
+    CHECK(s_hook.calls == 0, "the hook isn't asked about it");
+}
+
 int main(void)
 {
     test_crc_check_vector();
@@ -229,6 +312,8 @@ int main(void)
     test_rejects_truncation();
     test_rejects_oversized_lengths();
     test_rejects_too_many_sections();
+    test_padding_is_zero();
+    test_signature();
 
     if (s_failed)
     {

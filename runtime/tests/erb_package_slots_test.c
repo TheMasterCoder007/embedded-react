@@ -432,6 +432,49 @@ static void test_nothing_loads(void)
     CHECK(s_invalidated == NO_INVALIDATE, "and it is kept too");
 }
 
+/** @brief Writes a package to a slot: signed and sent without its pack, or unsigned with the pack. */
+static void install_signed(unsigned slot, uint32_t sequence, bool is_signed)
+{
+    tpkg_base(&s_package_spec);
+    s_package_spec.assets_by_reference = is_signed;
+    s_package_spec.signature_length = is_signed ? 64u : 0u;
+    uint8_t* image = (uint8_t*)s_flash[slot];
+    memset(image, 0xFF, ERB_PACKAGE_SLOT_HEADER_BYTES);
+    const uint32_t length = tpkg_build(&s_package_spec, image + ERB_PACKAGE_SLOT_HEADER_BYTES);
+    uint32_t header[4] = {ERB_PACKAGE_SLOT_MAGIC, sequence, length, 0u};
+    header[3] = er_crc32((const uint8_t*)header, 12u);
+    memcpy(image, header, sizeof(header));
+}
+
+/** @brief A firmware that takes only signed packages. */
+static bool signed_only(
+    const uint8_t* signed_bytes, size_t signed_length, const uint8_t* signature, size_t signature_length, void* context)
+{
+    (void)signed_bytes;
+    (void)signed_length;
+    (void)signature_length;
+    (void)context;
+    return signature != NULL;
+}
+
+static void test_other_slot_pack_is_verified(void)
+{
+    reset();
+    install_signed(0, 5u, false);
+    install_signed(1, 6u, true);
+    CHECK(erb_package_slots_boot(&s_slots, &s_config, &s_boot) && s_boot.active == 1 && s_boot.assets == 0,
+          "with no hook, a package sent without its pack reads the other slot's");
+
+    reset();
+    install_signed(0, 5u, false);
+    install_signed(1, 6u, true);
+    s_config.verify = signed_only;
+    CHECK(!erb_package_slots_boot(&s_slots, &s_config, &s_boot) && s_boot.assets == ERB_PACKAGE_SLOT_NONE,
+          "a pack in a package the hook refuses is not used");
+    CHECK(s_boot.rejected == 1 && s_boot.error.status == ERB_ERROR_OTHER_ASSETS,
+          "so the package has no pack to run on");
+}
+
 static void test_other_flow(void)
 {
     reset();
@@ -465,6 +508,7 @@ int main(void)
     test_clear_fails();
     test_rejection_record();
     test_nothing_loads();
+    test_other_slot_pack_is_verified();
     test_other_flow();
 
     if (s_failed)

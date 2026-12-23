@@ -121,6 +121,12 @@ Usage:
   embedded-react pack [package] --board <name> [--slot a|b] [--sequence <n>] [--out <dir>]
                                                Write a slot's image to a file, for a factory line or a
                                                  drag-and-drop UF2, without a board attached.
+  embedded-react sign [package] --payload <file>
+  embedded-react sign [package] --signature <file> [--out <file>]
+                                               Sign a package for a firmware that checks signatures
+                                                 (ErbConfig::verify). --payload writes the bytes to sign;
+                                                 sign them with your own tool, then --signature adds the
+                                                 result to the package, or to a copy at --out.
   embedded-react where <function> <offset> [--debug <file>] [--build <id>]
                                                Print the source line of a Flow B fault, from the function
                                                  and offset an error screen or log shows. Reads
@@ -891,6 +897,55 @@ const hexBuildId = (buildId: number): string =>
   (buildId >>> 0).toString(16).padStart(8, '0');
 
 /** `embedded-react where <function> <offset> [--debug file] [--build id]` */
+/** `sign`: writes the bytes a package's signature covers, or adds a signature made over them. */
+async function sign(args: string[]): Promise<void> {
+  const cwd = process.cwd();
+  const payloadOption = optValue(args, '--payload')?.value;
+  const signatureOption = optValue(args, '--signature')?.value;
+  const outOption = optValue(args, '--out')?.value;
+  const [packageArg] = bareArgs(args, ['--payload', '--signature', '--out']);
+  const packagePath = resolve(cwd, packageArg ?? 'dist/app.erpkg');
+  if (!payloadOption === !signatureOption) {
+    console.error(
+      'Pass --payload <file> to write the bytes to sign, or --signature <file> to add a signature.\n',
+    );
+    usage();
+    process.exit(1);
+  }
+  if (!existsSync(packagePath)) {
+    console.error(`No package at ${packagePath}.`);
+    process.exit(1);
+  }
+  const {attachSignature, signaturePayload} =
+    await import('./assets/emit-container.mts');
+  try {
+    const container = readFileSync(packagePath);
+    if (payloadOption) {
+      const payloadPath = resolve(cwd, payloadOption);
+      const payload = signaturePayload(container);
+      writeFileSync(payloadPath, payload);
+      console.log(
+        `Wrote ${payload.length} bytes to sign to ${relative(cwd, payloadPath)}`,
+      );
+      return;
+    }
+    const signaturePath = resolve(cwd, signatureOption as string);
+    if (!existsSync(signaturePath)) {
+      console.error(`No signature at ${signaturePath}.`);
+      process.exit(1);
+    }
+    const outPath = outOption ? resolve(cwd, outOption) : packagePath;
+    const signature = readFileSync(signaturePath);
+    writeFileSync(outPath, attachSignature(container, signature));
+    console.log(
+      `Signed ${relative(cwd, outPath)} (${signature.length}-byte signature)`,
+    );
+  } catch (error: any) {
+    console.error(`${relative(cwd, packagePath)}: ${error.message}`);
+    process.exit(1);
+  }
+}
+
 async function where(args: string[]): Promise<void> {
   const cwd = process.cwd();
   const debugPath = resolve(
@@ -1186,6 +1241,8 @@ if (command === 'dev') {
   pack(commandArgs);
 } else if (command === 'flash') {
   flash(commandArgs);
+} else if (command === 'sign') {
+  await sign(commandArgs);
 } else if (command === 'where') {
   await where(commandArgs);
 } else if (command === 'decode-fault') {

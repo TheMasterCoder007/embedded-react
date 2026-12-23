@@ -125,6 +125,23 @@ static uint32_t round4(uint32_t bytes)
     return (bytes + 3u) & ~3u;
 }
 
+/** @brief Whether what follows a table's @p used bytes is only the zeros that pad it to a multiple of 4. */
+static bool padded_with_zeros(const uint8_t* table, uint32_t used, uint32_t length)
+{
+    if (length != round4(used))
+    {
+        return false;
+    }
+    for (uint32_t index = used; index < length; index++)
+    {
+        if (table[index] != 0u)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 static uint32_t sat_add(uint32_t left, uint32_t right)
 {
     return left > UINT32_MAX - right ? UINT32_MAX : left + right;
@@ -214,7 +231,7 @@ static bool valid_utf8(const uint8_t* bytes, size_t length)
 
 /**
  * @brief Checks a strings table: `count u32`, `count` offsets, then NUL-terminated UTF-8. Strings must be in
- *        order, each starting after the previous one's NUL, so the walk is linear.
+ *        order, each starting after the previous one's NUL, so the walk is linear. Only zero padding follows.
  *
  * @param[out] count  Receives the string count.
  */
@@ -243,6 +260,10 @@ static bool check_strings(const uint8_t* table, uint32_t length, uint32_t* count
             return false;
         }
         next = (uint32_t)(nul - table) + 1u;
+    }
+    if (!padded_with_zeros(table, next, length))
+    {
+        return false;
     }
     *count = string_count;
     return true;
@@ -344,6 +365,15 @@ static bool check_container(
     {
         return fail(error, ERB_ERROR_CORRUPT, "container magic, version, bounds or CRC");
     }
+    const ErContainerStatus verified = er_container_verify(package, &container, config->verify, config->context);
+    if (verified == ER_CONTAINER_BAD_SIGNATURE)
+    {
+        return fail(error, ERB_ERROR_SIGNATURE, "the firmware's verify hook refused it");
+    }
+    if (verified != ER_CONTAINER_OK)
+    {
+        return fail(error, ERB_ERROR_CORRUPT, "a signature section that isn't last");
+    }
     if (!erb_aligned4((uintptr_t)package))
     {
         return fail(error, ERB_ERROR_NOT_FLOW_B, "container not 4-byte aligned");
@@ -394,8 +424,16 @@ static bool check_container(
                 program->debug = section->data;
                 program->debug_length = section->length;
                 break;
-            default:
+            case ER_SECTION_PADDING:
                 break;
+            case ER_SECTION_SIGNATURE:
+                if (!aligned)
+                {
+                    return fail(error, ERB_ERROR_NOT_FLOW_B, "unaligned signature section");
+                }
+                break;
+            default:
+                return fail(error, ERB_ERROR_NOT_FLOW_B, "a section this runtime doesn't know");
         }
     }
     if (!programs)
@@ -617,7 +655,7 @@ static bool find_checks(
 }
 
 /**
- * @brief Step 4: the first panel that takes this screen, by its check. Before minor 6, by its exact size.
+ * @brief Step 4: the first panel that takes this screen, by its check.
  *
  * @return false, having filled @p error, when a check is malformed or no panel takes the screen.
  */
@@ -626,19 +664,17 @@ static bool pick_panel(const ErbConfig* config,
                        uint16_t panel_count,
                        uint32_t need_count,
                        uint16_t table_count,
-                       bool has_checks,
                        uint16_t* panel,
                        ErbError* error)
 {
     const uint8_t* section = program->section;
     const uint8_t* checks = NULL;
     uint32_t checks_length = 0u;
-    if (has_checks
-        && !find_checks(section + ERB_HEADER_SIZE + panel_count * ERB_PANEL_SIZE + need_count * ERB_NEED_SIZE,
-                        table_count,
-                        program,
-                        &checks,
-                        &checks_length))
+    if (!find_checks(section + ERB_HEADER_SIZE + panel_count * ERB_PANEL_SIZE + need_count * ERB_NEED_SIZE,
+                     table_count,
+                     program,
+                     &checks,
+                     &checks_length))
     {
         return fail(error, ERB_ERROR_TABLE, "layout checks table");
     }
@@ -649,12 +685,7 @@ static bool pick_panel(const ErbConfig* config,
     {
         const uint8_t* candidate = section + ERB_HEADER_SIZE + index * ERB_PANEL_SIZE;
         bool passes = false;
-        if (!has_checks)
-        {
-            passes = erb_u16(candidate + ERB_PANEL_WIDTH_AT) == config->screen_width
-                     && erb_u16(candidate + ERB_PANEL_HEIGHT_AT) == config->screen_height;
-        }
-        else if (erb_u32(candidate + ERB_PANEL_CHECK_AT) == ERB_CHECK_ALWAYS)
+        if (erb_u32(candidate + ERB_PANEL_CHECK_AT) == ERB_CHECK_ALWAYS)
         {
             passes = true;
         }
@@ -692,7 +723,6 @@ bool erb_verify_same_panel(const ErbProgram* program, uint16_t width, uint16_t h
                       erb_u16(section + ERB_HEADER_PANEL_COUNT_AT),
                       erb_u16(section + ERB_HEADER_NEED_COUNT_AT),
                       erb_u16(section + ERB_HEADER_TABLE_COUNT_AT),
-                      program->format_minor >= ERB_FORMAT_MINOR_CHECKS,
                       &panel,
                       &error)
            && panel == program->panel;
@@ -735,8 +765,7 @@ static bool check_header(const ErbConfig* config, ErbProgram* program, ErbError*
     }
 
     /* Step 4: the panel for this screen. */
-    const bool has_checks = minor >= ERB_FORMAT_MINOR_CHECKS;
-    if (!pick_panel(config, program, panel_count, need_count, table_count, has_checks, &program->panel, error))
+    if (!pick_panel(config, program, panel_count, need_count, table_count, &program->panel, error))
     {
         return false;
     }
@@ -770,7 +799,7 @@ static bool check_header(const ErbConfig* config, ErbProgram* program, ErbError*
         const uint16_t resource = erb_u16(need + ERB_NEED_RESOURCE_AT);
         const uint32_t amount = erb_u32(need + ERB_NEED_AMOUNT_AT);
         /* Only the chosen layout's needs have to fit. */
-        const uint16_t need_panel = has_checks ? erb_u16(need + ERB_NEED_PANEL_AT) : ERB_NONE;
+        const uint16_t need_panel = erb_u16(need + ERB_NEED_PANEL_AT);
         if (need_panel != ERB_NONE && need_panel >= panel_count)
         {
             return fail(error, ERB_ERROR_TABLE, "a need for a panel the package doesn't declare");
@@ -839,13 +868,12 @@ static bool check_directory(ErbProgram* program, ErbError* error)
     const uint16_t table_count = erb_u16(section + ERB_HEADER_TABLE_COUNT_AT);
     const uint8_t* directory = section + ERB_HEADER_SIZE + panel_count * ERB_PANEL_SIZE + need_count * ERB_NEED_SIZE;
     const uint32_t data_start = (uint32_t)(directory - section) + table_count * ERB_DIRECTORY_SIZE;
-    const bool has_panels = erb_u16(section + ERB_HEADER_FORMAT_MINOR_AT) >= ERB_FORMAT_MINOR_PANELS;
 
     for (uint16_t index = 0; index < table_count; index++)
     {
         const uint8_t* entry = directory + index * ERB_DIRECTORY_SIZE;
         const uint16_t table_id = erb_u16(entry + ERB_DIRECTORY_ID_AT);
-        const uint16_t panel = has_panels ? erb_u16(entry + ERB_DIRECTORY_PANEL_AT) : ERB_NONE;
+        const uint16_t panel = erb_u16(entry + ERB_DIRECTORY_PANEL_AT);
         const uint32_t offset = erb_u32(entry + ERB_DIRECTORY_OFFSET_AT);
         const uint32_t length = erb_u32(entry + ERB_DIRECTORY_LENGTH_AT);
         if (table_id == 0u || table_id >= ERB_TABLE_COUNT_)
@@ -959,7 +987,7 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
         && !check_strings(
             program->table[ERB_TABLE_STRINGS], program->table_length[ERB_TABLE_STRINGS], &program->string_count))
     {
-        return fail(error, ERB_ERROR_STRING, "string offset, terminator, order or UTF-8");
+        return fail(error, ERB_ERROR_STRING, "string offset, terminator, order, UTF-8 or padding");
     }
     program->const32 = (const uint32_t*)program->table[ERB_TABLE_CONST32];
     program->const32_count = program->table_length[ERB_TABLE_CONST32] / 4u;
@@ -982,6 +1010,7 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
     {
         return fail(error, ERB_ERROR_TABLE, "enums table malformed");
     }
+    uint32_t enum_values_used = 0;
     for (uint32_t set = 0; set < program->enum_set_count; set++)
     {
         const uint16_t first = erb_u16(program->enum_sets + set * ERB_SET_SIZE);
@@ -990,6 +1019,10 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
         {
             return fail(error, ERB_ERROR_TABLE, "enum set out of range");
         }
+        if ((uint32_t)first + count > enum_values_used)
+        {
+            enum_values_used = (uint32_t)first + count;
+        }
         for (uint32_t value = 0; value < count; value++)
         {
             if (erb_enum_string(program, set, value) >= program->string_count)
@@ -997,6 +1030,12 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
                 return fail(error, ERB_ERROR_TABLE, "enum value names no string");
             }
         }
+    }
+    if (program->table[ERB_TABLE_ENUMS]
+        && !padded_with_zeros(
+            program->enum_values, enum_values_used * sizeof(uint16_t), program->enum_value_count * sizeof(uint16_t)))
+    {
+        return fail(error, ERB_ERROR_TABLE, "enums table padding");
     }
 
     /* Callback sets: the functions each set's references can name, checked once the functions are. */
@@ -1011,13 +1050,26 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
     {
         return fail(error, ERB_ERROR_TABLE, "callbacks table malformed");
     }
+    uint32_t callback_members_used = 0;
     for (uint32_t set = 0; set < program->callback_set_count; set++)
     {
         const uint16_t first = erb_u16(program->callback_sets + set * ERB_SET_SIZE + ERB_SET_FIRST_AT);
-        if ((uint32_t)first + erb_callback_count(program, set) > program->callback_member_count)
+        const uint32_t set_end = (uint32_t)first + erb_callback_count(program, set);
+        if (set_end > program->callback_member_count)
         {
             return fail(error, ERB_ERROR_TABLE, "callback set out of range");
         }
+        if (set_end > callback_members_used)
+        {
+            callback_members_used = set_end;
+        }
+    }
+    if (program->table[ERB_TABLE_CALLBACKS]
+        && !padded_with_zeros(program->callback_members,
+                              callback_members_used * sizeof(uint16_t),
+                              program->callback_member_count * sizeof(uint16_t)))
+    {
+        return fail(error, ERB_ERROR_TABLE, "callbacks table padding");
     }
 
     /* Rows: list row layouts. */
@@ -1038,7 +1090,8 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
         const uint16_t size = erb_u16(layout + ERB_ROW_SIZE_AT);
         const uint16_t first = erb_u16(layout + ERB_ROW_FIRST_AT);
         const uint16_t field_count = erb_u16(layout + ERB_ROW_FIELD_COUNT_AT);
-        if (size == 0u || !erb_aligned4(size) || (uint32_t)first + field_count > program->field_count)
+        if (size == 0u || !erb_aligned4(size) || (uint32_t)first + field_count > program->field_count
+            || erb_u16(layout + ERB_ROW_RESERVED_AT) != 0u)
         {
             return fail(error, ERB_ERROR_STATE, "row layout size or fields out of range");
         }
@@ -1052,7 +1105,7 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
             const bool known = type == ERB_TYPE_INT || type == ERB_TYPE_BOOL || type == ERB_TYPE_FLOAT
                                || type == ERB_TYPE_INT64 || type == ERB_TYPE_DOUBLE || type == ERB_TYPE_STRING
                                || type == ERB_TYPE_FUNCTION;
-            if (!known || (type == ERB_TYPE_STRING && capacity == 0u)
+            if (!known || field[ERB_FIELD_RESERVED_AT] != 0u || (type == ERB_TYPE_STRING && capacity == 0u)
                 || (type == ERB_TYPE_FUNCTION && capacity >= program->callback_set_count) || !erb_aligned4(offset)
                 || offset < next
                 || !in_bounds(offset, erb_field_bytes(type, capacity), size))
@@ -1293,7 +1346,7 @@ static bool check_props(ErbProgram* program, ErbError* error)
         {
             return fail(error, ERB_ERROR_PROP, "prop id not in this firmware's ABI");
         }
-        if (entry[ERB_PROP_KIND_AT] != info->kind
+        if (entry[ERB_PROP_KIND_AT] != info->kind || entry[ERB_PROP_RESERVED_AT] != 0u
             || !check_prop_value(program, info, erb_u32(entry + ERB_PROP_VALUE_AT)))
         {
             return fail(error, ERB_ERROR_PROP, "prop value kind or range");
@@ -1459,7 +1512,8 @@ static bool check_interps(ErbProgram* program, ErbError* error)
             || points < 2u || points > ER_INTERPOLATE_MAX_POINTS
             || (interp[ERB_INTERPOLATION_FLAGS_AT] & ~ERB_INTERPOLATION_FLAGS_KNOWN)
             || interp[ERB_INTERPOLATION_EXTRAPOLATE_LEFT_AT] > ER_EXTRAPOLATE_IDENTITY
-            || interp[ERB_INTERPOLATION_EXTRAPOLATE_RIGHT_AT] > ER_EXTRAPOLATE_IDENTITY)
+            || interp[ERB_INTERPOLATION_EXTRAPOLATE_RIGHT_AT] > ER_EXTRAPOLATE_IDENTITY
+            || erb_u16(interp + ERB_INTERPOLATION_RESERVED_AT) != 0u)
         {
             return fail(error, ERB_ERROR_ANIMATION, "interpolation value, points, flags or extrapolation");
         }
@@ -1558,7 +1612,8 @@ static bool check_templates(ErbProgram* program, ErbError* error)
         const uint16_t count = erb_u16(template_record + ERB_TEMPLATE_NODE_COUNT_AT);
         const uint16_t kind = erb_u16(template_record + ERB_TEMPLATE_KIND_AT);
         if (count == 0u || (uint32_t)first + count > program->node_record_count || kind < ERB_TEMPLATE_KIND_ROOT
-            || kind > ERB_TEMPLATE_KIND_ROW || count > program->node_count)
+            || kind > ERB_TEMPLATE_KIND_ROW || count > program->node_count
+            || erb_u16(template_record + ERB_TEMPLATE_RESERVED_AT) != 0u)
         {
             return fail(error, ERB_ERROR_TEMPLATE, "template range, kind or node count");
         }
@@ -1582,7 +1637,8 @@ static bool check_templates(ErbProgram* program, ErbError* error)
                 }
                 owed[depth - 1u]--; /* never 0 here: an emptied entry is popped below */
             }
-            if (type > ER_NODE_ARC || node[ERB_NODE_FLAGS_AT] != 0u || (children && !takes_children(type)))
+            if (type > ER_NODE_ARC || node[ERB_NODE_FLAGS_AT] != 0u || node[ERB_NODE_RESERVED_AT] != 0u
+                || (children && !takes_children(type)))
             {
                 return fail(error, ERB_ERROR_TEMPLATE, "node type, flags or children");
             }
@@ -1664,7 +1720,7 @@ static bool check_anims(ErbProgram* program, ErbError* error)
         const uint16_t first = erb_u16(anim + ERB_ANIMATION_FIRST_AT);
         const uint16_t count = erb_u16(anim + ERB_ANIMATION_COUNT_AT);
         if (kind < ERB_ANIMATION_TIMING || kind > ERB_ANIMATION_LOOP || easing > ER_EASE_BEZIER
-            || (flags & ~ERB_ANIMATION_FLAGS_KNOWN))
+            || (flags & ~ERB_ANIMATION_FLAGS_KNOWN) || anim[ERB_ANIMATION_RESERVED_AT] != 0u)
         {
             return fail(error, ERB_ERROR_ANIMATION, "kind, easing or flags");
         }
@@ -1739,7 +1795,8 @@ static bool check_tapes(ErbProgram* program, ErbError* error)
         if (!erb_aligned4(floats) || floats < floats_start || !in_bounds(floats, float_count * sizeof(float), paints)
             || float_count > ERUI_MAX_VECTOR_TAPE || paint_count > ERUI_MAX_VECTOR_PAINTS
             || gradient_count > ERUI_MAX_VECTOR_GRADIENTS || (uint32_t)paint_first + paint_count > program->paint_count
-            || (uint32_t)gradient_first + gradient_count > program->gradient_count)
+            || (uint32_t)gradient_first + gradient_count > program->gradient_count
+            || erb_u16(tape + ERB_TAPE_RESERVED_AT) != 0u)
         {
             return fail(error, ERB_ERROR_TAPE, "tape floats, paints or gradients out of range");
         }
@@ -1864,7 +1921,8 @@ static bool check_tapes(ErbProgram* program, ErbError* error)
             const uint8_t* paint = program->paints + (paint_first + paint_index) * ERB_PAINT_SIZE;
             const int16_t fill_gradient = (int16_t)erb_u16(paint + ERB_PAINT_FILL_GRADIENT_AT);
             const int16_t stroke_gradient = (int16_t)erb_u16(paint + ERB_PAINT_STROKE_GRADIENT_AT);
-            if (paint[ERB_PAINT_CAP_AT] > ER_VECTOR_CAP_SQUARE || paint[ERB_PAINT_JOIN_AT] > ER_VECTOR_JOIN_BEVEL
+            if (paint[ERB_PAINT_RESERVED_AT] != 0u || paint[ERB_PAINT_CAP_AT] > ER_VECTOR_CAP_SQUARE
+                || paint[ERB_PAINT_JOIN_AT] > ER_VECTOR_JOIN_BEVEL
                 || paint[ERB_PAINT_FILL_RULE_AT] > ER_VECTOR_FILL_EVENODD || fill_gradient < 0
                 || fill_gradient > gradient_count || stroke_gradient < 0 || stroke_gradient > gradient_count)
             {
@@ -1891,12 +1949,10 @@ static bool check_tapes(ErbProgram* program, ErbError* error)
     return true;
 }
 
-/** @brief The optional module an import names, or ERB_NONE. Before minor 12 its field is reserved, so none. */
+/** @brief The optional module an import names, or ERB_NONE. */
 static uint16_t import_module(const ErbProgram* program, uint32_t index)
 {
-    return program->format_minor >= ERB_FORMAT_MINOR_OPTIONAL
-               ? erb_u16(program->imports + index * ERB_IMPORT_SIZE + ERB_IMPORT_MODULE_AT)
-               : (uint16_t)ERB_NONE;
+    return erb_u16(program->imports + index * ERB_IMPORT_SIZE + ERB_IMPORT_MODULE_AT);
 }
 
 /** @brief Notes the optional module an import or event names, if any. False when it is past the most a package has. */
@@ -1993,8 +2049,7 @@ static bool check_native_events(const ErbConfig* config, ErbProgram* program, Er
 {
     program->native_events = program->table[ERB_TABLE_NATIVE_EVENTS];
     program->native_event_count = program->table_length[ERB_TABLE_NATIVE_EVENTS] / ERB_NATIVE_EVENT_SIZE;
-    if (program->table_length[ERB_TABLE_NATIVE_EVENTS] % ERB_NATIVE_EVENT_SIZE
-        || (program->native_event_count && program->format_minor < ERB_FORMAT_MINOR_OPTIONAL))
+    if (program->table_length[ERB_TABLE_NATIVE_EVENTS] % ERB_NATIVE_EVENT_SIZE)
     {
         return fail(error, ERB_ERROR_TABLE, "native events table");
     }
@@ -2014,7 +2069,7 @@ static bool check_native_events(const ErbConfig* config, ErbProgram* program, Er
         {
             return fail(error, ERB_ERROR_TABLE, "native event names no string");
         }
-        if (!note_optional_module(program, module) || erb_u16(record + ERB_NATIVE_EVENT_MODULE_AT + 2u) != 0u)
+        if (!note_optional_module(program, module) || erb_u16(record + ERB_NATIVE_EVENT_RESERVED_AT) != 0u)
         {
             return fail(error, ERB_ERROR_TABLE, "native event's optional module");
         }
@@ -2163,25 +2218,24 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
     {
         return true;
     }
-    const uint32_t header_size = erb_keyboard_header_size(program);
+    const uint32_t header_size = ERB_KEYBOARD_HEADER_SIZE;
     if (length < header_size)
     {
         return fail(error, ERB_ERROR_TABLE, "keyboard header");
     }
-    const ErbKeyboardTable keyboard = erb_keyboard_table(program, table);
-    const bool has_key_look = program->format_minor >= ERB_FORMAT_MINOR_KEY_LOOK;
-    const bool has_one_shot = program->format_minor >= ERB_FORMAT_MINOR_KEY_ONE_SHOT;
-    if (has_key_look)
+    const ErbKeyboardTable keyboard = erb_keyboard_table(table);
+    const uint16_t font_family = erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT);
+    if (font_family != ERB_NONE && font_family >= program->string_count)
     {
-        const uint16_t font_family = erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT);
-        if (font_family != ERB_NONE && font_family >= program->string_count)
-        {
-            return fail(error, ERB_ERROR_TABLE, "keyboard font family");
-        }
+        return fail(error, ERB_ERROR_TABLE, "keyboard font family");
+    }
+    if (table[ERB_KEYBOARD_RESERVED_AT] != 0u || erb_u16(table + ERB_KEYBOARD_END_RESERVED_AT) != 0u)
+    {
+        return fail(error, ERB_ERROR_TABLE, "keyboard header");
     }
     if (length
         != header_size + (keyboard.layouts + keyboard.layers + keyboard.rows) * ERB_KEYBOARD_GROUP_SIZE
-               + (uint32_t)keyboard.keys * keyboard.key_size)
+               + (uint32_t)keyboard.keys * ERB_KEYBOARD_KEY_SIZE)
     {
         return fail(error, ERB_ERROR_TABLE, "keyboard table not whole records");
     }
@@ -2199,15 +2253,14 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
     }
     for (uint32_t index = 0; index < keyboard.keys; index++)
     {
-        const uint8_t* key = keyboard.key_records + index * keyboard.key_size;
+        const uint8_t* key = keyboard.key_records + index * ERB_KEYBOARD_KEY_SIZE;
         const uint16_t label = erb_u16(key + ERB_KEY_LABEL_AT);
         const uint16_t text = erb_u16(key + ERB_KEY_TEXT_AT);
         const uint8_t type = key[ERB_KEY_TYPE_AT];
         if ((label != ERB_NONE && label >= program->string_count) || (text != ERB_NONE && text >= program->string_count)
             || type > ER_KEYBOARD_KEY_CURSOR_RIGHT || (type == ER_KEYBOARD_KEY_CHAR && text == ERB_NONE)
-            || (has_key_look && key[ERB_KEY_ICON_AT] > ER_KEYBOARD_ICON_HIDE)
-            || (has_one_shot
-                && (key[ERB_KEY_ONE_SHOT_AT] > 1u || (key[ERB_KEY_ONE_SHOT_AT] && type != ER_KEYBOARD_KEY_LAYER))))
+            || key[ERB_KEY_ICON_AT] > ER_KEYBOARD_ICON_HIDE || key[ERB_KEY_ONE_SHOT_AT] > 1u
+            || erb_u16(key + ERB_KEY_RESERVED_AT) != 0u || (key[ERB_KEY_ONE_SHOT_AT] && type != ER_KEYBOARD_KEY_LAYER))
         {
             return fail(error, ERB_ERROR_TABLE, "keyboard key");
         }
@@ -2227,7 +2280,7 @@ static bool check_keyboard(ErbProgram* program, ErbError* error)
         const uint32_t end_key = keyboard_layer_first_key(&keyboard, first_layer + layer_count);
         for (uint32_t index = first_key; index < end_key; index++)
         {
-            const uint8_t* key = keyboard.key_records + index * keyboard.key_size;
+            const uint8_t* key = keyboard.key_records + index * ERB_KEYBOARD_KEY_SIZE;
             if (key[ERB_KEY_TYPE_AT] == ER_KEYBOARD_KEY_LAYER && key[ERB_KEY_LAYER_AT] >= layer_count)
             {
                 return fail(error, ERB_ERROR_TABLE, "keyboard key");
@@ -3205,6 +3258,10 @@ static bool check_debug_table(ErbProgram* program,
             return fail(error, ERB_ERROR_DEBUG, "function name index");
         }
     }
+    if (!padded_with_zeros(table, names + program->function_count * (uint32_t)sizeof(uint16_t), names_end))
+    {
+        return fail(error, ERB_ERROR_DEBUG, "function name padding");
+    }
     uint32_t marked = UINT32_MAX;
     uint64_t previous = 0;
     for (uint32_t index = 0; index < entry_count; index++)
@@ -3214,6 +3271,7 @@ static bool check_debug_table(ErbProgram* program,
         const uint32_t offset = erb_u32(entry + ERB_DEBUG_ENTRY_OFFSET_AT);
         const uint64_t key = ((uint64_t)function << 32) | offset;
         if (function >= program->function_count || (index && key <= previous)
+            || erb_u16(entry + ERB_DEBUG_ENTRY_RESERVED_AT) != 0u
             || erb_u16(entry + ERB_DEBUG_ENTRY_FILE_AT) >= string_count)
         {
             return fail(error, ERB_ERROR_DEBUG, "entry function, order or file");
@@ -3243,17 +3301,6 @@ static bool check_debug(ErbProgram* program, ErbError* error)
     {
         return true;
     }
-    /* Before the minor that names panels, the section is one table for all panels. */
-    if (erb_u16(program->section + ERB_HEADER_FORMAT_MINOR_AT) < ERB_FORMAT_MINOR_DEBUG_PANELS)
-    {
-        if (length < ERB_DEBUG_OLD_HEADER_SIZE)
-        {
-            return fail(error, ERB_ERROR_DEBUG, "build id or function count");
-        }
-        return check_debug_table(
-            program, debug, length, ERB_DEBUG_OLD_HEADER_SIZE, erb_u32(debug + ERB_DEBUG_FUNCTION_COUNT_AT), error);
-    }
-
     /* A table for every panel (ERB_NONE) or one panel's; only this panel's is checked and used. */
     if (!length)
     {

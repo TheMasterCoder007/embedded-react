@@ -17,6 +17,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - The built-in font comes in every even size from 8 to 48 px, with a build flag for each: `ERUI_FONT_INTER_24=1`.
 - `assets.config.js` takes `builtinFont: {sizes: [...]}`, the built-in sizes your firmware has, for the build's font size
   warning.
+- A firmware can check who a package comes from: `ErbConfig::verify` (`ErRuntimeConfig::verify` in Flow A) is called
+  with the package's signature before it loads. `embedded-react sign` adds a signature your own tool makes.
 
 ### Changed
 
@@ -48,6 +50,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Fonts are stored compressed: Inter at 250 px takes 149 KB instead of 867 KB, and large text draws faster.
 - The asset pack, font blob and package formats changed to hold large and compressed glyphs, so firmware and apps need
   rebuilding together.
+- The Flow B package format is 2.0, the format 1.0 freezes. Firmware no longer loads packages from older builds, and
+  refuses a package with a section it doesn't know. Rebuild firmware and apps together.
 
 ### Fixed
 

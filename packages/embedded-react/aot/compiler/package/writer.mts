@@ -866,7 +866,7 @@ function keyboardTable(keyboard: ProgramKeyboard): Uint8Array {
   writer.u8(keyboard.gridColumns);
   writer.u8(keyboard.keyGap);
   writer.u8(keyboard.keyRadius);
-  writer.u8(0); // the font size's place before minor 34
+  writer.u8(0);
   writer.u32(keyboard.panelColor);
   writer.u32(keyboard.keyColor);
   writer.u32(keyboard.keyActiveColor);

@@ -1050,10 +1050,30 @@ static const ErContainerSection* find_section(const ErContainer* container, uint
 static ErContainerStatus check_container(const void* buffer, size_t length, bool copy_assets, ErContainer* container)
 {
     /* Integrity, then version compatibility, then the asset packs, together. */
-    const ErContainerStatus status = er_container_read(buffer, length, container);
+    ErContainerStatus status = er_container_read(buffer, length, container);
+    if (status == ER_CONTAINER_OK)
+    {
+        status = er_container_verify(buffer, container, s_config.verify, s_config.verify_context);
+    }
     if (status != ER_CONTAINER_OK)
     {
         return status;
+    }
+    /* A section type this loader doesn't know is one it can't run without. */
+    for (uint32_t section_index = 0; section_index < container->section_count; section_index++)
+    {
+        switch (container->sections[section_index].type)
+        {
+            case ER_SECTION_PADDING:
+            case ER_SECTION_BYTECODE:
+            case ER_SECTION_ASSET_PACK:
+            case ER_SECTION_VENDOR_BYTECODE:
+            case ER_SECTION_ASSETS_REFERENCE:
+            case ER_SECTION_SIGNATURE:
+                break;
+            default:
+                return ER_CONTAINER_BAD_VERSION;
+        }
     }
     if (container->tag_length != strlen(ER_QUICKJS_TAG)
         || memcmp(container->tag, ER_QUICKJS_TAG, container->tag_length) != 0)
