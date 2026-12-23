@@ -74,7 +74,7 @@ Or try it with nothing installed in the [playground](https://embedded-react.dev/
 
 ## Status
 
-Beta. The engine, both flows, the hardware backends and the simulators are built and verified; from
+Beta. The engine, both flows, the hardware backends, and the simulators are built and verified; from
 here the work is fixes and features, tracked in [`ROADMAP.md`](ROADMAP.md).
 
 | Board                                                     | Flow    | Status                                      | Guide                                                             |
@@ -95,6 +95,7 @@ here the work is fixes and features, tracked in [`ROADMAP.md`](ROADMAP.md).
 - [Guides](https://embedded-react.dev/guides) — per-board setup, hot reload, the AOT subset, performance, memory, the demo apps
 - [API reference](https://embedded-react.dev/api) — components, hooks, styles, `Animated`, the NativeUI bridge, the C engine
 - [Internals](https://embedded-react.dev/internals) — architecture, engine internals, writing a backend, testing, releasing, contributing
+- [Stability policy](https://embedded-react.dev/stability) — what 1.0 freezes, and what a major, minor, and patch release may change
 
 ## Install
 
@@ -127,7 +128,7 @@ target_link_libraries(my_firmware PRIVATE erb-runtime)
 ```
 
 **ESP-IDF** — the [board examples](examples/esp32) use `FetchContent`, which also brings in the Flow B runtime, the
-display backend and, for Flow A, QuickJS. The runtime is also on the component registry, and brings the engine with it:
+display backend, and, for Flow A, QuickJS. The runtime is also on the component registry, and brings the engine with it:
 
 ```
 idf.py add-dependency "TheMasterCoder007/embedded-react-runtime^0.31.0"
@@ -169,9 +170,10 @@ Each folder's README says how to build what is in it and points at the relevant 
 ## Contributing and releasing
 
 Contributions are welcome on any layer. The rules are in
-[Contributing](https://embedded-react.dev/internals/contributing) (summarised in
+[Contributing](https://embedded-react.dev/internals/contributing) (summarized in
 [`CONTRIBUTING.md`](CONTRIBUTING.md)), the release process in
-[Releasing](https://embedded-react.dev/internals/releasing), and what is planned or known-broken in
+[Releasing](https://embedded-react.dev/internals/releasing), what counts as a breaking change in the
+[Stability policy](https://embedded-react.dev/stability), and what is planned or known-broken in
 [`ROADMAP.md`](ROADMAP.md).
 
 ## License

@@ -193,11 +193,19 @@ due animations. `er_now_ms()` and `er_now_ms64()` read it; JavaScript's `perform
 `er_host.h` declares `ERBackend`: `fill_rect`, `copy_rect`, `blend_rect`,
 `wait`, `frame_ready` and a `context` pointer, plus the optional banded rendering (`band_height` or
 `band_pixels`, `band_begin`, `band_flush`), format-aware copy (`copy_rect_format`) and page-flip copy
-(`buffer_sync`) extensions. A multicore host
-also passes its render threads with `er_set_workers()` and calls
-`er_render_worker_execute(k)` on worker `k` when dispatched (only with `ERUI_RENDER_WORKERS` above 1).
+(`buffer_sync`) extensions.
 [Engine and backends](../concepts/engine-and-backends.md) explains the contract and
 [Writing a backend](../internals/writing-a-backend.md) the conventions.
+
+:::warning[Experimental]
+
+Render workers may change in a minor release. See the [Stability policy](../stability.md#experimental-surfaces).
+
+:::
+
+A multicore host
+passes its render threads with `er_set_workers()` and calls
+`er_render_worker_execute(k)` on worker `k` when dispatched (only with `ERUI_RENDER_WORKERS` above 1).
 
 ## Instrumentation
 

@@ -170,7 +170,9 @@ extern "C"
     void er_set_backend(const ERBackend* backend);
 
     /**
-     * @brief Host-provided render workers for multi-core rendering (opt-in, experimental).
+     * @brief Host-provided render workers for multi-core rendering (opt-in).
+     *
+     * @warning Experimental.
      *
      * The engine never creates threads. A host that wants the renderer to use extra cores
      * provides them here: worker 0 is always the thread that calls er_commit(), and workers

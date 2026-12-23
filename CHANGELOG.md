@@ -20,6 +20,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A firmware can check who a package comes from: `ErbConfig::verify` (`ErRuntimeConfig::verify` in Flow A) is called
   with the package's signature before it loads. `embedded-react sign` adds a signature your own tool makes.
 - `TextInput` takes `defaultValue`, the text an input with no `value` starts with.
+- A stability policy: what 1.0 freezes, and what a major, minor and patch release may change.
 
 ### Changed
 
