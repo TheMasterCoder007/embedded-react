@@ -233,6 +233,10 @@ static void test_signature(void)
     s_hook.answer = true;
     EXPECT(ERB_ERROR_CORRUPT, "a signature section the program follows");
     CHECK(s_hook.calls == 0, "which the hook isn't asked about");
+
+    base()->signature_length = 64u;
+    s_package_spec.signature_unaligned = true;
+    EXPECT(ERB_ERROR_NOT_FLOW_B, "a signature section that doesn't start 4-aligned");
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -2177,6 +2181,83 @@ static void test_reserved_fields(void)
         field_at(table, ERB_DEBUG_HEADER_SIZE + ERB_DEBUG_ENTRY_RESERVED_AT), ERB_ERROR_DEBUG, "a debug entry");
 }
 
+/** @brief Adds a helper with @p registers registers, so a table whose size follows the functions can be made odd. */
+static void add_helper(TPkg* package, uint8_t registers)
+{
+    const uint8_t types[] = {ERB_TYPE_INT, ERB_TYPE_INT, ERB_TYPE_INT};
+    const uint32_t code[] = {OP_ABC(RET, 0, 0, 0)};
+    package->debug_names[package->function_count] = 0u;
+    tpkg_function(package, ERB_FUNCTION_KIND_HELPER, 0, 0, types, registers, code, 1);
+}
+
+static uint32_t strings_bytes(const char* const* strings, uint32_t count)
+{
+    uint32_t bytes = 4u + count * 4u;
+    for (uint32_t index = 0; index < count; index++)
+    {
+        bytes += (uint32_t)strlen(strings[index]) + 1u;
+    }
+    return bytes;
+}
+
+static void test_table_padding(void)
+{
+    uint8_t* table;
+
+    /* A third value makes the enum values an odd count, so the table ends in a padding u16. */
+    base()->enum_values[2] = STRING_ON;
+    s_package_spec.enum_value_count = 3;
+    s_package_spec.enum_sets[0].count = 3;
+    table = built_table(ERB_TABLE_ENUMS);
+    EXPECT_RESERVED(
+        field_at(table, ERB_HEADERS_FIRST_AT + ERB_SET_SIZE + 3u * sizeof(uint16_t)), ERB_ERROR_TABLE, "enums padding");
+    base()->enum_values[2] = STRING_ON;
+    s_package_spec.enum_value_count = 5;
+    s_package_spec.enum_sets[0].count = 3;
+    EXPECT(ERB_ERROR_TABLE, "enum values no set names");
+
+    with_callbacks();
+    s_package_spec.callback_members[2] = s_package_spec.callback_members[0];
+    s_package_spec.callback_member_count = 3;
+    s_package_spec.callback_sets[0].count = 3;
+    table = built_table(ERB_TABLE_CALLBACKS);
+    EXPECT_RESERVED(field_at(table, ERB_HEADERS_FIRST_AT + ERB_SET_SIZE + 3u * sizeof(uint16_t)),
+                    ERB_ERROR_TABLE,
+                    "callbacks padding");
+
+    if ((strings_bytes(base()->strings, s_package_spec.string_count) & 3u) == 0u)
+    {
+        s_package_spec.strings[s_package_spec.string_count++] = "a";
+    }
+    table = built_table(ERB_TABLE_STRINGS);
+    EXPECT_RESERVED(field_at(table, strings_bytes(s_package_spec.strings, s_package_spec.string_count)),
+                    ERB_ERROR_STRING,
+                    "strings padding");
+
+    if ((base()->function_count & 1u) == 0u)
+    {
+        add_helper(&s_package_spec, 1);
+    }
+    table = built_table(0u);
+    EXPECT_RESERVED(field_at(table,
+                             ERB_DEBUG_HEADER_SIZE + s_package_spec.debug_entry_count * ERB_DEBUG_ENTRY_SIZE
+                                 + s_package_spec.function_count * (uint32_t)sizeof(uint16_t)),
+                    ERB_ERROR_DEBUG,
+                    "debug function name padding");
+
+    if ((strings_bytes(base()->debug_strings, s_package_spec.debug_string_count) & 3u) == 0u)
+    {
+        s_package_spec.debug_strings[s_package_spec.debug_string_count++] = "a";
+    }
+    table = built_table(0u);
+    EXPECT_RESERVED(field_at(table,
+                             ERB_DEBUG_HEADER_SIZE + s_package_spec.debug_entry_count * ERB_DEBUG_ENTRY_SIZE
+                                 + ((s_package_spec.function_count * (uint32_t)sizeof(uint16_t) + 3u) & ~3u)
+                                 + strings_bytes(s_package_spec.debug_strings, s_package_spec.debug_string_count)),
+                    ERB_ERROR_DEBUG,
+                    "debug strings padding");
+}
+
 static TPkg* base_by_reference(void)
 {
     static uint32_t kept[256];
@@ -2600,6 +2681,7 @@ int main(void)
     test_container();
     test_signature();
     test_reserved_fields();
+    test_table_padding();
     test_header();
     test_panel_and_needs();
     test_directory();

@@ -57,7 +57,7 @@
 /** @brief Section types. */
 enum
 {
-    ER_SECTION_PADDING = 0,          /**< Alignment padding; skipped. */
+    ER_SECTION_PADDING = 0,          /**< Alignment padding, zero bytes. */
     ER_SECTION_BYTECODE = 1,         /**< The app, as QuickJS bytecode. */
     ER_SECTION_ASSET_PACK = 2,       /**< An ERPK asset pack (see er_assets.h). */
     ER_SECTION_VENDOR_BYTECODE = 3,  /**< The framework half of the hot-reload split, as QuickJS bytecode. */

@@ -326,6 +326,7 @@ typedef struct
     uint32_t extra_section_type; /**< Also a 4-byte section of this type, before the program (0: none). */
     uint32_t signature_length;   /**< A signature section of this many bytes of 0x5A, last (0: none). */
     bool signature_early;        /**< Put the signature section before the program instead. */
+    bool signature_unaligned;    /**< Start the signature's bytes 1 byte off 4-aligned. */
     bool misalign_tables;        /**< Start the tables 2 bytes off 4-aligned. */
     uint16_t extra_table_id;     /**< Also list a table with this id (0: none). */
     uint16_t extra_table_panel;  /**< The panel the extra table is for (ERB_NONE: every panel). */
@@ -999,7 +1000,20 @@ static uint32_t tpkg_build(const TPkg* package, uint8_t* out)
     {
         tpkg_section(&container, ERB_SECTION_DEBUG, debug, debug_buffer.length, &section_count);
     }
-    if (package->signature_length && !package->signature_early)
+    if (package->signature_length && package->signature_unaligned)
+    {
+        const uint32_t padding_length = (1u - (container.length + 16u)) & 3u;
+        tb_u32(&container, ER_SECTION_PADDING);
+        tb_u32(&container, padding_length);
+        for (uint32_t index = 0; index < padding_length; index++)
+            tb_u8(&container, 0u);
+        tb_u32(&container, ER_SECTION_SIGNATURE);
+        tb_u32(&container, package->signature_length);
+        memcpy(container.data + container.length, signature, package->signature_length);
+        container.length += package->signature_length;
+        section_count += 2u;
+    }
+    else if (package->signature_length && !package->signature_early)
     {
         tpkg_section(&container, ER_SECTION_SIGNATURE, signature, package->signature_length, &section_count);
     }

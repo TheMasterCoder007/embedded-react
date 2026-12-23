@@ -231,6 +231,21 @@ static struct
     int calls;
 } s_hook;
 
+static void test_padding_is_zero(void)
+{
+    uint8_t buffer[BUFFER_BYTES];
+    const size_t container_size = build(buffer, 1);
+    uint8_t* section = buffer + 12u + 2u + TEST_TAG_LENGTH + 4u;
+    ErContainer container;
+    put_u32_le(section, ER_SECTION_PADDING);
+    seal(buffer, container_size);
+    CHECK(er_container_read(buffer, container_size, &container) == ER_CONTAINER_OK, "zero padding reads");
+    section[8] = 1u;
+    seal(buffer, container_size);
+    CHECK(er_container_read(buffer, container_size, &container) == ER_CONTAINER_BAD_VERSION,
+          "a padding section with a byte that isn't 0 is refused");
+}
+
 static bool hook(
     const uint8_t* signed_bytes, size_t signed_length, const uint8_t* signature, size_t signature_length, void* context)
 {
@@ -297,6 +312,7 @@ int main(void)
     test_rejects_truncation();
     test_rejects_oversized_lengths();
     test_rejects_too_many_sections();
+    test_padding_is_zero();
     test_signature();
 
     if (s_failed)

@@ -203,6 +203,17 @@ ErContainerStatus er_container_read(const void* buffer, size_t buffer_length, Er
     {
         return ER_CONTAINER_BAD_CRC;
     }
+    for (uint32_t section_index = 0; section_index < container->section_count; section_index++)
+    {
+        const ErContainerSection* section = &container->sections[section_index];
+        for (uint32_t byte_index = 0; section->type == ER_SECTION_PADDING && byte_index < section->length; byte_index++)
+        {
+            if (section->data[byte_index] != 0u)
+            {
+                return ER_CONTAINER_BAD_VERSION;
+            }
+        }
+    }
     return ER_CONTAINER_OK;
 }
 

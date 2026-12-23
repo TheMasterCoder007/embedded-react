@@ -125,6 +125,23 @@ static uint32_t round4(uint32_t bytes)
     return (bytes + 3u) & ~3u;
 }
 
+/** @brief Whether what follows a table's @p used bytes is only the zeros that pad it to a multiple of 4. */
+static bool padded_with_zeros(const uint8_t* table, uint32_t used, uint32_t length)
+{
+    if (length != round4(used))
+    {
+        return false;
+    }
+    for (uint32_t index = used; index < length; index++)
+    {
+        if (table[index] != 0u)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 static uint32_t sat_add(uint32_t left, uint32_t right)
 {
     return left > UINT32_MAX - right ? UINT32_MAX : left + right;
@@ -214,7 +231,7 @@ static bool valid_utf8(const uint8_t* bytes, size_t length)
 
 /**
  * @brief Checks a strings table: `count u32`, `count` offsets, then NUL-terminated UTF-8. Strings must be in
- *        order, each starting after the previous one's NUL, so the walk is linear.
+ *        order, each starting after the previous one's NUL, so the walk is linear. Only zero padding follows.
  *
  * @param[out] count  Receives the string count.
  */
@@ -243,6 +260,10 @@ static bool check_strings(const uint8_t* table, uint32_t length, uint32_t* count
             return false;
         }
         next = (uint32_t)(nul - table) + 1u;
+    }
+    if (!padded_with_zeros(table, next, length))
+    {
+        return false;
     }
     *count = string_count;
     return true;
@@ -404,7 +425,12 @@ static bool check_container(
                 program->debug_length = section->length;
                 break;
             case ER_SECTION_PADDING:
+                break;
             case ER_SECTION_SIGNATURE:
+                if (!aligned)
+                {
+                    return fail(error, ERB_ERROR_NOT_FLOW_B, "unaligned signature section");
+                }
                 break;
             default:
                 return fail(error, ERB_ERROR_NOT_FLOW_B, "a section this runtime doesn't know");
@@ -961,7 +987,7 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
         && !check_strings(
             program->table[ERB_TABLE_STRINGS], program->table_length[ERB_TABLE_STRINGS], &program->string_count))
     {
-        return fail(error, ERB_ERROR_STRING, "string offset, terminator, order or UTF-8");
+        return fail(error, ERB_ERROR_STRING, "string offset, terminator, order, UTF-8 or padding");
     }
     program->const32 = (const uint32_t*)program->table[ERB_TABLE_CONST32];
     program->const32_count = program->table_length[ERB_TABLE_CONST32] / 4u;
@@ -984,6 +1010,7 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
     {
         return fail(error, ERB_ERROR_TABLE, "enums table malformed");
     }
+    uint32_t enum_values_used = 0;
     for (uint32_t set = 0; set < program->enum_set_count; set++)
     {
         const uint16_t first = erb_u16(program->enum_sets + set * ERB_SET_SIZE);
@@ -992,6 +1019,10 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
         {
             return fail(error, ERB_ERROR_TABLE, "enum set out of range");
         }
+        if ((uint32_t)first + count > enum_values_used)
+        {
+            enum_values_used = (uint32_t)first + count;
+        }
         for (uint32_t value = 0; value < count; value++)
         {
             if (erb_enum_string(program, set, value) >= program->string_count)
@@ -999,6 +1030,12 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
                 return fail(error, ERB_ERROR_TABLE, "enum value names no string");
             }
         }
+    }
+    if (program->table[ERB_TABLE_ENUMS]
+        && !padded_with_zeros(
+            program->enum_values, enum_values_used * sizeof(uint16_t), program->enum_value_count * sizeof(uint16_t)))
+    {
+        return fail(error, ERB_ERROR_TABLE, "enums table padding");
     }
 
     /* Callback sets: the functions each set's references can name, checked once the functions are. */
@@ -1013,13 +1050,26 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
     {
         return fail(error, ERB_ERROR_TABLE, "callbacks table malformed");
     }
+    uint32_t callback_members_used = 0;
     for (uint32_t set = 0; set < program->callback_set_count; set++)
     {
         const uint16_t first = erb_u16(program->callback_sets + set * ERB_SET_SIZE + ERB_SET_FIRST_AT);
-        if ((uint32_t)first + erb_callback_count(program, set) > program->callback_member_count)
+        const uint32_t set_end = (uint32_t)first + erb_callback_count(program, set);
+        if (set_end > program->callback_member_count)
         {
             return fail(error, ERB_ERROR_TABLE, "callback set out of range");
         }
+        if (set_end > callback_members_used)
+        {
+            callback_members_used = set_end;
+        }
+    }
+    if (program->table[ERB_TABLE_CALLBACKS]
+        && !padded_with_zeros(program->callback_members,
+                              callback_members_used * sizeof(uint16_t),
+                              program->callback_member_count * sizeof(uint16_t)))
+    {
+        return fail(error, ERB_ERROR_TABLE, "callbacks table padding");
     }
 
     /* Rows: list row layouts. */
@@ -3207,6 +3257,10 @@ static bool check_debug_table(ErbProgram* program,
         {
             return fail(error, ERB_ERROR_DEBUG, "function name index");
         }
+    }
+    if (!padded_with_zeros(table, names + program->function_count * (uint32_t)sizeof(uint16_t), names_end))
+    {
+        return fail(error, ERB_ERROR_DEBUG, "function name padding");
     }
     uint32_t marked = UINT32_MAX;
     uint64_t previous = 0;
