@@ -1550,6 +1550,7 @@ static enum {
     CONTROLLED_ACCEPT,
     CONTROLLED_REFUSE,
     CONTROLLED_REPLACE,
+    CONTROLLED_SAME,
 } s_controlled_answer;
 
 /** @brief ER_EVENT_CHANGE_TEXT callback for test_text_input_controlled: answers as s_controlled_answer says. */
@@ -1560,7 +1561,12 @@ static void on_controlled_change(ERNode* node, const EREventData* data, void* us
     static char accepted[ER_TEXT_MAX + 1];
     if (s_controlled_answer == CONTROLLED_REFUSE)
         return;
-    strncpy(accepted, s_controlled_answer == CONTROLLED_REPLACE ? "UP" : data->changed_text, ER_TEXT_MAX);
+    const char* answer = data->changed_text;
+    if (s_controlled_answer == CONTROLLED_REPLACE)
+        answer = "UP";
+    else if (s_controlled_answer == CONTROLLED_SAME)
+        answer = "ab";
+    strncpy(accepted, answer, ER_TEXT_MAX);
     accepted[ER_TEXT_MAX] = '\0';
     s_controlled_props.text = accepted;
     er_node_set_props(target, &s_controlled_props);
@@ -1658,6 +1664,17 @@ static void test_text_input_controlled(void)
     type_character("c");
     assert(strcmp(er_input_text(other), "abc") == 0 && "The handler must set the other input");
     assert(strcmp(er_input_text(text_input), "ab") == 0 && "Text set on another input must not keep this edit");
+
+    /* A handler that gives the input the text it had refuses the edit too, and the cursor stays put. */
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, on_controlled_change, NULL);
+    press_key(ER_KEY_HOME, 1);
+    press_key(ER_KEY_RIGHT, 1);
+    s_controlled_answer = CONTROLLED_SAME;
+    type_character("x");
+    assert(strcmp(er_input_text(text_input), "ab") == 0 && "The same value must undo the edit");
+    s_controlled_answer = CONTROLLED_ACCEPT;
+    type_character("y");
+    assert(strcmp(er_input_text(text_input), "ayb") == 0 && "A refused edit must leave the cursor where it was");
 
     printf("PASS: test_text_input_controlled\n");
 }

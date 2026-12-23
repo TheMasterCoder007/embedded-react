@@ -2024,8 +2024,8 @@ static void report_repaint_clamped(
  * branch, which a transformed modal never reaches — it scrimmed only its own footprint on show, and
  * on hide erased only that footprint while the flag stayed latched for the node's lifetime.
  *
- * The scrim flag carries the hide case, where modal_visible has already gone but the old scrim is
- * still on screen; it is retired here because this damage is what erases it.
+ * The scrim flag carries the hide case, where modal_visible has already gone, or the backdrop has lost its
+ * alpha, but the old scrim is still on screen; it is retired here because this damage is what erases it.
  *
  * Reported as well as damaged, and it has to happen HERE rather than in render_tree's accumulator:
  * on the hide commit the modal is display:none, so the walk never reaches it and nothing would
@@ -2036,6 +2036,12 @@ static void report_repaint_clamped(
  * @param[in,out] damage                                     Damage set to add the root rect to.
  * @param[in]     root_left,root_top,root_right,root_bottom  Root bounds — both the rect damaged and the clamp.
  */
+/** @brief Whether a Modal is shown with a backdrop that draws: one with no alpha covers nothing past its box. */
+static bool modal_has_scrim(const ERNode* node)
+{
+    return node->modal_visible && (node->modal_backdrop_color >> 24) != 0U;
+}
+
 static void
 modal_scrim_damage(ERNode* node, ERDamageSet* damage, int root_left, int root_top, int root_right, int root_bottom)
 {
@@ -2049,7 +2055,7 @@ modal_scrim_damage(ERNode* node, ERDamageSet* damage, int root_left, int root_to
                root_right,
                root_bottom);
     union_dirty_rect(root_left, root_top, root_right - root_left, root_bottom - root_top);
-    if (!node->modal_visible)
+    if (!modal_has_scrim(node))
         node->modal_scrim_shown = 0U;
 }
 
@@ -3429,7 +3435,7 @@ static void render_tree(ERNode* node, bool parent_dirty, bool occluded, int tran
         else
         {
             int damage_x = box_x, damage_y = box_y, damage_width = width, damage_height = height;
-            if (node->type == ER_NODE_MODAL && node->modal_visible)
+            if (node->type == ER_NODE_MODAL && modal_has_scrim(node))
             {
                 /* The backdrop covers the root, so a host flushing er_get_dirty_rect() has to send
                  * all of it — the node's own box would leave the scrim's edges untransferred. */
@@ -3918,17 +3924,16 @@ static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width
         {
             if (!node->modal_visible)
                 break;
-            /* Draw backdrop over the entire root before the modal's own background. */
+            /* Draw backdrop over the entire root before the modal's own background. A backdrop with no alpha
+             * is no backdrop. */
             ERNode* root = er_get_root_node();
-            if (root)
+            if (root && modal_has_scrim(node))
             {
-                /* A backdrop with no alpha is no backdrop. */
-                if ((node->modal_backdrop_color >> 24) != 0U)
-                    er_blit_fill(node->modal_backdrop_color,
-                                 root->computed.x,
-                                 root->computed.y,
-                                 root->computed.width,
-                                 root->computed.height);
+                er_blit_fill(node->modal_backdrop_color,
+                             root->computed.x,
+                             root->computed.y,
+                             root->computed.width,
+                             root->computed.height);
                 node->modal_scrim_shown = 1U;
             }
             const ERViewProps* view_props = &node->props.view;
@@ -6530,12 +6535,18 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
             handler->callback(node, &data, handler->user_data);
         }
         ERNode* still_there = er_node_deref(edited);
-        if (controlled && still_there && still_there->input_controlled && !still_there->input_text_set)
+        if (controlled && still_there && still_there->input_controlled)
         {
             /* The handler left the value as it was, so the edit is undone. */
-            er_text_input_set_text(still_there, text_before);
-            if (still_there->tag == s_focused_input_tag)
+            if (!still_there->input_text_set)
+                er_text_input_set_text(still_there, text_before);
+            /* However the old text came back, the cursor goes back with it. */
+            if (still_there->tag == s_focused_input_tag && s_input_cursor != cursor
+                && strcmp(er_input_text(still_there), text_before) == 0)
+            {
                 s_input_cursor = (uint16_t)cursor;
+                er_mark_dirty_upward(still_there);
+            }
         }
     }
 }
@@ -8341,7 +8352,7 @@ void er_commit(void)
             /* Asked before the rect is measured, because the answer must not depend on which helper
              * manages to measure it: the backdrop covers the root either way. Both branches below
              * hand a changed scrim modal straight to modal_scrim_damage(). */
-            const bool scrim_modal = (node->type == ER_NODE_MODAL && (node->modal_visible || node->modal_scrim_shown));
+            const bool scrim_modal = (node->type == ER_NODE_MODAL && (modal_has_scrim(node) || node->modal_scrim_shown));
             int rect_x, rect_y, rect_width, rect_height;
             if (!node_screen_rect(node, &rect_x, &rect_y, &rect_width, &rect_height))
             {

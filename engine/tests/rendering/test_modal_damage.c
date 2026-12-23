@@ -486,6 +486,35 @@ int main(void)
         if (frame_distinct() != 0)
             return fail("a non-full-screen modal repainted on an idle frame");
 
+    /* --- a backdrop with no alpha is no scrim: taking it away clears the page once, and from then on the
+     * modal is damaged by its own box --- */
+    s_modal_props.backdrop_color = 0x00000000U;
+    er_node_set_props(s_modal, &s_modal_props);
+    frame_distinct();
+    if (dirty_rect_spans_root("backdrop off"))
+        return fail("taking the backdrop away did not report a full-root dirty rect");
+    frame_distinct();
+    if (at(probe_x, probe_y) != unscrimmed)
+    {
+        fprintf(stderr, "  (%d,%d) is %06X, expected %06X\n", probe_x, probe_y, at(probe_x, probe_y), unscrimmed);
+        return fail("a backdrop with no alpha left the old scrim on the page");
+    }
+    s_modal_props.left = 80;
+    er_node_set_props(s_modal, &s_modal_props);
+    const long bare_move = frame_distinct();
+    if (bare_move >= SCREEN_PIXELS / 2)
+    {
+        fprintf(stderr, "  moving the modal repainted %ld px of %ld\n", bare_move, SCREEN_PIXELS);
+        return fail("moving a modal with no backdrop repainted the screen");
+    }
+    if (at(probe_x, probe_y) != unscrimmed)
+        return fail("a modal with no backdrop changed the page outside its box");
+    s_modal_props.backdrop_color = 0x99000000U;
+    er_node_set_props(s_modal, &s_modal_props);
+    frame_distinct();
+    if (at(probe_x, probe_y) == unscrimmed)
+        return fail("giving a modal its backdrop back did not scrim the page");
+
 #if ERUI_TRANSFORMS_FULL && (ERUI_TRANSFORM_WIDTH + 1 < SCREEN_WIDTH) && (ERUI_TRANSFORM_HEIGHT + 1 < SCREEN_HEIGHT)
     /* --- a TRANSFORMED modal owes the same root-wide scrim damage (issue #142) ---
      *
