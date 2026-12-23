@@ -82,6 +82,7 @@ const sidebars: SidebarsConfig = {
         'internals/contributing',
       ],
     },
+    'stability',
     'roadmap',
     'changelog',
   ],

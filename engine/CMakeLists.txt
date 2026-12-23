@@ -115,7 +115,7 @@ endforeach ()
 # FULL: full 2D affine (scale/rotate/shear) via scratch-buffer back-projection.
 # Set to FULL on desktop or any target that can afford the scratch RAM.
 set(ERUI_TRANSFORMS "TRANSLATE_ONLY" CACHE STRING "FULL or TRANSLATE_ONLY")
-set(ERUI_RENDER_WORKERS "1" CACHE STRING "Max render workers for multi-core rendering; each worker above 1 adds per-worker buffers, and the host must install workers to use them")
+set(ERUI_RENDER_WORKERS "1" CACHE STRING "Experimental. Max render workers for multi-core rendering; each worker above 1 adds per-worker buffers, and the host must install workers to use them")
 set(ERUI_FADE_CACHE_WIDTH "0" CACHE STRING "Fade-cache width: composited-subtree cache reused across frames of an opacity animation; 0 disables")
 set(ERUI_FADE_CACHE_HEIGHT "0" CACHE STRING "Fade-cache height; 0 disables")
 set(ERUI_VECTOR_GRAD_LUT "256" CACHE STRING "Vector: gradient colour-LUT entries (ERUI_GRADIENT; 1KB internal at 256)")

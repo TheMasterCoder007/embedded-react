@@ -154,17 +154,17 @@ Two other ways to see cost:
 Flag names and how to set one are on the [memory page](./memory.md#flag-names), with every flag that
 sizes something. These trade speed for quality, RAM or flash:
 
-| Flag                                                                          | Default       | What it does                                                             |
-| ----------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------ |
-| `ERUI_RENDER_WORKERS`                                                         | 1             | Splits a commit's rows across cores, once the host installs workers      |
-| `ERUI_OCCLUSION_CULLING`                                                      | on            | Skips layers an opaque node covers                                       |
-| `ERUI_FADE_CACHE_WIDTH`, `ERUI_FADE_CACHE_HEIGHT`                             | 0 (off)       | Keeps a fading subtree between frames, roughly doubling fade frame rates |
-| `ERUI_VECTOR_CACHE_NODES`, `ERUI_VECTOR_CACHE_RUN_BYTES`                      | the profile's | Static `<Svg>`s that skip the rasterizer when redrawn                    |
-| `ERUI_BILINEAR_SCALE`, `ERUI_BORDER_AA`                                       | off, on       | Smoother scaled images and rounded corners, for more work a pixel        |
-| `ERUI_SHADOWS`, `ERUI_GRADIENT`, `ERUI_TRANSFORMS=FULL`, `ERUI_3D_TRANSFORMS` | off           | Features that draw through the scratch buffers                           |
-| `ERUI_PERF_OVERLAY`, `ERUI_PERF_STATS`                                        | off           | The overlay and timing above                                             |
-| `ER_BRIDGE_QUICKJS_LITE`                                                      | off           | Flow A: QuickJS with no parser, for bytecode only                        |
-| `ERB_EVENT_BUDGET`                                                            | 100000        | Flow B: instructions one event may run before it is stopped              |
+| Flag                                                                          | Default       | What it does                                                                      |
+| ----------------------------------------------------------------------------- | ------------- | --------------------------------------------------------------------------------- |
+| `ERUI_RENDER_WORKERS`                                                         | 1             | Experimental. Splits a commit's rows across cores, once the host installs workers |
+| `ERUI_OCCLUSION_CULLING`                                                      | on            | Skips layers an opaque node covers                                                |
+| `ERUI_FADE_CACHE_WIDTH`, `ERUI_FADE_CACHE_HEIGHT`                             | 0 (off)       | Keeps a fading subtree between frames, roughly doubling fade frame rates          |
+| `ERUI_VECTOR_CACHE_NODES`, `ERUI_VECTOR_CACHE_RUN_BYTES`                      | the profile's | Static `<Svg>`s that skip the rasterizer when redrawn                             |
+| `ERUI_BILINEAR_SCALE`, `ERUI_BORDER_AA`                                       | off, on       | Smoother scaled images and rounded corners, for more work a pixel                 |
+| `ERUI_SHADOWS`, `ERUI_GRADIENT`, `ERUI_TRANSFORMS=FULL`, `ERUI_3D_TRANSFORMS` | off           | Features that draw through the scratch buffers                                    |
+| `ERUI_PERF_OVERLAY`, `ERUI_PERF_STATS`                                        | off           | The overlay and timing above                                                      |
+| `ER_BRIDGE_QUICKJS_LITE`                                                      | off           | Flow A: QuickJS with no parser, for bytecode only                                 |
+| `ERB_EVENT_BUDGET`                                                            | 100000        | Flow B: instructions one event may run before it is stopped                       |
 
 The backends' flags:
 

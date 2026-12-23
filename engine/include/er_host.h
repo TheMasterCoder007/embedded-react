@@ -170,7 +170,9 @@ extern "C"
     void er_set_backend(const ERBackend* backend);
 
     /**
-     * @brief Host-provided render workers for multi-core rendering (opt-in, experimental).
+     * @brief Host-provided render workers for multi-core rendering (opt-in).
+     *
+     * @warning Experimental.
      *
      * The engine never creates threads. A host that wants the renderer to use extra cores
      * provides them here: worker 0 is always the thread that calls er_commit(), and workers
@@ -207,6 +209,8 @@ extern "C"
      *
      * A no-op in builds with ERUI_RENDER_WORKERS == 1 (the default): the renderer then always
      * runs single-core, exactly as if this function were never called.
+     *
+     * @warning Experimental.
      */
     void er_set_workers(const ERWorkers* workers);
 
@@ -215,6 +219,8 @@ extern "C"
      *
      * Called by the HOST from worker k's thread in response to a dispatch(k) — never by
      * application code directly, and never for worker 0.
+     *
+     * @warning Experimental.
      */
     void er_render_worker_execute(int worker);
 
