@@ -412,7 +412,7 @@ than centred on screen. The AOT honours the same style. **Flow B:** `visible` is
 `animationType` can only be `'none'`.
 
 A modal that sets no `backdropColor` dims the screen with 60% black. `backdropColor="transparent"`, or any
-colour with no alpha, draws no backdrop: the screen stays as it is around the modal. There is no
+colour whose alpha is 0, draws no backdrop: the screen stays as it is around the modal. There is no
 `transparent` prop. React Native's switches between an opaque white fill and none, and
 `backdropColor` says the same thing with one prop; Flow A ignores `transparent` and Flow B refuses it.
 
