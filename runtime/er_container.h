@@ -26,13 +26,20 @@
  *   tag (u16 len + bytes) | section_count u32 | sections[ type u32 | len u32 | bytes ]
  * The tag names what the program was built for (the QuickJS release, for Flow A). Section type 0 is
  * alignment padding: zero bytes the emitter inserts so the asset pack starts 4-byte aligned relative to
- * the container, since asset pixels are read in place. Loaders skip unknown types, so a new section type
- * never breaks an older loader. The caller must place the container at a 4-byte-aligned base (a flash
- * linker section or a malloc'd buffer both are).
+ * the container, since asset pixels are read in place. This reader hands back every section, known or not;
+ * a loader refuses a container with a type it doesn't know, so a later section type needs no new format
+ * version. The caller must place the container at a 4-byte-aligned base (a flash linker section or a
+ * malloc'd buffer both are).
+ *
+ * The CRC catches corruption, not a container from someone else. For that a container may end with a
+ * signature section, over every byte from the tag to that section's header. The scheme is the firmware's:
+ * it supplies an ErContainerVerify, which a loader runs through er_container_verify before it reads
+ * anything else in the container.
  *
  * The writer is packages/embedded-react/assets/emit-container.mts.
  */
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -54,7 +61,10 @@ enum
     ER_SECTION_BYTECODE = 1,         /**< The app, as QuickJS bytecode. */
     ER_SECTION_ASSET_PACK = 2,       /**< An ERPK asset pack (see er_assets.h). */
     ER_SECTION_VENDOR_BYTECODE = 3,  /**< The framework half of the hot-reload split, as QuickJS bytecode. */
+    ER_SECTION_PROGRAM = 4,          /**< A Flow B program (erb_format.h). */
+    ER_SECTION_DEBUG = 5,            /**< A Flow B debug table (erb_format.h). */
     ER_SECTION_ASSETS_REFERENCE = 6, /**< In place of the asset pack: the pack the runtime already holds. */
+    ER_SECTION_SIGNATURE = 7,        /**< A signature over the bytes before it. Last, and at most one. */
 };
 
 /** @brief An assets reference section: the pack's CRC-32 (er_crc32) and its length. Flow B's is the same. */
@@ -78,6 +88,7 @@ typedef enum
     ER_CONTAINER_BAD_ASSETS,   /**< An asset pack is malformed, or couldn't be loaded (er_runtime). */
     ER_CONTAINER_OTHER_ASSETS, /**< Sent without its asset pack, and the runtime doesn't hold that pack (er_runtime). */
     ER_CONTAINER_NO_VENDOR,    /**< A hot reload of the app alone, with no framework loaded to run it (er_runtime). */
+    ER_CONTAINER_BAD_SIGNATURE, /**< The firmware's verify hook refused it. */
 } ErContainerStatus;
 
 /** @brief One section of a container. @ref data points into the container buffer. */
@@ -97,6 +108,24 @@ typedef struct
     ErContainerSection sections[ER_CONTAINER_MAX_SECTIONS];
     size_t size; /**< Exact container size; the buffer it came from may be larger. */
 } ErContainer;
+
+/**
+ * @brief The firmware's check that a container comes from who it should: a signature scheme of its choosing.
+ *
+ * @param[in] signed_bytes      What the signature covers: the container from its tag to the signature section's
+ *                              header, or to its end when it has no signature.
+ * @param[in] signed_length     Its length.
+ * @param[in] signature         The signature section's bytes, or NULL for a container with none.
+ * @param[in] signature_length  Its length, 0 with none.
+ * @param[in] context           The loader's context pointer.
+ *
+ * @return true to load the container. Return false for one with no signature to load only signed ones.
+ */
+typedef bool (*ErContainerVerify)(const uint8_t* signed_bytes,
+                                  size_t signed_length,
+                                  const uint8_t* signature,
+                                  size_t signature_length,
+                                  void* context);
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions
@@ -130,6 +159,22 @@ ErContainerStatus er_container_read(const void* buffer, size_t buffer_length, Er
  * @return ER_CONTAINER_OK, ER_CONTAINER_BAD_MAGIC or ER_CONTAINER_BAD_VERSION.
  */
 ErContainerStatus er_container_scan(const void* buffer, size_t buffer_length, ErContainer* container);
+
+/**
+ * @brief Checks where a container's signature section is, then asks the firmware's hook about the container.
+ *
+ * A loader calls it right after er_container_read, before it reads a section.
+ *
+ * @param[in] buffer     The bytes @p container was read from.
+ * @param[in] container  A container er_container_read returned.
+ * @param[in] verify     The firmware's hook; NULL loads any container.
+ * @param[in] context    Passed to @p verify.
+ *
+ * @return ER_CONTAINER_OK, ER_CONTAINER_BAD_VERSION for a signature section that isn't the only one and the last,
+ *         or ER_CONTAINER_BAD_SIGNATURE when the hook refuses.
+ */
+ErContainerStatus
+er_container_verify(const void* buffer, const ErContainer* container, ErContainerVerify verify, void* context);
 
 /** @brief Returns a short human-readable string for an ErContainerStatus (for logging). */
 const char* er_container_status_name(ErContainerStatus status);

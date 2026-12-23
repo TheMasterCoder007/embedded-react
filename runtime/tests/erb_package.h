@@ -183,9 +183,9 @@ typedef struct
 {
     uint16_t label, text;
     uint8_t type, layer, span, highlight;
-    uint8_t icon;                     /**< Since minor 26. */
-    uint32_t fill_color, label_color; /**< Since minor 26. */
-    uint8_t one_shot;                 /**< Since minor 27. */
+    uint8_t icon;
+    uint32_t fill_color, label_color;
+    uint8_t one_shot;
 } TKey;
 
 /** @brief A keyboard table: its look, then its named layouts, and every layout's layers, rows and keys. */
@@ -193,13 +193,13 @@ typedef struct
 {
     uint16_t row_height;
     uint8_t grid_columns, key_gap, key_radius;
-    uint16_t font_size;      /**< One byte before minor 34. */
-    uint32_t colors[5];      /**< Panel, key, active key, label and, since minor 23, pressed key. */
-    uint16_t key_repeat[2];  /**< Delay and interval, since minor 24. */
-    bool has_font_family;    /**< Since minor 26. */
-    uint16_t font_family;    /**< A string, when it has one. */
-    uint16_t slide_duration; /**< Since minor 28. */
-    TGroup layouts[8];       /**< The named layouts, since minor 25. */
+    uint16_t font_size;
+    uint32_t colors[5];     /**< Panel, key, active key, label and pressed key. */
+    uint16_t key_repeat[2]; /**< Delay and interval. */
+    bool has_font_family;
+    uint16_t font_family; /**< A string, when it has one. */
+    uint16_t slide_duration;
+    TGroup layouts[8]; /**< The named layouts. */
     uint32_t layout_count;
     uint32_t layout_layer_count; /**< How many of the layers, the last ones, are theirs. */
     TGroup layers[12];
@@ -235,7 +235,7 @@ typedef struct
     TPanel panels[4];
     uint16_t panel_count;
     TNeed needs[8];
-    uint16_t need_panels[8]; /**< Since minor 6: the panel each need is for. tpkg_base sets them to ERB_NONE. */
+    uint16_t need_panels[8]; /**< The panel each need is for. tpkg_base sets them to ERB_NONE. */
     uint16_t need_count;
 
     const uint32_t* check_words; /**< The checks table in place of a size check per panel (NULL: those). */
@@ -323,11 +323,14 @@ typedef struct
     /* Ways to break the container and directory that the structs above can't express. */
     bool omit[ERB_TABLE_COUNT_]; /**< Leave a table out of the directory. */
     bool program_twice;          /**< A second program section. */
+    uint32_t extra_section_type; /**< Also a 4-byte section of this type, before the program (0: none). */
+    uint32_t signature_length;   /**< A signature section of this many bytes of 0x5A, last (0: none). */
+    bool signature_early;        /**< Put the signature section before the program instead. */
     bool misalign_tables;        /**< Start the tables 2 bytes off 4-aligned. */
     uint16_t extra_table_id;     /**< Also list a table with this id (0: none). */
     uint16_t extra_table_panel;  /**< The panel the extra table is for (ERB_NONE: every panel). */
     bool per_panel;              /**< List each table once per panel, every panel's at the same bytes. */
-    bool panel_field_zero;       /**< Write 0 in each table's panel field, as a package before minor 4 did. */
+    bool panel_field_zero;       /**< Write 0 in each table's panel field. */
     bool overlap_tables;         /**< Point the code table at the types table. */
 } TPkg;
 
@@ -412,8 +415,6 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
     switch (table_id)
     {
         case ERB_TABLE_CHECKS:
-            if (package->minor < ERB_FORMAT_MINOR_CHECKS)
-                return false;
             if (package->check_words)
             {
                 for (uint32_t index = 0; index < package->check_word_count; index++)
@@ -718,32 +719,21 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
             tb_u8(buffer, keyboard->grid_columns);
             tb_u8(buffer, keyboard->key_gap);
             tb_u8(buffer, keyboard->key_radius);
-            const bool has_wide_font_size = package->minor >= ERB_FORMAT_MINOR_KEYBOARD_FONT_SIZE;
-            tb_u8(buffer, has_wide_font_size ? 0u : (uint8_t)keyboard->font_size);
-            const int color_count = package->minor >= ERB_FORMAT_MINOR_KEY_PRESSED ? 5 : 4;
-            for (int color = 0; color < color_count; color++)
+            tb_u8(buffer, 0u);
+            for (int color = 0; color < 5; color++)
                 tb_u32(buffer, keyboard->colors[color]);
-            for (int field = 0; package->minor >= ERB_FORMAT_MINOR_KEY_REPEAT && field < 2; field++)
+            for (int field = 0; field < 2; field++)
                 tb_u16(buffer, keyboard->key_repeat[field]);
-            if (package->minor >= ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS)
+            tb_u16(buffer, (uint16_t)keyboard->layout_count);
+            tb_u16(buffer, (uint16_t)keyboard->layout_layer_count);
+            tb_u16(buffer, keyboard->has_font_family ? keyboard->font_family : ERB_NONE);
+            tb_u16(buffer, keyboard->slide_duration);
+            tb_u16(buffer, keyboard->font_size);
+            tb_u16(buffer, 0u);
+            for (uint32_t index = 0; index < keyboard->layout_count; index++)
             {
-                tb_u16(buffer, (uint16_t)keyboard->layout_count);
-                tb_u16(buffer, (uint16_t)keyboard->layout_layer_count);
-                if (package->minor >= ERB_FORMAT_MINOR_KEY_LOOK)
-                {
-                    tb_u16(buffer, keyboard->has_font_family ? keyboard->font_family : ERB_NONE);
-                    tb_u16(buffer, package->minor >= ERB_FORMAT_MINOR_KEYBOARD_SLIDE ? keyboard->slide_duration : 0);
-                    if (has_wide_font_size)
-                    {
-                        tb_u16(buffer, keyboard->font_size);
-                        tb_u16(buffer, 0u);
-                    }
-                }
-                for (uint32_t index = 0; index < keyboard->layout_count; index++)
-                {
-                    tb_u16(buffer, keyboard->layouts[index].first);
-                    tb_u16(buffer, keyboard->layouts[index].count);
-                }
+                tb_u16(buffer, keyboard->layouts[index].first);
+                tb_u16(buffer, keyboard->layouts[index].count);
             }
             for (uint32_t index = 0; index < keyboard->layer_count; index++)
             {
@@ -764,14 +754,11 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
                 tb_u8(buffer, key->layer);
                 tb_u8(buffer, key->span);
                 tb_u8(buffer, key->highlight);
-                if (package->minor >= ERB_FORMAT_MINOR_KEY_LOOK)
-                {
-                    tb_u32(buffer, key->fill_color);
-                    tb_u32(buffer, key->label_color);
-                    tb_u8(buffer, key->icon);
-                    tb_u8(buffer, package->minor >= ERB_FORMAT_MINOR_KEY_ONE_SHOT ? key->one_shot : 0);
-                    tb_u16(buffer, 0);
-                }
+                tb_u32(buffer, key->fill_color);
+                tb_u32(buffer, key->label_color);
+                tb_u8(buffer, key->icon);
+                tb_u8(buffer, key->one_shot);
+                tb_u16(buffer, 0);
             }
             break;
         }
@@ -822,15 +809,7 @@ static void tpkg_program(const TPkg* package, TBuf* buffer)
     for (uint32_t index = 0; index < package->panel_count; index++)
     {
         const TPanel* panel = &package->panels[index];
-        if (package->minor >= ERB_FORMAT_MINOR_CHECKS)
-        {
-            tb_u32(buffer, package->check_words ? package->panel_checks[index] : index * TPKG_SIZE_CHECK_WORDS);
-        }
-        else
-        {
-            tb_u16(buffer, panel->width);
-            tb_u16(buffer, panel->height);
-        }
+        tb_u32(buffer, package->check_words ? package->panel_checks[index] : index * TPKG_SIZE_CHECK_WORDS);
         tb_u32(buffer, panel->arena_bytes);
         tb_u16(buffer, panel->node_count);
         tb_u16(buffer, panel->root_template);
@@ -840,7 +819,7 @@ static void tpkg_program(const TPkg* package, TBuf* buffer)
     for (uint32_t index = 0; index < package->need_count; index++)
     {
         tb_u16(buffer, package->needs[index].resource);
-        tb_u16(buffer, package->minor >= ERB_FORMAT_MINOR_CHECKS ? package->need_panels[index] : 0u);
+        tb_u16(buffer, package->need_panels[index]);
         tb_u32(buffer, package->needs[index].amount);
     }
     const uint32_t directory = buffer->length;
@@ -894,31 +873,19 @@ static void tpkg_program(const TPkg* package, TBuf* buffer)
     }
 }
 
-/** @brief Writes one debug table: before ERB_FORMAT_MINOR_DEBUG_PANELS, the whole section. */
+/** @brief Writes one debug table. */
 static void tpkg_debug_table(const TPkg* package, uint16_t panel, TBuf* buffer)
 {
-    const bool legacy = package->minor < ERB_FORMAT_MINOR_DEBUG_PANELS;
     const uint32_t start = buffer->length;
     tb_u32(buffer, package->debug_build_id);
     tb_u32(buffer, package->debug_entry_count);
-    if (legacy)
-    {
-        tb_u32(buffer, package->function_count);
-    }
-    else
-    {
-        tb_u16(buffer, (uint16_t)package->function_count);
-        tb_u16(buffer, panel);
-    }
-    const uint32_t strings = (legacy ? ERB_DEBUG_OLD_HEADER_SIZE : ERB_DEBUG_HEADER_SIZE)
-                             + package->debug_entry_count * ERB_DEBUG_ENTRY_SIZE
+    tb_u16(buffer, (uint16_t)package->function_count);
+    tb_u16(buffer, panel);
+    const uint32_t strings = ERB_DEBUG_HEADER_SIZE + package->debug_entry_count * ERB_DEBUG_ENTRY_SIZE
                              + ((package->function_count * 2u + 3u) & ~3u);
     tb_u32(buffer, strings);
     const uint32_t length_at = buffer->length;
-    if (!legacy)
-    {
-        tb_u32(buffer, 0u);
-    }
+    tb_u32(buffer, 0u);
     for (uint32_t index = 0; index < package->debug_entry_count; index++)
     {
         const TDebugEntry* entry = &package->debug_entries[index];
@@ -935,10 +902,7 @@ static void tpkg_debug_table(const TPkg* package, uint16_t panel, TBuf* buffer)
     }
     tb_pad4(buffer);
     tb_strings(buffer, package->debug_strings, package->debug_string_count);
-    if (!legacy)
-    {
-        tb_put32(buffer->data + length_at, buffer->length - start);
-    }
+    tb_put32(buffer->data + length_at, buffer->length - start);
 }
 
 static void tpkg_debug(const TPkg* package, TBuf* buffer)
@@ -1016,6 +980,16 @@ static uint32_t tpkg_build(const TPkg* package, uint8_t* out)
                      package->assets_reference_size ? package->assets_reference_size : ERB_ASSETS_REFERENCE_SIZE,
                      &section_count);
     }
+    static uint8_t signature[64];
+    memset(signature, 0x5A, sizeof(signature));
+    if (package->extra_section_type)
+    {
+        tpkg_section(&container, package->extra_section_type, signature, 4u, &section_count);
+    }
+    if (package->signature_length && package->signature_early)
+    {
+        tpkg_section(&container, ER_SECTION_SIGNATURE, signature, package->signature_length, &section_count);
+    }
     tpkg_section(&container, ERB_SECTION_PROGRAM, program, program_buffer.length, &section_count);
     if (package->program_twice)
     {
@@ -1024,6 +998,10 @@ static uint32_t tpkg_build(const TPkg* package, uint8_t* out)
     if (package->has_debug)
     {
         tpkg_section(&container, ERB_SECTION_DEBUG, debug, debug_buffer.length, &section_count);
+    }
+    if (package->signature_length && !package->signature_early)
+    {
+        tpkg_section(&container, ER_SECTION_SIGNATURE, signature, package->signature_length, &section_count);
     }
     tb_put32(out + count_at, section_count);
     tb_put32(out + 8, er_crc32(out + 12, container.length - 12u));

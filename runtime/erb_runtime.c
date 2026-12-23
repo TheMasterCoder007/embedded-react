@@ -257,6 +257,7 @@ const char* const erb_status_reasons[ERB_STATUS_COUNT_] = {
     [ERB_ERROR_OUT_OF_NODES] = "out of nodes",
     [ERB_ERROR_OTHER_ASSETS] = "built against an asset pack this firmware doesn't keep",
     [ERB_ERROR_NO_FUNCTION] = "called a function that isn't set",
+    [ERB_ERROR_SIGNATURE] = "not signed for this firmware",
 };
 
 const char* erb_status_name(ErbStatus status)
@@ -2053,17 +2054,11 @@ static void apply_keyboard(void)
     {
         return;
     }
-    const ErbKeyboardTable keyboard = erb_keyboard_table(program, table);
-    const bool has_key_pressed = program->format_minor >= ERB_FORMAT_MINOR_KEY_PRESSED;
-    const bool has_key_repeat = program->format_minor >= ERB_FORMAT_MINOR_KEY_REPEAT;
-    const bool has_key_look = program->format_minor >= ERB_FORMAT_MINOR_KEY_LOOK;
-    const bool has_one_shot = program->format_minor >= ERB_FORMAT_MINOR_KEY_ONE_SHOT;
-    const bool has_slide = program->format_minor >= ERB_FORMAT_MINOR_KEYBOARD_SLIDE;
-    const bool has_wide_font_size = program->format_minor >= ERB_FORMAT_MINOR_KEYBOARD_FONT_SIZE;
-    const uint16_t font_family = has_key_look ? erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT) : ERB_NONE;
+    const ErbKeyboardTable keyboard = erb_keyboard_table(table);
+    const uint16_t font_family = erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT);
     for (uint32_t index = 0; index < keyboard.keys; index++)
     {
-        const uint8_t* key = keyboard.key_records + index * keyboard.key_size;
+        const uint8_t* key = keyboard.key_records + index * ERB_KEYBOARD_KEY_SIZE;
         const uint16_t label = erb_u16(key + ERB_KEY_LABEL_AT);
         const uint16_t text = erb_u16(key + ERB_KEY_TEXT_AT);
         s_keyboard_keys[index] = (ERKeyboardKey){
@@ -2073,10 +2068,10 @@ static void apply_keyboard(void)
             .layer = key[ERB_KEY_LAYER_AT],
             .span = key[ERB_KEY_SPAN_AT],
             .highlight_layer = key[ERB_KEY_HIGHLIGHT_AT],
-            .icon = has_key_look ? key[ERB_KEY_ICON_AT] : (uint8_t)ER_KEYBOARD_ICON_NONE,
-            .one_shot = has_one_shot ? key[ERB_KEY_ONE_SHOT_AT] : 0u,
-            .fill_color = has_key_look ? erb_u32(key + ERB_KEY_FILL_COLOR_AT) : 0u,
-            .label_color = has_key_look ? erb_u32(key + ERB_KEY_LABEL_COLOR_AT) : 0u,
+            .icon = key[ERB_KEY_ICON_AT],
+            .one_shot = key[ERB_KEY_ONE_SHOT_AT],
+            .fill_color = erb_u32(key + ERB_KEY_FILL_COLOR_AT),
+            .label_color = erb_u32(key + ERB_KEY_LABEL_COLOR_AT),
         };
     }
     for (uint32_t index = 0; index < keyboard.rows; index++)
@@ -2106,17 +2101,16 @@ static void apply_keyboard(void)
         .row_height_px = erb_u16(table + ERB_KEYBOARD_ROW_HEIGHT_AT),
         .key_gap_px = table[ERB_KEYBOARD_KEY_GAP_AT],
         .key_radius_px = table[ERB_KEYBOARD_KEY_RADIUS_AT],
-        .font_size_px =
-            has_wide_font_size ? erb_u16(table + ERB_KEYBOARD_FONT_SIZE_AT) : table[ERB_KEYBOARD_BYTE_FONT_SIZE_AT],
+        .font_size_px = erb_u16(table + ERB_KEYBOARD_FONT_SIZE_AT),
         .panel_color = erb_u32(table + ERB_KEYBOARD_PANEL_COLOR_AT),
         .key_color = erb_u32(table + ERB_KEYBOARD_KEY_COLOR_AT),
         .key_active_color = erb_u32(table + ERB_KEYBOARD_KEY_ACTIVE_COLOR_AT),
         .label_color = erb_u32(table + ERB_KEYBOARD_LABEL_COLOR_AT),
-        .key_pressed_color = has_key_pressed ? erb_u32(table + ERB_KEYBOARD_KEY_PRESSED_COLOR_AT) : 0u,
-        .key_repeat_delay_ms = has_key_repeat ? erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_DELAY_AT) : 0u,
-        .key_repeat_interval_ms = has_key_repeat ? erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_INTERVAL_AT) : 0u,
+        .key_pressed_color = erb_u32(table + ERB_KEYBOARD_KEY_PRESSED_COLOR_AT),
+        .key_repeat_delay_ms = erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_DELAY_AT),
+        .key_repeat_interval_ms = erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_INTERVAL_AT),
         .font_family = font_family == ERB_NONE ? NULL : erb_string(program, font_family),
-        .slide_duration_ms = has_slide ? erb_u16(table + ERB_KEYBOARD_SLIDE_DURATION_AT) : 0u,
+        .slide_duration_ms = erb_u16(table + ERB_KEYBOARD_SLIDE_DURATION_AT),
     };
     er_keyboard_set_config(&s_keyboard);
 #endif
@@ -2440,8 +2434,7 @@ bool erb_set_screen_size(int width, int height)
     {
         return true;
     }
-    if (g_erb.program.format_minor < ERB_FORMAT_MINOR_RESIZE
-        || !erb_verify_same_panel(&g_erb.program, (uint16_t)width, (uint16_t)height))
+    if (!erb_verify_same_panel(&g_erb.program, (uint16_t)width, (uint16_t)height))
     {
         return false;
     }

@@ -32,88 +32,16 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /** @brief Package format and instruction set this runtime runs. A package must have this major. */
-#define ERB_FORMAT_MAJOR 1u
+#define ERB_FORMAT_MAJOR 2u
 
 /** @brief Additions within the major. A package's minor may be at most this. */
-#define ERB_FORMAT_MINOR 34u
-
-/** @brief The minor whose table directory names each table's panel. Before it, every table is every panel's. */
-#define ERB_FORMAT_MINOR_PANELS 4u
-
-/**
- * @brief The minor whose debug section holds a table for each panel, each naming its panel and length. Before it,
- * the section is one table for all panels, with a 16-byte header and a u32 function count.
- */
-#define ERB_FORMAT_MINOR_DEBUG_PANELS 5u
-
-/**
- * @brief The minor whose panels name a layout check instead of a width and height, and whose needs name their panel.
- * Before it, a panel is for one exact size and every need is every panel's.
- */
-#define ERB_FORMAT_MINOR_CHECKS 6u
-
-/**
- * @brief The minor whose imports and native events name their optional module, and whose native event records are
- * 12 bytes. Before it, every import is required and a native events table isn't read.
- */
-#define ERB_FORMAT_MINOR_OPTIONAL 12u
-
-/** @brief The minor whose packages can take a new screen size while they run (ERB_FUNCTION_KIND_RESIZE). */
-#define ERB_FORMAT_MINOR_RESIZE 17u
-
-/** @brief The minor whose op-tapes can put a clip or mask over their shapes (ER_VECTOR_OP_MASK). */
-#define ERB_FORMAT_MINOR_MASK 18u
-
-/** @brief The minor whose op-tapes can dash a shape's stroke (ER_VECTOR_OP_DASH, ER_VECTOR_OP_DASH_OFFSET). */
-#define ERB_FORMAT_MINOR_DASH 19u
-
-/** @brief The minor whose op-tapes can draw an image among their shapes (ER_VECTOR_OP_IMAGE). */
-#define ERB_FORMAT_MINOR_IMAGE 20u
-
-/** @brief The minor whose op-tapes can repeat a tile of their shapes (ER_VECTOR_OP_REPEAT). */
-#define ERB_FORMAT_MINOR_REPEAT 21u
-
-/** @brief The minor whose ScrollViews snap, ease to an offset (SCROLLE) and report coming to rest. */
-#define ERB_FORMAT_MINOR_SNAP 22u
-
-/** @brief The minor whose keyboard table header ends with the pressed key's color. Before it, the header is 28 bytes.
- */
-#define ERB_FORMAT_MINOR_KEY_PRESSED 23u
-
-/** @brief The minor whose keyboard table header ends with the key repeat delay and interval. Before it, the header
- *         is 32 bytes. */
-#define ERB_FORMAT_MINOR_KEY_REPEAT 24u
-
-/** @brief The minor whose keyboard table holds named layouts: its header ends with their counts, and their groups
- *         follow it. Before it, the header is 36 bytes. */
-#define ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS 25u
-
-/** @brief The minor whose keyboard table names a label font, and whose keys hold their own colors and an icon.
- *         Before it, the header is 40 bytes and a key 8. */
-#define ERB_FORMAT_MINOR_KEY_LOOK 26u
-
-/** @brief The minor whose keyboard layer keys may be one-shot. Before it, the byte is padding. */
-#define ERB_FORMAT_MINOR_KEY_ONE_SHOT 27u
-
-/** @brief The minor whose keyboard table header holds the slide duration. Before it, the word is padding. */
-#define ERB_FORMAT_MINOR_KEYBOARD_SLIDE 28u
-
-/**
- * @brief The minor whose packages can hold function references: ERB_TYPE_FUNCTION, ERB_TABLE_CALLBACKS,
- * ERB_FUNCTION_KIND_CALLBACK, LOADFN and CALLI.
- */
-#define ERB_FORMAT_MINOR_CALLBACKS 32u
-
-/** @brief The minor whose packages can stop a function's timers: TSTOP. */
-#define ERB_FORMAT_MINOR_TIMER_STOP 33u
-
-/** @brief The minor whose keyboard table holds its label size in 16 bits. */
-#define ERB_FORMAT_MINOR_KEYBOARD_FONT_SIZE 34u
+#define ERB_FORMAT_MINOR 0u
 
 /** @brief The container tag of a Flow B package. */
 #define ERB_TAG "erb"
 
-/** @brief Section types Flow B adds to ERCF (the asset pack stays ER_SECTION_ASSET_PACK). */
+/** @brief The ERCF section types a Flow B package has, besides the asset pack (ER_SECTION_ASSET_PACK). They are
+ *         er_container.h's ER_SECTION_PROGRAM, ER_SECTION_DEBUG and ER_SECTION_ASSETS_REFERENCE. */
 enum
 {
     ERB_SECTION_PROGRAM = 4,
@@ -145,7 +73,8 @@ enum
 
 /*
  * Field offsets, in bytes from the start of their record. Each record's layout is in the spec; the _AT
- * suffix marks an offset.
+ * suffix marks an offset. A _RESERVED_AT field is written as 0, and a package with anything else there is
+ * refused, so a later minor can give it a meaning.
  */
 
 /** @brief Program header. */
@@ -161,9 +90,7 @@ enum
 #define ERB_HEADER_TABLE_COUNT_AT 22u
 
 /** @brief Panel. */
-#define ERB_PANEL_CHECK_AT 0u /**< Since minor 6: the check's first word in the checks table. */
-#define ERB_PANEL_WIDTH_AT 0u /**< Before minor 6. */
-#define ERB_PANEL_HEIGHT_AT 2u
+#define ERB_PANEL_CHECK_AT 0u /**< The check's first word in the checks table, or ERB_CHECK_ALWAYS. */
 #define ERB_PANEL_ARENA_BYTES_AT 4u
 #define ERB_PANEL_NODE_COUNT_AT 8u
 #define ERB_PANEL_ROOT_TEMPLATE_AT 10u
@@ -172,7 +99,7 @@ enum
 
 /** @brief Need. */
 #define ERB_NEED_RESOURCE_AT 0u
-#define ERB_NEED_PANEL_AT 2u /**< Since minor 6: the panel it is for, or ERB_NONE for every panel. */
+#define ERB_NEED_PANEL_AT 2u /**< The panel it is for, or ERB_NONE for every panel. */
 #define ERB_NEED_AMOUNT_AT 4u
 
 /** @brief Table directory entry. */
@@ -215,11 +142,11 @@ enum
     ERB_TABLE_TAPES = 15,
     ERB_TABLE_IMPORTS = 16,
     ERB_TABLE_INPUTS = 17,
-    ERB_TABLE_INTERPOLATIONS = 18, /**< Since minor 1. */
-    ERB_TABLE_KEYBOARD = 19,       /**< Since minor 3. */
-    ERB_TABLE_CHECKS = 20,         /**< Since minor 6. */
-    ERB_TABLE_NATIVE_EVENTS = 21,  /**< Since minor 11. */
-    ERB_TABLE_CALLBACKS = 22,      /**< Since minor 32. */
+    ERB_TABLE_INTERPOLATIONS = 18,
+    ERB_TABLE_KEYBOARD = 19,
+    ERB_TABLE_CHECKS = 20,
+    ERB_TABLE_NATIVE_EVENTS = 21,
+    ERB_TABLE_CALLBACKS = 22,
     ERB_TABLE_COUNT_ = 23,
 };
 
@@ -245,14 +172,8 @@ enum
 #define ERB_INPUT_SIZE 4u
 #define ERB_INTERPOLATION_SIZE 72u
 #define ERB_KEYBOARD_HEADER_SIZE 48u
-#define ERB_KEYBOARD_HEADER_SIZE_BEFORE_FONT_SIZE 44u
-#define ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_LOOK 40u
-#define ERB_KEYBOARD_HEADER_SIZE_BEFORE_LAYOUTS 36u
-#define ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_REPEAT 32u
-#define ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_PRESSED 28u
 #define ERB_KEYBOARD_GROUP_SIZE 4u
 #define ERB_KEYBOARD_KEY_SIZE 20u
-#define ERB_KEYBOARD_KEY_SIZE_BEFORE_KEY_LOOK 8u
 
 /** @brief The strings table: a count, then one u32 byte offset per string. */
 #define ERB_STRINGS_COUNT_AT 0u
@@ -289,19 +210,23 @@ enum
 #define ERB_ROW_SIZE_AT 0u
 #define ERB_ROW_FIRST_AT 2u
 #define ERB_ROW_FIELD_COUNT_AT 4u
+#define ERB_ROW_RESERVED_AT 6u /**< u16. */
 #define ERB_FIELD_TYPE_AT 0u
-#define ERB_FIELD_CAP_AT 2u /**< A string field's cap, or a function field's callback set. */
+#define ERB_FIELD_RESERVED_AT 1u /**< u8. */
+#define ERB_FIELD_CAP_AT 2u      /**< A string field's cap, or a function field's callback set. */
 #define ERB_FIELD_OFFSET_AT 4u
 
 /** @brief Constant prop entry. */
 #define ERB_PROP_ID_AT 0u
 #define ERB_PROP_KIND_AT 2u
+#define ERB_PROP_RESERVED_AT 3u /**< u8. */
 #define ERB_PROP_VALUE_AT 4u
 
 /** @brief Template, and its node records. */
 #define ERB_TEMPLATE_FIRST_NODE_AT 0u
 #define ERB_TEMPLATE_NODE_COUNT_AT 2u
 #define ERB_TEMPLATE_KIND_AT 4u
+#define ERB_TEMPLATE_RESERVED_AT 6u /**< u16. */
 #define ERB_NODE_TYPE_AT 0u
 #define ERB_NODE_FLAGS_AT 1u
 #define ERB_NODE_CHILDREN_AT 2u
@@ -309,6 +234,7 @@ enum
 #define ERB_NODE_HANDLE_AT 6u
 #define ERB_NODE_BINDINGS_AT 8u
 #define ERB_NODE_BINDING_COUNT_AT 10u
+#define ERB_NODE_RESERVED_AT 11u /**< u8. */
 
 /** @brief Binding. */
 #define ERB_BINDING_KIND_AT 0u
@@ -328,6 +254,7 @@ enum
 #define ERB_ANIMATION_KIND_AT 0u
 #define ERB_ANIMATION_EASING_AT 1u
 #define ERB_ANIMATION_FLAGS_AT 2u
+#define ERB_ANIMATION_RESERVED_AT 3u /**< u8. */
 #define ERB_ANIMATION_TARGET_AT 4u
 #define ERB_ANIMATION_PROP_AT 6u
 #define ERB_ANIMATION_FIRST_AT 8u
@@ -346,6 +273,7 @@ enum
 #define ERB_INTERPOLATION_FLAGS_AT 3u
 #define ERB_INTERPOLATION_EXTRAPOLATE_LEFT_AT 4u
 #define ERB_INTERPOLATION_EXTRAPOLATE_RIGHT_AT 5u
+#define ERB_INTERPOLATION_RESERVED_AT 6u /**< u16. */
 #define ERB_INTERPOLATION_INPUT_AT 8u
 #define ERB_INTERPOLATION_OUTPUT_AT 40u
 
@@ -364,6 +292,7 @@ enum
 #define ERB_TAPE_PAINT_COUNT_AT 8u
 #define ERB_TAPE_GRADIENT_FIRST_AT 10u
 #define ERB_TAPE_GRADIENT_COUNT_AT 12u
+#define ERB_TAPE_RESERVED_AT 14u /**< u16. */
 #define ERB_PAINT_FILL_AT 0u
 #define ERB_PAINT_STROKE_AT 4u
 #define ERB_PAINT_STROKE_WIDTH_AT 8u
@@ -371,6 +300,7 @@ enum
 #define ERB_PAINT_CAP_AT 16u
 #define ERB_PAINT_JOIN_AT 17u
 #define ERB_PAINT_FILL_RULE_AT 18u
+#define ERB_PAINT_RESERVED_AT 19u /**< u8. */
 #define ERB_PAINT_FILL_GRADIENT_AT 20u
 #define ERB_PAINT_STROKE_GRADIENT_AT 22u
 #define ERB_GRADIENT_TYPE_AT 0u
@@ -407,7 +337,7 @@ enum
     ERB_VECTOR_GRADIENT_STOPS = 8,
 };
 
-/** @brief The keyboard table (since minor 3): a header, then its named layouts (since minor 25), its layers, its
+/** @brief The keyboard table: a header, then its named layouts, its layers, its
  *         rows and its keys. A layout names its layers, a layer its rows and a row its keys as `first u16`,
  *         `count u16`; each group follows the one before it. The default layout's layers come first, then the
  *         named layouts'. */
@@ -418,20 +348,21 @@ enum
 #define ERB_KEYBOARD_GRID_COLUMNS_AT 8u
 #define ERB_KEYBOARD_KEY_GAP_AT 9u
 #define ERB_KEYBOARD_KEY_RADIUS_AT 10u
-#define ERB_KEYBOARD_BYTE_FONT_SIZE_AT 11u /**< Before minor 34. */
+#define ERB_KEYBOARD_RESERVED_AT 11u /**< u8. */
 #define ERB_KEYBOARD_PANEL_COLOR_AT 12u
 #define ERB_KEYBOARD_KEY_COLOR_AT 16u
 #define ERB_KEYBOARD_KEY_ACTIVE_COLOR_AT 20u
 #define ERB_KEYBOARD_LABEL_COLOR_AT 24u
-#define ERB_KEYBOARD_KEY_PRESSED_COLOR_AT 28u   /**< Since minor 23. */
-#define ERB_KEYBOARD_KEY_REPEAT_DELAY_AT 32u    /**< Milliseconds, since minor 24. */
-#define ERB_KEYBOARD_KEY_REPEAT_INTERVAL_AT 34u /**< Milliseconds, since minor 24. */
-#define ERB_KEYBOARD_LAYOUT_COUNT_AT 36u        /**< Named layouts, since minor 25. */
-#define ERB_KEYBOARD_LAYOUT_LAYER_COUNT_AT 38u  /**< The layers they have in all, since minor 25. */
-#define ERB_KEYBOARD_FONT_FAMILY_AT 40u         /**< A string, or ERB_NONE for the built-in font, since minor 26. */
-/** Milliseconds, 0 for the engine's and ER_KEYBOARD_NO_SLIDE for no slide, since minor 28. */
+#define ERB_KEYBOARD_KEY_PRESSED_COLOR_AT 28u
+#define ERB_KEYBOARD_KEY_REPEAT_DELAY_AT 32u    /**< Milliseconds. */
+#define ERB_KEYBOARD_KEY_REPEAT_INTERVAL_AT 34u /**< Milliseconds. */
+#define ERB_KEYBOARD_LAYOUT_COUNT_AT 36u        /**< Named layouts. */
+#define ERB_KEYBOARD_LAYOUT_LAYER_COUNT_AT 38u  /**< The layers they have in all. */
+#define ERB_KEYBOARD_FONT_FAMILY_AT 40u         /**< A string, or ERB_NONE for the built-in font. */
+/** Milliseconds, 0 for the engine's and ER_KEYBOARD_NO_SLIDE for no slide. */
 #define ERB_KEYBOARD_SLIDE_DURATION_AT 42u
-#define ERB_KEYBOARD_FONT_SIZE_AT 44u /**< Pixels, since minor 34. Two bytes of padding follow. */
+#define ERB_KEYBOARD_FONT_SIZE_AT 44u    /**< Pixels. */
+#define ERB_KEYBOARD_END_RESERVED_AT 46u /**< u16. */
 #define ERB_KEYBOARD_FIRST_AT 0u
 #define ERB_KEYBOARD_COUNT_AT 2u
 #define ERB_KEY_LABEL_AT 0u /**< A string, or ERB_NONE for none. */
@@ -440,16 +371,17 @@ enum
 #define ERB_KEY_LAYER_AT 5u
 #define ERB_KEY_SPAN_AT 6u
 #define ERB_KEY_HIGHLIGHT_AT 7u
-#define ERB_KEY_FILL_COLOR_AT 8u   /**< 0 for the keyboard's, since minor 26. */
-#define ERB_KEY_LABEL_COLOR_AT 12u /**< 0 for the keyboard's, since minor 26. */
-#define ERB_KEY_ICON_AT 16u        /**< An ERKeyboardIcon, since minor 26. */
-#define ERB_KEY_ONE_SHOT_AT 17u    /**< 1 on a layer key that returns after the next character, since minor 27. */
+#define ERB_KEY_FILL_COLOR_AT 8u   /**< 0 for the keyboard's. */
+#define ERB_KEY_LABEL_COLOR_AT 12u /**< 0 for the keyboard's. */
+#define ERB_KEY_ICON_AT 16u        /**< An ERKeyboardIcon. */
+#define ERB_KEY_ONE_SHOT_AT 17u    /**< 1 on a layer key that returns after the next character. */
+#define ERB_KEY_RESERVED_AT 18u    /**< u16. */
 
 /** @brief Native import. */
 #define ERB_IMPORT_NAME_AT 0u
 #define ERB_IMPORT_VERSION_AT 2u
 #define ERB_IMPORT_SIGNATURE_AT 4u
-#define ERB_IMPORT_MODULE_AT 6u /**< Since minor 12: its optional module, or ERB_NONE for a required one. */
+#define ERB_IMPORT_MODULE_AT 6u /**< Its optional module, or ERB_NONE for a required one. */
 
 /** @brief Optional modules a package may have. A missing one doesn't refuse the package; AVAIL says which are. */
 #define ERB_MAX_OPTIONAL_MODULES 32u
@@ -458,8 +390,9 @@ enum
 #define ERB_NATIVE_EVENT_NAME_AT 0u
 #define ERB_NATIVE_EVENT_VERSION_AT 2u
 #define ERB_NATIVE_EVENT_SIGNATURE_AT 4u
-#define ERB_NATIVE_EVENT_FUNCTION_AT 6u /**< ERB_NONE for an optional module's event nothing subscribes to. */
-#define ERB_NATIVE_EVENT_MODULE_AT 8u   /**< Since minor 12, as ERB_IMPORT_MODULE_AT. Then 2 reserved bytes. */
+#define ERB_NATIVE_EVENT_FUNCTION_AT 6u  /**< ERB_NONE for an optional module's event nothing subscribes to. */
+#define ERB_NATIVE_EVENT_MODULE_AT 8u    /**< As ERB_IMPORT_MODULE_AT. */
+#define ERB_NATIVE_EVENT_RESERVED_AT 10u /**< u16. */
 
 /** @brief Host input. */
 #define ERB_INPUT_NAME_AT 0u
@@ -511,7 +444,7 @@ enum
     ERB_TYPE_REGISTER_COUNT_ = 10,
     ERB_TYPE_ANIMATED_VALUE = 10, /**< Slot only: an animated value the app owns. */
     ERB_TYPE_LIST = 11,           /**< Slot only: a list pool. */
-    ERB_TYPE_FUNCTION = 12,       /**< A register, slot or row field: a member of a callback set. Since minor 32. */
+    ERB_TYPE_FUNCTION = 12,       /**< A register, slot or row field: a member of a callback set. */
     ERB_TYPE_COUNT_ = 13,
 };
 
@@ -542,7 +475,7 @@ enum
     ERB_BIND_QUERY = 2,        /**< event: ERResponderQuery; target: a query function for it. */
     ERB_BIND_ANIMATED = 3,     /**< event: prop id; target: an animated-value slot. */
     ERB_BIND_TAPE = 4,         /**< target: a tape, committed when the node is built. */
-    ERB_BIND_INTERPOLATED = 5, /**< event: prop id; target: an interpolation. Since minor 1. */
+    ERB_BIND_INTERPOLATED = 5, /**< event: prop id; target: an interpolation. */
 };
 
 /**
@@ -559,9 +492,9 @@ enum
     ERB_FUNCTION_KIND_BOOT = 0x83,
     ERB_FUNCTION_KIND_HELPER = 0x84,
     ERB_FUNCTION_KIND_ANIMATION_DONE = 0x85,
-    ERB_FUNCTION_KIND_NATIVE_EVENT = 0x86, /**< Entered with the event's arguments. Since minor 11. */
-    ERB_FUNCTION_KIND_RESIZE = 0x87,       /**< Works the screen's boot values out again. Since minor 17. */
-    ERB_FUNCTION_KIND_CALLBACK = 0x88,     /**< Called through a function reference, by CALLI. Since minor 32. */
+    ERB_FUNCTION_KIND_NATIVE_EVENT = 0x86, /**< Entered with the event's arguments. */
+    ERB_FUNCTION_KIND_RESIZE = 0x87,       /**< Works the screen's boot values out again. */
+    ERB_FUNCTION_KIND_CALLBACK = 0x88,     /**< Called through a function reference, by CALLI. */
 };
 
 /** @brief Constant prop value kinds (each ABI prop has one; see erb_props.c). */
@@ -616,7 +549,7 @@ enum
     ERB_EVENT_FIELD_VALUE_START = 13,
     ERB_EVENT_FIELD_FINISHED =
         14, /**< bool: an animation ran to its end (in an ERB_FUNCTION_KIND_ANIMATION_DONE function). */
-    ERB_EVENT_FIELD_TOUCHES = 15, /**< int: fingers down when the touch arrived. Since minor 2. */
+    ERB_EVENT_FIELD_TOUCHES = 15, /**< int: fingers down when the touch arrived. */
     ERB_EVENT_FIELD_COUNT_ = 16,
 };
 
@@ -707,7 +640,6 @@ enum
  ---------------------------------------------------------------------------------------------------------------------*/
 
 #define ERB_DEBUG_HEADER_SIZE 20u
-#define ERB_DEBUG_OLD_HEADER_SIZE 16u
 #define ERB_DEBUG_ENTRY_SIZE 16u
 
 #define ERB_DEBUG_BUILD_ID_AT 0u
@@ -718,6 +650,7 @@ enum
 #define ERB_DEBUG_LENGTH_AT 16u
 
 #define ERB_DEBUG_ENTRY_FUNCTION_AT 0u
+#define ERB_DEBUG_ENTRY_RESERVED_AT 2u /**< u16. */
 #define ERB_DEBUG_ENTRY_OFFSET_AT 4u
 #define ERB_DEBUG_ENTRY_FILE_AT 8u
 #define ERB_DEBUG_ENTRY_COLUMN_AT 10u
@@ -909,36 +842,36 @@ enum
     /* Faults and effects */                                                                                           \
     X(TRAP,     ERB_F_ABX, 1, 0, ERBO_X, ERBO_K, ERBO_X)  /* stop with strings[Bx] (or none) */                        \
     X(EFFECT,   ERB_F_ABX, 1, 0, ERBO_X, ERBO_K, ERBO_X)  /* queue effect function Bx after this update pass */      \
-    /* Vectors, since minor 3 */                                                                                       \
+    /* Vectors */                                                                                       \
     X(VPAINT,   ERB_F_ABC, 1, 0, ERBO_R, ERBO_K, ERBO_K)  /* field C of the scratch's paint B = A */                   \
     X(VGRAD,    ERB_F_ABC, 1, 0, ERBO_R, ERBO_K, ERBO_K)  /* field C of the scratch's gradient B = A */                \
     X(VCOMMITP, ERB_F_ABX, 1, 0, ERBO_N, ERBO_K, ERBO_X)  /* the scratch, with its own paints, onto node A */       \
-    /* The panel, since minor 6 */                                                                                     \
+    /* The panel */                                                                                     \
     X(SCREEN,   ERB_F_ABX, 1, 1, ERBO_I, ERBO_K, ERBO_X)  /* A = the panel's width (Bx 0) or height (Bx 1) */           \
-    /* Strings, since minor 7 */                                                                                        \
+    /* Strings */                                                                                        \
     X(FMTUPPER, ERB_F_ABC, 1, 0, ERBO_X, ERBO_X, ERBO_X)  /* toUpperCase() on the last piece */                         \
     X(FMTSLICE, ERB_F_ABC, 1, 0, ERBO_I, ERBO_I, ERBO_X)  /* slice(A, B) on the last piece */                           \
     X(SHAS,     ERB_F_ABC, 1, 1, ERBO_B, ERBO_S, ERBO_S)  /* A = B.includes(C) */                                     \
-    /* Lists, since minor 8 */                                                                                         \
+    /* Lists */                                                                                         \
     X(REMOVE,   ERB_F_ABX, 1, 0, ERBO_I, ERBO_K, ERBO_X)  /* drop row A, moving the rows after it up */               \
-    /* Strings, since minor 9 */                                                                                      \
+    /* Strings */                                                                                      \
     X(SCMP,     ERB_F_ABC, 1, 1, ERBO_I, ERBO_S, ERBO_S)  /* A = -1, 0 or 1 as B sorts before, with or after C */      \
-    /* Lists, since minor 10 */                                                                                        \
+    /* Lists */                                                                                        \
     X(SPLIT,    ERB_F_ABC, 2, 0, ERBO_S, ERBO_S, ERBO_I)  /* list slot ext = A.split(B, C), C < 0 for no limit */    \
-    /* Native modules, since minor 12 */                                                                               \
+    /* Native modules */                                                                               \
     X(AVAIL,    ERB_F_ABX, 1, 1, ERBO_B, ERBO_K, ERBO_X)  /* A = whether optional module Bx is available */      \
-    /* Native modules, since minor 13 */                                                                               \
+    /* Native modules */                                                                               \
     X(CALLNS,   ERB_F_ABX, 2, 0, ERBO_R, ERBO_K, ERBO_X)  /* CALLN with a string result, into string slot ext */  \
-    /* Logging, since minor 15 */                                                                                      \
+    /* Logging */                                                                                      \
     X(FMTLOG,   ERB_F_ABC, 1, 0, ERBO_X, ERBO_X, ERBO_X)  /* to the host's log, as one line */                         \
-    /* Scrolling, since minor 16 */                                                                                    \
+    /* Scrolling */                                                                                    \
     X(SCROLLAT, ERB_F_ABC, 1, 0, ERBO_N, ERBO_F, ERBO_X)  /* B .. B + 3 = node A's scroll x, y, max x, max y */ \
-    /* Scrolling, since minor 22 */                                                                                    \
+    /* Scrolling */                                                                                    \
     X(SCROLLE,  ERB_F_ABC, 1, 0, ERBO_N, ERBO_F, ERBO_F)  /* ease node A's scroll to x B, y C */                    \
-    /* Function references, since minor 32: ext = a callback set */                                                    \
+    /* Function references: ext = a callback set */                                                    \
     X(LOADFN,   ERB_F_ABX, 2, 1, ERBO_R, ERBO_K, ERBO_X)  /* A = member Bx of the set, or no function */               \
     X(CALLI,    ERB_F_ABC, 2, 0, ERBO_R, ERBO_R, ERBO_X)  /* the set's member B holds, arguments from A */              \
-    /* Timers, since minor 33 */                                                                                       \
+    /* Timers */                                                                                       \
     X(TSTOP,    ERB_F_ABX, 1, 0, ERBO_X, ERBO_K, ERBO_X)  /* stop every timer that runs function Bx */
 /* clang-format on */
 

@@ -125,6 +125,8 @@ const char* er_container_status_name(ErContainerStatus status)
             return "built against an asset pack this firmware doesn't keep";
         case ER_CONTAINER_NO_VENDOR:
             return "needs the framework, which no container has loaded";
+        case ER_CONTAINER_BAD_SIGNATURE:
+            return "not signed for this firmware";
         default:
             return "unknown";
     }
@@ -200,6 +202,35 @@ ErContainerStatus er_container_read(const void* buffer, size_t buffer_length, Er
     if (stored_crc != er_crc32(bytes + HEADER_SIZE, container->size - HEADER_SIZE))
     {
         return ER_CONTAINER_BAD_CRC;
+    }
+    return ER_CONTAINER_OK;
+}
+
+ErContainerStatus
+er_container_verify(const void* buffer, const ErContainer* container, ErContainerVerify verify, void* context)
+{
+    const uint8_t* bytes = (const uint8_t*)buffer;
+    const uint8_t* signature = NULL;
+    size_t signature_length = 0;
+    size_t signed_end = container->size;
+    for (uint32_t section_index = 0; section_index < container->section_count; section_index++)
+    {
+        const ErContainerSection* section = &container->sections[section_index];
+        if (section->type != ER_SECTION_SIGNATURE)
+        {
+            continue;
+        }
+        if (section_index + 1u != container->section_count)
+        {
+            return ER_CONTAINER_BAD_VERSION;
+        }
+        signature = section->data;
+        signature_length = section->length;
+        signed_end = (size_t)(section->data - bytes) - SECTION_HEADER_SIZE;
+    }
+    if (verify && !verify(bytes + HEADER_SIZE, signed_end - HEADER_SIZE, signature, signature_length, context))
+    {
+        return ER_CONTAINER_BAD_SIGNATURE;
     }
     return ER_CONTAINER_OK;
 }
