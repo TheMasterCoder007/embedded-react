@@ -42,8 +42,11 @@ These can change in any release:
   beyond its documented fields.
 - **The perf stats.** All of `er_perf.h`: the frame timing, the pool counters, and the overlay. The numbers in a log.
   They follow how the engine is built inside.
-- **The simulators' internals.** The SDL and WebAssembly simulators' sources, the wasm's exports, the dev server's
-  protocol, and the hot reload wire protocol. The `dev` and `export` commands themselves are covered.
+- **The simulators' internals.** The SDL and WebAssembly simulators' sources, the wasm's exports, and the dev server's
+  protocol. The `dev` and `export` commands themselves are covered.
+- **The hot reload wire protocol.** The bytes `dev --device` sends a board. The functions firmware feeds them to,
+  in `er_hotreload.h`, `erb_package_reload.h` and `er_slot_reload.h`, are frozen with the rest of the C API, so run
+  `dev --device` from the release the firmware was built with.
 - **The debugger's files.** `app.erdbg`, the `erb_debug` and `er_debug` descriptors and the GDB script. Use the
   tools from the release the firmware and the app were built with; they refuse a version they don't match.
 - **What a build produces, byte for byte.** A package's bytes, a rendered frame's pixels, timing, and memory use
