@@ -924,8 +924,124 @@ static void test_tapes(void)
     s_package_spec.stops[1] = (TStop){COLOR_BLACK, 1.0f};
     s_package_spec.stop_count = 2u;
     EXPECT(ERB_OK, "a gradient with two stops passes");
+    base()->no_vector_needs = true;
+    EXPECT(ERB_ERROR_TAPE, "a tape the needs don't cover");
+}
+
+/** @brief Checks that the base package with need 2 set is refused over @p resource, with both amounts. */
+static void expect_need_refused(uint16_t resource, uint32_t needed, uint32_t available, const char* what, int line)
+{
+    const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
+    bool ok;
+    const ErbError error = verify_bytes(s_package, length, &ok);
+    s_checked++;
+    if (ok || error.status != ERB_ERROR_TOO_BIG || error.resource != resource || error.needed != needed
+        || error.available != available)
+    {
+        printf("FAIL line %d: %s\n", line, what);
+        s_failed = 1;
+    }
+}
+
+#define EXPECT_NEED_REFUSED(resource, needed, available, what)                                                         \
+    expect_need_refused((resource), (needed), (available), (what), __LINE__)
+
+/** @brief The base package with one more need. */
+static void with_need(uint16_t resource, uint32_t amount)
+{
+    base()->needs[2] = (TNeed){resource, amount};
+    s_package_spec.need_count = 3;
+}
+
+static void test_size_needs(void)
+{
+    ERPoolLimits limits;
+    er_pool_limits(&limits);
+
+    with_need(ERB_RESOURCE_OPACITY_DEPTH, limits.opacity_depth);
+    EXPECT(ERB_OK, "translucent groups as deep as the strips go");
+    with_need(ERB_RESOURCE_OPACITY_DEPTH, limits.opacity_depth + 1u);
+    EXPECT_NEED_REFUSED(ERB_RESOURCE_OPACITY_DEPTH,
+                        limits.opacity_depth + 1u,
+                        limits.opacity_depth,
+                        "translucent groups deeper than the strips go");
+
+    /* A build that can't rotate or scale has no transform source to outgrow. */
+    with_need(ERB_RESOURCE_TRANSFORM_WIDTH, limits.transform_width + 1u);
+    if (limits.transform_width)
+    {
+        EXPECT_NEED_REFUSED(ERB_RESOURCE_TRANSFORM_WIDTH,
+                            limits.transform_width + 1u,
+                            limits.transform_width,
+                            "a turned node wider than the transform source");
+    }
+    else
+    {
+        EXPECT(ERB_OK, "a turned node of any width where nothing turns");
+    }
+    with_need(ERB_RESOURCE_TRANSFORM_HEIGHT, limits.transform_height + 1u);
+    if (limits.transform_height)
+    {
+        EXPECT_NEED_REFUSED(ERB_RESOURCE_TRANSFORM_HEIGHT,
+                            limits.transform_height + 1u,
+                            limits.transform_height,
+                            "a turned node taller than the transform source");
+    }
+    else
+    {
+        EXPECT(ERB_OK, "a turned node of any height where nothing turns");
+    }
+
     base()->tapes[0].paint_count = ERUI_MAX_VECTOR_PAINTS + 1u;
-    EXPECT(ERB_ERROR_TAPE, "more paints than the firmware keeps");
+    EXPECT_NEED_REFUSED(ERB_RESOURCE_VECTOR_PAINTS,
+                        ERUI_MAX_VECTOR_PAINTS + 1u,
+                        limits.vector_paints,
+                        "more paints in a drawing than the firmware keeps");
+    base()->tapes[0].gradient_count = ERUI_MAX_VECTOR_GRADIENTS + 1u;
+    EXPECT_NEED_REFUSED(ERB_RESOURCE_VECTOR_GRADIENTS,
+                        ERUI_MAX_VECTOR_GRADIENTS + 1u,
+                        limits.vector_gradients,
+                        "more gradients in a drawing than the firmware keeps");
+    base()->no_vector_needs = true;
+    with_need(ERB_RESOURCE_VECTOR_TAPE, limits.vector_tape + 1u);
+    EXPECT_NEED_REFUSED(
+        ERB_RESOURCE_VECTOR_TAPE, limits.vector_tape + 1u, limits.vector_tape, "a longer tape than the firmware keeps");
+
+    /* The debug table says where a refused need comes from, under no function and at its resource. */
+    with_need(ERB_RESOURCE_OPACITY_DEPTH, limits.opacity_depth + 1u);
+    s_package_spec.debug_entries[1] = (TDebugEntry){ERB_NONE, 0, ERB_RESOURCE_OPACITY_DEPTH, 12};
+    s_package_spec.debug_entry_count = 2u;
+    {
+        const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
+        bool ok;
+        const ErbError error = verify_bytes(s_package, length, &ok);
+        char text[160];
+        erb_error_message(&error, text, sizeof(text));
+        CHECK(!ok && error.file && strcmp(error.file, "App.jsx") == 0 && error.line == 12u,
+              "a refused need names its source line");
+        CHECK(strstr(text, "(ERUI_MAX_OPACITY_DEPTH): needs ") && strstr(text, " at App.jsx:12"),
+              "and its message names the limit and the line");
+    }
+    s_package_spec.needs[2].amount = limits.opacity_depth;
+    EXPECT(ERB_OK, "a need's debug entry passes");
+    {
+        const char* file = "";
+        uint32_t line = 1u;
+        erb_debug_lookup(&s_program, ERB_NONE, ERB_RESOURCE_OPACITY_DEPTH, &file, &line);
+        CHECK(file == NULL && line == 0u, "and is no function's line");
+    }
+    s_package_spec.debug_entries[1].offset = ERB_RESOURCE_COUNT_;
+    EXPECT(ERB_ERROR_DEBUG, "a debug entry for a need that isn't one");
+    s_package_spec.debug_entries[1].offset = ERB_RESOURCE_OPACITY_DEPTH;
+    s_package_spec.debug_entries[1].file = 3u;
+    s_package_spec.needs[2].amount = limits.opacity_depth + 1u;
+    {
+        const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
+        bool ok;
+        const ErbError error = verify_bytes(s_package, length, &ok);
+        CHECK(!ok && error.status == ERB_ERROR_TOO_BIG && error.file == NULL,
+              "a need's entry naming no file is left out of the refusal");
+    }
 }
 
 /** @brief Checks one timer function of an int and a float register against the verifier. */
@@ -2705,6 +2821,7 @@ int main(void)
     test_interps();
     test_anims();
     test_tapes();
+    test_size_needs();
     test_vector_code();
     test_keyboard();
     test_functions();

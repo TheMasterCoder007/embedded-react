@@ -21,6 +21,10 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   with the package's signature before it loads. `embedded-react sign` adds a signature your own tool makes.
 - `TextInput` takes `defaultValue`, the text an input with no `value` starts with.
 - A stability policy: what 1.0 freezes, and what a major, minor and patch release may change.
+- Flow B: a package states how deep its translucent groups nest, its largest rotated or scaled node and its largest
+  drawing, and the firmware refuses one past `ERUI_MAX_OPACITY_DEPTH`, the transform source or the vector limits.
+- Flow B: a refusal over an engine limit names the build flag, both amounts and the source line.
+- `er_pool_limits()` reports the opacity depth, the transform source's size and the vector limits.
 
 ### Changed
 

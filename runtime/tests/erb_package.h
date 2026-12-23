@@ -237,6 +237,8 @@ typedef struct
     TNeed needs[8];
     uint16_t need_panels[8]; /**< The panel each need is for. tpkg_base sets them to ERB_NONE. */
     uint16_t need_count;
+    /** Leaves out the needs tpkg_build works out from the tapes: the longest, and the most paints and gradients. */
+    bool no_vector_needs;
 
     const uint32_t* check_words; /**< The checks table in place of a size check per panel (NULL: those). */
     uint32_t check_word_count;
@@ -769,6 +771,43 @@ static bool tpkg_table(const TPkg* package, uint32_t table_id, TBuf* buffer)
     return buffer->length > start;
 }
 
+/**
+ * @brief Works out the needs a package's tapes set, as the compiler states them.
+ *
+ * @param[out] needs  Receives up to three needs.
+ *
+ * @return How many it wrote.
+ */
+static uint16_t tpkg_vector_needs(const TPkg* package, TNeed* needs)
+{
+    if (package->no_vector_needs)
+    {
+        return 0;
+    }
+    uint32_t floats = 0, paints = 0, gradients = 0;
+    for (uint32_t index = 0; index < package->tape_count; index++)
+    {
+        const TTape* tape = &package->tapes[index];
+        floats = tape->float_count > floats ? tape->float_count : floats;
+        paints = tape->paint_count > paints ? tape->paint_count : paints;
+        gradients = tape->gradient_count > gradients ? tape->gradient_count : gradients;
+    }
+    uint16_t count = 0;
+    if (floats)
+    {
+        needs[count++] = (TNeed){ERB_RESOURCE_VECTOR_TAPE, floats};
+    }
+    if (paints)
+    {
+        needs[count++] = (TNeed){ERB_RESOURCE_VECTOR_PAINTS, paints};
+    }
+    if (gradients)
+    {
+        needs[count++] = (TNeed){ERB_RESOURCE_VECTOR_GRADIENTS, gradients};
+    }
+    return count;
+}
+
 /** @brief Writes the program section into @p buffer. */
 static void tpkg_program(const TPkg* package, TBuf* buffer)
 {
@@ -805,7 +844,9 @@ static void tpkg_program(const TPkg* package, TBuf* buffer)
     tb_u32(buffer, arena_bytes);
     tb_u16(buffer, node_count);
     tb_u16(buffer, package->panel_count);
-    tb_u16(buffer, package->need_count);
+    TNeed vector_needs[3];
+    const uint16_t vector_need_count = tpkg_vector_needs(package, vector_needs);
+    tb_u16(buffer, (uint16_t)(package->need_count + vector_need_count));
     tb_u16(buffer, table_count);
     for (uint32_t index = 0; index < package->panel_count; index++)
     {
@@ -822,6 +863,12 @@ static void tpkg_program(const TPkg* package, TBuf* buffer)
         tb_u16(buffer, package->needs[index].resource);
         tb_u16(buffer, package->need_panels[index]);
         tb_u32(buffer, package->needs[index].amount);
+    }
+    for (uint32_t index = 0; index < vector_need_count; index++)
+    {
+        tb_u16(buffer, vector_needs[index].resource);
+        tb_u16(buffer, ERB_NONE);
+        tb_u32(buffer, vector_needs[index].amount);
     }
     const uint32_t directory = buffer->length;
     buffer->length += table_count * ERB_DIRECTORY_SIZE;

@@ -2193,11 +2193,12 @@ export function App() {
         HEADER_BYTES + PANEL_RECORD_BYTES + index * NEED_RECORD_BYTES + 4,
       ),
     }));
-    // slide drives a translate and a colour.
+    // slide drives a translate and a colour, and fade a View's opacity.
     expect(needs).toEqual([
       {resource: Resource.animationValues, amount: 2},
       {resource: Resource.animations, amount: 2},
       {resource: Resource.valueBindings, amount: 2},
+      {resource: Resource.opacityDepth, amount: 1},
     ]);
     // A value's animation, and one more while a start cancels it.
     expect(

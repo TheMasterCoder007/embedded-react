@@ -119,7 +119,13 @@ enum
     ERB_RESOURCE_FONTS = 6,
     ERB_RESOURCE_VALUE_BINDINGS = 7, /**< The most node properties one animated value drives at once. */
     ERB_RESOURCE_TEXT_INPUTS = 8,
-    ERB_RESOURCE_COUNT_ = 9,
+    ERB_RESOURCE_OPACITY_DEPTH = 9,     /**< The most translucent groups one inside another. */
+    ERB_RESOURCE_TRANSFORM_WIDTH = 10,  /**< The widest node that rotates or scales through the transform source. */
+    ERB_RESOURCE_TRANSFORM_HEIGHT = 11, /**< The tallest such node. */
+    ERB_RESOURCE_VECTOR_TAPE = 12,      /**< Floats in the longest tape. */
+    ERB_RESOURCE_VECTOR_PAINTS = 13,    /**< The most paints in one drawing. */
+    ERB_RESOURCE_VECTOR_GRADIENTS = 14, /**< The most gradients in one drawing. */
+    ERB_RESOURCE_COUNT_ = 15,
 };
 
 /** @brief Table ids. */

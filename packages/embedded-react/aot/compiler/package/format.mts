@@ -85,6 +85,12 @@ export const Resource = {
   fonts: 6,
   valueBindings: 7,
   textInputs: 8,
+  opacityDepth: 9,
+  transformWidth: 10,
+  transformHeight: 11,
+  vectorTape: 12,
+  vectorPaints: 13,
+  vectorGradients: 14,
 } as const;
 
 /** Table ids. */

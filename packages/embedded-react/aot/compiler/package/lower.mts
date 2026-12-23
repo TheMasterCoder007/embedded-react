@@ -76,6 +76,7 @@ import {
 } from '../ir/reads.mts';
 import {armedFlag} from '../ir/functions.mts';
 import {AnimationPlan, doneFunctions, startPressFade} from './animations.mts';
+import {bufferNeeds} from './buffer-needs.mts';
 import {Arena, NO_INITIAL} from './arena.mts';
 import {CallbackPlan} from './callbacks.mts';
 import {FunctionBuilder, OP} from './bytecode.mts';
@@ -160,9 +161,11 @@ import type {
   ProgramFunction,
   ProgramKey,
   ProgramKeyboard,
+  ProgramNeed,
   ProgramPropEntry,
   ProgramRow,
   ProgramState,
+  ProgramTape,
   ProgramTemplate,
   ProgramTemplateNode,
 } from './writer.mts';
@@ -1753,6 +1756,58 @@ function mostBuilt(
     }
   }
   return total;
+}
+
+/**
+ * The needs a single element sets, each with that element's place in the source: how deep translucent groups
+ * nest, the largest node that turns through the transform source, and the largest drawing.
+ *
+ * @param root  The app's root element.
+ * @param vectors  The app's tapes.
+ *
+ * @returns The needs, without those of amount 0.
+ */
+function sizeNeeds(root: IrElement, vectors: VectorPlan): ProgramNeed[] {
+  const buffers = bufferNeeds(root);
+  // An updateVector call's tape has no element.
+  const drawnAt = new Map<number, SourcePosition | undefined>();
+  for (const node of nodesOf(root)) {
+    for (const wire of node.wiring) {
+      const tape =
+        wire.kind === 'vectorTables'
+          ? vectors.tapeOf(wire.tables)
+          : wire.kind === 'stateDrivenVector'
+            ? vectors.tapeOf(wire.vector)
+            : undefined;
+      if (tape !== undefined) {
+        drawnAt.set(tape, node.location);
+      }
+    }
+  }
+  const largest = (
+    count: (tape: ProgramTape) => number,
+  ): {amount: number; source: SourcePosition | undefined} => {
+    let amount = 0;
+    let source: SourcePosition | undefined;
+    vectors.tapes.forEach((tape, index) => {
+      if (count(tape) > amount) {
+        amount = count(tape);
+        source = drawnAt.get(index);
+      }
+    });
+    return {amount, source};
+  };
+  return [
+    {resource: Resource.opacityDepth, ...buffers.opacityDepth},
+    {resource: Resource.transformWidth, ...buffers.transformWidth},
+    {resource: Resource.transformHeight, ...buffers.transformHeight},
+    {resource: Resource.vectorTape, ...largest(tape => tape.floats.length)},
+    {resource: Resource.vectorPaints, ...largest(tape => tape.paints.length)},
+    {
+      resource: Resource.vectorGradients,
+      ...largest(tape => tape.gradients.length),
+    },
+  ].filter(need => need.amount > 0);
 }
 
 /**
@@ -3898,6 +3953,7 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
       ...(textInputs
         ? [{resource: Resource.textInputs, amount: textInputs}]
         : []),
+      ...sizeNeeds(app.root, lowering.slots.vectors),
     ],
     strings: tables.strings,
     const32: tables.const32,
