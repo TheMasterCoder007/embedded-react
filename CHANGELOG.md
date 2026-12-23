@@ -19,6 +19,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   warning.
 - A firmware can check who a package comes from: `ErbConfig::verify` (`ErRuntimeConfig::verify` in Flow A) is called
   with the package's signature before it loads. `embedded-react sign` adds a signature your own tool makes.
+- `TextInput` takes `defaultValue`, the text an input with no `value` starts with.
 
 ### Changed
 
@@ -50,6 +51,11 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Fonts are stored compressed: Inter at 250 px takes 149 KB instead of 867 KB, and large text draws faster.
 - The asset pack, font blob and package formats changed to hold large and compressed glyphs, so firmware and apps need
   rebuilding together.
+- A `TextInput` with a `value` is controlled in both flows: it shows the value, `value=""` clears it, and typing
+  stays only when `onChangeText` sets the value. Flow A used to ignore `value`.
+- A `Modal` with `backdropColor="transparent"` draws no backdrop. In C, `backdrop_color` 0 now means none, and
+  `er_props_default()` sets the default dim.
+- The engine ABI is 14. Rebuild firmware and Flow B apps together.
 - The Flow B package format is 2.0, the format 1.0 freezes. Firmware no longer loads packages from older builds, and
   refuses a package with a section it doesn't know. Rebuild firmware and apps together.
 

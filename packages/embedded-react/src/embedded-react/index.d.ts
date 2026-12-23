@@ -551,7 +551,13 @@ export interface ImageBackgroundProps extends Omit<
 
 export interface TextInputProps extends TouchEventProps {
   style?: StyleProp<TextInputStyle>;
+  /**
+   * The input's text. With one the input is controlled: it shows this text, and typing changes it only when
+   * `onChangeText` sets it. Without one the input keeps what is typed.
+   */
   value?: string;
+  /** The text an input with no `value` starts with. */
+  defaultValue?: string;
   placeholder?: string;
   placeholderTextColor?: string;
   editable?: boolean;

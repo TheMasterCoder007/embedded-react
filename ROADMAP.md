@@ -51,8 +51,6 @@ These change names, formats, or behavior that 1.0 then holds stable.
 - **One naming scheme for build flags** ([#585](https://github.com/TheMasterCoder007/embedded-react/issues/585)).
 - **One prefix and a defined set of headers for the public C API** ([#586](https://github.com/TheMasterCoder007/embedded-react/issues/586)).
 - **Review the package format before the freeze** ([#590](https://github.com/TheMasterCoder007/embedded-react/issues/590)).
-- **Settle the open API decisions** ([#588](https://github.com/TheMasterCoder007/embedded-react/issues/588)): `Animated` without the native driver, a
-  controlled `TextInput` `value`, and `Modal` `transparent`.
 - **Decide the text scope for 1.0** ([#594](https://github.com/TheMasterCoder007/embedded-react/issues/594)).
 - **Write the 1.0 stability policy** ([#587](https://github.com/TheMasterCoder007/embedded-react/issues/587)).
 

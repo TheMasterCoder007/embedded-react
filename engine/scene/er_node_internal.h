@@ -481,6 +481,10 @@ struct ERNode
     /* TextInput: its text buffer in the input pool (-1 on any other node), and focus state. */
     int16_t input_slot;
     bool is_focused;
+    /* TextInput: its props carry its text, so an edit the props do not take up is undone. */
+    bool input_controlled;
+    /* TextInput: its props have carried a text, so a starting text is no longer applied. */
+    bool input_started;
     /* Modal: visibility and backdrop color (stored here to avoid growing ERViewProps). */
     uint8_t modal_visible;
     /* Set while a backdrop is on screen. The backdrop covers the whole ROOT, not this node's box, so

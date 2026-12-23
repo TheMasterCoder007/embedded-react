@@ -273,6 +273,16 @@ export function buildProps(
   if (flat.submitBehavior !== undefined) {
     flat.submitBehavior = resolveSubmitBehavior(flat.submitBehavior);
   }
+  // A <TextInput value> is the input's text, which the engine takes as `text`. With no value the input keeps
+  // what was typed, and a defaultValue is only the text it starts with.
+  if (type === 'TextInput') {
+    if (flat.value != null) {
+      flat.text = String(flat.value);
+    } else if (props.defaultValue != null) {
+      flat.defaultValue = String(props.defaultValue);
+    }
+    delete flat.value;
+  }
   // <Svg> takes width/height as DIRECT props (the react-native-svg convention) — the engine sizes the
   // vector node from them. Fold them into the resolved style (an explicit style width/height still wins)
   // so Flow A matches the Flow B AOT, which reads svg.props.width/height directly (aot/compiler/svg.mts emitSvgBox).

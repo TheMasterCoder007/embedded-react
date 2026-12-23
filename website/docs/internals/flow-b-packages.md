@@ -293,7 +293,8 @@ The codes these records hold, as `runtime/erb_format.h` defines them:
   query's one int, the row instance it was built for, and a native event handler's values, in its
   event's types. `params` counts register cells.
 - **Inputs** are sorted by name, so names are unique, and the runtime can search them.
-- **Prop ids** are the engine ABI's, listed in `runtime/erb_props.c`.
+- **Prop ids** are the engine ABI's, listed in `runtime/erb_props.c`. Ids 160 to 191 are the span props, and
+  the props added since ABI 13 follow them from 192.
 
 **What is data and what is code.** The tree's shape, every constant prop, the animation configs, the
 static vector tapes, and the strings are data, applied by the runtime in tight C loops. Only what

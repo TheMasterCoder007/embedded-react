@@ -316,7 +316,7 @@ static int check_modal_backdrop(void)
     {
         ERProps modal_props = box(60, 60, 80, 80, COLOR_COVER); /* the sheet: far from full-screen */
         modal_props.modal_visible = 1;
-        modal_props.backdrop_color = opaque ? 0xFF000000U : 0U; /* 0 is the default translucent dim */
+        modal_props.backdrop_color = opaque ? 0xFF000000U : 0x99000000U; /* the default translucent dim */
         build_as(ER_NODE_MODAL, &modal_props, NULL, NULL);
         full_frame();
 
@@ -339,6 +339,25 @@ static int check_modal_backdrop(void)
         if ((s_framebuffer[100 * SCREEN + 100] & 0x00FFFFFFU) != (COLOR_COVER & 0x00FFFFFFU))
             return fail("the modal's own box did not land on screen");
     }
+
+    /* A backdrop with no alpha is no backdrop: the screen outside the modal's box keeps its own colour. */
+    ERProps modal_props = box(60, 60, 80, 80, COLOR_COVER);
+    modal_props.modal_visible = 1;
+    modal_props.backdrop_color = 0U;
+    build_as(ER_NODE_MODAL, &modal_props, NULL, NULL);
+    full_frame();
+    if (drew(0U) || drew(0x99000000U))
+        return fail("a modal with a transparent backdrop drew one");
+    if ((s_framebuffer[10 * SCREEN + 10] & 0x00FFFFFFU) != (COLOR_DEEP & 0x00FFFFFFU))
+        return fail("a transparent backdrop changed the screen outside the modal's box");
+    if ((s_framebuffer[100 * SCREEN + 100] & 0x00FFFFFFU) != (COLOR_COVER & 0x00FFFFFFU))
+        return fail("the modal's own box did not land on screen without a backdrop");
+
+    /* A modal that sets none gets the default dim. */
+    ERProps defaults;
+    er_props_default(&defaults);
+    if (defaults.backdrop_color != 0x99000000U)
+        return fail("the default props have no modal backdrop");
     return EXIT_SUCCESS;
 }
 

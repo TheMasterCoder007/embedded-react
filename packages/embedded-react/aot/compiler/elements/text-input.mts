@@ -205,9 +205,9 @@ const FLAG_FIELDS: Record<string, string> = {
  * <TextInput value={text} onChangeText={(t) => setText(t)} placeholder="…" placeholderTextColor=… style=… />
  * → ER_NODE_TEXT_INPUT. The engine autofocuses on tap (hit_test) and edits its own buffer, firing
  * ER_EVENT_CHANGE_TEXT with the new text — bound to the handler's param via `data->changed_text` (a string).
- * `value` drives the text buffer (er_node_set_props → er_text_input_set_text; state → dynamic, re-synced in
- * the update; set_text is a no-op when unchanged, so a controlled input is safe). Desktop types via the
- * keyboard; the touch-only CYD needs an on-screen keyboard to enter text (deferred follow-on).
+ * `value` is the input's text (er_node_set_props → er_text_input_set_text; state → dynamic, re-synced in the
+ * update). The input is then controlled: the engine undoes a typed edit unless the handler's update sets the
+ * value. `defaultValue` is the text an input with no value starts with (text_is_default).
  *
  * @param element  The <TextInput>.
  * @param scope  Compile-time constants in reach.
@@ -238,6 +238,7 @@ export function emitTextInput(
 
   // process element attributes
   let valueNode: t.Node | null = null;
+  let defaultNode: t.Node | null = null;
   let onChangeFunction: t.Node | null = null;
   let placeholder: string | null = null;
   const events: t.JSXAttribute[] = [];
@@ -254,8 +255,10 @@ export function emitTextInput(
 
     // process props
     const node = attrExpr(attribute);
-    if (name === 'value' || name === 'defaultValue') {
+    if (name === 'value') {
       valueNode = node;
+    } else if (name === 'defaultValue') {
+      defaultNode = node;
     } else if (name === 'onChangeText') {
       onChangeFunction = node;
     } else if (name === 'placeholder') {
@@ -321,6 +324,11 @@ export function emitTextInput(
     }
   }
 
+  // A value is the input's text; a defaultValue only where an input with no value starts.
+  if (!valueNode && defaultNode) {
+    valueNode = defaultNode;
+    staticAssigns.push({field: 'text_is_default', value: 1});
+  }
   const text = valueNode ? lowerText(valueNode, environment, scope) : null;
   if (text) {
     checkEngineString(constantText(text), 'ER_TEXT_MAX', 'a <TextInput> value');

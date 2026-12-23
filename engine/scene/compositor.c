@@ -271,6 +271,7 @@ static ERRect s_reserved_rect = {0, 0, 0, 0}; /**< er_set_reserved_rect(): left 
 static uint64_t s_now_ms = 0;
 static uint16_t s_focused_input_tag = ER_INVALID_TAG; /**< Currently focused TextInput node. */
 static uint16_t s_input_cursor = 0U; /**< Cursor of the focused TextInput: a byte offset into its text. */
+static bool s_input_text_set = false; /**< A TextInput was given its text since this was last cleared. */
 /** How far the focused multiline TextInput is scrolled, in pixels. An input without the focus shows from its top. */
 static int s_input_scroll_y = 0;
 static bool s_input_follow = false;   /**< The next commit scrolls the cursor's line into sight. */
@@ -2681,9 +2682,6 @@ static int edge_opaque_inset(int border_width, uint32_t border_color, int radius
     return band > radius ? band : radius;
 }
 
-/* A Modal's backdrop when it sets none (backdrop_color 0, er_scene.h): a translucent dim. */
-#define ER_MODAL_DEFAULT_BACKDROP 0x99000000U
-
 /**
  * @brief Whether a shown Modal's backdrop paints every pixel of a screen rect at full alpha.
  *
@@ -2698,8 +2696,8 @@ static int edge_opaque_inset(int border_width, uint32_t border_color, int radius
  */
 static bool modal_backdrop_covers(const ERNode* modal, int rect_x, int rect_y, int rect_width, int rect_height)
 {
-    const uint32_t backdrop = modal->modal_backdrop_color ? modal->modal_backdrop_color : ER_MODAL_DEFAULT_BACKDROP;
-    if (!modal->modal_visible || modal->props.view.opacity != ER_ALPHA_OPAQUE || (backdrop >> 24) != 0xFFU)
+    if (!modal->modal_visible || modal->props.view.opacity != ER_ALPHA_OPAQUE
+        || (modal->modal_backdrop_color >> 24) != 0xFFU)
         return false;
     const ERNode* root = er_get_root_node();
     if (!root)
@@ -3925,9 +3923,13 @@ static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width
             ERNode* root = er_get_root_node();
             if (root)
             {
-                const uint32_t backdrop =
-                    node->modal_backdrop_color ? node->modal_backdrop_color : ER_MODAL_DEFAULT_BACKDROP;
-                er_blit_fill(backdrop, root->computed.x, root->computed.y, root->computed.width, root->computed.height);
+                /* A backdrop with no alpha is no backdrop. */
+                if ((node->modal_backdrop_color >> 24) != 0U)
+                    er_blit_fill(node->modal_backdrop_color,
+                                 root->computed.x,
+                                 root->computed.y,
+                                 root->computed.width,
+                                 root->computed.height);
                 node->modal_scrim_shown = 1U;
             }
             const ERViewProps* view_props = &node->props.view;
@@ -4958,6 +4960,9 @@ static uint32_t props_hash32(const void* data, size_t length)
 
 #define ER_DEFAULT_SHADOW_COLOR 0xFF000000U
 
+/* A Modal's backdrop until it sets one: a translucent dim. */
+#define ER_MODAL_DEFAULT_BACKDROP 0x99000000U
+
 void er_props_default(ERProps* props)
 {
     if (!props)
@@ -5012,6 +5017,7 @@ void er_props_default(ERProps* props)
     props->editable = 1;                           /* TextInput editable by default. */
     props->animating = 1;                          /* ActivityIndicator spins by default. */
     props->shadow_color = ER_DEFAULT_SHADOW_COLOR; /* Opaque black shadow unless overridden. */
+    props->backdrop_color = ER_MODAL_DEFAULT_BACKDROP; /* A Modal dims the screen unless overridden. */
 }
 
 /**
@@ -5523,9 +5529,13 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             /* The done keys on screen are this input's: the next commit repaints them. */
             if (node->tag == s_focused_input_tag)
                 s_keyboard_return_key = input_return_key(node);
-            /* If 'text' is provided, set it as the current input value. */
-            if (props->text && props->text[0] != '\0')
+            /* Props with a text own the input's text; without one, or with only a starting text, the input
+             * keeps what was typed. */
+            node->input_controlled = props->text != NULL && !props->text_is_default;
+            if (props->text && (node->input_controlled || !node->input_started))
                 er_text_input_set_text(node, props->text);
+            if (props->text)
+                node->input_started = true;
             break;
         case ER_NODE_MODAL:
             node->props.view.background_color = props->background_color;
@@ -5771,6 +5781,9 @@ static uint16_t input_grown_lines(const ERNode* node)
 void er_text_input_set_text(ERNode* node, const char* text)
 {
     if (!node || node->type != ER_NODE_TEXT_INPUT || !text)
+        return;
+    s_input_text_set = true;
+    if (strncmp(er_input_text(node), text, ER_TEXT_MAX) == 0)
         return;
     const bool cursor_at_end = node->is_focused && er_input_text(node)[s_input_cursor] == '\0';
     const uint16_t lines_before = input_grown_lines(node);
@@ -6412,6 +6425,10 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
     size_t moved_cursor = cursor;
     bool changed = false;
     const uint16_t lines_before = input_grown_lines(node);
+    /* What a controlled input goes back to when its props do not take up the edit. */
+    char text_before[ER_TEXT_MAX + 1];
+    if (node->input_controlled)
+        memcpy(text_before, text, length + 1U);
 
     if (keycode == ER_KEY_BACKSPACE)
     {
@@ -6500,12 +6517,24 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
         er_mark_dirty_upward(node);
         if (input_grown_lines(node) != lines_before)
             mark_layout_from(node);
+        /* A ref, since a node made in the handler can reuse a destroyed input's tag. */
+        const ERNodeRef edited = er_node_ref(node);
+        const bool controlled = node->input_controlled;
         const EREventHandler* handler = &node->events[ER_EVENT_CHANGE_TEXT];
+        s_input_text_set = false;
         if (handler->callback)
         {
             EREventData data = {0};
             data.changed_text = er_input_text(node);
             handler->callback(node, &data, handler->user_data);
+        }
+        ERNode* still_there = er_node_deref(edited);
+        if (controlled && still_there && still_there->input_controlled && !s_input_text_set)
+        {
+            /* The handler left the value as it was, so the edit is undone. */
+            er_text_input_set_text(still_there, text_before);
+            if (still_there->tag == s_focused_input_tag)
+                s_input_cursor = (uint16_t)cursor;
         }
     }
 }

@@ -105,8 +105,8 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 13
-#define ER_ABI_MIN 13
+#define ER_ABI 14
+#define ER_ABI_MIN 14
 
     /*----------------------------------------------------------------------------------------------------------------------
      - Types
@@ -826,7 +826,9 @@ extern "C"
         const char* text;        /**< Null-terminated UTF-8 string; NULL = empty. The engine keeps the pointer
                                       and reads the string in place, so it must stay valid, and unchanged
                                       between two er_node_set_props() calls, until the node is given
-                                      another string or destroyed. */
+                                      another string or destroyed. A TextInput copies it instead: it is the
+                                      input's controlled text (see text_is_default), and NULL leaves what was
+                                      typed. */
         const char* font_family; /**< Font family name; NULL or "" = built-in Inter. Borrowed by a Text node as
                                       text is; a TextInput copies it. */
         uint32_t color;          /**< Text ARGB8888; 0 defaults to white. */
@@ -889,10 +891,12 @@ extern "C"
         uint8_t return_key_type; /**< The label of the keyboard's done key: an ER_RETURN_KEY_* value. */
         uint8_t multiline;       /**< 1 = the text wraps in the input's width and takes line breaks. */
         uint8_t submit_behavior; /**< What the return key does: an ER_SUBMIT_BEHAVIOR_* value. */
+        uint8_t text_is_default; /**< 1 = `text` is only the text the input starts with, not its controlled text. */
 
         /* --- Modal --- */
         uint8_t modal_visible;   /**< 1 = shown, 0 = hidden (default). */
-        uint32_t backdrop_color; /**< Full-screen backdrop ARGB8888; 0 = 0x99000000. */
+        uint32_t backdrop_color; /**< Full-screen backdrop ARGB8888; alpha 0 = none. er_props_default() sets
+                                      0x99000000. */
 
         /* --- Arc (ER_NODE_ARC) ---
          * Angles are degrees, clockwise from +X (3 o'clock), the SVG / LVGL convention. The arc is centred in
@@ -2249,9 +2253,14 @@ extern "C"
     /**
      * @brief Replaces the TextInput node's current text with the supplied string.
      *
-     * Fires ER_EVENT_CHANGE_TEXT if the text changed.  Truncates at ER_TEXT_MAX
-     * characters. On the focused input, a cursor at the end stays at the end and one
-     * inside the text keeps its place.
+     * Fires no event. Truncates at ER_TEXT_MAX bytes. On the focused input, a cursor
+     * at the end stays at the end and one inside the text keeps its place.
+     *
+     * er_node_set_props() calls this for a TextInput whose props have a text, the empty
+     * string included. Such an input is controlled: a typed edit fires
+     * ER_EVENT_CHANGE_TEXT, and is undone unless the input is given its text again
+     * before the handler returns. Props with a NULL text leave the input's text alone,
+     * and so do props whose text_is_default is set, once the node's props have carried a text.
      *
      * @param[in] node  TextInput node.
      * @param[in] text  Null-terminated UTF-8 string.

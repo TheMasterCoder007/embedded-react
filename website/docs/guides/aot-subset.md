@@ -84,7 +84,8 @@ while the code that breaks it is still one line.
 - `<TextInput>`, `<Switch>`, `<ActivityIndicator>`, `Animated.View`/`Text`/`Image` and a
   module-level `setKeyboardConfig({...})` also compile. A `<TextInput keyboardType>` must be a constant:
   `default`, `numeric` or a name in the config's `layouts`. Its `maxLength`, `returnKeyType` and
-  `submitBehavior` must be constants too.
+  `submitBehavior` must be constants too. Its `value` is controlled as in Flow A: an edit stays when the
+  `onChangeText` handler sets the state the `value` reads.
 - `<FlatList>` honours `data`, `renderItem`, `keyExtractor` and `style` only, and
   `renderItem` must destructure `({item, index})`. For anything more, use `<ScrollView>` with `.map`.
 - `<SectionList>` is unrolled at build time, so the number of sections is fixed: write `sections`

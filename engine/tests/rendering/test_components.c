@@ -1544,6 +1544,105 @@ static void test_text_input_max_length(void)
     printf("PASS: test_text_input_max_length\n");
 }
 
+/** @brief The props a controlled input's handler gives it back, and what it does with an edit. */
+static ERProps s_controlled_props;
+static enum {
+    CONTROLLED_ACCEPT,
+    CONTROLLED_REFUSE,
+    CONTROLLED_REPLACE,
+} s_controlled_answer;
+
+/** @brief ER_EVENT_CHANGE_TEXT callback for test_text_input_controlled: answers as s_controlled_answer says. */
+static void on_controlled_change(ERNode* node, const EREventData* data, void* user_data)
+{
+    (void)user_data;
+    static char accepted[ER_TEXT_MAX + 1];
+    if (s_controlled_answer == CONTROLLED_REFUSE)
+        return;
+    strncpy(accepted, s_controlled_answer == CONTROLLED_REPLACE ? "UP" : data->changed_text, ER_TEXT_MAX);
+    accepted[ER_TEXT_MAX] = '\0';
+    s_controlled_props.text = accepted;
+    er_node_set_props(node, &s_controlled_props);
+}
+
+/**
+ * @brief Props with a text own a TextInput's text: an edit stays only when the handler gives the input its
+ *        text again, and a starting text is applied once.
+ */
+static void test_text_input_controlled(void)
+{
+    ERNode* text_input = focused_text_input();
+    s_controlled_props = props_auto();
+    s_controlled_props.width = 200;
+    s_controlled_props.height = 36;
+    s_controlled_props.editable = 1;
+    s_controlled_props.text = "ab";
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(strcmp(er_input_text(text_input), "ab") == 0 && "Props with a text must set it");
+
+    /* With no handler nothing takes the edit up. */
+    press_key(ER_KEY_END, 1);
+    type_character("c");
+    assert(strcmp(er_input_text(text_input), "ab") == 0 && "An edit no handler takes up must be undone");
+
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, on_controlled_change, NULL);
+    s_controlled_answer = CONTROLLED_ACCEPT;
+    type_character("c");
+    assert(strcmp(er_input_text(text_input), "abc") == 0 && "An edit the handler sets must stay");
+
+    /* A refused character and a refused backspace leave the text and the cursor where they were. */
+    s_controlled_answer = CONTROLLED_REFUSE;
+    press_key(ER_KEY_LEFT, 1);
+    type_character("x");
+    assert(strcmp(er_input_text(text_input), "abc") == 0 && "A refused character must be undone");
+    press_key(ER_KEY_BACKSPACE, 1);
+    assert(strcmp(er_input_text(text_input), "abc") == 0 && "A refused backspace must be undone");
+    s_controlled_answer = CONTROLLED_ACCEPT;
+    type_character("-");
+    assert(strcmp(er_input_text(text_input), "ab-c") == 0 && "The cursor must stay where a refused edit left it");
+
+    /* The handler may set another text than the one typed. */
+    s_controlled_answer = CONTROLLED_REPLACE;
+    type_character("x");
+    assert(strcmp(er_input_text(text_input), "UP") == 0 && "The text the handler sets must win");
+
+    /* An empty text clears the input. */
+    s_controlled_props.text = "";
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(er_input_text(text_input)[0] == '\0' && "An empty text must clear the input");
+
+    /* Props with no text leave the input what is typed. */
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, NULL, NULL);
+    s_controlled_props.text = NULL;
+    er_node_set_props(text_input, &s_controlled_props);
+    type_character("k");
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(strcmp(er_input_text(text_input), "k") == 0 && "An input with no text in its props must keep typing");
+
+    /* A starting text is set by the first props that carry a text, and by no later ones. */
+    text_input = focused_text_input();
+    s_controlled_props.text = "start";
+    s_controlled_props.text_is_default = 1;
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(strcmp(er_input_text(text_input), "start") == 0 && "A starting text must be set");
+    type_character("!");
+    s_controlled_props.text = "again";
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(strcmp(er_input_text(text_input), "start!") == 0 && "A starting text must not be put back");
+
+    /* Nor does it replace a text the props owned before. */
+    s_controlled_props.text = "owned";
+    s_controlled_props.text_is_default = 0;
+    er_node_set_props(text_input, &s_controlled_props);
+    s_controlled_props.text = "start";
+    s_controlled_props.text_is_default = 1;
+    er_node_set_props(text_input, &s_controlled_props);
+    type_character("?");
+    assert(strcmp(er_input_text(text_input), "owned?") == 0 && "A starting text must not replace an owned one");
+
+    printf("PASS: test_text_input_controlled\n");
+}
+
 /** @brief Taps @p x on the input's row. */
 static void tap_input(int x)
 {
@@ -2712,6 +2811,7 @@ int main(void)
     test_text_input_cursor();
     test_text_input_cursor_multibyte();
     test_text_input_max_length();
+    test_text_input_controlled();
     test_text_input_tap_moves_cursor();
     test_text_input_multiline();
 #if ERUI_TRANSFORMS_FULL
