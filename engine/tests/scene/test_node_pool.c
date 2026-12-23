@@ -426,6 +426,24 @@ static void test_text_input_pool(void)
     printf("test_text_input_pool PASSED\n");
 }
 
+/** @brief Verifies that er_pool_limits() reports the buffer and vector sizes the build was given. */
+static void test_buffer_limits(void)
+{
+    ERPoolLimits limits;
+    er_pool_limits(&limits);
+    assert(limits.opacity_depth >= 1 && limits.opacity_depth <= ERUI_MAX_OPACITY_DEPTH);
+#if ERUI_TRANSFORMS_FULL
+    assert(limits.transform_width == ERUI_TRANSFORM_WIDTH && limits.transform_height == ERUI_TRANSFORM_HEIGHT);
+#else
+    assert(limits.transform_width == 0 && limits.transform_height == 0 && "nothing rotates or scales");
+#endif
+    assert(limits.vector_tape == ERUI_MAX_VECTOR_TAPE);
+    assert(limits.vector_paints == ERUI_MAX_VECTOR_PAINTS);
+    assert(limits.vector_gradients == ERUI_MAX_VECTOR_GRADIENTS);
+
+    printf("test_buffer_limits PASSED\n");
+}
+
 /**
  * @brief Verifies that a commit which paints nothing does not erase the reported dirty rect.
  *
@@ -649,6 +667,7 @@ int main(void)
     test_dirty_rect_union_coverage();
     test_text_is_read_in_place();
     test_text_input_pool();
+    test_buffer_limits();
     /* Run last: exhausts the pool, then verifies recovery. */
     test_pool_exhaustion_and_recovery();
 

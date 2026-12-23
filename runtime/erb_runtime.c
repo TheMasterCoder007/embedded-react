@@ -280,21 +280,33 @@ static const char* resource_name(uint16_t resource)
         case ERB_RESOURCE_NATIVE_EVENTS:
             return "native events (ERB_MAX_NATIVE_EVENTS)";
         case ERB_RESOURCE_VECTOR_NODES:
-            return "vector nodes";
+            return "vector nodes (ERUI_MAX_VECTOR_NODES)";
         case ERB_RESOURCE_ANIMATION_VALUES:
-            return "animated values";
+            return "animated values (ERUI_MAX_ANIMATION_VALUES)";
         case ERB_RESOURCE_ANIMATIONS:
-            return "animations";
+            return "animations (ERUI_MAX_ANIMATIONS)";
         case ERB_RESOURCE_ANIMATION_GROUPS:
-            return "animation groups";
+            return "animation groups (ERUI_MAX_ANIMATION_GROUPS)";
         case ERB_RESOURCE_IMAGES:
-            return "images";
+            return "images (ERUI_MAX_IMAGE_REGISTRY)";
         case ERB_RESOURCE_FONTS:
             return "fonts";
         case ERB_RESOURCE_VALUE_BINDINGS:
-            return "bindings on one animated value";
+            return "bindings on one animated value (ERUI_MAX_VALUE_BINDINGS)";
         case ERB_RESOURCE_TEXT_INPUTS:
-            return "text inputs";
+            return "text inputs (ERUI_MAX_TEXT_INPUTS)";
+        case ERB_RESOURCE_OPACITY_DEPTH:
+            return "translucent groups one inside another (ERUI_MAX_OPACITY_DEPTH)";
+        case ERB_RESOURCE_TRANSFORM_WIDTH:
+            return "width of a rotated or scaled node (ERUI_TRANSFORM_WIDTH)";
+        case ERB_RESOURCE_TRANSFORM_HEIGHT:
+            return "height of a rotated or scaled node (ERUI_TRANSFORM_HEIGHT)";
+        case ERB_RESOURCE_VECTOR_TAPE:
+            return "values in one drawing (ERUI_MAX_VECTOR_TAPE)";
+        case ERB_RESOURCE_VECTOR_PAINTS:
+            return "shapes in one drawing (ERUI_MAX_VECTOR_PAINTS)";
+        case ERB_RESOURCE_VECTOR_GRADIENTS:
+            return "gradients in one drawing (ERUI_MAX_VECTOR_GRADIENTS)";
         default:
             return "an unknown resource";
     }

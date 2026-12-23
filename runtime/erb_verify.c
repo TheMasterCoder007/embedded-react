@@ -120,6 +120,8 @@ static bool too_big(ErbError* error, uint16_t resource, uint32_t needed, uint32_
     return fail(error, ERB_ERROR_TOO_BIG, "needs more than the firmware reserves");
 }
 
+static void need_source(const ErbProgram* program, uint16_t resource, ErbError* error);
+
 static uint32_t round4(uint32_t bytes)
 {
     return (bytes + 3u) & ~3u;
@@ -835,6 +837,25 @@ static bool check_header(const ErbConfig* config, ErbProgram* program, ErbError*
             case ERB_RESOURCE_TEXT_INPUTS:
                 available = limits.text_inputs;
                 break;
+            case ERB_RESOURCE_OPACITY_DEPTH:
+                available = limits.opacity_depth;
+                break;
+            /* A build that can't rotate or scale draws the node as it lies, whatever its size. */
+            case ERB_RESOURCE_TRANSFORM_WIDTH:
+                available = limits.transform_width ? limits.transform_width : amount;
+                break;
+            case ERB_RESOURCE_TRANSFORM_HEIGHT:
+                available = limits.transform_height ? limits.transform_height : amount;
+                break;
+            case ERB_RESOURCE_VECTOR_TAPE:
+                available = limits.vector_tape;
+                break;
+            case ERB_RESOURCE_VECTOR_PAINTS:
+                available = limits.vector_paints;
+                break;
+            case ERB_RESOURCE_VECTOR_GRADIENTS:
+                available = limits.vector_gradients;
+                break;
             default:
                 error->resource = resource;
                 error->needed = amount;
@@ -849,6 +870,7 @@ static bool check_header(const ErbConfig* config, ErbProgram* program, ErbError*
         named |= 1u << resource;
         if (amount > available)
         {
+            need_source(program, resource, error);
             return too_big(error, resource, amount, available);
         }
         program->needs[resource] = amount;
@@ -1792,9 +1814,15 @@ static bool check_tapes(ErbProgram* program, ErbError* error)
         const uint16_t paint_count = erb_u16(tape + ERB_TAPE_PAINT_COUNT_AT);
         const uint16_t gradient_first = erb_u16(tape + ERB_TAPE_GRADIENT_FIRST_AT);
         const uint16_t gradient_count = erb_u16(tape + ERB_TAPE_GRADIENT_COUNT_AT);
+        /* The needs fit the firmware, so a tape within them does. */
+        if (float_count > program->needs[ERB_RESOURCE_VECTOR_TAPE]
+            || paint_count > program->needs[ERB_RESOURCE_VECTOR_PAINTS]
+            || gradient_count > program->needs[ERB_RESOURCE_VECTOR_GRADIENTS])
+        {
+            return fail(error, ERB_ERROR_TAPE, "a tape, its paints or its gradients past what the needs declare");
+        }
         if (!erb_aligned4(floats) || floats < floats_start || !in_bounds(floats, float_count * sizeof(float), paints)
-            || float_count > ERUI_MAX_VECTOR_TAPE || paint_count > ERUI_MAX_VECTOR_PAINTS
-            || gradient_count > ERUI_MAX_VECTOR_GRADIENTS || (uint32_t)paint_first + paint_count > program->paint_count
+            || (uint32_t)paint_first + paint_count > program->paint_count
             || (uint32_t)gradient_first + gradient_count > program->gradient_count
             || erb_u16(tape + ERB_TAPE_RESERVED_AT) != 0u)
         {
@@ -3270,13 +3298,23 @@ static bool check_debug_table(ErbProgram* program,
         const uint16_t function = erb_u16(entry + ERB_DEBUG_ENTRY_FUNCTION_AT);
         const uint32_t offset = erb_u32(entry + ERB_DEBUG_ENTRY_OFFSET_AT);
         const uint64_t key = ((uint64_t)function << 32) | offset;
-        if (function >= program->function_count || (index && key <= previous)
+        const bool need = function == ERB_NONE;
+        if ((!need && function >= program->function_count) || (index && key <= previous)
             || erb_u16(entry + ERB_DEBUG_ENTRY_RESERVED_AT) != 0u
             || erb_u16(entry + ERB_DEBUG_ENTRY_FILE_AT) >= string_count)
         {
             return fail(error, ERB_ERROR_DEBUG, "entry function, order or file");
         }
         previous = key;
+        /* Where a need comes from: its offset is the resource. */
+        if (need)
+        {
+            if (offset == 0u || offset >= ERB_RESOURCE_COUNT_)
+            {
+                return fail(error, ERB_ERROR_DEBUG, "entry for a need that isn't one");
+            }
+            continue;
+        }
         if (function != marked)
         {
             mark_starts(program, function);
@@ -3293,22 +3331,27 @@ static bool check_debug_table(ErbProgram* program,
     return true;
 }
 
-static bool check_debug(ErbProgram* program, ErbError* error)
+/**
+ * @brief Finds this panel's debug table: the one for every panel (ERB_NONE), or its own.
+ *
+ * @param[out] found         Receives the table, or NULL when the package has none for the panel.
+ * @param[out] found_length  Receives its length.
+ */
+static bool find_debug_table(const ErbProgram* program, const uint8_t** found, uint32_t* found_length, ErbError* error)
 {
     const uint8_t* debug = program->debug;
     const uint32_t length = program->debug_length;
+    *found = NULL;
+    *found_length = 0;
     if (!debug)
     {
         return true;
     }
-    /* A table for every panel (ERB_NONE) or one panel's; only this panel's is checked and used. */
     if (!length)
     {
         return fail(error, ERB_ERROR_DEBUG, "an empty debug section");
     }
     const uint16_t panel_count = erb_u16(program->section + ERB_HEADER_PANEL_COUNT_AT);
-    const uint8_t* mine = NULL;
-    uint32_t mine_length = 0;
     for (uint32_t table_offset = 0; table_offset < length;)
     {
         const uint8_t* table = debug + table_offset;
@@ -3329,25 +3372,84 @@ static bool check_debug(ErbProgram* program, ErbError* error)
         }
         if (panel == ERB_NONE || panel == program->panel)
         {
-            if (mine)
+            if (*found)
             {
                 return fail(error, ERB_ERROR_DEBUG, "two tables for one panel");
             }
-            mine = table;
-            mine_length = table_length;
+            *found = table;
+            *found_length = table_length;
         }
         table_offset += table_length;
     }
-    return !mine
-           || check_debug_table(
-               program, mine, mine_length, ERB_DEBUG_HEADER_SIZE, erb_u16(mine + ERB_DEBUG_FUNCTION_COUNT_AT), error);
+    return true;
+}
+
+static bool check_debug(ErbProgram* program, ErbError* error)
+{
+    const uint8_t* mine = NULL;
+    uint32_t mine_length = 0;
+    return find_debug_table(program, &mine, &mine_length, error)
+           && (!mine
+               || check_debug_table(program,
+                                    mine,
+                                    mine_length,
+                                    ERB_DEBUG_HEADER_SIZE,
+                                    erb_u16(mine + ERB_DEBUG_FUNCTION_COUNT_AT),
+                                    error));
+}
+
+/**
+ * @brief Names the source line a need comes from, when the debug table has it.
+ *
+ * A need is refused before the rest of the package is checked, so this reads the debug table with only the checks
+ * its own reads rely on, and says nothing when one fails.
+ *
+ * @param[in]     resource  The need's resource.
+ * @param[in,out] error     Receives the file and line.
+ */
+static void need_source(const ErbProgram* program, uint16_t resource, ErbError* error)
+{
+    const uint8_t* table = NULL;
+    uint32_t length = 0;
+    ErbError ignored;
+    if (!find_debug_table(program, &table, &length, &ignored) || !table)
+    {
+        return;
+    }
+    const uint32_t entry_count = erb_u32(table + ERB_DEBUG_ENTRY_COUNT_AT);
+    const uint32_t strings = erb_u32(table + ERB_DEBUG_STRINGS_AT);
+    uint32_t string_count = 0;
+    if (entry_count > (length - ERB_DEBUG_HEADER_SIZE) / ERB_DEBUG_ENTRY_SIZE
+        || strings < ERB_DEBUG_HEADER_SIZE + entry_count * ERB_DEBUG_ENTRY_SIZE || strings > length
+        || !erb_aligned4(strings) || !check_strings(table + strings, length - strings, &string_count))
+    {
+        return;
+    }
+    /* The needs' entries are the last ones. */
+    for (uint32_t index = entry_count; index > 0u; index--)
+    {
+        const uint8_t* entry = table + ERB_DEBUG_HEADER_SIZE + (index - 1u) * ERB_DEBUG_ENTRY_SIZE;
+        const uint16_t file = erb_u16(entry + ERB_DEBUG_ENTRY_FILE_AT);
+        if (erb_u16(entry + ERB_DEBUG_ENTRY_FUNCTION_AT) != ERB_NONE)
+        {
+            return;
+        }
+        if (erb_u32(entry + ERB_DEBUG_ENTRY_OFFSET_AT) == resource && file < string_count)
+        {
+            error->file = (const char*)table + strings
+                          + erb_u32(table + strings + ERB_STRINGS_OFFSETS_AT + file * sizeof(uint32_t));
+            error->line = erb_u32(entry + ERB_DEBUG_ENTRY_LINE_AT);
+            return;
+        }
+    }
 }
 
 void erb_debug_lookup(const ErbProgram* program, uint16_t function, uint32_t offset, const char** file, uint32_t* line)
 {
     *file = NULL;
     *line = 0;
-    if (!program->debug_entries)
+    /* ERB_NONE is no function: the entries under it are the needs'. */
+    if (!program->debug_entries || function == ERB_NONE)
     {
         return;
     }

@@ -4689,6 +4689,14 @@ void er_pool_limits(ERPoolLimits* limits)
     limits->text_inputs = (uint16_t)ERUI_MAX_TEXT_INPUTS;
     limits->font_families = (uint16_t)FONT_REGISTRY_MAX;
     limits->font_sizes = (uint16_t)FONT_FAMILY_MAX_SIZES;
+    limits->opacity_depth = (uint16_t)er_scratch_depth();
+#if ERUI_TRANSFORMS_FULL
+    limits->transform_width = (uint16_t)ERUI_TRANSFORM_WIDTH;
+    limits->transform_height = (uint16_t)ERUI_TRANSFORM_HEIGHT;
+#endif
+    limits->vector_tape = (uint16_t)(ERUI_MAX_VECTOR_TAPE > UINT16_MAX ? UINT16_MAX : ERUI_MAX_VECTOR_TAPE);
+    limits->vector_paints = (uint16_t)ERUI_MAX_VECTOR_PAINTS;
+    limits->vector_gradients = (uint16_t)ERUI_MAX_VECTOR_GRADIENTS;
     er_animation_pool_limits(limits);
 }
 

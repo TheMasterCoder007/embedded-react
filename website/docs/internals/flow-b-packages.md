@@ -152,7 +152,13 @@ Then, in order:
 - **Needs**, 8 bytes each: `resource u16`, `panel u16`, `amount u32`. `panel` is the panel
   the need is for, or `0xFFFF` for every panel, since only the chosen layout's needs have to fit. The engine pools the package uses besides nodes: vector nodes (1), animation values (2), concurrent animations (3), animation
   groups (4), registered images (5), fonts (6), the most node properties one animated value drives at
-  once (7) and TextInputs (8), each at most once.
+  once (7) and TextInputs (8). Then the sizes one element sets: the most translucent groups one inside another (9), the
+  width (10) and height (11) of the largest node that rotates or scales through the transform source, the floats in the
+  longest vector tape (12), and the most paints (13) and gradients (14) in one drawing. Each is named at most once.
+  The firmware checks them against `er_pool_limits()`. A node counts toward 9 to 11 when it could fade or turn at any
+  time, and toward 10 and 11 only when its style fixes its size in pixels; a size layout works out is left to the
+  engine. An `<Svg>` or `<Image>` that draws its own transform does not count, and a firmware built without rotation
+  and scale takes any size.
   A firmware that doesn't know a resource id rejects the package, so a later pool can be added
   without a format change.
 - **Table directory**, 12 bytes each: `id u16`, `panel u16`, `offset u32`, `length u32`. `panel`
@@ -403,7 +409,9 @@ for every panel, or for one panel when the panels' tables differ. Each table has
    string table from the table's start, and `length u32`, the table's bytes, a multiple of 4.
 2. `entry_count` 16-byte entries, sorted by function and offset: `function u16`, `reserved u16`,
    `offset u32` (in words), `file u16`, `column u16` (1-based), `line u32`. An entry marks where the code
-   lowered from one statement or element starts.
+   lowered from one statement or element starts. An entry with `function` `0xFFFF` says where a need comes from
+   instead: its `offset` is the resource id, and its line the element that needs the most, such as the largest
+   `<Svg>`. These are the last entries.
 3. One name per program function, in the `functions` table's order (`u16` each), padded to a multiple
    of 4.
 4. The string table, laid out like the program's `strings` table. `file` and the function names are
@@ -411,7 +419,8 @@ for every panel, or for one panel when the panels' tables differ. Each table has
    `components/Card.tsx` for a file the entry imports.
 
 The error screen uses the panel's table to turn a fault's function and offset into `App.jsx:41`, or
-`components/Card.jsx:12` in a file the entry imports. Without
+`components/Card.jsx:12` in a file the entry imports. A package refused over a need that one element sets is
+shown with that element's line. Without
 one, the screen shows the function index, the offset, and the `build_id`. `--release` leaves the section out
 and clears the debug flag; the [debug file](#the-debug-file) still maps a fault back to the source.
 
@@ -829,7 +838,7 @@ build a package that breaks one rule and check it is rejected with that reason.
 | Bindings  | Each event bound to a function of the matching kind; each animated binding to an animated-value slot and an animatable prop that isn't a color; each interpolated one to an interpolation onto colors exactly when its prop is a color; each tape index valid                                | bad binding                                                                                        |
 | Interps   | An animated-value slot; 2 to `ER_INTERPOLATE_MAX_POINTS` points; known flags and extrapolation modes                                                                                                                                                                                         | bad animation                                                                                      |
 | Anims     | A known kind and easing; a group's children are later records and no child has two parents; at most `ERUI_MAX_GROUP_ENTRIES` children; the target a `node` or `anim` slot; the prop animatable                                                                                               | bad animation                                                                                      |
-| Tapes     | Each tape's floats parse as ops with their argument counts and fit `ERUI_MAX_VECTOR_TAPE`; paint and gradient counts within the firmware's caps; every paint, gradient and stop index in range; 2 to `ER_VECTOR_GRADIENT_MAX_STOPS` stops                                                    | bad vector tape                                                                                    |
+| Tapes     | Each tape's floats parse as ops with their argument counts; its floats, paints and gradients are within what the needs declare; every paint, gradient and stop index in range; 2 to `ER_VECTOR_GRADIENT_MAX_STOPS` stops                                                                     | bad vector tape                                                                                    |
 | Functions | Code in bounds; register count and types valid; parameters and result typed; ends in `RET` or `TRAP`, so it can't run off its end; at most one resize function                                                                                                                               | bad function                                                                                       |
 | Code      | Every opcode known to this format; every register operand below the frame size and of the type the opcode takes; `int64`, `double` and `node` registers on an even cell                                                                                                                      | bad bytecode                                                                                       |
 | Code      | Every slot, constant, string, enum, prop, template, animation, tape and import index in range, and of the kind the opcode takes; `SET` only to writable slots; an enum write from the slot's own set                                                                                         | bad bytecode                                                                                       |
@@ -966,7 +975,10 @@ firmware posts with `erb_native_post(index, values)`, from the frame loop. Firmw
 for them (`ErbConfig::fonts`): an array of `ERBitmapFont`, one per family and size its apps
 need. `on_fault` replaces the error screen when the firmware wants to handle a fault itself, and `log`
 receives the reported limits. The error screen is the engine's (`er_error_screen.h`): it shows the
-reason, the amounts (`arena: needs 41,210 B, firmware reserves 32,768 B`) and the source line. A
+reason, the amounts (`arena: needs 41,210 B, firmware reserves 32,768 B`) and the source line. A refusal over an
+engine limit names its build flag:
+`values in one drawing (ERUI_MAX_VECTOR_TAPE): needs 1,412, firmware reserves 1,024 at App.tsx:41`.
+`erb_error_message()` writes the same line for the firmware's log. A
 package that fails to load leaves a running app under it until the next good load.
 
 **Limits.** How large an app the firmware accepts is set by CMake options in `runtime/CMakeLists.txt`:

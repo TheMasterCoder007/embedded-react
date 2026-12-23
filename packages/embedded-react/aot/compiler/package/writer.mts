@@ -65,6 +65,8 @@ export interface ProgramPanel {
 export interface ProgramNeed {
   resource: number;
   amount: number;
+  /** The element that needs the most of it, for the debug table: its line, and its column from 0. */
+  source?: {line: number; column: number};
 }
 
 export interface ProgramRegion {
@@ -1059,9 +1061,11 @@ export function writeProgram(programs: Program[]): WrittenProgram {
 }
 
 /**
- * One panel's debug table: where each function's code is in the source, and each function's name.
+ * One panel's debug table: where each function's code is in the source, each function's name, and where the
+ * needs that one element sets come from. A need's entry is under function NONE, at its resource.
  *
  * @param functions  The panel's functions.
+ * @param needs  The panel's needs.
  * @param buildId  The program section's build_id.
  * @param files  The app's source files, the entry first, as the error screen names them.
  * @param panel  The panel it is for, or NONE for every panel.
@@ -1070,6 +1074,7 @@ export function writeProgram(programs: Program[]): WrittenProgram {
  */
 function debugTable(
   functions: ProgramFunction[],
+  needs: ProgramNeed[],
   buildId: number,
   files: SourceLayout,
   panel: number,
@@ -1093,6 +1098,20 @@ function debugTable(
       };
     }),
   );
+  for (const need of [...needs].sort(
+    (left, right) => left.resource - right.resource,
+  )) {
+    if (need.source) {
+      const place = placeOfLine(files, need.source.line);
+      entries.push({
+        offset: need.resource,
+        line: place.line,
+        column: need.source.column,
+        file: string(files.files[place.file].path),
+        function: NONE,
+      });
+    }
+  }
   const stringBytes = stringsTable(strings);
   const stringsAt =
     DEBUG_HEADER_SIZE +
@@ -1136,14 +1155,16 @@ export function writeDebug(
   files: SourceLayout,
 ): Uint8Array {
   const shared = programs.map(program =>
-    debugTable(program.functions, buildId, files, NONE),
+    debugTable(program.functions, program.needs, buildId, files, NONE),
   );
   if (shared.every(table => sameBytes(table, shared[0]))) {
     return shared[0];
   }
   const writer = new ByteWriter();
   programs.forEach((program, panel) =>
-    writer.bytes(debugTable(program.functions, buildId, files, panel)),
+    writer.bytes(
+      debugTable(program.functions, program.needs, buildId, files, panel),
+    ),
   );
   return writer.done();
 }

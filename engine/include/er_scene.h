@@ -133,8 +133,8 @@ extern "C"
     } ERNodeRef;
 
     /**
-     * @brief The engine's pool sizes, as this build was configured. A Flow B package's needs are checked
-     *        against them at load.
+     * @brief The engine's pool and buffer sizes, as this build was configured. A Flow B package's needs are
+     *        checked against them at load.
      */
     typedef struct
     {
@@ -149,6 +149,12 @@ extern "C"
         uint16_t font_families;    /**< Font families the registry holds. */
         uint16_t font_sizes;       /**< Sizes the registry holds per family. */
         uint16_t text_inputs;      /**< ERUI_MAX_TEXT_INPUTS. */
+        uint16_t opacity_depth;    /**< ERUI_MAX_OPACITY_DEPTH for each render worker. */
+        uint16_t transform_width;  /**< ERUI_TRANSFORM_WIDTH, or 0 in a build that can't rotate or scale. */
+        uint16_t transform_height; /**< ERUI_TRANSFORM_HEIGHT, or 0 in a build that can't rotate or scale. */
+        uint16_t vector_tape;      /**< ERUI_MAX_VECTOR_TAPE. */
+        uint16_t vector_paints;    /**< ERUI_MAX_VECTOR_PAINTS. */
+        uint16_t vector_gradients; /**< ERUI_MAX_VECTOR_GRADIENTS. */
     } ERPoolLimits;
 
     /**
@@ -1163,7 +1169,7 @@ extern "C"
     ERNode* er_node_deref(ERNodeRef ref);
 
     /**
-     * @brief Reports the engine's pool sizes, as this build was configured.
+     * @brief Reports the engine's pool and buffer sizes, as this build was configured.
      *
      * @param[out] limits  Receives the sizes.
      */
