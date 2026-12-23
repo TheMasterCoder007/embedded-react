@@ -2260,7 +2260,8 @@ extern "C"
      * string included. Such an input is controlled: a typed edit fires
      * ER_EVENT_CHANGE_TEXT, and is undone unless the input is given its text again
      * before the handler returns. Props with a NULL text leave the input's text alone,
-     * and so do props whose text_is_default is set, once the node's props have carried a text.
+     * and so do props whose text_is_default is set, once the node's props have carried a text
+     * or it has been typed into.
      *
      * @param[in] node  TextInput node.
      * @param[in] text  Null-terminated UTF-8 string.

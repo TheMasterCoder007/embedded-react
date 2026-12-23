@@ -1555,14 +1555,15 @@ static enum {
 /** @brief ER_EVENT_CHANGE_TEXT callback for test_text_input_controlled: answers as s_controlled_answer says. */
 static void on_controlled_change(ERNode* node, const EREventData* data, void* user_data)
 {
-    (void)user_data;
+    /* The input the answer is given to: this one, or the one user_data names. */
+    ERNode* target = user_data ? (ERNode*)user_data : node;
     static char accepted[ER_TEXT_MAX + 1];
     if (s_controlled_answer == CONTROLLED_REFUSE)
         return;
     strncpy(accepted, s_controlled_answer == CONTROLLED_REPLACE ? "UP" : data->changed_text, ER_TEXT_MAX);
     accepted[ER_TEXT_MAX] = '\0';
     s_controlled_props.text = accepted;
-    er_node_set_props(node, &s_controlled_props);
+    er_node_set_props(target, &s_controlled_props);
 }
 
 /**
@@ -1639,6 +1640,24 @@ static void test_text_input_controlled(void)
     er_node_set_props(text_input, &s_controlled_props);
     type_character("?");
     assert(strcmp(er_input_text(text_input), "owned?") == 0 && "A starting text must not replace an owned one");
+
+    /* Nor what was typed into an input whose props had no text yet. */
+    text_input = focused_text_input();
+    type_character("t");
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(strcmp(er_input_text(text_input), "t") == 0 && "A starting text must not replace typed text");
+
+    /* A handler that gives another input its text has not taken up this one's edit. */
+    ERNode* other = append_text_input(er_get_root_node());
+    s_controlled_props.text = "ab";
+    s_controlled_props.text_is_default = 0;
+    er_node_set_props(text_input, &s_controlled_props);
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, on_controlled_change, other);
+    s_controlled_answer = CONTROLLED_ACCEPT;
+    press_key(ER_KEY_END, 1);
+    type_character("c");
+    assert(strcmp(er_input_text(other), "abc") == 0 && "The handler must set the other input");
+    assert(strcmp(er_input_text(text_input), "ab") == 0 && "Text set on another input must not keep this edit");
 
     printf("PASS: test_text_input_controlled\n");
 }

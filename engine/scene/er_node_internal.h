@@ -483,8 +483,11 @@ struct ERNode
     bool is_focused;
     /* TextInput: its props carry its text, so an edit the props do not take up is undone. */
     bool input_controlled;
-    /* TextInput: its props have carried a text, so a starting text is no longer applied. */
+    /* TextInput: its props have carried a text, or it has been typed into, so a starting text is no longer
+     * applied. */
     bool input_started;
+    /* TextInput: it was given its text since an edit's handler was called. */
+    bool input_text_set;
     /* Modal: visibility and backdrop color (stored here to avoid growing ERViewProps). */
     uint8_t modal_visible;
     /* Set while a backdrop is on screen. The backdrop covers the whole ROOT, not this node's box, so

@@ -324,6 +324,18 @@ export function emitTextInput(
     }
   }
 
+  // A null or undefined value is no value, and so is such a defaultValue.
+  const isAbsent = (node: t.Node | null) => {
+    if (!node) return true;
+    try {
+      return evalStatic(node, scope) == null;
+    } catch {
+      return false;
+    }
+  };
+  if (isAbsent(valueNode)) valueNode = null;
+  if (isAbsent(defaultNode)) defaultNode = null;
+
   // A value is the input's text; a defaultValue only where an input with no value starts.
   if (!valueNode && defaultNode) {
     valueNode = defaultNode;

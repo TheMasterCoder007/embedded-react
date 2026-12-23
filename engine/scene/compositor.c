@@ -271,7 +271,6 @@ static ERRect s_reserved_rect = {0, 0, 0, 0}; /**< er_set_reserved_rect(): left 
 static uint64_t s_now_ms = 0;
 static uint16_t s_focused_input_tag = ER_INVALID_TAG; /**< Currently focused TextInput node. */
 static uint16_t s_input_cursor = 0U; /**< Cursor of the focused TextInput: a byte offset into its text. */
-static bool s_input_text_set = false; /**< A TextInput was given its text since this was last cleared. */
 /** How far the focused multiline TextInput is scrolled, in pixels. An input without the focus shows from its top. */
 static int s_input_scroll_y = 0;
 static bool s_input_follow = false;   /**< The next commit scrolls the cursor's line into sight. */
@@ -5782,7 +5781,7 @@ void er_text_input_set_text(ERNode* node, const char* text)
 {
     if (!node || node->type != ER_NODE_TEXT_INPUT || !text)
         return;
-    s_input_text_set = true;
+    node->input_text_set = true;
     if (strncmp(er_input_text(node), text, ER_TEXT_MAX) == 0)
         return;
     const bool cursor_at_end = node->is_focused && er_input_text(node)[s_input_cursor] == '\0';
@@ -6521,7 +6520,9 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
         const ERNodeRef edited = er_node_ref(node);
         const bool controlled = node->input_controlled;
         const EREventHandler* handler = &node->events[ER_EVENT_CHANGE_TEXT];
-        s_input_text_set = false;
+        /* What was typed is the input's own text from here on, so a starting text no longer replaces it. */
+        node->input_started = true;
+        node->input_text_set = false;
         if (handler->callback)
         {
             EREventData data = {0};
@@ -6529,7 +6530,7 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
             handler->callback(node, &data, handler->user_data);
         }
         ERNode* still_there = er_node_deref(edited);
-        if (controlled && still_there && still_there->input_controlled && !s_input_text_set)
+        if (controlled && still_there && still_there->input_controlled && !still_there->input_text_set)
         {
             /* The handler left the value as it was, so the edit is undone. */
             er_text_input_set_text(still_there, text_before);

@@ -34,6 +34,7 @@ const OPTIONS: CompileOptions = {
 const appOf = (inputs: string) =>
   "import {useState} from 'react';\n" +
   "import {TextInput, View} from 'embedded-react';\n" +
+  'const NONE = undefined;\n' +
   'export function App() {\n' +
   "  const [name, setName] = useState('ab');\n" +
   `  return <View>${inputs}</View>;\n` +
@@ -68,6 +69,22 @@ describe('a TextInput value in a package', () => {
       '<TextInput value={name} onChangeText={text => setName(text)} />',
     );
     expect(constantText(input.text!)).toBeNull();
+  });
+
+  it('is no value when it is null or undefined', () => {
+    const inputs =
+      '<TextInput value={undefined} /><TextInput value={null} /><TextInput value={NONE} />' +
+      '<TextInput value={undefined} defaultValue="cd" /><TextInput defaultValue={null} />';
+    expect(
+      inputsOf(inputs).map(node => node.text && constantText(node.text)),
+    ).toEqual([null, null, null, 'cd', null]);
+    expect(startsOf(inputs)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      1,
+      undefined,
+    ]);
   });
 
   it('is not a starting text', () => {
