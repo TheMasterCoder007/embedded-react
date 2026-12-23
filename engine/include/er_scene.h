@@ -420,10 +420,8 @@ extern "C"
      */
     typedef enum
     {
-        ER_TEXT_ELLIPSIZE_TAIL = 0,   /**< Truncate the end and append '…' (default). */
-        ER_TEXT_ELLIPSIZE_HEAD = 1,   /**< Truncate the beginning and prepend '…'. */
-        ER_TEXT_ELLIPSIZE_MIDDLE = 2, /**< Keep start and end; truncate the middle. */
-        ER_TEXT_ELLIPSIZE_CLIP = 3,   /**< Clip at boundary without any ellipsis. */
+        ER_TEXT_ELLIPSIZE_TAIL = 0, /**< Truncate the end and append '…' (default). */
+        ER_TEXT_ELLIPSIZE_CLIP = 3, /**< Clip at boundary without any ellipsis. */
     } ERTextEllipsize;
 
     /**

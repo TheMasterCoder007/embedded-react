@@ -51,14 +51,18 @@ The building block: a box with flexbox layout, background, borders, shadow, and 
 </Text>
 ```
 
-| Prop            | Type                                     | Notes                                                                                          |
-| --------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `numberOfLines` | `number`                                 | Truncate past this many lines; `0` (default) does not truncate                                 |
-| `ellipsizeMode` | `'head' \| 'middle' \| 'tail' \| 'clip'` | How truncated text is cut. `tail` and `clip` are implemented; `head` and `middle` are deferred |
+| Prop            | Type               | Notes                                                                                       |
+| --------------- | ------------------ | ------------------------------------------------------------------------------------------- |
+| `numberOfLines` | `number`           | Truncate past this many lines; `0` (default) does not truncate                              |
+| `ellipsizeMode` | `'tail' \| 'clip'` | How truncated text is cut: `tail` (default) ends the last line with `…`, `clip` cuts it off |
 
 Children may be a string, an interpolation (`Hi {name}`), or nested `<Text>` runs with their own
 style, which become inline spans on one engine node (up to 4 spans). Text draws with the built-in
 font unless a baked `fontFamily` is set; see [Assets](../concepts/assets.md) for sizes and glyphs.
+
+Text is drawn left to right, one glyph per character. Right-to-left scripts, scripts that need shaping
+(Arabic, the Indic scripts), kerning, ligatures and `textAlign: 'justify'` are not supported; the
+[roadmap](/roadmap) lists them as non-goals.
 
 **Flow B:** one level of nested spans; a span cannot carry a state-driven style; a `<Text>` compiles
 to a single formatted string, so a ternary in text cannot mix a string branch with a numeric one.

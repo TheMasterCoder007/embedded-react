@@ -397,7 +397,7 @@ export interface TextProps extends TouchEventProps {
   children?: ReactNode;
   /** Truncate past this many lines. 0 (the default) does not truncate. */
   numberOfLines?: number;
-  ellipsizeMode?: 'head' | 'middle' | 'tail' | 'clip';
+  ellipsizeMode?: 'tail' | 'clip';
   visible?: boolean;
   ref?: Ref<NodeHandle>;
 }

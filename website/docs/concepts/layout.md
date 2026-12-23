@@ -51,7 +51,7 @@ was not baked measures at the nearest size that was. See [Assets](./assets.md).
 ## What is different
 
 - **No right-to-left layout.** There is no `direction` property and no `start`/`end` edges;
-  `left` means left.
+  `left` means left. Text is drawn left to right as well.
 - **`ScrollView` scrolls whichever axis overflows.** There is no `horizontal` prop; lay the content
   out with `flexDirection: 'row'` and it scrolls sideways. `FlatList` is a thin wrapper over
   `ScrollView`, not a virtualized list: every row is a real node that stays mounted.

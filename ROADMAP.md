@@ -117,8 +117,6 @@ Not needed for 1.0.
 
 - **Canvas API** (`canvas_bindings.c`) — deliberately a stub; land only if the bundled
   React surface needs it.
-- **Ellipsize modes** — `tail` and `clip` ship; `head` and `middle` are deferred.
-- **`textAlign: justify`** — left/center/right ship; justified text deferred.
 
 ### Tooling
 
@@ -205,5 +203,15 @@ Deliberately out of scope:
   a window at all. A native recycling list node is the only version worth building, and it
   is not worth it here: these panels show a few dozen rows, not thousands. Paginate, or
   window by hand against a scroll offset you hold in state.
+- **Right-to-left text and complex shaping** — Arabic, Hebrew and the Indic scripts. `<Text>`
+  draws one glyph per character, left to right, with no bidi, joining or reordering. Doing it
+  properly needs a shaping engine and its tables on the device.
+- **Dictionary line breaking** — Thai, Lao and Khmer have no spaces between words, and breaking
+  them correctly needs a word list on the device. Their text breaks at the character that
+  overflows; put a `\n` where a line should end.
+- **`textAlign: 'justify'`** — `left`, `center` and `right` ship.
+- **`ellipsizeMode` `head` and `middle`** — `tail` and `clip` ship.
+- **Kerning and ligatures in `<Text>`** — glyphs are baked bitmaps placed by their advance.
+  `<SvgText>` applies kerning, since it is baked as outlines.
 - **Pitching as a general-purpose multi-runtime UI engine.** Non-React frontends *could*
   live in `bridges/` later, but React is the supported path.

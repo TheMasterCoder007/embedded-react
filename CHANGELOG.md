@@ -50,6 +50,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   - `native_renderer.h` is `er_host.h`, `font_bitmap.h` is `er_font.h`, and `perf_overlay.h` is part of `er_perf.h`.
   - `BitmapFont`, `GlyphInfo` and `ExtraGlyph` take `ER`, and `font_glyph`, `font_row_bytes` and `font_glyph_fits` take
     `er_`. `ERUI_FONT_FORMAT_*` and `ERUI_GLYPH_*` are `ER_FONT_FORMAT_*` and `ER_GLYPH_*`. Bake your fonts again.
+- `ellipsizeMode` is `'tail'` or `'clip'`. `'head'` and `'middle'` are gone from the type and from `ERTextEllipsize`;
+  they were drawn as `'tail'`.
 - The ESP32-P4 example's package slots grow from 4 MB to 13.9 MB each. Flash the whole firmware again to use them.
 - Firmware has the built-in font at 16 px only, unless its build turns on more sizes. Text at another size draws at the
   nearest one built.
