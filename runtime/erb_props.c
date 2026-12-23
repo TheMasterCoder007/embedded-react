@@ -24,7 +24,8 @@
  - The ABI's props
  *
  * An id never changes meaning. Adding a prop takes the next free id and bumps ER_ABI; removing one leaves a
- * gap and raises ER_ABI_MIN. Ids 160 to 191 are the four spans' fields (see ERB_PROP_SPAN_FIRST).
+ * gap and raises ER_ABI_MIN. Ids 160 to 191 are the four spans' fields (see ERB_PROP_SPAN_FIRST), so the
+ * props added since start at 192.
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /** @brief One span's props. */
@@ -215,6 +216,7 @@ static const ErbPropInfo s_props[] = {
     SPAN_PROPS(1)
     SPAN_PROPS(2)
     SPAN_PROPS(3)
+    [192] = {offsetof(ERProps, text_is_default), ERB_PROP_KIND_BOOL, ERB_NO_ANIMATION, 0},
 };
 /* clang-format on */
 

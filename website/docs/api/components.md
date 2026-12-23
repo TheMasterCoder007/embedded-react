@@ -287,18 +287,30 @@ it takes no children.
 />
 ```
 
-| Prop                                           | Type             | Notes                                                                                    |
-| ---------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
-| `value`, `placeholder`, `placeholderTextColor` |                  |                                                                                          |
-| `editable`                                     | `boolean`        |                                                                                          |
-| `secureTextEntry`                              | `boolean`        | Draws a dot per character                                                                |
-| `keyboardType`                                 | `string`         | The keyboard layout the input brings up: `default`, `numeric`, or a named one. See below |
-| `maxLength`                                    | `number`         | The most characters the keyboard may type into it                                        |
-| `returnKeyType`                                | `string`         | What the keyboard's done key reads: `default`, `done`, `go`, `next`, `search` or `send`  |
-| `multiline`                                    | `boolean`        | Wraps the text and takes line breaks. See below                                          |
-| `submitBehavior`                               | `string`         | What the done key does: `submit`, `blurAndSubmit` or `newline`                           |
-| `onChangeText`                                 | `(text) => void` |                                                                                          |
-| `onSubmitEditing`, `onFocus`, `onBlur`         | `(e) => void`    |                                                                                          |
+| Prop                                   | Type             | Notes                                                                                    |
+| -------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
+| `value`                                | `string`         | The input's text. With it the input is controlled. See below                             |
+| `defaultValue`                         | `string`         | The text an input with no `value` starts with                                            |
+| `placeholder`, `placeholderTextColor`  |                  |                                                                                          |
+| `editable`                             | `boolean`        |                                                                                          |
+| `secureTextEntry`                      | `boolean`        | Draws a dot per character                                                                |
+| `keyboardType`                         | `string`         | The keyboard layout the input brings up: `default`, `numeric`, or a named one. See below |
+| `maxLength`                            | `number`         | The most characters the keyboard may type into it                                        |
+| `returnKeyType`                        | `string`         | What the keyboard's done key reads: `default`, `done`, `go`, `next`, `search` or `send`  |
+| `multiline`                            | `boolean`        | Wraps the text and takes line breaks. See below                                          |
+| `submitBehavior`                       | `string`         | What the done key does: `submit`, `blurAndSubmit` or `newline`                           |
+| `onChangeText`                         | `(text) => void` |                                                                                          |
+| `onSubmitEditing`, `onFocus`, `onBlur` | `(e) => void`    |                                                                                          |
+
+An input with a `value` is controlled, as in React Native: it shows that text, and `value=""` clears it. Typing
+calls `onChangeText` with the text as edited, and the edit stays only if the handler sets `value` to it, or to
+something else, before it returns. An edit the handler leaves alone is undone, so a handler can refuse a
+character or cap what is typed, and a `value` with no `onChangeText` cannot be typed into. An input with no
+`value` keeps what is typed itself; `defaultValue` gives it a text to start with, and is not read again.
+
+```jsx
+<TextInput value={code} onChangeText={next => setCode(next.toUpperCase())} />
+```
 
 The input has a cursor, which starts at the end of the text when the input takes the focus. Typing and backspace
 act at the cursor, and a tap in the text moves it to the nearest character.
@@ -398,6 +410,11 @@ Give a modal an explicit full-screen style
 the engine lays a modal out as an ordinary flex child, so without one the sheet is flex-sized rather
 than centred on screen. The AOT honours the same style. **Flow B:** `visible` is required, and
 `animationType` can only be `'none'`.
+
+A modal that sets no `backdropColor` dims the screen with 60% black. `backdropColor="transparent"`, or any
+colour whose alpha is 0, draws no backdrop: the screen stays as it is around the modal. There is no
+`transparent` prop. React Native's switches between an opaque white fill and none, and
+`backdropColor` says the same thing with one prop; Flow A ignores `transparent` and Flow B refuses it.
 
 ## Alert
 
@@ -870,9 +887,8 @@ Two related notes:
 
 - **`Platform.OS` is `'embedded'`.** There is no `'ios'` or `'android'` branch to take; write
   `Platform.select({embedded: …, default: …})`.
-- **Absent-but-planned is a different list.** Gaps that will close (backends, AOT subset limits,
-  open API decisions) are in the [roadmap](/roadmap); the permanent scope calls live in its
-  non-goals section.
+- **Absent-but-planned is a different list.** Gaps that will close (backends, AOT subset limits)
+  are in the [roadmap](/roadmap); the permanent scope calls live in its non-goals section.
 
 ## PanResponder
 

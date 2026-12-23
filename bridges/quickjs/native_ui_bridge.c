@@ -1307,6 +1307,7 @@ typedef enum
     PROP_RETURN_KEY_TYPE,
     PROP_MULTILINE,
     PROP_SUBMIT_BEHAVIOR,
+    PROP_DEFAULT_VALUE,
     PROP_VISIBLE,
     PROP_BACKDROP_COLOR,
     PROP_MIN,
@@ -1439,6 +1440,7 @@ static const char* const k_prop_names[PROP_COUNT_] = {
     [PROP_RETURN_KEY_TYPE] = "returnKeyType",
     [PROP_MULTILINE] = "multiline",
     [PROP_SUBMIT_BEHAVIOR] = "submitBehavior",
+    [PROP_DEFAULT_VALUE] = "defaultValue",
     [PROP_VISIBLE] = "visible",
     [PROP_BACKDROP_COLOR] = "backdropColor",
     [PROP_MIN] = "min",
@@ -2465,7 +2467,12 @@ static void apply_props(JSContext* ctx, int32_t slot, JSValueConst object)
 
     /* Text. */
     /* The engine reads these two where they are, so they are held past this call. */
-    const char* text = JS_IsUndefined(s_prop_slots[PROP_TEXT]) ? NULL : JS_ToCString(ctx, s_prop_slots[PROP_TEXT]);
+    /* A TextInput with no text of its own may have one to start with. */
+    const bool text_is_default =
+        JS_IsUndefined(s_prop_slots[PROP_TEXT]) && !JS_IsUndefined(s_prop_slots[PROP_DEFAULT_VALUE]);
+    JSValueConst text_value = s_prop_slots[text_is_default ? PROP_DEFAULT_VALUE : PROP_TEXT];
+    const char* text = JS_IsUndefined(text_value) ? NULL : JS_ToCString(ctx, text_value);
+    props.text_is_default = text_is_default ? 1U : 0U;
     const char* font_family =
         JS_IsUndefined(s_prop_slots[PROP_FONT_FAMILY]) ? NULL : JS_ToCString(ctx, s_prop_slots[PROP_FONT_FAMILY]);
     props.text = text;

@@ -29,7 +29,7 @@ export const FORMAT_MAJOR = 2;
 export const FORMAT_MINOR = 0;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
-export const ENGINE_ABI = 13;
+export const ENGINE_ABI = 14;
 
 export const PACKAGE_TAG = 'erb';
 
@@ -702,6 +702,12 @@ export const SPAN_PROP_FIRST = 160;
 export const SPAN_STRIDE = 8;
 export const MAX_SPANS = 4;
 
+/** The props added once the ids before the spans ran out, from the first id past them. */
+const PROPS_PAST_SPANS_FIRST = SPAN_PROP_FIRST + MAX_SPANS * SPAN_STRIDE;
+const PROPS_PAST_SPANS: [field: string, kind: PropKindName, max?: number][] = [
+  ['text_is_default', 'bool'],
+];
+
 /** A span's fields, in its ids. */
 const SPAN_FIELDS: [field: string, kind: PropKindName][] = [
   ['color', 'color'],
@@ -724,6 +730,12 @@ export const ABI_PROPS: ReadonlyMap<string, AbiProp> = new Map([
       {id: SPAN_PROP_FIRST + span * SPAN_STRIDE + fieldIndex, kind},
     ]),
   ).flat(),
+  ...PROPS_PAST_SPANS.map(([field, kind, max], index): [string, AbiProp] => [
+    field,
+    max === undefined
+      ? {id: PROPS_PAST_SPANS_FIRST + index, kind}
+      : {id: PROPS_PAST_SPANS_FIRST + index, kind, max},
+  ]),
 ]);
 
 /*----------------------------------------------------------------------------------------------------------------------

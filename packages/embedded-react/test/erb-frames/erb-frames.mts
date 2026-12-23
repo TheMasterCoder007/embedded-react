@@ -1990,6 +1990,34 @@ const SCENARIOS: Scenario[] = [
     settle: 750,
     flowA: true,
   },
+  // "ab" typed, the handler locked, then two more keys it does not take up. A press outside takes the focus, so
+  // the input is tapped again first.
+  {
+    name: 'input-value-refused',
+    file: fixture('input-value'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 60,275 180,275 60,76 120,30 ~250 60,275 180,275',
+    settle: 750,
+    flowA: true,
+  },
+  // "ab" typed, the value cleared from code, then a "b".
+  {
+    name: 'input-value-cleared',
+    file: fixture('input-value'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 60,275 180,275 180,76 120,30 ~250 180,275',
+    settle: 750,
+    flowA: true,
+  },
+  // An "a" typed after the starting text, which the update that follows does not put back.
+  {
+    name: 'input-value-default',
+    file: fixture('input-value'),
+    screen: PORTRAIT,
+    taps: '120,122 ~250 60,275 60,76',
+    settle: 750,
+    flowA: true,
+  },
   {
     name: 'keyboard-look',
     file: fixture('keyboard-look'),
@@ -2125,6 +2153,20 @@ const SCENARIOS: Scenario[] = [
     taps: '14,62 226,62',
   },
   {name: 'modal', file: fixture('modal'), screen: PORTRAIT},
+  // The default dim, then the modal whose backdrop is transparent.
+  {
+    name: 'modal-backdrop',
+    file: fixture('modal-backdrop'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  {
+    name: 'modal-backdrop-none',
+    file: fixture('modal-backdrop'),
+    screen: PORTRAIT,
+    taps: '120,160',
+    flowA: true,
+  },
   {
     name: 'modal-open',
     file: fixture('modal'),
