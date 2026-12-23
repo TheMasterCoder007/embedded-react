@@ -1053,14 +1053,6 @@ static uint8_t map_border_style(const char* token)
 /** @brief Maps an ellipsizeMode string to ERTextEllipsize. @param[in] token String. @return Enum value. */
 static uint8_t map_ellipsize(const char* token)
 {
-    if (strcmp(token, "head") == 0)
-    {
-        return ER_TEXT_ELLIPSIZE_HEAD;
-    }
-    if (strcmp(token, "middle") == 0)
-    {
-        return ER_TEXT_ELLIPSIZE_MIDDLE;
-    }
     if (strcmp(token, "clip") == 0)
     {
         return ER_TEXT_ELLIPSIZE_CLIP;

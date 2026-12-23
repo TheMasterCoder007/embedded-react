@@ -100,7 +100,7 @@ const PRESS_EVENTS = new Set([
   'onPressOut',
 ]);
 
-/** The `ellipsizeMode`s the engine draws as asked. */
+/** The `ellipsizeMode`s the engine draws. */
 const ELLIPSIZE_MODES: Record<string, EngineName> = {
   tail: 'ER_TEXT_ELLIPSIZE_TAIL',
   clip: 'ER_TEXT_ELLIPSIZE_CLIP',
@@ -379,7 +379,7 @@ function lowerTextTruncation(
       throw at(
         aotError(
           `AOT: <Text ellipsizeMode> "${String(mode)}" is not drawn by the engine`,
-          "use 'tail' or 'clip'; the engine draws 'head' and 'middle' as 'tail'.",
+          "use 'tail' or 'clip'.",
         ),
         modeAttribute,
       );
