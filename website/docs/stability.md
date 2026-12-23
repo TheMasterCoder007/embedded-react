@@ -95,21 +95,22 @@ listed in the changelog, and what it removes was deprecated in an earlier minor 
 The aim is that firmware in the field keeps loading apps built after it shipped, and new firmware keeps loading the
 apps already out there. The rules below say when that holds for each flow. A package that can't run is refused with a reason on the screen and in the log. It is never run wrongly.
 
-**Flow B.** A package carries its format version and its engine ABI level.
+**Flow B.** A package carries its format version and its engine ABI level. Those two are what firmware checks; a
+package doesn't carry the release it was built with.
 
 | Package built with       | Firmware built with | Result                                                                                                                                                     |
 | ------------------------ | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | An older minor, or equal | A newer minor       | Loads and runs as before. Within a major the format's major stays, and the oldest engine ABI level a firmware accepts is never raised                      |
 | A newer minor            | An older minor      | Loads if neither the format's minor nor the engine ABI was raised in between. Otherwise refused, with "built for a newer runtime" or the ABI range it runs |
-| Another major            | Any                 | Refused                                                                                                                                                    |
+| Another major            | Any                 | Not promised to load. Refused when the format's major differs or the engine ABI is outside the firmware's range                                            |
 
 So build an app with the `embedded-react` version of the oldest firmware it has to run on. The changelog says when
 a release raises the format's minor or the engine ABI.
 
 **Flow A.** A package holds QuickJS bytecode, which only the QuickJS version that compiled it can run, and the
 loader checks it. Patch releases keep the QuickJS version, so packages and firmware from one minor work together.
-Across minors, a package loads when the QuickJS version is the same and is refused when it isn't, in either
-direction. The changelog says when a release updates QuickJS.
+Across minors and majors, a package loads when the QuickJS version is the same and is refused when it isn't, in
+either direction. Loading is promised only within a major. The changelog says when a release updates QuickJS.
 
 **Firmware modules.** An app's imports and events are matched to the firmware's table by name, version, and
 signature. Adding a module, a method, or an event keeps older apps loading; changing a signature needs a new method
