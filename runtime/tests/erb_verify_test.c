@@ -2292,13 +2292,21 @@ static void test_assets_reference(void)
     const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
     const void* assets = NULL;
     uint32_t assets_bytes = 0u;
-    CHECK(erb_package_assets(s_package, length, &assets, &assets_bytes), "a package's pack is found");
+    CHECK(erb_package_assets(s_package, length, NULL, &assets, &assets_bytes), "a package's pack is found");
     CHECK(assets_bytes == s_package_spec.assets_length && memcmp(assets, s_package_spec.assets, assets_bytes) == 0,
           "in place, whole");
+    s_config.verify = hook;
+    s_config.context = &s_hook;
+    s_hook.answer = false;
+    CHECK(!erb_package_assets(s_package, length, &s_config, &assets, &assets_bytes),
+          "but not in a package the firmware's hook refuses");
+    s_hook.answer = true;
+    CHECK(erb_package_assets(s_package, length, &s_config, &assets, &assets_bytes), "only in one it takes");
     base()->assets_length = 0u;
-    CHECK(!erb_package_assets(s_package, tpkg_build(&s_package_spec, (uint8_t*)s_package), &assets, &assets_bytes),
-          "a package with none has none to find");
-    CHECK(!erb_package_assets(NULL, 0u, &assets, &assets_bytes), "nor has no package");
+    CHECK(
+        !erb_package_assets(s_package, tpkg_build(&s_package_spec, (uint8_t*)s_package), NULL, &assets, &assets_bytes),
+        "a package with none has none to find");
+    CHECK(!erb_package_assets(NULL, 0u, NULL, &assets, &assets_bytes), "nor has no package");
 }
 
 static void test_assets(void)

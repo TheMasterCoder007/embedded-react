@@ -228,12 +228,14 @@ void erb_unload(void);
  *
  * @param[in]  package        The container, 4-byte aligned.
  * @param[in]  package_bytes  Its length, or an upper bound.
+ * @param[in]  config         The firmware's config, for its verify hook, which must take the package. NULL for no hook.
  * @param[out] assets         Receives the pack, in place in the package.
  * @param[out] assets_bytes   Receives its length.
  *
  * @return true when @p package is a whole Flow B package with an asset pack.
  */
-bool erb_package_assets(const void* package, size_t package_bytes, const void** assets, uint32_t* assets_bytes);
+bool erb_package_assets(
+    const void* package, size_t package_bytes, const ErbConfig* config, const void** assets, uint32_t* assets_bytes);
 
 /** @brief Advances the app's timers. Call each frame, before er_commit(). */
 void erb_tick(uint32_t elapsed_ms);

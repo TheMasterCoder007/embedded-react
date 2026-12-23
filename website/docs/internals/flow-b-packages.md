@@ -116,6 +116,8 @@ embedded-react sign dist/app.erpkg --signature dist/app.sig
 `--payload` writes exactly the bytes the hook is given as `signed_bytes`. `signaturePayload()` and
 `attachSignature()` in `assets/emit-container.mts` do the same from a script. A hot reload's package goes through
 the same hook, so a firmware that takes only signed packages leaves the receiver out or signs what it sends.
+So does a package whose asset pack another one reads: `erb_package_assets()` finds no pack in a package the hook
+refuses.
 
 ## The program section
 
@@ -979,7 +981,7 @@ A firmware with a package built into its image can keep that package's asset pac
 ```c
 const void* assets;
 uint32_t assets_bytes;
-if (erb_package_assets(built_in_package, built_in_bytes, &assets, &assets_bytes))
+if (erb_package_assets(built_in_package, built_in_bytes, &config, &assets, &assets_bytes))
 {
     config.assets = assets;
     config.assets_bytes = assets_bytes;

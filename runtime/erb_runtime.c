@@ -2293,11 +2293,14 @@ static ErbStatus start(const ErbConfig* config)
     return g_erb.faulted ? g_erb.error.status : ERB_OK;
 }
 
-bool erb_package_assets(const void* package, size_t package_bytes, const void** assets, uint32_t* assets_bytes)
+bool erb_package_assets(
+    const void* package, size_t package_bytes, const ErbConfig* config, const void** assets, uint32_t* assets_bytes)
 {
     ErContainer container;
     if (!package || !erb_aligned4((uintptr_t)package)
         || er_container_read(package, package_bytes, &container) != ER_CONTAINER_OK
+        || er_container_verify(package, &container, config ? config->verify : NULL, config ? config->context : NULL)
+               != ER_CONTAINER_OK
         || container.tag_length != sizeof(ERB_TAG) - 1u || memcmp(container.tag, ERB_TAG, sizeof(ERB_TAG) - 1u) != 0)
     {
         return false;
