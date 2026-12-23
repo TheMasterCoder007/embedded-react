@@ -158,8 +158,8 @@ merges an array into one object. `StyleSheet.hairlineWidth` is `1` and `StyleShe
 `{position: 'absolute', top: 0, left: 0, right: 0, bottom: 0}`; Flow B cannot reference either, so
 write the values out.
 
-**Flow B:** colors, opacity, sizes, margins, padding, the flex alignment enums, `position` and `display` can follow
-state. Any other key takes a constant or a ternary of constants. A whole style can be picked by state too,
+**Flow B:** colors, opacity, sizes, margins, padding, the flex alignment enums, `position`, `display` and `textAlign`
+can follow state. Any other key takes a constant or a ternary of constants. A whole style can be picked by state too,
 `style={dark ? darkStyles.card : lightStyles.card}`, when both sides set the same keys: see
 [Themes](../guides/aot-subset.md#themes).
 
