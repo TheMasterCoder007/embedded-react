@@ -13,16 +13,16 @@ tools. A firmware and an app built from the same major work together under the r
 
 A breaking change to any of these needs a new major release.
 
-| Surface            | What it covers                                                                                                                                                                                                                                                                                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The C API          | Everything in `engine/include`, listed under [Public headers](./api/c-engine.md#public-headers). In the runtime: `erb_runtime.h`, `erb_native.h`, `erb_package_slots.h`, `erb_package_reload.h`, `er_container.h`, `er_hotreload.h` and `er_assets.h`. In the QuickJS bridge: `er_runtime.h` and `er_slot_reload.h`. Each bundled backend's own header |
-| The package format | The [container](./internals/flow-b-packages.md#the-container), the Flow B program at format major 2, the asset pack, the baked font format and the signature section                                                                                                                                                                                   |
-| The engine ABI     | The prop, node type, event, animated property and enum ids a Flow B package names                                                                                                                                                                                                                                                                      |
-| The JavaScript API | Everything `embedded-react` exports and its types: the components and their props, the style properties, `Animated`, the hooks, `nativeModule` and `useNativeEvent`. The `screen` and `NativeUI` globals. The keys of `assets.config.js`                                                                                                               |
-| The Flow B subset  | Source that compiles keeps compiling, and keeps its meaning                                                                                                                                                                                                                                                                                            |
-| Build flags        | Every `ERUI_`, `ERB_`, `ER_BACKEND_`, `ER_BRIDGE_` and `ER_AOT_` flag: its name, its meaning and its default, the `ERUI_PROFILE` sets included                                                                                                                                                                                                         |
-| The CLI            | The `embedded-react` and `create-embedded-react` commands, their options, their exit status, and the names of the files they write (`app.erpkg`, `app.erdbg`)                                                                                                                                                                                          |
-| Firmware modules   | How an app's imports are matched to the firmware's table: by name, version and signature                                                                                                                                                                                                                                                               |
+| Surface            | What it covers                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The C API          | Everything in `engine/include` but `er_perf.h`, listed under [Public headers](./api/c-engine.md#public-headers). In the runtime: `erb_runtime.h`, `erb_native.h`, `erb_package_slots.h`, `erb_package_reload.h`, `er_container.h`, `er_hotreload.h` and `er_assets.h`. In the QuickJS bridge: `er_runtime.h` and `er_slot_reload.h`. Each bundled backend's own header |
+| The package format | The [container](./internals/flow-b-packages.md#the-container), the Flow B program at format major 2, the asset pack, the baked font format and the signature section                                                                                                                                                                                                   |
+| The engine ABI     | The prop, node type, event, animated property and enum ids a Flow B package names                                                                                                                                                                                                                                                                                      |
+| The JavaScript API | Everything `embedded-react` exports and its types: the components and their props, the style properties, `Animated`, the hooks, `nativeModule` and `useNativeEvent`. The `screen` and `NativeUI` globals. The keys of `assets.config.js`                                                                                                                               |
+| The Flow B subset  | Source that compiles keeps compiling, and keeps its meaning                                                                                                                                                                                                                                                                                                            |
+| Build flags        | Every `ERUI_`, `ERB_`, `ER_BACKEND_`, `ER_BRIDGE_` and `ER_AOT_` flag: its name, its meaning and its default, the `ERUI_PROFILE` sets included                                                                                                                                                                                                                         |
+| The CLI            | The `embedded-react` and `create-embedded-react` commands, their options, their exit status, and the names of the files they write (`app.erpkg`, `app.erdbg`)                                                                                                                                                                                                          |
+| Firmware modules   | How an app's imports are matched to the firmware's table: by name, version and signature                                                                                                                                                                                                                                                                               |
 
 Breaking means a firmware or an app that built and ran on one release of a major does not build, or runs
 differently, on a later release of that major. Behavior that goes against these docs is a bug, and fixing it is
@@ -40,8 +40,8 @@ These can change in any release:
   `runtime/erb_props.h`, `runtime/er_assets_internal.h`, the bridge's `native_ui_bridge.h` and `er_js_alloc.h`, and a
   file under `packages/embedded-react` that the package doesn't export. The layout of a struct in a public header,
   beyond its documented fields.
-- **The perf stats.** The fields of `er_perf.h`, the overlay, and the numbers in a log. They follow how the engine is
-  built inside.
+- **The perf stats.** All of `er_perf.h`: the frame timing, the pool counters, and the overlay. The numbers in a log.
+  They follow how the engine is built inside.
 - **The simulators' internals.** The SDL and WebAssembly simulators' sources, the wasm's exports, the dev server's
   protocol, and the hot reload wire protocol. The `dev` and `export` commands themselves are covered.
 - **The debugger's files.** `app.erdbg`, the `erb_debug` and `er_debug` descriptors and the GDB script. Use the
@@ -65,7 +65,7 @@ change is in the changelog. It is marked wherever a reader meets it:
 A surface with none of these is stable. Dropping the mark is a minor release, and from then on the surface is
 frozen.
 
-Experimental at 1.0: the render workers a host passes with `er_set_workers()`.
+Experimental at 1.0: the render workers a host passes with `er_set_workers()`, and their `ERUI_RENDER_WORKERS` flag.
 
 ## What each release may change
 

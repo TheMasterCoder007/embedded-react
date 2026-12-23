@@ -112,6 +112,12 @@ The engine's pools in `components/engine/CMakeLists.txt` are sized for the panel
 3D transforms, bilinear scaling, and the on-screen keyboard on. `ERUI_RENDER_WORKERS=2` splits each frame's raster
 between the main task and a worker pinned to the other core (`main/render_worker.c`).
 
+:::warning[Experimental]
+
+Render workers may change in a minor release. See the [Stability policy](../../stability.md#experimental-surfaces).
+
+:::
+
 Large opaque fills and the copy between framebuffers go through the P4's PPA, its 2D accelerator, which writes
 PSRAM several times faster than the CPU. `-DER_BACKEND_PPA=0` turns it off.
 
