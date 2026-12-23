@@ -183,6 +183,20 @@ describe('transform size', () => {
     expect(needs.get(Resource.transformWidth)).toBe(200);
     expect(needs.get(Resource.transformHeight)).toBe(150);
   });
+
+  it.each([
+    ['grows', 'flexGrow: 1'],
+    ['shrinks', 'flexShrink: 1'],
+    ['has a basis', 'flexBasis: 100'],
+    ['has a percent basis', "flexBasis: '50%'"],
+    ['has a basis from state', 'flexBasis: on ? 100 : 20'],
+  ])('leaves a sized node that %s to the engine', (_, flex) => {
+    const {needs} = needsOf(
+      `      <View style={{width: 10, height: 10, ${flex}, transform: [{scale: 2}]}} />`,
+    );
+    expect(needs.has(Resource.transformWidth)).toBe(false);
+    expect(needs.has(Resource.transformHeight)).toBe(false);
+  });
 });
 
 describe('vector limits', () => {

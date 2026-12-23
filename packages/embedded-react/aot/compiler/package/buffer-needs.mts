@@ -60,6 +60,14 @@ const DEEP_TRANSFORM_FIELDS = [
   'transform_perspective',
 ];
 
+/** The fields that let flex layout size a node past its width or height. */
+const FLEX_FIELDS = [
+  'flex_grow',
+  'flex_shrink',
+  'flex_basis',
+  'flex_basis_percent',
+];
+
 /** The animated props that turn or scale a node. */
 const TRANSFORM_PROPS = new Set([
   'ER_PROP_SCALE_X',
@@ -198,6 +206,20 @@ function turnsThroughSource(node: IrNode): boolean {
 }
 
 /**
+ * Whether flex layout can size a node on its parent's main axis.
+ *
+ * @param node  The node.
+ *
+ * @returns True when the node grows, shrinks or has a basis.
+ */
+function flexes(node: IrNode): boolean {
+  return (
+    isDriven(node, FLEX_FIELDS, new Set()) ||
+    FLEX_FIELDS.some(field => (fixedNumber(node, field) ?? 0) !== 0)
+  );
+}
+
+/**
  * A node's width or height, when the style fixes it in pixels.
  *
  * @param node  The node.
@@ -208,7 +230,7 @@ function turnsThroughSource(node: IrNode): boolean {
 function fixedSize(node: IrNode, side: 'width' | 'height'): number | undefined {
   const sized = side === 'width' ? 'ER_PROP_WIDTH' : 'ER_PROP_HEIGHT';
   const fields = [side, `${side}_percent`, `min_${side}`, `max_${side}`];
-  if (isDriven(node, fields, new Set([sized]))) {
+  if (flexes(node) || isDriven(node, fields, new Set([sized]))) {
     return undefined;
   }
   const size = fixedNumber(node, side);
