@@ -458,6 +458,14 @@ void er_scratch_begin(uint32_t* buffer, int width, int height, int origin_x, int
 void er_scratch_end(void);
 
 /**
+ * @brief Whether blits are being captured into a scratch buffer (between er_scratch_begin and er_scratch_end).
+ *
+ * A capture composites with its own rounding, so a primitive that swaps one kind of blit for another to
+ * save backend calls keeps its plain path while this holds.
+ */
+bool er_scratch_active(void);
+
+/**
  * @brief Advances the renderer's internal time counter by delta_ms milliseconds.
  *
  * Called from er_tick() on each frame. The accumulated value is

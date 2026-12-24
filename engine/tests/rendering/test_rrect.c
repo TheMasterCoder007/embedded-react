@@ -52,9 +52,27 @@ typedef struct
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * @brief Composites a straight-alpha color over an opaque-or-empty framebuffer pixel.
+ * @brief A straight-alpha color premultiplied, as a backend does a translucent fill's.
  *
- * @param[in] source       Straight-alpha ARGB8888 color.
+ * @param[in] argb  Straight-alpha ARGB8888 color.
+ *
+ * @return The premultiplied pixel.
+ */
+static uint32_t premultiply(uint32_t argb)
+{
+    const uint32_t alpha = argb >> 24;
+    uint32_t result = alpha << 24;
+    for (int shift = 0; shift < 24; shift += 8)
+        result |= ((((argb >> shift) & 0xFFU) * alpha + 127U) / 255U) << shift;
+    return result;
+}
+
+/**
+ * @brief Composites a premultiplied pixel over an opaque-or-empty framebuffer pixel, as a backend does.
+ *
+ * A translucent fill and a copied pixel both come through here, so the two round alike.
+ *
+ * @param[in] source       Premultiplied ARGB8888 pixel.
  * @param[in] destination  Pixel already in the framebuffer.
  *
  * @return The blended pixel, alpha kept as the larger of the two.
@@ -65,9 +83,9 @@ static uint32_t over(uint32_t source, uint32_t destination)
     uint32_t result = (alpha > (destination >> 24) ? alpha : (destination >> 24)) << 24;
     for (int shift = 0; shift < 24; shift += 8)
     {
-        const uint32_t source_channel = (source >> shift) & 0xFFU;
         const uint32_t destination_channel = (destination >> shift) & 0xFFU;
-        result |= ((source_channel * alpha + destination_channel * (255U - alpha) + 127U) / 255U) << shift;
+        const uint32_t channel = ((source >> shift) & 0xFFU) + (destination_channel * (255U - alpha) + 127U) / 255U;
+        result |= (channel > 255U ? 255U : channel) << shift;
     }
     return result;
 }
@@ -96,30 +114,57 @@ static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ct
         for (int column = x; column < x + width; column++)
         {
             uint32_t* pixel = &test_context->framebuffer[row * test_context->framebuffer_width + column];
-            *pixel = test_context->blend ? over(argb, *pixel) : argb;
+            *pixel = test_context->blend ? over(premultiply(argb), *pixel) : argb;
         }
 }
 
 /**
- * @brief Backend copy_rect callback — no-op stub.
+ * @brief Backend copy_rect callback: draws each covered pixel as fill_cb does a one-pixel fill of its color.
  *
- * @param[in] source  Source pixel buffer (unused).
- * @param[in] stride  Source stride in bytes (unused).
- * @param[in] x       Destination X coordinate (unused).
- * @param[in] y       Destination Y coordinate (unused).
- * @param[in] width   Width in pixels (unused).
- * @param[in] height  Height in pixels (unused).
- * @param[in] ctx     Opaque context (unused).
+ * A rounded rect's corners arrive this way, as premultiplied blocks whose uncovered pixels have no alpha.
+ *
+ * @param[in] source  Premultiplied ARGB8888 source buffer.
+ * @param[in] stride  Source stride in bytes.
+ * @param[in] x       Destination X coordinate.
+ * @param[in] y       Destination Y coordinate.
+ * @param[in] width   Width in pixels.
+ * @param[in] height  Height in pixels.
+ * @param[in] ctx     Pointer to the TestCtx to update.
  */
 static void copy_cb(const void* source, int stride, int x, int y, int width, int height, void* ctx)
 {
-    (void)source;
-    (void)stride;
-    (void)x;
-    (void)y;
-    (void)width;
-    (void)height;
-    (void)ctx;
+    TestCtx* test_context = ctx;
+    if (x < 0 || y < 0 || x + width > test_context->framebuffer_width || y + height > test_context->framebuffer_height)
+    {
+        test_context->out_of_bounds++;
+        return;
+    }
+    for (int row = 0; row < height; row++)
+    {
+        const uint32_t* source_row = (const uint32_t*)((const uint8_t*)source + (size_t)row * (size_t)stride);
+        for (int column = 0; column < width; column++)
+        {
+            const uint32_t premultiplied = source_row[column];
+            const uint32_t alpha = premultiplied >> 24;
+            if (alpha == 0U)
+                continue;
+            test_context->pixels++;
+            uint32_t* pixel = &test_context->framebuffer[(y + row) * test_context->framebuffer_width + x + column];
+            if (test_context->blend)
+            {
+                *pixel = over(premultiplied, *pixel);
+                continue;
+            }
+            /* Stored as the straight-alpha color fill_cb stores. */
+            uint32_t argb = alpha << 24;
+            for (int shift = 0; shift < 24; shift += 8)
+            {
+                const uint32_t channel = (((premultiplied >> shift) & 0xFFU) * 255U + alpha / 2U) / alpha;
+                argb |= (channel > 255U ? 255U : channel) << shift;
+            }
+            *pixel = argb;
+        }
+    }
 }
 
 /**

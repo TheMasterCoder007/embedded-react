@@ -17,6 +17,7 @@
 #include "rrect.h"
 #include "renderer_internal.h"
 #include <math.h>
+#include <string.h>
 
 /* ERUI_BORDER_AA is defaulted in rrect.h, so every rasterizer that masks to a rounded edge agrees. */
 
@@ -82,6 +83,147 @@ static void fill_span(uint32_t argb, int row_y, int x0, int x1)
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
+/** @brief Largest corner radius whose corners go to the backend as blocks; sizes buffers on the stack. */
+#if defined(ERUI_PROFILE_MCU)
+#define CORNER_BLOCK_RADIUS_MAX 8
+#else
+#define CORNER_BLOCK_RADIUS_MAX 20
+#endif
+
+/**
+ * @brief Whether a rect has any pixel that a blit would reach, so staging its pixels is worth the work.
+ *
+ * @param[in] x       Left edge in framebuffer pixels.
+ * @param[in] y       Top edge in framebuffer pixels.
+ * @param[in] width   Width in pixels.
+ * @param[in] height  Height in pixels.
+ *
+ * @return false when the clip or the strip being drawn leaves none of it; true otherwise.
+ */
+static bool block_in_clip(int x, int y, int width, int height)
+{
+    int band_top, band_bottom;
+    if (er_band_emit_rows(&band_top, &band_bottom) && (y >= band_bottom || y + height <= band_top))
+        return false;
+    int clip_x, clip_y, clip_width, clip_height;
+    if (!er_get_clip_rect(&clip_x, &clip_y, &clip_width, &clip_height))
+        return true;
+    return x < clip_x + clip_width && y < clip_y + clip_height && x + width > clip_x && y + height > clip_y;
+}
+
+/**
+ * @brief Whether corner blocks reach the framebuffer as the row path's fills do.
+ *
+ * Under an inherited alpha a copy becomes a blend, and a scratch capture premultiplies a fill its own way:
+ * neither need round as those fills do. A backend with no copy_rect would drop the blocks.
+ *
+ * @return true when the block path may be taken.
+ */
+static bool corner_blocks_usable(void)
+{
+    const ERBackend* backend = er_backend();
+    return er_get_draw_alpha() == ER_ALPHA_OPAQUE && !er_scratch_active() && backend && backend->copy_rect;
+}
+
+/**
+ * @brief Paints the corner rows of an opaque rounded rect: a block for each corner and a fill between them.
+ *
+ * What the row-by-row path writes, in far fewer backend calls: on a framebuffer in slow memory the fixed
+ * cost of a call is more than the one fringe pixel most of those calls carry. A corner's pixels are staged
+ * premultiplied, the uncovered ones as alpha 0, which a copy leaves alone.
+ *
+ * @param[in] argb           Opaque ARGB8888 color.
+ * @param[in] x              Box left edge in framebuffer pixels.
+ * @param[in] y              Box top edge in framebuffer pixels.
+ * @param[in] width          Box width in pixels, more than twice corner_radius.
+ * @param[in] height         Box height in pixels, more than twice corner_radius.
+ * @param[in] corner_radius  Clamped radius, 1 to CORNER_BLOCK_RADIUS_MAX.
+ */
+static void fill_corner_blocks(uint32_t argb, int x, int y, int width, int height, int corner_radius)
+{
+    const int size = corner_radius;
+    const int right_x = x + width - size, bottom_y = y + height - size;
+    /* Top-left, top-right, bottom-right, bottom-left: each is the one before it turned over once. */
+    const int corner_x[4] = {x, right_x, right_x, x};
+    const int corner_y[4] = {y, y, bottom_y, bottom_y};
+    bool shown[4];
+    bool any_shown = false;
+    for (int corner = 0; corner < 4; corner++)
+    {
+        shown[corner] = block_in_clip(corner_x[corner], corner_y[corner], size, size);
+        any_shown = any_shown || shown[corner];
+    }
+    er_blit_fill(argb, x + size, y, width - 2 * size, size);
+    er_blit_fill(argb, x + size, bottom_y, width - 2 * size, size);
+    if (!any_shown)
+        return;
+
+    uint32_t block[CORNER_BLOCK_RADIUS_MAX * CORNER_BLOCK_RADIUS_MAX]; /* the top-left corner, top row first */
+    for (int corner_row = 1; corner_row <= corner_radius; corner_row++)
+    {
+        float sample_radius = (float)corner_radius - 0.5f;
+        float sample_y = (float)corner_row - 0.5f;
+        const float chord_squared = sample_radius * sample_radius - sample_y * sample_y;
+        float exact_half_width = chord_squared > 0.0f ? sqrtf(chord_squared) : 0.0f;
+        int half_width = (int)(exact_half_width + 0.5f);
+        uint32_t* row_pixels = block + (size_t)(corner_radius - corner_row) * (size_t)size;
+        const int solid_start = corner_radius - half_width; /* first solid column of the row */
+        for (int column = 0; column < size; column++)
+            row_pixels[column] = column >= solid_start ? argb : 0U;
+#if ERUI_BORDER_AA
+        for (int step = 0, step_count = er_rrect_fringe_max(corner_radius); step < step_count; step++)
+        {
+            const float coverage = er_rrect_fringe_cov(corner_radius, half_width, corner_row, step);
+            if (coverage <= 0.0f)
+                break;
+            const int column = solid_start - 1 - step;
+            if (coverage < 1.0f && column >= 0)
+            {
+                /* The fringe color as the backends premultiply a straight-alpha fill. */
+                const uint32_t alpha =
+                    scale_straight_alpha(argb, (uint8_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f)) >> 24;
+                row_pixels[column] = (alpha << 24)
+                                     | (((((argb >> 16) & 0xFFU) * alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX) << 16)
+                                     | (((((argb >> 8) & 0xFFU) * alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX) << 8)
+                                     | (((argb & 0xFFU) * alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX);
+            }
+        }
+#endif
+    }
+
+    /* One buffer serves all four: its columns are reversed between left and right, its rows between top and bottom. */
+    const int stride = size * (int)sizeof(uint32_t);
+    bool columns_reversed = false, rows_reversed = false;
+    for (int corner = 0; corner < 4; corner++)
+    {
+        if (!shown[corner])
+            continue;
+        if (columns_reversed != (corner == 1 || corner == 2))
+        {
+            for (int row = 0; row < size; row++)
+                for (int left = row * size, right = left + size - 1; left < right; left++, right--)
+                {
+                    const uint32_t pixel = block[left];
+                    block[left] = block[right];
+                    block[right] = pixel;
+                }
+            columns_reversed = !columns_reversed;
+        }
+        if (rows_reversed != (corner >= 2))
+        {
+            for (int top = 0, bottom = size - 1; top < bottom; top++, bottom--)
+                for (int column = 0; column < size; column++)
+                {
+                    const uint32_t pixel = block[top * size + column];
+                    block[top * size + column] = block[bottom * size + column];
+                    block[bottom * size + column] = pixel;
+                }
+            rows_reversed = !rows_reversed;
+        }
+        er_blit_copy(block, stride, corner_x[corner], corner_y[corner], size, size);
+    }
+}
+
 void er_rrect_fill(uint32_t argb, int x, int y, int width, int height, int radius)
 {
     if (width <= 0 || height <= 0 || (argb >> 24) == 0)
@@ -110,6 +252,13 @@ void er_rrect_fill(uint32_t argb, int x, int y, int width, int height, int radiu
     int middle_height = height - 2 * corner_radius;
     if (middle_height > 0)
         er_blit_fill(argb, x, y + corner_radius, width, middle_height);
+
+    /* An opaque box with ordinary corners paints them as four blocks. */
+    if ((argb >> 24) == ER_ALPHA_OPAQUE && corner_radius <= CORNER_BLOCK_RADIUS_MAX && corner_blocks_usable())
+    {
+        fill_corner_blocks(argb, x, y, width, height, corner_radius);
+        return;
+    }
 
     /*
      * Corner rows: iterate corner_row from 1 (one step into the corner region, just inside
@@ -1057,6 +1206,86 @@ static int max_int(int first, int second)
 }
 
 /**
+ * @brief A straight-alpha color as the backends premultiply a fill of it.
+ *
+ * @param[in] argb  Straight-alpha ARGB8888 color.
+ *
+ * @return The premultiplied pixel.
+ */
+static uint32_t premultiply_fill(uint32_t argb)
+{
+    const uint32_t alpha = argb >> 24;
+    return (alpha << 24) | (((((argb >> 16) & 0xFFU) * alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX) << 16)
+           | (((((argb >> 8) & 0xFFU) * alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX) << 8)
+           | (((argb & 0xFFU) * alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX);
+}
+
+/**
+ * @brief Stages the pixels fill_row() would paint in columns [segment_x0, segment_x1) of one scanline.
+ *
+ * The same span, fringe and skip rules as fill_row(), written premultiplied into a buffer; a pixel that
+ * fill_row() leaves alone is left alone here.
+ *
+ * @param[out] pixels      Receives the pixels, one for each column of the segment.
+ * @param[in] segment_x0   First column, relative to the box's left edge.
+ * @param[in] segment_x1   End of the columns (exclusive).
+ * @param[in] argb         Straight-alpha ARGB8888 color.
+ * @param[in] offset_x     Where the span's box starts, relative to the box the segment is measured in.
+ * @param[in] width        The span's box width in pixels.
+ * @param[in] span         The row's span and corner arcs, from er_rrect_row().
+ * @param[in] skip_x0      First skipped pixel, relative to the span's box.
+ * @param[in] skip_x1      End of the skipped pixels (exclusive); <= skip_x0 skips nothing.
+ */
+static void stage_row(uint32_t* pixels,
+                      int segment_x0,
+                      int segment_x1,
+                      uint32_t argb,
+                      int offset_x,
+                      int width,
+                      const ERRRectRow* span,
+                      int skip_x0,
+                      int skip_x1)
+{
+    const uint32_t solid = premultiply_fill(argb);
+    for (int column = segment_x0; column < segment_x1; column++)
+    {
+        const int span_x = column - offset_x;
+        if (span_x >= span->x0 && span_x < span->x1 && (skip_x1 <= skip_x0 || span_x < skip_x0 || span_x >= skip_x1))
+            pixels[column - segment_x0] = solid;
+    }
+#if ERUI_BORDER_AA
+    for (int step = 0, step_count = er_rrect_fringe_max(span->left_radius); step < step_count; step++)
+    {
+        const float coverage =
+            er_rrect_fringe_cov(span->left_radius, span->left_half_width, span->left_row_distance, step);
+        if (coverage <= 0.0f)
+            break;
+        const int fringe_x = span->x0 - 1 - step;
+        const int column = fringe_x + offset_x;
+        if (coverage < 1.0f && fringe_x >= 0 && (fringe_x < skip_x0 || fringe_x >= skip_x1) && column >= segment_x0
+            && column < segment_x1)
+            pixels[column - segment_x0] =
+                premultiply_fill(scale_straight_alpha(argb, (uint8_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f)));
+    }
+    for (int step = 0, step_count = er_rrect_fringe_max(span->right_radius); step < step_count; step++)
+    {
+        const float coverage =
+            er_rrect_fringe_cov(span->right_radius, span->right_half_width, span->right_row_distance, step);
+        if (coverage <= 0.0f)
+            break;
+        const int fringe_x = span->x1 + step;
+        const int column = fringe_x + offset_x;
+        if (coverage < 1.0f && fringe_x < width && (fringe_x < skip_x0 || fringe_x >= skip_x1) && column >= segment_x0
+            && column < segment_x1)
+            pixels[column - segment_x0] =
+                premultiply_fill(scale_straight_alpha(argb, (uint8_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f)));
+    }
+#else
+    (void)width;
+#endif
+}
+
+/**
  * @brief Fills a uniformly bordered rounded rect with an opaque background, each pixel written once.
  *
  * The band is painted around the background, not under it. Only the pixels on the background's
@@ -1120,7 +1349,9 @@ static void fill_bordered_opaque(uint32_t background_argb,
     int straight_bottom = height
                           - max_int(max_int(radius_bottom_left, radius_bottom_right),
                                     border_width + max_int(inner_radius_bottom_left, inner_radius_bottom_right));
-    if (straight_bottom < straight_top)
+    /* The top and bottom corner bands meet or cross: a row can then be cut by arcs from both. */
+    const bool bands_overlap = straight_bottom < straight_top;
+    if (bands_overlap)
         straight_bottom = straight_top;
     if (straight_bottom > straight_top)
     {
@@ -1128,6 +1359,101 @@ static void fill_bordered_opaque(uint32_t background_argb,
         er_blit_fill(border_argb, x, y + straight_top, border_width, straight_height);
         er_blit_fill(background_argb, x + border_width, y + straight_top, inner_width, straight_height);
         er_blit_fill(border_argb, x + width - border_width, y + straight_top, border_width, straight_height);
+    }
+
+    /* Ordinary corners go to the backend as blocks: for each corner the border's pixels, then the
+     * background's over them, and a fill of each color between the two corners of a band. It is what the
+     * rows below paint, in a handful of calls where they make one for every fringe pixel. */
+    const int top_band = straight_top;
+    const int bottom_band = height - straight_bottom;
+    if (!bands_overlap && top_band <= CORNER_BLOCK_RADIUS_MAX && bottom_band <= CORNER_BLOCK_RADIUS_MAX
+        && 2 * top_band <= width && 2 * bottom_band <= width && corner_blocks_usable())
+    {
+        uint32_t border_block[CORNER_BLOCK_RADIUS_MAX * CORNER_BLOCK_RADIUS_MAX];
+        uint32_t background_block[CORNER_BLOCK_RADIUS_MAX * CORNER_BLOCK_RADIUS_MAX];
+        for (int band = 0; band < 2; band++)
+        {
+            const int size = band == 0 ? top_band : bottom_band;
+            const int first_row = band == 0 ? 0 : straight_bottom;
+            if (size <= 0)
+                continue;
+            /* Between the corners a band is border for its outer border_width rows and background for the rest. */
+            const int border_rows = border_width < size ? border_width : size;
+            const int middle_width = width - 2 * size;
+            if (middle_width > 0)
+            {
+                er_blit_fill(
+                    border_argb, x + size, y + (band == 0 ? 0 : height - border_rows), middle_width, border_rows);
+                if (size > border_rows)
+                    er_blit_fill(background_argb,
+                                 x + size,
+                                 y + (band == 0 ? border_rows : first_row),
+                                 middle_width,
+                                 size - border_rows);
+            }
+            for (int side = 0; side < 2; side++)
+            {
+                const int segment_x0 = side == 0 ? 0 : width - size;
+                if (!block_in_clip(x + segment_x0, y + first_row, size, size))
+                    continue;
+                memset(border_block, 0, sizeof(uint32_t) * (size_t)size * (size_t)size);
+                memset(background_block, 0, sizeof(uint32_t) * (size_t)size * (size_t)size);
+                bool has_background = false;
+                for (int block_row = 0; block_row < size; block_row++)
+                {
+                    const int row = first_row + block_row;
+                    ERRRectRow outer;
+                    er_rrect_row(width,
+                                 height,
+                                 radius_top_left,
+                                 radius_top_right,
+                                 radius_bottom_right,
+                                 radius_bottom_left,
+                                 row,
+                                 &outer);
+                    uint32_t* border_pixels = border_block + (size_t)block_row * (size_t)size;
+                    const int inner_row = row - border_width;
+                    if (inner_row < 0 || inner_row >= inner_height)
+                    {
+                        stage_row(border_pixels, segment_x0, segment_x0 + size, border_argb, 0, width, &outer, 0, 0);
+                        continue;
+                    }
+                    ERRRectRow inner;
+                    er_rrect_row(inner_width,
+                                 inner_height,
+                                 inner_radius_top_left,
+                                 inner_radius_top_right,
+                                 inner_radius_bottom_right,
+                                 inner_radius_bottom_left,
+                                 inner_row,
+                                 &inner);
+                    stage_row(border_pixels,
+                              segment_x0,
+                              segment_x0 + size,
+                              border_argb,
+                              0,
+                              width,
+                              &outer,
+                              border_width + inner.x0,
+                              border_width + inner.x1);
+                    stage_row(background_block + (size_t)block_row * (size_t)size,
+                              segment_x0,
+                              segment_x0 + size,
+                              background_argb,
+                              border_width,
+                              inner_width,
+                              &inner,
+                              0,
+                              0);
+                    has_background = true;
+                }
+                const int stride = size * (int)sizeof(uint32_t);
+                er_blit_copy(border_block, stride, x + segment_x0, y + first_row, size, size);
+                if (has_background)
+                    er_blit_copy(background_block, stride, x + segment_x0, y + first_row, size, size);
+            }
+        }
+        return;
     }
 
     for (int row = 0; row < height; row++)

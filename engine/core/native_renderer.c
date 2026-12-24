@@ -385,6 +385,11 @@ const ERBackend* er_backend(void)
     return g_backend;
 }
 
+bool er_scratch_active(void)
+{
+    return rc()->scratch_buffer != NULL;
+}
+
 void er_scratch_begin(uint32_t* buffer, int width, int height, int origin_x, int origin_y)
 {
     rc()->scratch_buffer = buffer;

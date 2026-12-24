@@ -79,25 +79,29 @@ static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ct
 }
 
 /**
- * @brief copy_rect stub — no-op for gradient tests.
+ * @brief copy_rect callback: stores each covered pixel, as blend_cb does a row's.
  *
- * @param[in] source  Source buffer (unused).
- * @param[in] stride  Stride (unused).
- * @param[in] x       X (unused).
- * @param[in] y       Y (unused).
- * @param[in] width   Width (unused).
- * @param[in] height  Height (unused).
- * @param[in] ctx     Context (unused).
+ * A solid rounded rect's corners arrive this way, as premultiplied blocks whose uncovered pixels have no alpha.
+ *
+ * @param[in] source  Premultiplied ARGB8888 source buffer.
+ * @param[in] stride  Row stride in bytes.
+ * @param[in] x       Destination X.
+ * @param[in] y       Destination Y.
+ * @param[in] width   Width in pixels.
+ * @param[in] height  Height in pixels.
+ * @param[in] ctx     Pointer to the TestCtx.
  */
 static void copy_cb(const void* source, int stride, int x, int y, int width, int height, void* ctx)
 {
-    (void)source;
-    (void)stride;
-    (void)x;
-    (void)y;
-    (void)width;
-    (void)height;
-    (void)ctx;
+    TestCtx* test_context = ctx;
+    const uint8_t* source_row = (const uint8_t*)source;
+    for (int pixel_y = y; pixel_y < y + height && pixel_y < FRAMEBUFFER_HEIGHT; pixel_y++, source_row += stride)
+    {
+        const uint32_t* row = (const uint32_t*)source_row;
+        for (int pixel_x = x; pixel_x < x + width && pixel_x < FRAMEBUFFER_WIDTH; pixel_x++)
+            if (pixel_x >= 0 && pixel_y >= 0 && (row[pixel_x - x] >> 24) != 0U)
+                test_context->framebuffer[pixel_y * FRAMEBUFFER_WIDTH + pixel_x] = row[pixel_x - x];
+    }
 }
 
 /**
