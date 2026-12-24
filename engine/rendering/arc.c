@@ -29,6 +29,10 @@
  *   - round CAPS are two discs, segment GAPS are more wedges, a CONIC paint is the pixel's angle indexed
  *     into a colour LUT, a RADIAL paint its distance across the thickness.
  *
+ * Along a row each half-plane's coverage is linear in x, so the stretch the sweep leaves empty and the stretch
+ * it covers in full are worked out once per row: only the pixels next to a boundary ray, a fringe or a cap
+ * are computed one by one, and a long opaque stretch goes to the backend as a fill.
+ *
  * The half-chords of each radius are cached across nodes and frames (keyed by radius + row phase), so a dial
  * that animates only its value re-derives nothing per row but a table lookup.
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -191,37 +195,323 @@ typedef struct
     bool has_hole;                                          /**< The ring has an inner radius. */
 } ArcRow;
 
-/** @brief Whether the ring covers the pixel at column @p x in full: the per-pixel loop's tests, with no fringe. */
-static inline bool row_covers_fully(const ArcRow* arc_row, int x)
+/** @brief What a stretch of a row needs: nothing, a coverage per pixel, or the sector's full coverage. */
+typedef enum
 {
-    const float abs_column_offset = fabsf((float)x + 0.5f - arc_row->center_x);
-    if (abs_column_offset > arc_row->outer_plus || abs_column_offset < arc_row->inner_minus)
-        return false;
-    if (abs_column_offset >= arc_row->outer_minus)
-        return false;
-    return !(arc_row->has_hole && abs_column_offset <= arc_row->inner_plus);
+    ARC_RUN_DEAD = 0,
+    ARC_RUN_PIXELS,
+    ARC_RUN_RING, /**< A coverage per pixel from the ring alone: the sweep covers the stretch in full. */
+    ARC_RUN_SOLID
+} ArcRunKind;
+
+/**
+ * @brief Where on one row the sector covers nothing and where it covers every pixel in full, as columns.
+ *
+ * Both boundary rays are half-planes, and along a row a half-plane's coverage is linear in x, so the columns
+ * it leaves empty and the columns it covers in full are each one stretch. The stretches are a pixel short at
+ * both ends: the per-pixel loop takes the pixels next to a boundary, so what the row draws is unchanged.
+ */
+typedef struct
+{
+    bool whole;         /**< No ray cuts the row: every column takes the ring's own coverage. */
+    bool unions;        /**< A sweep above half a turn: the union of the half-planes, not their intersection. */
+    int outer0, outer1; /**< Outside [outer0, outer1): empty (intersection) or full (union). */
+    int inner0, inner1; /**< Inside [inner0, inner1): full (intersection) or empty (union). */
+    int solid0, solid1; /**< The ring covers [solid0, solid1) in full. */
+    int guard_count;    /**< Round caps that reach this row: 0 to 2. */
+    int guard0[2];      /**< Where each one's columns start: what the rays leave empty there is not empty. */
+    int guard1[2];      /**< Where they end (exclusive). */
+    bool solid_allowed; /**< One plain colour and no gaps: full coverage is that colour. */
+} ArcRowRuns;
+
+/** @brief A stretch of offsets from the centre, both ends included; low above high = empty. */
+typedef struct
+{
+    float low, high;
+} ArcStretch;
+
+/** @brief Offsets no row reaches: stands for "no end on this side". */
+#define ARC_FAR 1.0e7f
+
+/** @brief A ray this close to level changes its coverage along a row by less than ARC_LEVEL_MARGIN. */
+#define ARC_LEVEL_SLOPE 1.0e-6f
+#define ARC_LEVEL_MARGIN 0.05f
+
+/** @brief The analytic row stretches are used below this radius and centre, where a float resolves a pixel. */
+#define ARC_RUNS_MAX_EXTENT 32768.0f
+
+/** @brief Values a cast to int holds exactly; arc_floor() and arc_ceil() leave anything larger to the library. */
+#define ARC_INT_EXACT 1.0e9f
+
+/**
+ * @brief floorf() as an int, without the library call: on a chip with no rounding instruction that call
+ *        costs more than the rest of a row's arithmetic. Same result for every value.
+ */
+static inline int arc_floor(float value)
+{
+    if (!(value > -ARC_INT_EXACT && value < ARC_INT_EXACT))
+        return (int)floorf(value);
+    const int truncated = (int)value;
+    return ((float)truncated > value) ? truncated - 1 : truncated;
+}
+
+/** @brief ceilf() as an int; see arc_floor(). */
+static inline int arc_ceil(float value)
+{
+    if (!(value > -ARC_INT_EXACT && value < ARC_INT_EXACT))
+        return (int)ceilf(value);
+    const int truncated = (int)value;
+    return ((float)truncated < value) ? truncated + 1 : truncated;
+}
+
+static inline float clamp_far(float value)
+{
+    return value < -ARC_FAR ? -ARC_FAR : (value > ARC_FAR ? ARC_FAR : value);
 }
 
 /**
- * @brief The end (exclusive, at most @p limit) of the run of fully covered pixels that starts at column @p x.
+ * @brief Where a half-plane's coverage, base + slope * offset, reaches @p level along a row.
  *
- * The end is guessed from the chords and then settled with row_covers_fully(), so the run holds exactly the
- * pixels the per-pixel loop would give full coverage. A run left of a hole is guessed to end before the centre,
- * where the covered pixels are still in one stretch.
+ * @param[in] slope_inverse  1 / slope; not read when the slope is level with the row.
+ * @param[in] level  0 for "covers anything", 1 for "covers in full".
  */
-static int full_run_end(const ArcRow* arc_row, int x, int limit)
+static inline ArcStretch half_plane_stretch(float base, float slope, float slope_inverse, float level)
 {
-    const bool left_of_hole =
-        arc_row->has_hole && arc_row->inner_plus >= 0.0f && (float)x + 0.5f - arc_row->center_x < 0.0f;
-    const float edge =
-        left_of_hole ? arc_row->center_x - arc_row->inner_plus : arc_row->center_x + arc_row->outer_minus;
-    const float guess = ceilf(edge - 0.5f);
-    int run_end = guess < (float)limit ? (guess > (float)(x + 1) ? (int)guess : x + 1) : limit;
-    while (run_end > x + 1 && !row_covers_fully(arc_row, run_end - 1))
-        run_end--;
-    while (run_end < limit && row_covers_fully(arc_row, run_end))
-        run_end++;
-    return run_end;
+    if (fabsf(slope) < ARC_LEVEL_SLOPE)
+    {
+        /* Level with the row: all of it or none, decided with room for what the slope still adds. */
+        const bool reached = (level > 0.0f) ? (base >= level + ARC_LEVEL_MARGIN) : (base > -ARC_LEVEL_MARGIN);
+        return reached ? (ArcStretch){-ARC_FAR, ARC_FAR} : (ArcStretch){ARC_FAR, -ARC_FAR};
+    }
+    /* By the slope's inverse, worked out once for the sector: a division per row is the dearer. What it
+     * moves a crossing by is far inside the pixel the stretches keep clear at each end. */
+    const float crossing = clamp_far((level - base) * slope_inverse);
+    return (slope > 0.0f) ? (ArcStretch){crossing, ARC_FAR} : (ArcStretch){-ARC_FAR, crossing};
+}
+
+/** @brief The offsets a stretch that runs off one side (or is all or nothing) leaves out. */
+static inline ArcStretch stretch_complement(ArcStretch stretch)
+{
+    if (stretch.low > stretch.high)
+        return (ArcStretch){-ARC_FAR, ARC_FAR};
+    if (stretch.low <= -ARC_FAR && stretch.high >= ARC_FAR)
+        return (ArcStretch){ARC_FAR, -ARC_FAR};
+    if (stretch.low <= -ARC_FAR)
+        return (ArcStretch){stretch.high, ARC_FAR};
+    return (ArcStretch){-ARC_FAR, stretch.low};
+}
+
+static inline ArcStretch stretch_intersect(ArcStretch first, ArcStretch second)
+{
+    return (ArcStretch){first.low > second.low ? first.low : second.low,
+                        first.high < second.high ? first.high : second.high};
+}
+
+/** @brief The kind of the stretch that starts at column @p x, and in @p end where it stops (at most @p limit). */
+static inline ArcRunKind row_run(const ArcRowRuns* runs, int x, int limit, int* end)
+{
+    int stop = limit;
+#define ARC_CUT(boundary)                                                                                              \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if ((boundary) > x && (boundary) < stop)                                                                       \
+            stop = (boundary);                                                                                         \
+    } while (0)
+    ArcRunKind kind = ARC_RUN_SOLID;
+    if (!runs->whole)
+    {
+        ARC_CUT(runs->outer0);
+        ARC_CUT(runs->outer1);
+        ARC_CUT(runs->inner0);
+        ARC_CUT(runs->inner1);
+        const bool outside = x < runs->outer0 || x >= runs->outer1;
+        const bool inside = x >= runs->inner0 && x < runs->inner1;
+        if (runs->unions)
+            kind = inside ? ARC_RUN_DEAD : (outside ? ARC_RUN_SOLID : ARC_RUN_PIXELS);
+        else
+            kind = outside ? ARC_RUN_DEAD : (inside ? ARC_RUN_SOLID : ARC_RUN_PIXELS);
+    }
+    if (kind == ARC_RUN_DEAD)
+    {
+        /* A round cap paints past its ray, so its own columns are worked out; the rest of the row stays empty. */
+        for (int guard_index = 0; guard_index < runs->guard_count; guard_index++)
+        {
+            ARC_CUT(runs->guard0[guard_index]);
+            ARC_CUT(runs->guard1[guard_index]);
+            if (x >= runs->guard0[guard_index] && x < runs->guard1[guard_index])
+                kind = ARC_RUN_PIXELS;
+        }
+    }
+    if (kind == ARC_RUN_SOLID)
+    {
+        /* Here the rays cover the stretch in full, so a pixel that still needs working out needs only the
+         * ring's edges. Not on a row no ray was worked out for, nor one a round cap reaches: a cap's
+         * coverage is taken against the sweep's. */
+        const ArcRunKind worked = (runs->whole || runs->guard_count > 0) ? ARC_RUN_PIXELS : ARC_RUN_RING;
+        if (!runs->solid_allowed)
+        {
+            kind = worked;
+        }
+        else
+        {
+            ARC_CUT(runs->solid0);
+            ARC_CUT(runs->solid1);
+            if (x < runs->solid0 || x >= runs->solid1)
+                kind = worked;
+        }
+    }
+#undef ARC_CUT
+    *end = stop;
+    return kind;
+}
+
+/** @brief What a sector's pixels are computed from: everything that is the same on every row. */
+typedef struct
+{
+    float center_x, center_y;
+    float outer_radius, inner_radius, thickness;
+    bool full_circle, wedge_intersects;
+    float start_cos, start_sin, end_cos, end_sin;
+    float mid_cos, mid_sin; /**< Unit vector down the middle of the sweep. */
+    bool has_caps;
+    float cap_radius, cap_reach, start_cap_x, start_cap_y, end_cap_x, end_cap_y;
+    int gap_count;
+    const float *gap_start_cos, *gap_start_sin, *gap_end_cos, *gap_end_sin;
+    bool conic, radial;
+    float gradient_start, gradient_span;
+    const uint32_t* ramp;
+    uint32_t solid;
+} ArcShape;
+
+/** @brief One pixel of a sector, premultiplied; 0 where the sector does not reach. */
+static inline uint32_t
+sector_pixel(const ArcShape* shape, const ArcRow* arc_row, float row_offset, int x, int y, bool sweep_full)
+{
+    const float column_offset = (float)x + 0.5f - shape->center_x;
+    const float abs_column_offset = fabsf(column_offset);
+    if (abs_column_offset > arc_row->outer_plus || abs_column_offset < arc_row->inner_minus)
+        return 0U;
+
+    /* Ring coverage: exact distance only on the two fringes. */
+    float distance = -1.0f;
+    float coverage = 1.0f;
+    if (abs_column_offset >= arc_row->outer_minus)
+    {
+        distance = sqrtf(column_offset * column_offset + row_offset * row_offset);
+        coverage = clamp01(shape->outer_radius + 0.5f - distance);
+    }
+    if (shape->inner_radius > 0.0f && abs_column_offset <= arc_row->inner_plus)
+    {
+        if (distance < 0.0f)
+            distance = sqrtf(column_offset * column_offset + row_offset * row_offset);
+        coverage *= clamp01(distance - shape->inner_radius + 0.5f);
+    }
+    if (coverage <= 0.0f)
+        return 0U;
+
+    /* Sweep: two half-planes through the centre; the cross products are signed distances. */
+    if (!shape->full_circle && !sweep_full)
+    {
+        const float start_side = clamp01(0.5f + (shape->start_cos * row_offset - shape->start_sin * column_offset));
+        const float end_side = clamp01(0.5f + (shape->end_sin * column_offset - shape->end_cos * row_offset));
+        float wedge_coverage = shape->wedge_intersects ? (start_side < end_side ? start_side : end_side)
+                                                       : (start_side > end_side ? start_side : end_side);
+        /* The two rays are lines through the centre, and where they nearly coincide a pixel across the
+         * centre from a thin sweep sits within the fringe of both: it would take a faint share of the
+         * sweep, and one across from a thin gap would lose a share. Which side of the centre a pixel is
+         * on settles both. */
+        const float along = shape->mid_cos * column_offset + shape->mid_sin * row_offset;
+        if (shape->wedge_intersects ? along < -ARC_ACROSS_CENTER : along > ARC_ACROSS_CENTER)
+            wedge_coverage = shape->wedge_intersects ? 0.0f : 1.0f;
+        float sweep_coverage = coverage * wedge_coverage;
+        if (shape->has_caps)
+        {
+            const float pixel_x = (float)x + 0.5f, pixel_y = (float)y + 0.5f;
+            if (fabsf(pixel_x - shape->start_cap_x) <= shape->cap_reach
+                && fabsf(pixel_y - shape->start_cap_y) <= shape->cap_reach)
+            {
+                const float cap_distance = sqrtf((pixel_x - shape->start_cap_x) * (pixel_x - shape->start_cap_x)
+                                                 + (pixel_y - shape->start_cap_y) * (pixel_y - shape->start_cap_y));
+                const float cap_coverage = clamp01(shape->cap_radius + 0.5f - cap_distance);
+                if (cap_coverage > sweep_coverage)
+                    sweep_coverage = cap_coverage;
+            }
+            if (fabsf(pixel_x - shape->end_cap_x) <= shape->cap_reach
+                && fabsf(pixel_y - shape->end_cap_y) <= shape->cap_reach)
+            {
+                const float cap_distance = sqrtf((pixel_x - shape->end_cap_x) * (pixel_x - shape->end_cap_x)
+                                                 + (pixel_y - shape->end_cap_y) * (pixel_y - shape->end_cap_y));
+                const float cap_coverage = clamp01(shape->cap_radius + 0.5f - cap_distance);
+                if (cap_coverage > sweep_coverage)
+                    sweep_coverage = cap_coverage;
+            }
+        }
+        coverage = sweep_coverage;
+        if (coverage <= 0.0f)
+            return 0U;
+    }
+
+    /* Segment gaps (each a thin wedge, always < 180°: intersection of its two half-planes). */
+    for (int gap_index = 0; gap_index < shape->gap_count; gap_index++)
+    {
+        const float start_side = clamp01(
+            0.5f + (shape->gap_start_cos[gap_index] * row_offset - shape->gap_start_sin[gap_index] * column_offset));
+        const float end_side = clamp01(
+            0.5f + (shape->gap_end_sin[gap_index] * column_offset - shape->gap_end_cos[gap_index] * row_offset));
+        const float gap_coverage = start_side < end_side ? start_side : end_side;
+        /* A gap is a thin sweep too: across the centre from it nothing is cut. The two rays' directions
+         * add up to twice the gap's middle, near enough. */
+        const float along = (shape->gap_start_cos[gap_index] + shape->gap_end_cos[gap_index]) * column_offset
+                            + (shape->gap_start_sin[gap_index] + shape->gap_end_sin[gap_index]) * row_offset;
+        if (gap_coverage > 0.0f && along >= -2.0f * ARC_ACROSS_CENTER)
+            coverage *= (1.0f - gap_coverage);
+    }
+    if (coverage <= 0.0f)
+        return 0U;
+
+    /* Paint. */
+    uint32_t premultiplied;
+    if (shape->conic)
+    {
+        float angle = er_fast_atan2(row_offset, column_offset) * ER_RAD2DEG - shape->gradient_start;
+        angle -= ARC_FULL_TURN_DEG * floorf(angle / ARC_FULL_TURN_DEG); /* [0, 360) past the ramp's start */
+        /* Outside the ramp (a round cap, the AA fringe of a boundary ray): pin to the nearer
+         * end instead of wrapping the last stop's colour onto the first cap. */
+        if (angle > shape->gradient_span)
+            angle = ((angle - shape->gradient_span) < (ARC_FULL_TURN_DEG - angle)) ? shape->gradient_span : 0.0f;
+        int ramp_index = (int)((angle / shape->gradient_span) * (float)ARC_GRADIENT_RAMP_SIZE);
+        if (ramp_index < 0)
+            ramp_index = 0;
+        else if (ramp_index >= ARC_GRADIENT_RAMP_SIZE)
+            ramp_index = ARC_GRADIENT_RAMP_SIZE - 1;
+        premultiplied = shape->ramp[ramp_index];
+    }
+    else if (shape->radial)
+    {
+        if (distance < 0.0f)
+            distance = sqrtf(column_offset * column_offset + row_offset * row_offset);
+        int ramp_index = (int)(((distance - shape->inner_radius) / shape->thickness) * (float)ARC_GRADIENT_RAMP_SIZE);
+        if (ramp_index < 0)
+            ramp_index = 0;
+        else if (ramp_index >= ARC_GRADIENT_RAMP_SIZE)
+            ramp_index = ARC_GRADIENT_RAMP_SIZE - 1;
+        premultiplied = shape->ramp[ramp_index];
+    }
+    else
+    {
+        premultiplied = shape->solid;
+    }
+    const uint32_t scaled = er_px_scale_premul(premultiplied, (uint32_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f));
+    return scaled;
+}
+
+/** @brief Sends a stretch of computed pixels to the sink or the backend. */
+static inline void emit_pixels(ERArcRowSink sink, int y, int x, const uint32_t* pixels, int count)
+{
+    if (sink)
+        sink(y, x, pixels, count);
+    else
+        er_blit_blend(pixels, (int)(sizeof(uint32_t) * (size_t)count), ER_ALPHA_OPAQUE, x, y, count, 1);
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -364,8 +654,6 @@ static void rasterize_sector(const ERArcSector* sector, ERArcRowSink sink)
     const float start_cos = cosf(start_rad), start_sin = sinf(start_rad), end_cos = cosf(end_rad),
                 end_sin = sinf(end_rad);
     const bool wedge_intersects = (sweep <= ARC_HALF_TURN_DEG);
-    /* Unit vector down the middle of the sweep. */
-    const float mid_cos = cosf((start_rad + end_rad) * 0.5f), mid_sin = sinf((start_rad + end_rad) * 0.5f);
 
     /* Round caps: discs of radius cap_radius centred on the mid-radius at each boundary ray. */
     const bool has_caps = (!full_circle && sector->cap == ER_ARC_CAP_ROUND && thickness > 0.0f);
@@ -440,9 +728,55 @@ static void rasterize_sector(const ERArcSector* sector, ERArcRowSink sink)
                 : NULL;
     }
 
-    /* A plain opaque ring or disc: its fully covered runs are one colour, with nothing to blend. */
-    const bool fills_runs =
-        !conic && !radial && full_circle && gap_count == 0 && (sector->color >> 24) == ER_ALPHA_OPAQUE;
+    const ArcShape shape = {
+        .center_x = sector->center_x,
+        .center_y = sector->center_y,
+        .outer_radius = outer_radius,
+        .inner_radius = inner_radius,
+        .thickness = thickness,
+        .full_circle = full_circle,
+        .wedge_intersects = wedge_intersects,
+        .mid_cos = cosf((start_rad + end_rad) * 0.5f),
+        .mid_sin = sinf((start_rad + end_rad) * 0.5f),
+        .start_cos = start_cos,
+        .start_sin = start_sin,
+        .end_cos = end_cos,
+        .end_sin = end_sin,
+        .has_caps = has_caps,
+        .cap_radius = cap_radius,
+        .cap_reach = cap_reach,
+        .start_cap_x = start_cap_x,
+        .start_cap_y = start_cap_y,
+        .end_cap_x = end_cap_x,
+        .end_cap_y = end_cap_y,
+        .gap_count = gap_count,
+        .gap_start_cos = gap_start_cos,
+        .gap_start_sin = gap_start_sin,
+        .gap_end_cos = gap_end_cos,
+        .gap_end_sin = gap_end_sin,
+        .conic = conic,
+        .radial = radial,
+        .gradient_start = gradient_start,
+        .gradient_span = gradient_span,
+        .ramp = ramp,
+        .solid = solid,
+    };
+
+    /* One plain colour with no gaps: a pixel covered in full is that colour, with no coverage to work out. */
+    const bool plain = !conic && !radial && gap_count == 0;
+    const uint32_t solid_full = er_px_scale_premul(solid, ER_CHANNEL_MAX);
+    /* Opaque as well: a long enough stretch of them is one fill, with nothing to blend. */
+    const bool fills_runs = plain && (sector->color >> 24) == ER_ALPHA_OPAQUE;
+    /* The rays' stretches come from float geometry, exact to well under the pixel of margin they keep. */
+    const bool analytic = !full_circle && outer_radius < ARC_RUNS_MAX_EXTENT
+                          && fabsf(sector->center_x) < ARC_RUNS_MAX_EXTENT
+                          && fabsf(sector->center_y) < ARC_RUNS_MAX_EXTENT;
+    /* Offset from the centre to column: offset = x + 0.5 - center_x. */
+    const float column_shift = sector->center_x - 0.5f;
+    /* The rays' slopes along a row are the same on every row. */
+    const float start_slope_inverse = (fabsf(start_sin) < ARC_LEVEL_SLOPE) ? 0.0f : 1.0f / -start_sin;
+    const float end_slope_inverse = (fabsf(end_sin) < ARC_LEVEL_SLOPE) ? 0.0f : 1.0f / end_sin;
+    const float clip_first = (float)(sector->clip_x0 - 1), clip_end = (float)sector->clip_x1;
 
     for (int y = y_start; y < y_end; y++)
     {
@@ -455,12 +789,81 @@ static void rasterize_sector(const ERArcSector* sector, ERArcRowSink sink)
         const float chord_inner_plus = radius_used[2] ? half_chord(entries[2], inner_plus_half, row_offset) : -1.0f;
         const float chord_inner_minus = radius_used[3] ? half_chord(entries[3], inner_minus_half, row_offset) : -1.0f;
 
+        /* A row with no column in the clip is left before its rays are worked out: the chord ends before
+         * the clip or starts after it, or the clip lies in the hole. These are the tests the column loop
+         * below ends on, so no row that draws is passed over. An arc repainted where a neighbour moved
+         * has most of its rows here. */
+        if (sector->center_x + chord_outer_plus - 0.5f <= clip_first
+            || sector->center_x - chord_outer_plus - 0.5f >= clip_end
+            || (chord_inner_minus > 0.0f && sector->center_x - chord_inner_minus - 0.5f <= clip_first
+                && sector->center_x + chord_inner_minus - 0.5f >= clip_end))
+            continue;
+
         const ArcRow arc_row = {sector->center_x,
                                 chord_outer_plus,
                                 chord_outer_minus,
                                 chord_inner_plus,
                                 chord_inner_minus,
                                 inner_radius > 0.0f};
+
+        /* What the two rays leave empty and cover in full on this row. */
+        ArcRowRuns runs;
+        memset(&runs, 0, sizeof(runs));
+        runs.whole = true;
+        runs.solid_allowed = plain;
+        if (analytic)
+        {
+            const float start_base = 0.5f + start_cos * row_offset, start_slope = -start_sin;
+            const float end_base = 0.5f - end_cos * row_offset, end_slope = end_sin;
+            ArcStretch any_start = half_plane_stretch(start_base, start_slope, start_slope_inverse, 0.0f);
+            ArcStretch any_end = half_plane_stretch(end_base, end_slope, end_slope_inverse, 0.0f);
+            ArcStretch full_start = half_plane_stretch(start_base, start_slope, start_slope_inverse, 1.0f);
+            ArcStretch full_end = half_plane_stretch(end_base, end_slope, end_slope_inverse, 1.0f);
+            runs.whole = false;
+            runs.unions = !wedge_intersects;
+            if (wedge_intersects)
+            {
+                const ArcStretch any = stretch_intersect(any_start, any_end);
+                const ArcStretch full = stretch_intersect(full_start, full_end);
+                runs.outer0 = arc_floor(clamp_far(any.low + column_shift)) - 1;
+                runs.outer1 = arc_ceil(clamp_far(any.high + column_shift)) + 2;
+                runs.inner0 = arc_ceil(clamp_far(full.low + column_shift)) + 1;
+                runs.inner1 = arc_floor(clamp_far(full.high + column_shift));
+            }
+            else
+            {
+                const ArcStretch none = stretch_intersect(stretch_complement(any_start), stretch_complement(any_end));
+                const ArcStretch partial =
+                    stretch_intersect(stretch_complement(full_start), stretch_complement(full_end));
+                runs.outer0 = arc_floor(clamp_far(partial.low + column_shift)) - 1;
+                runs.outer1 = arc_ceil(clamp_far(partial.high + column_shift)) + 2;
+                runs.inner0 = arc_ceil(clamp_far(none.low + column_shift)) + 1;
+                runs.inner1 = arc_floor(clamp_far(none.high + column_shift));
+            }
+            /* A round cap paints past its ray: on the rows it reaches, its columns are not taken as empty.
+             * A pixel takes a cap's coverage within cap_reach of the cap's centre, and the columns kept
+             * here are that and a pixel more each side. */
+            if (has_caps)
+            {
+                const float pixel_y = (float)y + 0.5f;
+                if (fabsf(pixel_y - start_cap_y) <= cap_reach + 1.0f)
+                {
+                    runs.guard0[runs.guard_count] = arc_floor(start_cap_x - cap_reach - 0.5f) - 1;
+                    runs.guard1[runs.guard_count] = arc_ceil(start_cap_x + cap_reach - 0.5f) + 2;
+                    runs.guard_count++;
+                }
+                if (fabsf(pixel_y - end_cap_y) <= cap_reach + 1.0f)
+                {
+                    runs.guard0[runs.guard_count] = arc_floor(end_cap_x - cap_reach - 0.5f) - 1;
+                    runs.guard1[runs.guard_count] = arc_ceil(end_cap_x + cap_reach - 0.5f) + 2;
+                    runs.guard_count++;
+                }
+            }
+        }
+        else if (!full_circle)
+        {
+            runs.solid_allowed = false; /* geometry too large for the stretches: every pixel is worked out */
+        }
 
         /* Column intervals (pixel-centre x): the whole chord, or the two sides of the hole. */
         float interval_start0, interval_end0, interval_start1, interval_end1;
@@ -489,171 +892,84 @@ static void rasterize_sector(const ERArcSector* sector, ERArcRowSink sink)
             const float first_center = interval_start - 0.5f, last_center = interval_end - 0.5f;
             const int column_start =
                 first_center > (float)sector->clip_x0
-                    ? (first_center < (float)sector->clip_x1 ? (int)floorf(first_center) : sector->clip_x1)
+                    ? (first_center < (float)sector->clip_x1 ? arc_floor(first_center) : sector->clip_x1)
                     : sector->clip_x0;
             const int column_end = /* exclusive */
                 last_center < (float)(sector->clip_x1 - 1)
-                    ? (last_center > (float)(sector->clip_x0 - 1) ? (int)ceilf(last_center) + 1 : sector->clip_x0)
+                    ? (last_center > (float)(sector->clip_x0 - 1) ? arc_ceil(last_center) + 1 : sector->clip_x0)
                     : sector->clip_x1;
-            int chunk_start = column_start;
-            while (chunk_start < column_end)
+
+            if (column_start >= column_end)
+                continue; /* this side of the ring is outside the clip */
+
+            /* Where the ring covers this interval in full: between the fringes, a pixel short at both ends. */
+            runs.solid0 = runs.solid1 = 0;
+            if (chord_outer_minus >= 0.0f && outer_radius < ARC_RUNS_MAX_EXTENT
+                && fabsf(sector->center_x) < ARC_RUNS_MAX_EXTENT)
             {
-                int chunk_end = chunk_start + ARC_ROW_CHUNK;
-                if (chunk_end > column_end)
-                    chunk_end = column_end;
-                bool painted_any = false;
-                int fill_end = chunk_start; /* past the last fully covered run found */
-                int x;
-                for (x = chunk_start; x < chunk_end; x++)
+                float solid_low = -chord_outer_minus, solid_high = chord_outer_minus;
+                bool has_solid = true;
+                if (interval_count == 2)
                 {
-                    if (fills_runs && x >= fill_end && row_covers_fully(&arc_row, x))
-                    {
-                        fill_end = full_run_end(&arc_row, x, column_end);
-                        if (fill_end - x >= ARC_ROW_FILL_MIN)
-                            break;
-                    }
-                    const float column_offset = (float)x + 0.5f - sector->center_x;
-                    const float abs_column_offset = fabsf(column_offset);
-                    uint32_t* out = &row[x - chunk_start];
-                    *out = 0U;
-                    if (abs_column_offset > chord_outer_plus || abs_column_offset < chord_inner_minus)
-                        continue;
-
-                    /* Ring coverage: exact distance only on the two fringes. */
-                    float distance = -1.0f;
-                    float coverage = 1.0f;
-                    if (abs_column_offset >= chord_outer_minus)
-                    {
-                        distance = sqrtf(column_offset * column_offset + row_offset * row_offset);
-                        coverage = clamp01(outer_radius + 0.5f - distance);
-                    }
-                    if (inner_radius > 0.0f && abs_column_offset <= chord_inner_plus)
-                    {
-                        if (distance < 0.0f)
-                            distance = sqrtf(column_offset * column_offset + row_offset * row_offset);
-                        coverage *= clamp01(distance - inner_radius + 0.5f);
-                    }
-                    if (coverage <= 0.0f)
-                        continue;
-
-                    /* Sweep: two half-planes through the centre; the cross products are signed distances. */
-                    if (!full_circle)
-                    {
-                        const float start_side = clamp01(0.5f + (start_cos * row_offset - start_sin * column_offset));
-                        const float end_side = clamp01(0.5f + (end_sin * column_offset - end_cos * row_offset));
-                        float wedge_coverage = wedge_intersects ? (start_side < end_side ? start_side : end_side)
-                                                                : (start_side > end_side ? start_side : end_side);
-                        /* The two rays are lines through the centre, and where they nearly coincide a pixel across
-                         * the centre from a thin sweep sits within the fringe of both: it would take a faint share
-                         * of the sweep, and one across from a thin opening would lose a share. Which side of the
-                         * centre a pixel is on settles both. */
-                        const float along = mid_cos * column_offset + mid_sin * row_offset;
-                        if (wedge_intersects ? along < -ARC_ACROSS_CENTER : along > ARC_ACROSS_CENTER)
-                            wedge_coverage = wedge_intersects ? 0.0f : 1.0f;
-                        float sweep_coverage = coverage * wedge_coverage;
-                        if (has_caps)
-                        {
-                            const float pixel_x = (float)x + 0.5f, pixel_y = (float)y + 0.5f;
-                            if (fabsf(pixel_x - start_cap_x) <= cap_reach && fabsf(pixel_y - start_cap_y) <= cap_reach)
-                            {
-                                const float cap_distance = sqrtf((pixel_x - start_cap_x) * (pixel_x - start_cap_x)
-                                                                 + (pixel_y - start_cap_y) * (pixel_y - start_cap_y));
-                                const float cap_coverage = clamp01(cap_radius + 0.5f - cap_distance);
-                                if (cap_coverage > sweep_coverage)
-                                    sweep_coverage = cap_coverage;
-                            }
-                            if (fabsf(pixel_x - end_cap_x) <= cap_reach && fabsf(pixel_y - end_cap_y) <= cap_reach)
-                            {
-                                const float cap_distance = sqrtf((pixel_x - end_cap_x) * (pixel_x - end_cap_x)
-                                                                 + (pixel_y - end_cap_y) * (pixel_y - end_cap_y));
-                                const float cap_coverage = clamp01(cap_radius + 0.5f - cap_distance);
-                                if (cap_coverage > sweep_coverage)
-                                    sweep_coverage = cap_coverage;
-                            }
-                        }
-                        coverage = sweep_coverage;
-                        if (coverage <= 0.0f)
-                            continue;
-                    }
-
-                    /* Segment gaps (each a thin wedge, always < 180°: intersection of its two half-planes). */
-                    for (int gap_index = 0; gap_index < gap_count; gap_index++)
-                    {
-                        const float start_side = clamp01(
-                            0.5f + (gap_start_cos[gap_index] * row_offset - gap_start_sin[gap_index] * column_offset));
-                        const float end_side = clamp01(
-                            0.5f + (gap_end_sin[gap_index] * column_offset - gap_end_cos[gap_index] * row_offset));
-                        const float gap_coverage = start_side < end_side ? start_side : end_side;
-                        /* A gap is a thin sweep too: across the centre from it nothing is cut. The two rays'
-                         * directions add up to twice the gap's middle, near enough. */
-                        const float along =
-                            (gap_start_cos[gap_index] + gap_end_cos[gap_index]) * column_offset
-                            + (gap_start_sin[gap_index] + gap_end_sin[gap_index]) * row_offset;
-                        if (gap_coverage > 0.0f && along >= -2.0f * ARC_ACROSS_CENTER)
-                            coverage *= (1.0f - gap_coverage);
-                    }
-                    if (coverage <= 0.0f)
-                        continue;
-
-                    /* Paint. */
-                    uint32_t premultiplied;
-                    if (conic)
-                    {
-                        float angle = er_fast_atan2(row_offset, column_offset) * ER_RAD2DEG - gradient_start;
-                        angle -=
-                            ARC_FULL_TURN_DEG * floorf(angle / ARC_FULL_TURN_DEG); /* [0, 360) past the ramp's start */
-                        /* Outside the ramp (a round cap, the AA fringe of a boundary ray): pin to the nearer
-                         * end instead of wrapping the last stop's colour onto the first cap. */
-                        if (angle > gradient_span)
-                            angle = ((angle - gradient_span) < (ARC_FULL_TURN_DEG - angle)) ? gradient_span : 0.0f;
-                        int ramp_index = (int)((angle / gradient_span) * (float)ARC_GRADIENT_RAMP_SIZE);
-                        if (ramp_index < 0)
-                            ramp_index = 0;
-                        else if (ramp_index >= ARC_GRADIENT_RAMP_SIZE)
-                            ramp_index = ARC_GRADIENT_RAMP_SIZE - 1;
-                        premultiplied = ramp[ramp_index];
-                    }
-                    else if (radial)
-                    {
-                        if (distance < 0.0f)
-                            distance = sqrtf(column_offset * column_offset + row_offset * row_offset);
-                        int ramp_index = (int)(((distance - inner_radius) / thickness) * (float)ARC_GRADIENT_RAMP_SIZE);
-                        if (ramp_index < 0)
-                            ramp_index = 0;
-                        else if (ramp_index >= ARC_GRADIENT_RAMP_SIZE)
-                            ramp_index = ARC_GRADIENT_RAMP_SIZE - 1;
-                        premultiplied = ramp[ramp_index];
-                    }
+                    if (interval_index == 0)
+                        solid_high = -chord_inner_plus;
                     else
-                    {
-                        premultiplied = solid;
-                    }
-                    *out = er_px_scale_premul(premultiplied, (uint32_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f));
-                    painted_any = true;
+                        solid_low = chord_inner_plus;
                 }
-                if (painted_any && sink)
-                    sink(y, chunk_start, row, x - chunk_start);
-                else if (painted_any)
-                    er_blit_blend(row,
-                                  (int)(sizeof(uint32_t) * (size_t)(x - chunk_start)),
-                                  ER_ALPHA_OPAQUE,
-                                  chunk_start,
-                                  y,
-                                  x - chunk_start,
-                                  1);
-                if (x < chunk_end)
+                else if (inner_radius > 0.0f && chord_inner_plus >= 0.0f)
                 {
-                    if (sink)
-                        sink(y, x, NULL, fill_end - x);
-                    else
-                        er_blit_fill(sector->color, x, y, fill_end - x, 1);
-                    chunk_start = fill_end;
+                    has_solid = false; /* the row grazes the hole: its fringe sits mid-interval */
                 }
-                else
+                if (has_solid)
                 {
-                    chunk_start = chunk_end;
+                    runs.solid0 = arc_ceil(solid_low + column_shift) + 1;
+                    runs.solid1 = arc_floor(solid_high + column_shift);
                 }
             }
+
+            int x = column_start;
+            int chunk_start = x;
+            int chunk_length = 0;
+            bool painted_any = false;
+            while (x < column_end)
+            {
+                int run_end;
+                const ArcRunKind kind = row_run(&runs, x, column_end, &run_end);
+                const bool filled = (kind == ARC_RUN_SOLID && fills_runs && run_end - x >= ARC_ROW_FILL_MIN);
+                if (kind == ARC_RUN_DEAD || filled)
+                {
+                    if (painted_any)
+                        emit_pixels(sink, y, chunk_start, row, chunk_length);
+                    if (filled && sink)
+                        sink(y, x, NULL, run_end - x);
+                    else if (filled)
+                        er_blit_fill(sector->color, x, y, run_end - x, 1);
+                    x = run_end;
+                    chunk_start = x;
+                    chunk_length = 0;
+                    painted_any = false;
+                    continue;
+                }
+                for (; x < run_end; x++)
+                {
+                    if (chunk_length == ARC_ROW_CHUNK)
+                    {
+                        if (painted_any)
+                            emit_pixels(sink, y, chunk_start, row, chunk_length);
+                        chunk_start = x;
+                        chunk_length = 0;
+                        painted_any = false;
+                    }
+                    const uint32_t pixel = (kind == ARC_RUN_SOLID)
+                                               ? solid_full
+                                               : sector_pixel(&shape, &arc_row, row_offset, x, y, kind == ARC_RUN_RING);
+                    row[chunk_length++] = pixel;
+                    if (pixel != 0U)
+                        painted_any = true;
+                }
+            }
+            if (painted_any)
+                emit_pixels(sink, y, chunk_start, row, chunk_length);
         }
     }
 }
