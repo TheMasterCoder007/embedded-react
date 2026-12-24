@@ -78,6 +78,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A `Dial` with a very thin indicator or segment gap no longer leaves a faint line on the opposite side of the ring.
 - A `Dial` with `trackColor="transparent"` draws no track. In C, `arc_track_color` with no alpha means none, and
   `er_props_default()` sets the default grey.
+- A `ScrollView` or `FlatList` keeps its fling when the release is reported a frame after the last move.
+- A `ScrollView` or `FlatList` no longer slides on under a finger that stops moving but stays down.
+- A touch on a coasting `ScrollView` or `FlatList` stops it, without pressing what is under the finger.
 
 ## [0.31.0] - 2026-12-21
 ### Changed

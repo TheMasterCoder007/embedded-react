@@ -4036,6 +4036,58 @@ static ERNode* create_gesture_target(ERNode* root, EventCounts* counts, TouchGes
 }
 
 /**
+ * @brief Checks a touch that stops coasting content turns no dial and starts no app gesture under it.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on failure.
+ */
+static int test_catching_touch_is_the_scrollers(void)
+{
+    ERNode* root = create_root();
+    ERNode* scroll_view = er_node_create(ER_NODE_SCROLL_VIEW);
+    ERProps scroll_view_props = props_default();
+    scroll_view_props.position = ER_POSITION_ABSOLUTE;
+    scroll_view_props.left = 0;
+    scroll_view_props.top = 0;
+    scroll_view_props.width = 140;
+    scroll_view_props.height = 140;
+    er_node_set_props(scroll_view, &scroll_view_props);
+
+    ResponderRecord content_record = {0};
+    ERNode* content = er_node_create(ER_NODE_VIEW);
+    ERProps content_props = props_default();
+    content_props.width = 140;
+    content_props.height = 400;
+    er_node_set_props(content, &content_props);
+    er_responder_query_set(content, ER_QUERY_START_SHOULD_SET, query_should_claim, &content_record);
+
+    er_tree_append_child(root, scroll_view);
+    er_tree_append_child(scroll_view, content);
+    DialRecord dial = {0};
+    mount_dial(content, &dial);
+    er_commit();
+
+    er_touch(0, ER_TOUCH_DOWN, 130, 135);
+    er_tick(16U);
+    touch_move(130, 125);
+    er_touch(0, ER_TOUCH_UP, 130, 125);
+
+    /* The top of the dial's ring, with the content scrolled by 10. */
+    content_record.query_count = 0;
+    er_touch(0, ER_TOUCH_DOWN, 70, 18);
+    er_touch(0, ER_TOUCH_UP, 70, 18);
+    if (dial.value_changes != 0 || dial.record.grant_count != 0)
+        return fail("the touch that stopped the content turned the dial");
+    if (content_record.query_count != 0)
+        return fail("the touch that stopped the content was offered to an app gesture");
+
+    er_touch(0, ER_TOUCH_DOWN, 70, 18);
+    er_touch(0, ER_TOUCH_UP, 70, 18);
+    if (dial.value_changes == 0 || content_record.query_count == 0)
+        return fail("a touch on content at rest must reach the dial and the app gesture");
+    return EXIT_SUCCESS;
+}
+
+/**
  * @brief Checks a raw touch-move carries travel from touch-down and the speed it was travelling at.
  *
  * This is what lets a plain onTouchMove/onTouchEnd recognise a flick without an app re-deriving any of
@@ -4197,6 +4249,8 @@ int main(void)
     if (test_long_press_without_handler() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (test_raw_touch_bubbling() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (test_catching_touch_is_the_scrollers() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (test_touch_move_carries_travel_and_velocity() != EXIT_SUCCESS)
         return EXIT_FAILURE;

@@ -32,10 +32,12 @@
 #define ER_SCROLL_FRICTION 0.002f      /**< Velocity decay per millisecond (≈ React Native deceleration:0.998/frame). */
 #define ER_SCROLL_VELOCITY_STOP 0.001f /**< Velocity magnitude below which momentum scrolling stops. */
 #define ER_SCROLL_VELOCITY_WINDOW_MS                                                                                   \
-    200U                              /**< Maximum age in ms of the last recorded move used for velocity estimation. */
-#define ER_SCROLL_SETTLE_MS 300U      /**< Time a snap or an animated scroll takes to ease to its target. */
-#define ER_SCROLL_FLICK_VELOCITY 0.3f /**< Release speed in px/ms above which a snapping drag is a flick. */
-#define ER_SCROLL_MAX_SETTLES 4U      /**< ScrollViews that ease at once; one more jumps to its target. */
+    200U                               /**< Maximum age in ms of the last recorded move used for velocity estimation. */
+#define ER_SCROLL_RELEASE_REST_MS 100U /**< A finger still for longer than this before it lifts leaves no fling. */
+#define ER_SCROLL_CATCH_VELOCITY 0.05f /**< Coasting speed in px/ms above which a touch only stops the content. */
+#define ER_SCROLL_SETTLE_MS 300U       /**< Time a snap or an animated scroll takes to ease to its target. */
+#define ER_SCROLL_FLICK_VELOCITY 0.3f  /**< Release speed in px/ms above which a snapping drag is a flick. */
+#define ER_SCROLL_MAX_SETTLES 4U       /**< ScrollViews that ease at once; one more jumps to its target. */
 #define ER_ARC_HIT_GATE_MARGIN                                                                                         \
     16 /**< Pixels past an Arc's box and knob reach that still enter its precise hit test.                             \
         */
@@ -913,6 +915,71 @@ static bool scroll_view_snaps(const ERNode* scroll_view)
 }
 
 /**
+ * @brief Finds the touch dragging a ScrollView.
+ *
+ * @param[in] scroll_view  ScrollView to look up.
+ *
+ * @return Its touch slot, or NULL when no finger drags it.
+ */
+static const ERTouchState* scroll_view_drag(const ERNode* scroll_view)
+{
+    for (int finger_index = 0; finger_index < ER_MAX_TOUCHES; finger_index++)
+    {
+        const ERTouchState* touch = &s_touches[finger_index];
+        if (touch->active && er_node_deref(touch->responder) == scroll_view)
+            return touch;
+    }
+    return NULL;
+}
+
+/**
+ * @brief Gets the speed a ScrollView's content is coasting at.
+ *
+ * An axis with nowhere left to go in its direction does not count.
+ *
+ * @param[in] scroll_view  ScrollView to measure.
+ *
+ * @return Speed of the faster axis in px/ms.
+ */
+static float coasting_speed(const ERNode* scroll_view)
+{
+    ERScrollOffset offset;
+    er_scroll_view_get_offset(scroll_view, &offset);
+    const float velocity_x = scroll_view->scroll_velocity_x;
+    const float velocity_y = scroll_view->scroll_velocity_y;
+    const bool can_move_x = velocity_x < 0.0f ? offset.x > 0.0f : offset.x < offset.max_x;
+    const bool can_move_y = velocity_y < 0.0f ? offset.y > 0.0f : offset.y < offset.max_y;
+    return fmaxf(can_move_x ? fabsf(velocity_x) : 0.0f, can_move_y ? fabsf(velocity_y) : 0.0f);
+}
+
+/**
+ * @brief Stops the coasting content under a new touch.
+ *
+ * Content another finger is dragging is left alone.
+ *
+ * @param[in] node  Node the finger landed on.
+ *
+ * @return The ScrollView that takes the touch, or NULL when none was coasting fast enough to see.
+ */
+static ERNode* catch_coasting_scroll_view(ERNode* node)
+{
+    ERNode* caught = NULL;
+    for (ERNode* scroll_view = find_scroll_view_ancestor(node); scroll_view;
+         scroll_view = find_scroll_view_ancestor(er_get_node(scroll_view->parent_tag)))
+    {
+        if (scroll_view_drag(scroll_view))
+            continue;
+
+        const float speed = coasting_speed(scroll_view);
+        scroll_view->scroll_velocity_x = 0.0f;
+        scroll_view->scroll_velocity_y = 0.0f;
+        if (!caught && speed >= ER_SCROLL_CATCH_VELOCITY)
+            caught = scroll_view;
+    }
+    return caught;
+}
+
+/**
  * @brief Stops the ease a ScrollView is running and leaves the content where it is.
  *
  * @param[in,out] scroll_view  ScrollView to stop.
@@ -1437,7 +1504,18 @@ void er_input_tick(uint32_t delta_ms)
         if (!scroll_view || (scroll_view->type != ER_NODE_SCROLL_VIEW && scroll_view->type != ER_NODE_FLAT_LIST))
             continue;
 
-        if (scroll_view->scroll_velocity_x != 0.0f || scroll_view->scroll_velocity_y != 0.0f)
+        const bool moving = scroll_view->scroll_velocity_x != 0.0f || scroll_view->scroll_velocity_y != 0.0f;
+        const ERTouchState* drag = moving ? scroll_view_drag(scroll_view) : NULL;
+        if (drag)
+        {
+            /* Content under a finger does not coast, and a finger that rests leaves no fling. */
+            if (er_now_ms() - drag->previous_move_time_ms > ER_SCROLL_RELEASE_REST_MS)
+            {
+                scroll_view->scroll_velocity_x = 0.0f;
+                scroll_view->scroll_velocity_y = 0.0f;
+            }
+        }
+        else if (moving)
         {
             scroll_view->scroll_velocity_x *= factor;
             scroll_view->scroll_velocity_y *= factor;
@@ -1586,7 +1664,11 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
             cancel_touch(touch, finger_id, x, y, chain);
 
             ERNode* hit = hit_test(x, y);
-            ERNode* press_target = nearest_press_target(hit);
+            /* A touch that stops coasting content is the ScrollView's, and presses nothing. */
+            ERNode* caught = catch_coasting_scroll_view(hit);
+            const bool catches = caught != NULL;
+            const ERNodeRef caught_ref = er_node_ref(caught);
+            ERNode* press_target = catches ? NULL : nearest_press_target(hit);
 
             touch->active = hit != NULL;
             if (press_target)
@@ -1626,7 +1708,10 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
              * under the finger never presses, so it must not be handed a press-in to take back. A claim
              * won by bubbling is the deepest node that wanted the gesture, and leaves the press alone:
              * that is how a Pressable inside a claiming container still reports its own taps. */
-            if (hit)
+            caught = er_node_deref(caught_ref);
+            if (caught)
+                grant_responder(touch, caught, &gesture);
+            else if (hit)
             {
                 ERClaimPhase claim_phase = ER_CLAIM_NONE;
                 ERNode* claimant = negotiate_responder(
@@ -1671,7 +1756,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 
             /* The grant and the press-in are app code too: a node unmounted by either starts no drag. */
             hit = er_node_deref(touch->touch_target);
-            if (hit)
+            if (hit && !catches)
             {
                 /* Built-in Arc drag-to-set: an adjustable Arc under the finger takes the gesture natively —
                  * over a JS claimant and ahead of any ScrollView's auto-scroll — and jumps to the touched
@@ -1942,10 +2027,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                 dispatch_to_node_data(responder, ER_EVENT_RESPONDER_RELEASE, &gesture);
                 responder = er_node_deref(touch->responder);
 
-                /* Final velocity update for ScrollView responders: if real time elapsed
-                 * between the last MOVE and this UP (finger held still before release),
-                 * re-sample to capture deceleration.  Velocity was already set during the
-                 * last MOVE and is kept unchanged when elapsed == 0. */
+                /* The last move set the content's speed; the release may update it. */
                 if (responder && (responder->type == ER_NODE_SCROLL_VIEW || responder->type == ER_NODE_FLAT_LIST))
                 {
                     const uint32_t now_ms = er_now_ms();
@@ -1970,7 +2052,17 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                     }
                     else
                     {
-                        if (elapsed > 0U && elapsed <= ER_SCROLL_VELOCITY_WINDOW_MS)
+                        /* A release at a new point measures the speed again. One at the same point keeps
+                         * the drag's speed, unless the finger rested there first. */
+                        const bool moved = x != touch->previous_move_x || y != touch->previous_move_y;
+                        const uint32_t fling_window_ms =
+                            moved ? ER_SCROLL_VELOCITY_WINDOW_MS : ER_SCROLL_RELEASE_REST_MS;
+                        if (elapsed > fling_window_ms)
+                        {
+                            responder->scroll_velocity_x = 0.0f;
+                            responder->scroll_velocity_y = 0.0f;
+                        }
+                        else if (elapsed > 0U && moved)
                         {
                             responder->scroll_velocity_x = -(float)(x - touch->previous_move_x) / (float)elapsed;
                             responder->scroll_velocity_y = -(float)(y - touch->previous_move_y) / (float)elapsed;
