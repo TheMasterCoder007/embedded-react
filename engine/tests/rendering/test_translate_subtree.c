@@ -354,6 +354,56 @@ static int check_inner_move_under_translate(void)
     return EXIT_SUCCESS;
 }
 
+/* A node out of view is given a translate that brings its child into view. No layout runs, so the walk
+ * must not go by the bounds the subtree had before the translate. */
+static int check_translate_brings_child_into_view(void)
+{
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = SCREEN;
+    root_props.height = SCREEN;
+    root_props.background_color = 0xFFFFFFFFU;
+    er_node_set_props(root, &root_props);
+
+    ERNode* parent = er_node_create(ER_NODE_VIEW);
+    ERProps parent_props = props_default();
+    parent_props.position = ER_POSITION_ABSOLUTE;
+    parent_props.left = -300;
+    parent_props.top = -300;
+    parent_props.width = 60;
+    parent_props.height = 60;
+    parent_props.background_color = 0xFF000000U | BLUE;
+    er_node_set_props(parent, &parent_props);
+
+    ERNode* child = er_node_create(ER_NODE_VIEW);
+    ERProps child_props = props_default();
+    child_props.position = ER_POSITION_ABSOLUTE;
+    child_props.left = 100;
+    child_props.top = 100;
+    child_props.width = 80;
+    child_props.height = 80;
+    child_props.background_color = 0xFF000000U | GREEN;
+    er_node_set_props(child, &child_props);
+
+    er_tree_append_child(parent, child);
+    er_tree_append_child(root, parent);
+    er_tree_set_root(root);
+    settle();
+    if (px_at(40, 40) != WHITE)
+        return fail("the child is in view before the translate", 0);
+
+    parent_props.transform_translate_x = 220.0f;
+    parent_props.transform_translate_y = 220.0f;
+    er_node_set_props(parent, &parent_props);
+    er_commit();
+
+    if (px_at(40, 40) != GREEN)
+        return fail("the child was not painted where its parent's translate put it", 0);
+    if (!matches_full_repaint())
+        return fail("the translate into view differs from a full repaint", 0);
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     static const ERBackend k_backend = {.fill_rect = fb_fill, .blend_rect = fb_blend};
@@ -373,6 +423,7 @@ int main(void)
         check_translucent_lift,
         check_nested_translate,
         check_inner_move_under_translate,
+        check_translate_brings_child_into_view,
     };
     for (size_t case_index = 0; case_index < sizeof(cases) / sizeof(cases[0]); case_index++)
     {
