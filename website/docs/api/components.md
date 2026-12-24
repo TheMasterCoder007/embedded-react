@@ -60,6 +60,10 @@ Children may be a string, an interpolation (`Hi {name}`), or nested `<Text>` run
 style, which become inline spans on one engine node (up to 4 spans). Text draws with the built-in
 font unless a baked `fontFamily` is set; see [Assets](../concepts/assets.md) for sizes and glyphs.
 
+Lines break at spaces and between Chinese, Japanese and Korean characters. A line does not start with closing
+punctuation such as `。` `、` `）`, or end with an opening bracket. A run with neither kind of break point breaks at
+the character that overflows.
+
 Text is drawn left to right, one glyph per character. Right-to-left scripts, scripts that need shaping
 (Arabic, the Indic scripts), kerning, ligatures and `textAlign: 'justify'` are not supported; the
 [roadmap](/roadmap) lists them as non-goals.

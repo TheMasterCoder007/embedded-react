@@ -83,6 +83,26 @@
 #define LINE_THROUGH_NUMERATOR 2
 #define LINE_THROUGH_DENOMINATOR 3
 
+/* Blocks whose characters take a line break on either side: CJK radicals through Yi (kana, bopomofo and the
+ * unified ideographs sit between them), hangul syllables, compatibility ideographs and forms, and the
+ * fullwidth and halfwidth forms. */
+#define CJK_BLOCKS_FIRST 0x2E80U
+#define CJK_BLOCKS_LAST 0xA4CFU
+#define HANGUL_SYLLABLES_FIRST 0xAC00U
+#define HANGUL_SYLLABLES_LAST 0xD7A3U
+#define CJK_COMPAT_IDEOGRAPHS_FIRST 0xF900U
+#define CJK_COMPAT_IDEOGRAPHS_LAST 0xFAFFU
+#define CJK_COMPAT_FORMS_FIRST 0xFE30U
+#define CJK_COMPAT_FORMS_LAST 0xFE4FU
+#define FULLWIDTH_FORMS_FIRST 0xFF01U
+#define HALFWIDTH_KATAKANA_LAST 0xFF9FU
+#define FULLWIDTH_SIGNS_FIRST 0xFFE0U
+#define FULLWIDTH_SIGNS_LAST 0xFFE6U
+
+/* Fullwidth ASCII: U+FF01 to U+FF5E are '!' to '~', this far up. */
+#define FULLWIDTH_ASCII_LAST 0xFF5EU
+#define FULLWIDTH_ASCII_OFFSET 0xFEE0U
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Types: Private
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -835,11 +855,130 @@ static int drawn_adv(const LineBreaker* breaker, const char* position, uint32_t 
     return glyph_adv(breaker->font, codepoint, letter_spacing) + (bold ? 1 : 0);
 }
 
+/** @brief Whether a line may break on either side of a codepoint: a CJK ideograph, kana or hangul syllable. */
+static bool is_cjk(uint32_t codepoint)
+{
+    if (codepoint < CJK_BLOCKS_FIRST)
+        return false;
+    return codepoint <= CJK_BLOCKS_LAST || (codepoint >= HANGUL_SYLLABLES_FIRST && codepoint <= HANGUL_SYLLABLES_LAST)
+           || (codepoint >= CJK_COMPAT_IDEOGRAPHS_FIRST && codepoint <= CJK_COMPAT_IDEOGRAPHS_LAST)
+           || (codepoint >= CJK_COMPAT_FORMS_FIRST && codepoint <= CJK_COMPAT_FORMS_LAST)
+           || (codepoint >= FULLWIDTH_FORMS_FIRST && codepoint <= HALFWIDTH_KATAKANA_LAST)
+           || (codepoint >= FULLWIDTH_SIGNS_FIRST && codepoint <= FULLWIDTH_SIGNS_LAST);
+}
+
+/** @brief Maps a fullwidth ASCII character to its ASCII one, so both share a case below. */
+static uint32_t fold_fullwidth(uint32_t codepoint)
+{
+    if (codepoint >= FULLWIDTH_FORMS_FIRST && codepoint <= FULLWIDTH_ASCII_LAST)
+        return codepoint - FULLWIDTH_ASCII_OFFSET;
+    return codepoint;
+}
+
+/** @brief Whether a codepoint must not start a line: closing punctuation, closing brackets and iteration marks. */
+static bool no_line_start(uint32_t codepoint)
+{
+    switch (fold_fullwidth(codepoint))
+    {
+        case '!':
+        case '"':
+        case '\'':
+        case ')':
+        case ',':
+        case '.':
+        case ':':
+        case ';':
+        case '?':
+        case ']':
+        case '}':
+        case 0x2019U: /* ’ */
+        case 0x201DU: /* ” */
+        case 0x2025U: /* ‥ */
+        case 0x2026U: /* … */
+        case 0x3001U: /* 、 */
+        case 0x3002U: /* 。 */
+        case 0x3005U: /* 々 */
+        case 0x3009U: /* 〉 */
+        case 0x300BU: /* 》 */
+        case 0x300DU: /* 」 */
+        case 0x300FU: /* 』 */
+        case 0x3011U: /* 】 */
+        case 0x3015U: /* 〕 */
+        case 0x3017U: /* 〗 */
+        case 0x3019U: /* 〙 */
+        case 0x301BU: /* 〛 */
+        case 0x301EU: /* 〞 */
+        case 0x301FU: /* 〟 */
+        case 0x303BU: /* 〻 */
+        case 0x309BU: /* ゛ */
+        case 0x309CU: /* ゜ */
+        case 0x309DU: /* ゝ */
+        case 0x309EU: /* ゞ */
+        case 0x30FBU: /* ・ */
+        case 0x30FDU: /* ヽ */
+        case 0x30FEU: /* ヾ */
+        case 0xFF60U: /* ｠ */
+        case 0xFF61U: /* ｡ */
+        case 0xFF63U: /* ｣ */
+        case 0xFF64U: /* ､ */
+        case 0xFF65U: /* ･ */
+            return true;
+        default:
+            return false;
+    }
+}
+
+/** @brief Whether a codepoint must not end a line: an opening bracket or quote. */
+static bool no_line_end(uint32_t codepoint)
+{
+    switch (fold_fullwidth(codepoint))
+    {
+        case '"':
+        case '\'':
+        case '(':
+        case '[':
+        case '{':
+        case 0x2018U: /* ‘ */
+        case 0x201CU: /* “ */
+        case 0x3008U: /* 〈 */
+        case 0x300AU: /* 《 */
+        case 0x300CU: /* 「 */
+        case 0x300EU: /* 『 */
+        case 0x3010U: /* 【 */
+        case 0x3014U: /* 〔 */
+        case 0x3016U: /* 〖 */
+        case 0x3018U: /* 〘 */
+        case 0x301AU: /* 〚 */
+        case 0x301DU: /* 〝 */
+        case 0xFF5FU: /* ｟ */
+        case 0xFF62U: /* ｢ */
+            return true;
+        default:
+            return false;
+    }
+}
+
+/**
+ * @brief Whether a line may break between two adjacent codepoints with no whitespace between them.
+ *
+ * @param[in] before  The codepoint that would end the line.
+ * @param[in] after   The codepoint that would start the next one.
+ *
+ * @return true when either is CJK, before may end a line and after may start one.
+ */
+static bool can_break_between(uint32_t before, uint32_t after)
+{
+    if (!is_cjk(before) && !is_cjk(after))
+        return false;
+    return !no_line_end(before) && !no_line_start(after);
+}
+
 /**
  * @brief Produces the next line of a UTF-8 string that fits within the breaker's max_width pixels.
  *
- * Wraps on word boundaries (spaces/tabs). Falls back to character-boundary wrapping
- * when a single word exceeds max_width. Explicit newlines always end a line. Leading
+ * Wraps on word boundaries (spaces/tabs) and between CJK characters, where a line never starts with
+ * closing punctuation or ends with an opening bracket. Falls back to character-boundary wrapping
+ * when a run with no such boundary exceeds max_width. Explicit newlines always end a line. Leading
  * whitespace at the start of each wrapped line is consumed silently. At most
  * TEXT_MAX_LINES lines are produced.
  *
@@ -886,7 +1025,8 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
     const char* next_word = cursor; /* start of next word after whitespace */
     int word_end_width = 0;
     int line_width = 0;
-    bool saw_whitespace = false;           /* line has seen any whitespace (governs wrap break) */
+    bool has_break = false;                /* line has a break point: whitespace or a CJK boundary */
+    uint32_t previous_codepoint = 0;       /* last word character; 0 at the line start and after whitespace */
     bool ends_with_whitespace = false;     /* most recent chars consumed were whitespace */
     const char* whitespace_start = cursor; /* position of the last run of trailing whitespace */
     int whitespace_start_width = 0;        /* line width up to whitespace_start */
@@ -932,8 +1072,9 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
                 line_width += drawn_adv(breaker, whitespace_position, codepoint);
             }
             next_word = cursor;
-            saw_whitespace = true;
+            has_break = true;
             ends_with_whitespace = true;
+            previous_codepoint = 0;
             continue;
         }
 
@@ -942,11 +1083,20 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
         uint32_t codepoint = utf8_next(&cursor);
         const int advance = drawn_adv(breaker, codepoint_start, codepoint);
 
+        if (previous_codepoint != 0U && can_break_between(previous_codepoint, codepoint))
+        {
+            /* A CJK boundary: the line can end here and the next one start at this character. */
+            word_end = codepoint_start;
+            word_end_width = line_width;
+            next_word = codepoint_start;
+            has_break = true;
+        }
+
         if (max_width > 0 && line_width + advance > max_width && codepoint_start > line_start)
         {
-            if (saw_whitespace)
+            if (has_break)
             {
-                /* Break at the last word boundary. */
+                /* Break at the last word or CJK boundary. */
                 *out = (LineSpan){line_start, (int)(word_end - line_start), word_end_width};
                 cursor = next_word;
             }
@@ -961,6 +1111,7 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
 
         line_width += advance;
         ends_with_whitespace = false;
+        previous_codepoint = codepoint;
     }
 
     breaker->cursor = cursor;
