@@ -345,16 +345,15 @@ static int test_overflowing_child(TestCtx* test_context)
 }
 
 /**
- * @brief Checks that a child moved past its translucent group's box by a transform composites with the group.
- *
- * The group's bounds are laid-out boxes, which a transform does not move: the child was cut off at them.
+ * @brief Draws a translucent group with a child that a transform moves 12 px down and right of its corner.
  *
  * @param[in,out] test_context  TestCtx owning the framebuffer.
+ * @param[in]     group_size    The group's width and height.
+ * @param[in]     child_size    The child's width and height.
  * @param[in]     rotate        Also turn the child a quarter turn, which takes the capture path.
- *
- * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ * @param[in]     group_shift   How far the group itself is translated, down and right.
  */
-static int test_transformed_child(TestCtx* test_context, bool rotate)
+static void draw_transformed_child(TestCtx* test_context, int group_size, int child_size, bool rotate, int group_shift)
 {
     er_reset();
     memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
@@ -371,19 +370,20 @@ static int test_transformed_child(TestCtx* test_context, bool rotate)
     group_props.position = ER_POSITION_ABSOLUTE;
     group_props.left = 0;
     group_props.top = 0;
-    group_props.width = 8;
-    group_props.height = 8;
+    group_props.width = (int16_t)group_size;
+    group_props.height = (int16_t)group_size;
     group_props.opacity = 128U;
+    group_props.transform_translate_x = (float)group_shift;
+    group_props.transform_translate_y = (float)group_shift;
     er_node_set_props(group, &group_props);
 
-    /* Laid out in the group's corner, drawn 12 px down and right of it. */
     ERNode* child = er_node_create(ER_NODE_VIEW);
     ERProps child_props = props_default();
     child_props.position = ER_POSITION_ABSOLUTE;
     child_props.left = 0;
     child_props.top = 0;
-    child_props.width = 12;
-    child_props.height = 12;
+    child_props.width = (int16_t)child_size;
+    child_props.height = (int16_t)child_size;
     child_props.background_color = 0xFFFF0000U;
     child_props.transform_translate_x = 12.0f;
     child_props.transform_translate_y = 12.0f;
@@ -399,12 +399,36 @@ static int test_transformed_child(TestCtx* test_context, bool rotate)
     er_tree_append_child(root, group);
     er_tree_set_root(root);
     er_commit();
+}
 
-    if (test_context->framebuffer[18 * FRAMEBUFFER_WIDTH + 18] != 0xFFFF7F7FU) /* red at alpha 128 over white */
+/**
+ * @brief Checks that a child moved past its translucent group's box by a transform composites with the group.
+ *
+ * The group's bounds are laid-out boxes, which a transform does not move: the child was cut off at them.
+ * The frame has to match one drawn with a group big enough to hold the child where it lands. A child
+ * smaller than the group is laid out inside it, which is the case the fade cache would take.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ * @param[in]     child_size    The child's width and height.
+ * @param[in]     rotate        Also turn the child a quarter turn, which takes the capture path.
+ * @param[in]     group_shift   How far the group itself is translated, down and right.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ */
+static int test_transformed_child(TestCtx* test_context, int child_size, bool rotate, int group_shift)
+{
+    static uint32_t small_group[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+
+    draw_transformed_child(test_context, 8, child_size, rotate, group_shift);
+    memcpy(small_group, test_context->framebuffer, sizeof(small_group));
+    const int centre = 12 + group_shift + child_size / 2;
+    if (small_group[centre * FRAMEBUFFER_WIDTH + centre] == 0xFFFFFFFFU)
+        return fail("transformed child: not drawn past its translucent group's bounds");
+
+    draw_transformed_child(test_context, FRAMEBUFFER_WIDTH, child_size, rotate, group_shift);
+    if (memcmp(small_group, test_context->framebuffer, sizeof(small_group)) != 0)
         return fail(rotate ? "rotated child: cut off at its translucent group's laid-out bounds"
                            : "translated child: cut off at its translucent group's laid-out bounds");
-    if (test_context->framebuffer[4 * FRAMEBUFFER_WIDTH + 4] != 0xFFFFFFFFU)
-        return fail("transformed child: drawn where it was laid out");
     return EXIT_SUCCESS;
 }
 
@@ -590,12 +614,19 @@ int main(void)
 
     if (test_overflowing_child(&test_context) != EXIT_SUCCESS)
         return EXIT_FAILURE;
-    if (test_transformed_child(&test_context, false) != EXIT_SUCCESS)
-        return EXIT_FAILURE;
+    static const int k_child_sizes[] = {12, 6};
+    for (size_t size_index = 0; size_index < sizeof(k_child_sizes) / sizeof(k_child_sizes[0]); size_index++)
+    {
+        for (int group_shift = 0; group_shift <= 6; group_shift += 6)
+        {
+            if (test_transformed_child(&test_context, k_child_sizes[size_index], false, group_shift) != EXIT_SUCCESS)
+                return EXIT_FAILURE;
 #if ERUI_TRANSFORMS_FULL
-    if (test_transformed_child(&test_context, true) != EXIT_SUCCESS)
-        return EXIT_FAILURE;
+            if (test_transformed_child(&test_context, k_child_sizes[size_index], true, group_shift) != EXIT_SUCCESS)
+                return EXIT_FAILURE;
 #endif
+        }
+    }
 
     test_context.framebuffer_width = FUZZ_SCREEN;
     test_context.framebuffer_height = FUZZ_SCREEN;

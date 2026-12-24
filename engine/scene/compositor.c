@@ -2430,6 +2430,25 @@ static void render_node_content(ERNode* node,
                                 int translate_y);
 
 /**
+ * @brief Whether a node's descendants hold a transform that takes their paint off their laid-out boxes.
+ *
+ * The cached subtree bounds do not say where such a descendant paints. A node that clips its children
+ * keeps them inside its box whatever they do, and the node's own transform moves the whole group.
+ */
+static bool subtree_holds_transform(const ERNode* node)
+{
+    if (node_clips_children(node))
+        return false;
+    ERChildCursor cursor;
+    for (const ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor))
+    {
+        if (child->layout.display != ER_DISPLAY_NONE && !child->subtree_prunable)
+            return true;
+    }
+    return false;
+}
+
+/**
  * @brief Composites a translucent subtree through the persistent fade cache when possible.
  *
  * Cache hit: one blend of the previously composited subtree at the current alpha — the whole
@@ -2458,6 +2477,9 @@ static bool composite_from_cache(
     if ((int)node->subtree_x - translate_x < box_x || (int)node->subtree_y - translate_y < box_y
         || (int)node->subtree_x - translate_x + (int)node->subtree_width > box_x + width
         || (int)node->subtree_y - translate_y + (int)node->subtree_height > box_y + height)
+        return false;
+    /* Those bounds are laid-out boxes: a translated or rotated descendant can paint past them. */
+    if (subtree_holds_transform(node))
         return false;
 
     /* Cache HIT: a read-only blend, clipped by the active scissor — safe under any scissor
@@ -2671,7 +2693,7 @@ static bool composite_with_opacity(
     }
     /* Those bounds are laid-out boxes, so a transformed descendant is added where it really paints: a
      * translated child would otherwise be cut off at the edge of the group. */
-    if (!node->subtree_prunable && !node_clips_children(node))
+    if (subtree_holds_transform(node))
     {
         int group_x, group_y, group_width, group_height;
         const bool bounded = node_screen_rect(node, &group_x, &group_y, &group_width, &group_height)

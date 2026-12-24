@@ -114,6 +114,15 @@ jobs:
         run: |
           test "$(engine/build-ci/tests/rendering/test_occlusion hash)" = \
                "$(engine/build-ci-noocc/tests/rendering/test_occlusion hash)"
+      # The fade cache is off by default, so its path through a translucent group is never compiled above.
+      - name: Configure (fade cache on)
+        run: >
+          cmake -S engine -B engine/build-ci-fade -DERUI_PROFILE=DESKTOP
+          -DERUI_FADE_CACHE_WIDTH=64 -DERUI_FADE_CACHE_HEIGHT=64
+      - name: Build (fade cache on)
+        run: cmake --build engine/build-ci-fade --target test_opacity test_opacity_equiv
+      - name: Test (fade cache on)
+        run: ctest --test-dir engine/build-ci-fade -R "rendering_opacity" --output-on-failure
       # Fifth pass with rotateX/rotateY/perspective. ERUI_3D_TRANSFORMS is OFF by default and was off in
       # every pass above, so the whole 3D path — the homography + projected AABB in transform.c, the 3D
       # branches of the damage pre-pass and hit-testing — were never compiled, and the scenarios guarding
