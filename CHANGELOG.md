@@ -75,6 +75,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `embedded-react flash` no longer leaves the ESP32-P4 hung after writing a package.
 - `er_font_load()` refuses a damaged font instead of reading past it when text is drawn.
 - A `Dial` whose look and value change in the same update repaints fully.
+- A `Dial` with a very thin indicator or segment gap no longer leaves a faint line on the opposite side of the ring.
 
 ## [0.31.0] - 2026-12-21
 ### Changed

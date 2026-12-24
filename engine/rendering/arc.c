@@ -79,6 +79,9 @@
 /** @brief Radii with a half-chord per row: outer and inner, each plus and minus half a pixel. */
 #define ARC_FRINGE_RADII 4
 
+/** @brief How far past the centre, in pixels, a pixel must be to count as across it from the sweep's middle. */
+#define ARC_ACROSS_CENTER 1.0f
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Types: Private
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -361,6 +364,8 @@ static void rasterize_sector(const ERArcSector* sector, ERArcRowSink sink)
     const float start_cos = cosf(start_rad), start_sin = sinf(start_rad), end_cos = cosf(end_rad),
                 end_sin = sinf(end_rad);
     const bool wedge_intersects = (sweep <= ARC_HALF_TURN_DEG);
+    /* Unit vector down the middle of the sweep. */
+    const float mid_cos = cosf((start_rad + end_rad) * 0.5f), mid_sin = sinf((start_rad + end_rad) * 0.5f);
 
     /* Round caps: discs of radius cap_radius centred on the mid-radius at each boundary ray. */
     const bool has_caps = (!full_circle && sector->cap == ER_ARC_CAP_ROUND && thickness > 0.0f);
@@ -536,8 +541,15 @@ static void rasterize_sector(const ERArcSector* sector, ERArcRowSink sink)
                     {
                         const float start_side = clamp01(0.5f + (start_cos * row_offset - start_sin * column_offset));
                         const float end_side = clamp01(0.5f + (end_sin * column_offset - end_cos * row_offset));
-                        const float wedge_coverage = wedge_intersects ? (start_side < end_side ? start_side : end_side)
-                                                                      : (start_side > end_side ? start_side : end_side);
+                        float wedge_coverage = wedge_intersects ? (start_side < end_side ? start_side : end_side)
+                                                                : (start_side > end_side ? start_side : end_side);
+                        /* The two rays are lines through the centre, and where they nearly coincide a pixel across
+                         * the centre from a thin sweep sits within the fringe of both: it would take a faint share
+                         * of the sweep, and one across from a thin opening would lose a share. Which side of the
+                         * centre a pixel is on settles both. */
+                        const float along = mid_cos * column_offset + mid_sin * row_offset;
+                        if (wedge_intersects ? along < -ARC_ACROSS_CENTER : along > ARC_ACROSS_CENTER)
+                            wedge_coverage = wedge_intersects ? 0.0f : 1.0f;
                         float sweep_coverage = coverage * wedge_coverage;
                         if (has_caps)
                         {
@@ -572,7 +584,12 @@ static void rasterize_sector(const ERArcSector* sector, ERArcRowSink sink)
                         const float end_side = clamp01(
                             0.5f + (gap_end_sin[gap_index] * column_offset - gap_end_cos[gap_index] * row_offset));
                         const float gap_coverage = start_side < end_side ? start_side : end_side;
-                        if (gap_coverage > 0.0f)
+                        /* A gap is a thin sweep too: across the centre from it nothing is cut. The two rays'
+                         * directions add up to twice the gap's middle, near enough. */
+                        const float along =
+                            (gap_start_cos[gap_index] + gap_end_cos[gap_index]) * column_offset
+                            + (gap_start_sin[gap_index] + gap_end_sin[gap_index]) * row_offset;
+                        if (gap_coverage > 0.0f && along >= -2.0f * ARC_ACROSS_CENTER)
                             coverage *= (1.0f - gap_coverage);
                     }
                     if (coverage <= 0.0f)
