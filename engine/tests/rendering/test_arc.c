@@ -916,6 +916,64 @@ static void test_row_fills(void)
     }
 }
 
+/** @brief Draws one opaque 60..100 ring sector around (120,120) over a cleared screen. */
+static void draw_thin_sector(float start_degrees, float end_degrees, uint32_t segments, float gap_degrees)
+{
+    for (int index = 0; index < SCREEN * SCREEN; index++)
+        s_framebuffer[index] = 0xFF102030U;
+    ERArcSector sector;
+    memset(&sector, 0, sizeof(sector));
+    sector.center_x = 120.0f;
+    sector.center_y = 120.0f;
+    sector.inner_radius = 60.0f;
+    sector.outer_radius = 100.0f;
+    sector.start_deg = start_degrees;
+    sector.end_deg = end_degrees;
+    sector.segments = segments;
+    sector.gap_deg = gap_degrees;
+    sector.segment_start_deg = start_degrees;
+    sector.segment_end_deg = end_degrees;
+    sector.color = 0xFF3070C0U;
+    sector.clip_x1 = SCREEN;
+    sector.clip_y1 = SCREEN;
+    er_arc_fill_sector(&sector);
+}
+
+/** @brief A sweep or gap a fraction of a degree wide leaves the far side of the ring alone. */
+static void test_thin_sweep_far_side(void)
+{
+    static const float directions[] = {0.0f, 37.0f, 90.0f, 180.0f, 251.5f};
+    static const float widths[] = {0.05f, 0.2f, 1.0f};
+    for (size_t direction_index = 0; direction_index < sizeof(directions) / sizeof(directions[0]); direction_index++)
+    {
+        for (size_t width_index = 0; width_index < sizeof(widths) / sizeof(widths[0]); width_index++)
+        {
+            const float middle = directions[direction_index], half_width = widths[width_index] * 0.5f;
+            int stray = 0, cut = 0, gap_cut = 0;
+
+            draw_thin_sector(middle - half_width, middle + half_width, 0U, 0.0f);
+            for (float radius = 62.0f; radius <= 98.0f; radius += 1.0f)
+                stray += polar_px(120.0f, 120.0f, radius, middle + 180.0f) != 0x102030U;
+            CHECK(stray == 0, "nothing is painted across the centre from a thin sweep");
+
+            draw_thin_sector(middle + half_width, middle + 360.0f - half_width, 0U, 0.0f);
+            for (float radius = 62.0f; radius <= 98.0f; radius += 1.0f)
+                cut += polar_px(120.0f, 120.0f, radius, middle + 180.0f) != 0x3070C0U;
+            CHECK(cut == 0, "nothing is cut across the centre from a thin opening");
+
+            /* Two segments over a full turn: the one gap sits at middle. */
+            draw_thin_sector(middle - 180.0f, middle + 180.0f, 2U, widths[width_index]);
+            for (float radius = 62.0f; radius <= 98.0f; radius += 1.0f)
+                gap_cut += polar_px(120.0f, 120.0f, radius, middle + 180.0f) != 0x3070C0U;
+            CHECK(gap_cut == 0, "nothing is cut across the centre from a thin segment gap");
+        }
+    }
+    draw_thin_sector(-0.5f, 0.5f, 0U, 0.0f);
+    CHECK(px(200, 120) != 0x102030U, "the thin sweep itself still paints");
+    draw_thin_sector(-180.0f, 180.0f, 2U, 1.0f);
+    CHECK(px(200, 120) != 0x3070C0U, "the thin gap itself is still cut");
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - <Svg> arc ↔ native arc parity (issue #87's follow-up: retarget ER_VECTOR_OP_ARC at the shared analytic core)
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -1609,6 +1667,7 @@ int main(void)
     test_overhang();
     test_span_cache();
     test_row_fills();
+    test_thin_sweep_far_side();
     test_svg_native_parity();
     test_svg_circle_route();
     test_svg_fallbacks();
