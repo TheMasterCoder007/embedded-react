@@ -344,6 +344,141 @@ static int test_overflowing_child(TestCtx* test_context)
     return EXIT_SUCCESS;
 }
 
+/** @brief The node type the transformed-child scenes use for their group: a View, or a Modal with no backdrop. */
+static ERNodeType s_group_type = ER_NODE_VIEW;
+
+/**
+ * @brief Draws a translucent group with a child that a transform moves 12 px down and right of its corner.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ * @param[in]     group_size    The group's width and height.
+ * @param[in]     child_size    The child's width and height.
+ * @param[in]     rotate        Also turn the child a quarter turn, which takes the capture path.
+ * @param[in]     group_shift   How far the group itself is translated, down and right.
+ */
+static ERNode*
+draw_transformed_child(TestCtx* test_context, int group_size, int child_size, bool rotate, int group_shift)
+{
+    er_reset();
+    memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = FRAMEBUFFER_WIDTH;
+    root_props.height = FRAMEBUFFER_HEIGHT;
+    root_props.background_color = 0xFFFFFFFFU;
+    er_node_set_props(root, &root_props);
+
+    ERNode* group = er_node_create(s_group_type);
+    ERProps group_props = props_default();
+    group_props.modal_visible = 1U; /* read by a Modal only */
+    group_props.position = ER_POSITION_ABSOLUTE;
+    group_props.left = 0;
+    group_props.top = 0;
+    group_props.width = (int16_t)group_size;
+    group_props.height = (int16_t)group_size;
+    group_props.opacity = 128U;
+    group_props.transform_translate_x = (float)group_shift;
+    group_props.transform_translate_y = (float)group_shift;
+    er_node_set_props(group, &group_props);
+
+    ERNode* child = er_node_create(ER_NODE_VIEW);
+    ERProps child_props = props_default();
+    child_props.position = ER_POSITION_ABSOLUTE;
+    child_props.left = 0;
+    child_props.top = 0;
+    child_props.width = (int16_t)child_size;
+    child_props.height = (int16_t)child_size;
+    child_props.background_color = 0xFFFF0000U;
+    child_props.transform_translate_x = 12.0f;
+    child_props.transform_translate_y = 12.0f;
+    if (rotate)
+    {
+        child_props.transform_rotate_z = 90.0f;
+        child_props.transform_origin_x = -1.0f; /* about its centre, so the square stays where it is */
+        child_props.transform_origin_y = -1.0f;
+    }
+    er_node_set_props(child, &child_props);
+
+    er_tree_append_child(group, child);
+    er_tree_append_child(root, group);
+    er_tree_set_root(root);
+    er_commit();
+    return group;
+}
+
+/**
+ * @brief Checks that a group's new opacity repaints the children it draws past its own box.
+ *
+ * The group's box is all a changed node damages by itself, which left those children at the old opacity.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ * @param[in]     child_size    The child's width and height: 12 hangs out of the group as laid out too.
+ * @param[in]     rotate        Also turn the child a quarter turn.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ */
+static int test_group_opacity_change(TestCtx* test_context, int child_size, bool rotate)
+{
+    static uint32_t incremental[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+    static const uint8_t k_opacities[] = {255U, 64U, 200U};
+
+    ERNode* group = draw_transformed_child(test_context, 8, child_size, rotate, 0);
+    for (size_t step = 0; step < sizeof(k_opacities) / sizeof(k_opacities[0]); step++)
+    {
+        ERProps group_props = props_default();
+        group_props.modal_visible = 1U;
+        group_props.position = ER_POSITION_ABSOLUTE;
+        group_props.left = 0;
+        group_props.top = 0;
+        group_props.width = 8;
+        group_props.height = 8;
+        group_props.opacity = k_opacities[step];
+        er_node_set_props(group, &group_props);
+        er_commit();
+        memcpy(incremental, test_context->framebuffer, sizeof(incremental));
+
+        memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
+        er_force_full_repaint();
+        er_commit();
+        if (memcmp(incremental, test_context->framebuffer, sizeof(incremental)) != 0)
+            return fail(rotate ? "group opacity change: a rotated child past the group kept the old opacity"
+                               : "group opacity change: a child past the group kept the old opacity");
+    }
+    return EXIT_SUCCESS;
+}
+
+/**
+ * @brief Checks that a child moved past its translucent group's box by a transform composites with the group.
+ *
+ * The group's bounds are laid-out boxes, which a transform does not move: the child was cut off at them.
+ * The frame has to match one drawn with a group big enough to hold the child where it lands. A child
+ * smaller than the group is laid out inside it, which is the case the fade cache would take.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ * @param[in]     child_size    The child's width and height.
+ * @param[in]     rotate        Also turn the child a quarter turn, which takes the capture path.
+ * @param[in]     group_shift   How far the group itself is translated, down and right.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ */
+static int test_transformed_child(TestCtx* test_context, int child_size, bool rotate, int group_shift)
+{
+    static uint32_t small_group[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+
+    draw_transformed_child(test_context, 8, child_size, rotate, group_shift);
+    memcpy(small_group, test_context->framebuffer, sizeof(small_group));
+    const int centre = 12 + group_shift + child_size / 2;
+    if (small_group[centre * FRAMEBUFFER_WIDTH + centre] == 0xFFFFFFFFU)
+        return fail("transformed child: not drawn past its translucent group's bounds");
+
+    draw_transformed_child(test_context, FRAMEBUFFER_WIDTH, child_size, rotate, group_shift);
+    if (memcmp(small_group, test_context->framebuffer, sizeof(small_group)) != 0)
+        return fail(rotate ? "rotated child: cut off at its translucent group's laid-out bounds"
+                           : "translated child: cut off at its translucent group's laid-out bounds");
+    return EXIT_SUCCESS;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private — case 2, the seeded soak
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -526,6 +661,30 @@ int main(void)
 
     if (test_overflowing_child(&test_context) != EXIT_SUCCESS)
         return EXIT_FAILURE;
+    static const int k_child_sizes[] = {12, 6};
+    for (size_t size_index = 0; size_index < sizeof(k_child_sizes) / sizeof(k_child_sizes[0]); size_index++)
+    {
+        if (test_group_opacity_change(&test_context, k_child_sizes[size_index], false) != EXIT_SUCCESS)
+            return EXIT_FAILURE;
+        s_group_type = ER_NODE_MODAL;
+        const int modal_result = test_group_opacity_change(&test_context, k_child_sizes[size_index], false);
+        s_group_type = ER_NODE_VIEW;
+        if (modal_result != EXIT_SUCCESS)
+            return fail("(the group was a Modal)");
+#if ERUI_TRANSFORMS_FULL
+        if (test_group_opacity_change(&test_context, k_child_sizes[size_index], true) != EXIT_SUCCESS)
+            return EXIT_FAILURE;
+#endif
+        for (int group_shift = 0; group_shift <= 6; group_shift += 6)
+        {
+            if (test_transformed_child(&test_context, k_child_sizes[size_index], false, group_shift) != EXIT_SUCCESS)
+                return EXIT_FAILURE;
+#if ERUI_TRANSFORMS_FULL
+            if (test_transformed_child(&test_context, k_child_sizes[size_index], true, group_shift) != EXIT_SUCCESS)
+                return EXIT_FAILURE;
+#endif
+        }
+    }
 
     test_context.framebuffer_width = FUZZ_SCREEN;
     test_context.framebuffer_height = FUZZ_SCREEN;

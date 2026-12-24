@@ -129,8 +129,22 @@ void er_rrect_fill(uint32_t argb, int x, int y, int width, int height, int radiu
      *   centre; coverage = corner_radius + 0.5 - distance.  Typically 1-3 iterations; up to
      *   O(sqrt(corner_radius)) at the arc apex.
      */
+    /* Rows the clip leaves out are skipped before their arc is worked out: a box painted in pieces,
+     * or through a small damage rect, pays only for the corner rows it shows. */
+    int clip_top = 0, clip_height = 0;
+    const bool clipped = er_get_clip_rect(NULL, &clip_top, NULL, &clip_height);
+
     for (int corner_row = 1; corner_row <= corner_radius; corner_row++)
     {
+        if (clipped)
+        {
+            const int top_row = y + corner_radius - corner_row;
+            const int bottom_row = y + height - corner_radius - 1 + corner_row;
+            const bool top_shown = top_row >= clip_top && top_row < clip_top + clip_height;
+            const bool bottom_shown = bottom_row >= clip_top && bottom_row < clip_top + clip_height;
+            if (!top_shown && !bottom_shown)
+                continue;
+        }
         /*
          * Compute the solid-span half-width using pixel-centre SDF sampling,
          * consistent with the AA fringe loop below.
