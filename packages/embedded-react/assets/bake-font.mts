@@ -318,7 +318,9 @@ export function bakeFont({
       `font "${family}" can't be baked at ${oversized}px: the largest font size is ${FONT_SIZE_MAX}px`,
     );
   const font = opentype.parse(fs.readFileSync(path).buffer);
-  const extraCodepoints = resolveExtras(glyphs, extraGlyphs, textGlyphs);
+  const extraCodepoints = resolveExtras(glyphs, extraGlyphs, textGlyphs).filter(
+    codepoint => font.charToGlyphIndex(String.fromCodePoint(codepoint)) !== 0,
+  );
   if (extraCodepoints.length > MAX_EXTRAS)
     throw new Error(
       `font "${family}" can't bake ${extraCodepoints.length} glyphs beyond ASCII: a font holds ${MAX_EXTRAS}`,
@@ -373,7 +375,7 @@ export function bakeFont({
         scale,
         bpp,
       );
-      if (!bakedGlyph) continue; // font has no such glyph
+      if (!bakedGlyph) continue;
       extras.push({
         codepoint,
         info: append(bakedGlyph.glyph, bakedGlyph.bytes),
