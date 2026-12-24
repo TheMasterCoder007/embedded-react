@@ -33,6 +33,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 ### Changed
 
 - A background is painted around the opaque boxes on top of it, not under them.
+- Upright text reaches the backend a block of glyph rows at a time, not a row at a time.
 - Build flags follow one naming scheme, with no aliases for the old names: `ERUI_` for the engine, `ERB_` for the Flow B
   runtime, `ER_BACKEND_` for backends, `ER_BRIDGE_` for the QuickJS bridge, `ER_BOARD_` for the examples and `ER_AOT_`
   for the compiler. `MAX` comes first in a name that has it, and every firmware flag is a CMake option, in the

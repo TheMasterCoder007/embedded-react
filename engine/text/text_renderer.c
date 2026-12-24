@@ -653,6 +653,46 @@ static void draw_run_row(GlyphToken token,
             row_pixels, gathered * (int)sizeof(uint32_t), origin_x + column_end - gathered, pixel_y, gathered, 1);
 }
 
+/** @brief Pixels of glyph rows that go to the backend in one call; sizes a buffer on the stack. */
+#if defined(ERUI_PROFILE_MCU)
+#define GLYPH_BLOCK_PIXELS 128
+#else
+#define GLYPH_BLOCK_PIXELS 512
+#endif
+
+/** @brief A glyph too big for one block goes as several when each holds at least this many rows. */
+#define GLYPH_BLOCK_ROWS_MIN 8
+
+/**
+ * @brief Fills columns of a run-length glyph row with their pixels, the empty ones included.
+ *
+ * @param[in]  token         The row, as start_glyph_row() returns it.
+ * @param[in]  paint         The text color.
+ * @param[in]  column_start  First column to fill.
+ * @param[in]  column_end    The column past the last.
+ * @param[out] pixels        Receives column_end - column_start pixels.
+ */
+static void fill_run_row(GlyphToken token, const GlyphPaint* paint, int column_start, int column_end, uint32_t* pixels)
+{
+    for (int column = column_start; column < column_end;)
+    {
+        seek_glyph_token(&token, paint->bits_per_pixel, column);
+        const int count = ((token.column_end < column_end) ? token.column_end : column_end) - column;
+        uint32_t* target = pixels + (column - column_start);
+        if (token.pixels)
+        {
+            paint_pixels(paint, token.pixels, column - token.column, count, target);
+        }
+        else
+        {
+            const uint32_t pixel = token.solid ? paint->solid_pixel : 0U;
+            for (int offset = 0; offset < count; offset++)
+                target[offset] = pixel;
+        }
+        column += count;
+    }
+}
+
 /**
  * @brief Draws a single anti-aliased glyph using grayscale coverage at any supported BPP (2, 4, or 8).
  *
@@ -709,6 +749,54 @@ static void draw_glyph_aa(const ERGlyphInfo* glyph,
     uint32_t row_pixels[GLYPH_ROW_CHUNK];
 
     const GlyphPaint paint = glyph_paint(color, bits_per_pixel);
+
+    /* An upright glyph goes to the backend a block of rows at a time, not a call per row: on a framebuffer
+     * in slow memory the fixed cost of a call is more than the pixels of a glyph row. Empty pixels are in
+     * the block as alpha 0, which a copy leaves alone. A glyph too wide for blocks of several rows keeps
+     * the row path, which skips its long empty runs and fills its solid ones. Under an inherited alpha a
+     * copy becomes a blend, which need not round as the row path's fills do, so that keeps the row path too. */
+    if (!italic && er_get_draw_alpha() == ER_ALPHA_OPAQUE)
+    {
+        const int row_start = (clip_top > origin_y) ? clip_top - origin_y : 0;
+        const int row_end = (clip_bottom < origin_y + (int)glyph->height) ? clip_bottom - origin_y : (int)glyph->height;
+        const int column_start = (clip_left > base_origin_x) ? clip_left - base_origin_x : 0;
+        const int column_end = (clip_right < base_origin_x + width) ? clip_right - base_origin_x : width;
+        if (row_start >= row_end || column_start >= column_end)
+            return;
+        const int block_width = column_end - column_start;
+        const int block_rows = GLYPH_BLOCK_PIXELS / block_width;
+        if (block_rows >= row_end - row_start || block_rows >= GLYPH_BLOCK_ROWS_MIN)
+        {
+            uint32_t block[GLYPH_BLOCK_PIXELS];
+            for (int block_start = row_start; block_start < row_end; block_start += block_rows)
+            {
+                const int block_end = (row_end - block_start < block_rows) ? row_end : block_start + block_rows;
+                for (int row = block_start; row < block_end; row++)
+                {
+                    uint32_t* block_row = block + (size_t)(row - block_start) * (size_t)block_width;
+                    if (glyph->encoding != ER_GLYPH_RLE)
+                        paint_pixels(&paint,
+                                     glyph_bitmap + (size_t)row * (size_t)row_bytes,
+                                     column_start,
+                                     block_width,
+                                     block_row);
+                    else
+                        fill_run_row(start_glyph_row(glyph, glyph_bitmap, bits_per_pixel, row),
+                                     &paint,
+                                     column_start,
+                                     column_end,
+                                     block_row);
+                }
+                er_blit_copy(block,
+                             block_width * (int)sizeof(uint32_t),
+                             base_origin_x + column_start,
+                             origin_y + block_start,
+                             block_width,
+                             block_end - block_start);
+            }
+            return;
+        }
+    }
 
     for (int row = 0; row < (int)glyph->height; row++)
     {
