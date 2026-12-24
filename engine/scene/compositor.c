@@ -2344,6 +2344,8 @@ void er_mark_dirty_upward_opacity(ERNode* node)
         }
     }
 #endif
+    if (node)
+        node->opacity_changed = true;
     er_mark_dirty_upward_visual(node);
 }
 
@@ -5809,6 +5811,8 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.view.border_right_color = props->border_right_color;
             node->props.view.border_bottom_color = props->border_bottom_color;
             node->props.view.border_style = props->border_style;
+            if (node->props.view.opacity != props->opacity)
+                node->opacity_changed = true;
             node->props.view.opacity = props->opacity;
             copy_view_shadow_and_gradient(node, props);
             break;
@@ -8827,6 +8831,47 @@ void er_commit(void)
                                        render_right,
                                        render_bottom);
             }
+            if (node->opacity_changed && node->source_dirty && !node_clips_children(node)
+                && !capturing_transform_ancestor(node))
+            {
+                /* The node's own box is damaged below like any visual change. Its descendants are drawn
+                 * at the new alpha too, and the ones that paint outside the box did not change or move,
+                 * so nothing else damages them: add the subtree bounds, and where its transformed
+                 * descendants really paint. A node that cannot be measured is rotated or scaled, and its
+                 * own footprint below covers what it captures. */
+                int bounds_x, bounds_y, bounds_width, bounds_height;
+                if (node_subtree_screen_rect(node, &bounds_x, &bounds_y, &bounds_width, &bounds_height))
+                {
+                    int bounds_right = bounds_x + bounds_width, bounds_bottom = bounds_y + bounds_height;
+                    if (subtree_holds_transform(node)
+                        && !region_add_transformed(
+                            node, false, 0, 0, &bounds_x, &bounds_y, &bounds_right, &bounds_bottom))
+                    {
+                        trackable = false; /* a transform we cannot bound: repaint everything */
+                        break;
+                    }
+                    bounds_width = bounds_right - bounds_x;
+                    bounds_height = bounds_bottom - bounds_y;
+                    clip_rect_to_clippers(node, &bounds_x, &bounds_y, &bounds_width, &bounds_height);
+                    add_damage(&damage,
+                               bounds_x,
+                               bounds_y,
+                               bounds_width,
+                               bounds_height,
+                               render_left,
+                               render_top,
+                               render_right,
+                               render_bottom);
+                    report_repaint_clamped(bounds_x,
+                                           bounds_y,
+                                           bounds_width,
+                                           bounds_height,
+                                           render_left,
+                                           render_top,
+                                           render_right,
+                                           render_bottom);
+                }
+            }
             /* Asked before the rect is measured, because the answer must not depend on which helper
              * manages to measure it: the backdrop covers the root either way. Both branches below
              * hand a changed scrim modal straight to modal_scrim_damage(). */
@@ -9716,6 +9761,7 @@ void er_commit(void)
         }
 
         pool_node->overflow_toggled = false;
+        pool_node->opacity_changed = false;
         pool_node->ancestor_changed = false;
         if (pool_node->painted_sequence == s_commit_sequence || pool_node->subtree_hidden)
         {

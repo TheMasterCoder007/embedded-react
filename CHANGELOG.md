@@ -76,6 +76,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Fixed
 
+- A change of `opacity` repaints the children a view draws outside its own box.
 - A translated or rotated box inside a parent with `opacity` is no longer cut off at the parent's edge.
 - A translated box no longer leaves pixels behind when its parent moves and starts clipping in the same update.
 - `embedded-react flash` no longer leaves the ESP32-P4 hung after writing a package.

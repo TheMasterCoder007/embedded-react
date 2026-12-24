@@ -353,7 +353,8 @@ static int test_overflowing_child(TestCtx* test_context)
  * @param[in]     rotate        Also turn the child a quarter turn, which takes the capture path.
  * @param[in]     group_shift   How far the group itself is translated, down and right.
  */
-static void draw_transformed_child(TestCtx* test_context, int group_size, int child_size, bool rotate, int group_shift)
+static ERNode*
+draw_transformed_child(TestCtx* test_context, int group_size, int child_size, bool rotate, int group_shift)
 {
     er_reset();
     memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
@@ -399,6 +400,47 @@ static void draw_transformed_child(TestCtx* test_context, int group_size, int ch
     er_tree_append_child(root, group);
     er_tree_set_root(root);
     er_commit();
+    return group;
+}
+
+/**
+ * @brief Checks that a group's new opacity repaints the children it draws past its own box.
+ *
+ * The group's box is all a changed node damages by itself, which left those children at the old opacity.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ * @param[in]     child_size    The child's width and height: 12 hangs out of the group as laid out too.
+ * @param[in]     rotate        Also turn the child a quarter turn.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ */
+static int test_group_opacity_change(TestCtx* test_context, int child_size, bool rotate)
+{
+    static uint32_t incremental[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+    static const uint8_t k_opacities[] = {255U, 64U, 200U};
+
+    ERNode* group = draw_transformed_child(test_context, 8, child_size, rotate, 0);
+    for (size_t step = 0; step < sizeof(k_opacities) / sizeof(k_opacities[0]); step++)
+    {
+        ERProps group_props = props_default();
+        group_props.position = ER_POSITION_ABSOLUTE;
+        group_props.left = 0;
+        group_props.top = 0;
+        group_props.width = 8;
+        group_props.height = 8;
+        group_props.opacity = k_opacities[step];
+        er_node_set_props(group, &group_props);
+        er_commit();
+        memcpy(incremental, test_context->framebuffer, sizeof(incremental));
+
+        memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
+        er_force_full_repaint();
+        er_commit();
+        if (memcmp(incremental, test_context->framebuffer, sizeof(incremental)) != 0)
+            return fail(rotate ? "group opacity change: a rotated child past the group kept the old opacity"
+                               : "group opacity change: a child past the group kept the old opacity");
+    }
+    return EXIT_SUCCESS;
 }
 
 /**
@@ -617,6 +659,12 @@ int main(void)
     static const int k_child_sizes[] = {12, 6};
     for (size_t size_index = 0; size_index < sizeof(k_child_sizes) / sizeof(k_child_sizes[0]); size_index++)
     {
+        if (test_group_opacity_change(&test_context, k_child_sizes[size_index], false) != EXIT_SUCCESS)
+            return EXIT_FAILURE;
+#if ERUI_TRANSFORMS_FULL
+        if (test_group_opacity_change(&test_context, k_child_sizes[size_index], true) != EXIT_SUCCESS)
+            return EXIT_FAILURE;
+#endif
         for (int group_shift = 0; group_shift <= 6; group_shift += 6)
         {
             if (test_transformed_child(&test_context, k_child_sizes[size_index], false, group_shift) != EXIT_SUCCESS)
