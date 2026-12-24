@@ -43,6 +43,7 @@
 #define ARC_VALUE_SECOND 60.0f
 #define ARC_VALUE_THIRD 90.0f
 #define ROTATION_DEGREES 30.0f
+#define PAGE_SIZE 100
 
 static void noop_fill(uint32_t argb, int x, int y, int width, int height, void* ctx)
 {
@@ -236,6 +237,62 @@ int main(void)
     er_commit();
     if (!er_get_dirty_rect(&dirty_rect) || dirty_rect.y + dirty_rect.height < ARC_IN_VIEW + ARC_SIZE + BOX_SIZE)
         return fail("a rotated box that came into view was not drawn");
+
+    /* The same inside a clipped page that is out of view, where no paint reaches. First a change
+     * inside a rotated parent: it settles, and is drawn when the page comes into view. */
+    ERNode* page = add_box(root, OFF_SCREEN_TOP);
+    ERProps page_props = props_default();
+    page_props.position = ER_POSITION_ABSOLUTE;
+    page_props.left = 0;
+    page_props.top = OFF_SCREEN_TOP;
+    page_props.width = PAGE_SIZE;
+    page_props.height = PAGE_SIZE;
+    page_props.overflow = ER_OVERFLOW_HIDDEN;
+    er_node_set_props(page, &page_props);
+    turned_props.top = 0;
+    ERNode* turned_parent = add_box(page, 0);
+    er_node_set_props(turned_parent, &turned_props);
+    ERNode* inner_box = add_box(turned_parent, 0);
+    er_commit();
+    er_commit();
+    ERProps inner_props = props_default();
+    inner_props.position = ER_POSITION_ABSOLUTE;
+    inner_props.left = 0;
+    inner_props.top = 0;
+    inner_props.width = BOX_SIZE;
+    inner_props.height = BOX_SIZE;
+    inner_props.background_color = 0xFF33CC66U;
+    er_node_set_props(inner_box, &inner_props);
+    const uint32_t inner_sequence = root->painted_sequence;
+    er_commit();
+    if (flagged(inner_box) || flagged(turned_parent) || flagged(root))
+        return fail("a box inside an out-of-view rotated parent kept a flag no paint can clear");
+    if (root->painted_sequence != inner_sequence)
+        return fail("a change inside an out-of-view rotated parent walked the tree");
+
+    /* Too wide to rotate, so it paints its plain box, and settling records it that way. */
+    ERNode* wide_box = add_box(page, BOX_SIZE * 4);
+    ERProps wide_props = turned_props;
+    wide_props.top = BOX_SIZE * 4;
+    wide_props.width = ERUI_TRANSFORM_WIDTH + BOX_SIZE;
+    er_node_set_props(wide_box, &wide_props);
+    er_commit();
+    er_commit();
+    wide_props.background_color = 0xFF33CC66U;
+    er_node_set_props(wide_box, &wide_props);
+    er_commit();
+    if (flagged(wide_box) || flagged(root))
+        return fail("the out-of-view wide box kept a flag no paint can clear");
+    if (!wide_box->has_last_paint || !wide_box->last_paint_untransformed)
+        return fail("a box too wide to rotate was recorded as painted rotated");
+
+    page_props.top = 0;
+    er_node_set_props(page, &page_props);
+    er_commit();
+    if (!er_get_dirty_rect(&dirty_rect) || dirty_rect.height < PAGE_SIZE)
+        return fail("the page that came into view was not drawn");
+    if (flagged(inner_box) || flagged(wide_box) || flagged(root))
+        return fail("the page that came into view left a flag behind");
 #endif
 
     printf("PASS: idle commits walk only for a dirty node, and out-of-view changes are settled\n");

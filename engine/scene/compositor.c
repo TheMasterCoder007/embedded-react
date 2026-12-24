@@ -1744,6 +1744,12 @@ static void node_untransformed_screen_rect(
 }
 #endif /* ERUI_TRANSFORMS_FULL */
 
+/** @brief Whether a rect has no pixel inside the given bounds. */
+static bool rect_out_of_view(int x, int y, int width, int height, int left, int top, int right, int bottom)
+{
+    return width <= 0 || height <= 0 || x >= right || y >= bottom || x + width <= left || y + height <= top;
+}
+
 /** @brief What the damage pre-pass expects a full-transform node's next paint to cover. */
 typedef struct
 {
@@ -1753,6 +1759,7 @@ latter already grown by the arc/shadow reach the fallback paints. */
     int hedge_x, hedge_y, hedge_width,
         hedge_height; /**< The OTHER candidate footprint — meaningful only when `hedge`. */
     bool hedge;       /**< Damage both candidates: which one the paint uses is not decided here. */
+    bool raw;         /**< `footprint` is the raw box, not the transformed AABB. */
 } NodeTransformDamage;
 
 #if ERUI_TRANSFORMS_FULL
@@ -1839,6 +1846,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
     node_ancestor_scroll(node, &scroll_x, &scroll_y);
 
     damage->hedge = false;
+    damage->raw = false;
     /* A node that transforms directly has no capture to be refused: size and ancestors do not matter. */
     const bool direct = er_node_transforms_directly(node);
     if (!direct && !er_transform_source_fits((int)node->animated.width, (int)node->animated.height))
@@ -1853,6 +1861,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
                                        &damage->footprint_y,
                                        &damage->footprint_width,
                                        &damage->footprint_height);
+        damage->raw = true;
         clip_transform_damage(damage);
         return true;
     }
@@ -1880,6 +1889,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
                                        &damage->footprint_y,
                                        &damage->footprint_width,
                                        &damage->footprint_height);
+        damage->raw = true;
         clip_transform_damage(damage);
         return true;
     }
@@ -1898,6 +1908,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
         /* Carried over from the last paint, not predicted from size, so the capture may succeed this
          * commit and paint the AABB instead. Damage both rather than risk scissoring away its own paint. */
         damage->hedge = true;
+        damage->raw = true;
         node_untransformed_screen_rect(node,
                                        scroll_x,
                                        scroll_y,
@@ -2117,6 +2128,8 @@ modal_scrim_damage(ERNode* node, ERDamageSet* damage, int root_left, int root_to
  * @param[in]     report                                     Report the region as repainted too (for a descendant that
  * is not source_dirty, so render_tree's accumulator will never report it).
  * @param[in]     root_left,root_top,root_right,root_bottom  Root bounds the insert is clamped to.
+ * @param[out]    in_view                                    Set when true is returned: whether any rect damaged
+ * here has a pixel inside the root bounds.
  *
  * @return true when the ancestor's footprint was damaged; false when it could not be bounded, in
  *         which case the caller falls back to measuring the descendant itself.
@@ -2128,7 +2141,8 @@ static bool escalate_damage_to_capture(ERNode* node,
                                        int root_left,
                                        int root_top,
                                        int root_right,
-                                       int root_bottom)
+                                       int root_bottom,
+                                       bool* in_view)
 {
     NodeTransformDamage transform_damage = {0};
     if (!node_transform_damage(capturing, &transform_damage))
@@ -2138,6 +2152,7 @@ static bool escalate_damage_to_capture(ERNode* node,
         new_width = transform_damage.footprint_width, new_height = transform_damage.footprint_height;
     clip_rect_to_clippers(capturing, &new_x, &new_y, &new_width, &new_height);
     add_damage(damage, new_x, new_y, new_width, new_height, root_left, root_top, root_right, root_bottom);
+    *in_view = !rect_out_of_view(new_x, new_y, new_width, new_height, root_left, root_top, root_right, root_bottom);
     if (report)
         report_repaint_clamped(new_x, new_y, new_width, new_height, root_left, root_top, root_right, root_bottom);
 
@@ -2147,6 +2162,9 @@ static bool escalate_damage_to_capture(ERNode* node,
             hedge_width = transform_damage.hedge_width, hedge_height = transform_damage.hedge_height;
         clip_rect_to_clippers(capturing, &hedge_x, &hedge_y, &hedge_width, &hedge_height);
         add_damage(damage, hedge_x, hedge_y, hedge_width, hedge_height, root_left, root_top, root_right, root_bottom);
+        if (!rect_out_of_view(
+                hedge_x, hedge_y, hedge_width, hedge_height, root_left, root_top, root_right, root_bottom))
+            *in_view = true;
         if (report)
             report_repaint_clamped(
                 hedge_x, hedge_y, hedge_width, hedge_height, root_left, root_top, root_right, root_bottom);
@@ -2161,7 +2179,38 @@ static bool escalate_damage_to_capture(ERNode* node,
         clip_trail_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
         add_damage(damage, old_x, old_y, old_width, old_height, root_left, root_top, root_right, root_bottom);
         report_repaint_clamped(old_x, old_y, old_width, old_height, root_left, root_top, root_right, root_bottom);
+        if (!rect_out_of_view(old_x, old_y, old_width, old_height, root_left, root_top, root_right, root_bottom))
+            *in_view = true;
     }
+    return true;
+}
+
+/**
+ * @brief escalate_damage_to_capture() for the damage pass, which also settles a change that has nothing in view.
+ *
+ * A changed node inside a capture that is out of view cannot be reached by the paint. When the capture
+ * comes into view its whole footprint is damaged, and the node is drawn with it.
+ *
+ * @param[in] tag  Pool tag of @p node. The other parameters are escalate_damage_to_capture()'s.
+ *
+ * @return What escalate_damage_to_capture() returned.
+ */
+static bool escalate_or_settle(uint16_t tag,
+                               ERNode* node,
+                               ERNode* capturing,
+                               ERDamageSet* damage,
+                               bool report,
+                               int root_left,
+                               int root_top,
+                               int root_right,
+                               int root_bottom)
+{
+    bool in_view = false;
+    if (!escalate_damage_to_capture(
+            node, capturing, damage, report, root_left, root_top, root_right, root_bottom, &in_view))
+        return false;
+    if (node->source_dirty && !in_view)
+        s_node_flagged[tag] = NODE_FLAG_SETTLED;
     return true;
 }
 
@@ -8814,8 +8863,15 @@ void er_commit(void)
                  * region on screen, and its AABB already covers the whole subtree. */
                 ERNode* const overflow_capturing = capturing_transform_ancestor(node);
                 if (overflow_capturing
-                    && escalate_damage_to_capture(
-                        node, overflow_capturing, &damage, false, render_left, render_top, render_right, render_bottom))
+                    && escalate_or_settle(tag,
+                                          node,
+                                          overflow_capturing,
+                                          &damage,
+                                          false,
+                                          render_left,
+                                          render_top,
+                                          render_right,
+                                          render_bottom))
                     continue;
                 /* This node clipped or unclipped its children since the last commit. Its own box is
                  * damaged below like any visual change; the half the box cannot express is the region
@@ -8895,7 +8951,8 @@ void er_commit(void)
             /* Asked before the rect is measured, because the answer must not depend on which helper
              * manages to measure it: the backdrop covers the root either way. Both branches below
              * hand a changed scrim modal straight to modal_scrim_damage(). */
-            const bool scrim_modal = (node->type == ER_NODE_MODAL && (modal_has_scrim(node) || node->modal_scrim_shown));
+            const bool scrim_modal =
+                (node->type == ER_NODE_MODAL && (modal_has_scrim(node) || node->modal_scrim_shown));
             int rect_x, rect_y, rect_width, rect_height;
             if (!node_screen_rect(node, &rect_x, &rect_y, &rect_width, &rect_height))
             {
@@ -8938,14 +8995,15 @@ void er_commit(void)
                          * never reach. The ancestor's AABB is where they actually land. */
                         ERNode* const capturing = capturing_transform_ancestor(node);
                         if (capturing
-                            && escalate_damage_to_capture(node,
-                                                          capturing,
-                                                          &damage,
-                                                          !node->source_dirty,
-                                                          render_left,
-                                                          render_top,
-                                                          render_right,
-                                                          render_bottom))
+                            && escalate_or_settle(tag,
+                                                  node,
+                                                  capturing,
+                                                  &damage,
+                                                  !node->source_dirty,
+                                                  render_left,
+                                                  render_top,
+                                                  render_right,
+                                                  render_bottom))
                             continue;
                         int new_x = transform_damage.footprint_x, new_y = transform_damage.footprint_y,
                             new_width = transform_damage.footprint_width,
@@ -8960,6 +9018,8 @@ void er_commit(void)
                                    render_top,
                                    render_right,
                                    render_bottom); /* new footprint */
+                        const bool out_of_view = rect_out_of_view(
+                            new_x, new_y, new_width, new_height, render_left, render_top, render_right, render_bottom);
                         if (!node->source_dirty)
                             report_repaint_clamped(new_x,
                                                    new_y,
@@ -9023,10 +9083,8 @@ void er_commit(void)
                         }
                         /* A changed node with nothing in view is settled, as an untransformed one is
                          * further down: the paint cannot reach it. A node whose footprint is in doubt is
-                         * left for the paint. */
-                        if (node->source_dirty && !transform_damage.hedge
-                            && (new_width <= 0 || new_height <= 0 || new_x >= render_right || new_y >= render_bottom
-                                || new_x + new_width <= render_left || new_y + new_height <= render_top))
+                         * left for the walk, which records what the paint would do. */
+                        if (node->source_dirty && !transform_damage.hedge && out_of_view)
                             s_node_flagged[tag] = NODE_FLAG_SETTLED_TRANSFORMED;
                     }
                     continue;
@@ -9054,8 +9112,8 @@ void er_commit(void)
                      * the ancestor's blit. Beats a full-screen repaint per animated frame. */
                     ERNode* const capturing = capturing_transform_ancestor(node);
                     if (capturing
-                        && escalate_damage_to_capture(
-                            node, capturing, &damage, false, render_left, render_top, render_right, render_bottom))
+                        && escalate_or_settle(
+                            tag, node, capturing, &damage, false, render_left, render_top, render_right, render_bottom))
                         continue;
                     trackable = false;
                     break;
@@ -9135,14 +9193,15 @@ void er_commit(void)
             {
                 ERNode* const capturing = capturing_transform_ancestor(node);
                 if (capturing
-                    && escalate_damage_to_capture(node,
-                                                  capturing,
-                                                  &damage,
-                                                  !node->source_dirty,
-                                                  render_left,
-                                                  render_top,
-                                                  render_right,
-                                                  render_bottom))
+                    && escalate_or_settle(tag,
+                                          node,
+                                          capturing,
+                                          &damage,
+                                          !node->source_dirty,
+                                          render_left,
+                                          render_top,
+                                          render_right,
+                                          render_bottom))
                     continue;
             }
             /* A part-update stands for the whole box when the node moved, or was settled out of view
@@ -9850,7 +9909,7 @@ void er_commit(void)
                     pool_node->last_paint_rect.y = (int16_t)record_y;
                     pool_node->last_paint_rect.width = (int16_t)record_width;
                     pool_node->last_paint_rect.height = (int16_t)record_height;
-                    pool_node->last_paint_untransformed = false;
+                    pool_node->last_paint_untransformed = transform_damage.raw;
                     pool_node->has_last_paint = true;
                 }
             }
