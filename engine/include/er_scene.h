@@ -926,7 +926,8 @@ extern "C"
         int16_t arc_band_width;         /**< Backing band thickness centred on the track; 0 => no band. */
         int16_t arc_knob_size;          /**< Knob diameter in px; 0 => arc_width + 8. */
         int16_t arc_knob_border_width;  /**< Knob border ring thickness in px (ER_ARC_KNOB_CIRCLE). */
-        uint32_t arc_track_color;       /**< Track ARGB8888; 0 => 0xFF3A3A3C. */
+        uint32_t arc_track_color;       /**< Track ARGB8888; alpha 0 = no track. er_props_default() sets
+                                             0xFF3A3A3C. */
         uint32_t arc_indicator_color;   /**< Indicator ARGB8888; 0 => 0xFF0A84FF. */
         uint32_t arc_band_color;        /**< Backing band ARGB8888; 0 => 0x33000000. */
         uint32_t arc_knob_color;        /**< Knob fill ARGB8888; 0 => 0xFFFFFFFF. */
@@ -1178,7 +1179,8 @@ extern "C"
      *
      * ERProps is mostly zero-defaulted, but several fields have non-zero defaults that must be seeded
      * before er_node_set_props (layout fields → ER_LAYOUT_AUTO, opacity → 255, transform origin → 0.5,
-     * editable/animating → 1, shadow_color → opaque black). Always start from this, then assign only
+     * editable/animating → 1, shadow_color → opaque black, backdrop_color → the dim, arc_track_color →
+     * grey). Always start from this, then assign only
      * the props you set — both so unset fields behave correctly and so byte-identical prop bags hash
      * equal (er_node_set_props skips no-op updates). Used by the QuickJS bridge and the Flow B AOT
      * codegen alike, so they produce identical bags.

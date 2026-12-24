@@ -318,7 +318,7 @@ typedef struct
     int16_t band_width;
     int16_t knob_size;
     int16_t knob_border_width;
-    uint32_t track_color;
+    uint32_t track_color; /**< Alpha 0 = no track; it has no zero default. */
     uint32_t indicator_color;
     uint32_t band_color;
     uint32_t knob_color;

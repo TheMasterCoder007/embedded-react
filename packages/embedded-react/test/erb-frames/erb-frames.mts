@@ -2152,6 +2152,13 @@ const SCENARIOS: Scenario[] = [
     screen: PORTRAIT,
     taps: '14,62 226,62',
   },
+  // Stacked dials whose clear tracks leave the ones under them showing.
+  {
+    name: 'dial-clear-track',
+    file: fixture('dial-clear-track'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
   {name: 'modal', file: fixture('modal'), screen: PORTRAIT},
   // The default dim, then the modal whose backdrop is transparent.
   {

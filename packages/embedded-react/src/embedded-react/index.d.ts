@@ -641,6 +641,7 @@ export interface DialProps extends TouchEventProps {
   /** Optional wider backing band behind the track, centred on it. */
   bandThickness?: number;
   bandColor?: string;
+  /** Track colour (default grey); a fully clear colour draws no track. */
   trackColor?: string;
   indicatorColor?: string;
   /** Indicator paint ramp; overrides indicatorColor. */
