@@ -22,7 +22,7 @@
 // The check is source-driven: it reads string and template literals (plus JSX element text, for the
 // unbundled `.jsx` the AOT flow compiles). Non-ASCII from a runtime source — a fetched string,
 // String.fromCharCode — can't be seen here. Comments are skipped: an em dash in prose is not text.
-import {parseExpression} from '@babel/parser';
+import {parse, parseExpression} from '@babel/parser';
 import {
   ASCII_FIRST,
   ASCII_LAST,
@@ -155,6 +155,46 @@ function decodeJsxReferences(text: string): string {
 }
 
 /**
+ * Finds the quoted strings that are JSX attribute values, which take character references where a
+ * JavaScript string does not.
+ *
+ * @returns Where each one starts in `source`. Empty when the source does not parse.
+ */
+function jsxAttributeStrings(source: string): Set<number> {
+  const starts = new Set<number>();
+  if (!JSX_REFERENCE.test(source)) return starts;
+  JSX_REFERENCE.lastIndex = 0;
+  let program: unknown;
+  try {
+    program = parse(source, {
+      sourceType: 'module',
+      plugins: ['jsx', 'typescript'],
+      errorRecovery: true,
+    }).program;
+  } catch {
+    return starts;
+  }
+  const visit = (node: unknown) => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    const record = node as Record<string, unknown>;
+    if (typeof record.type !== 'string') return;
+    if (record.type === 'JSXAttribute') {
+      const value = record.value as {type?: string; start?: number} | null;
+      if (value?.type === 'StringLiteral' && typeof value.start === 'number')
+        starts.add(value.start);
+    }
+    for (const key in record)
+      if (key !== 'loc' && key !== 'leadingComments') visit(record[key]);
+  };
+  visit(program);
+  return starts;
+}
+
+/**
  * Collects every non-ASCII character that appears in the app's rendered text.
  *
  * @param source  JS source (a bundle, a chunk, or a single component file).
@@ -181,11 +221,11 @@ export function scanTextCodepoints(
 
   // Blank each token out as it is read, so the JSX pass below sees neither strings (already
   // collected) nor comments (never rendered) — only real element text.
-  const bare = source.replace(LITERALS, token => {
+  const attributeStrings = jsx ? jsxAttributeStrings(source) : new Set();
+  const bare = source.replace(LITERALS, (token, offset: number) => {
     if (token[0] !== '/') {
       const text = decodeEscapes(token.slice(1, -1));
-      // A quoted string may be a JSX attribute, which takes references too.
-      collect(jsx && token[0] !== '`' ? decodeJsxReferences(text) : text);
+      collect(attributeStrings.has(offset) ? decodeJsxReferences(text) : text);
     }
     return ' '.repeat(token.length);
   });

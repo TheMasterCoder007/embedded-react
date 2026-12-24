@@ -85,6 +85,17 @@ describe('scanTextCodepoints', () => {
     expect(cps(`const t = '&#x6F22;';`)).toEqual([]); // plain JS keeps the text as written
   });
 
+  it('leaves a reference in a JavaScript string as written, in JSX too', () => {
+    const options = {jsx: true};
+    expect(cps(`<Text>{'&#x6F22;'}</Text>`, options)).toEqual([]);
+    expect(cps(`const t = "&deg;"; <Text title={t} />`, options)).toEqual([]);
+    expect(
+      cps(`<Text title={'&deg;'} label="&#x6F22;">&deg;</Text>`, options),
+    ).toEqual([0x00b0, 0x6f22]);
+    // a source that does not parse still has its element text read
+    expect(cps(`const = ; <Text>&deg;</Text>`, options)).toEqual([0x00b0]);
+  });
+
   it('reads JSX element text only when asked (unbundled .jsx)', () => {
     const jsx = `<Text style={s}>LEVEL \u03C0</Text>`; // a bundler would have made this a literal
     expect(cps(jsx)).toEqual([]);
