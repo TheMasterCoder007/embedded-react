@@ -337,6 +337,41 @@ static void test_segments(void)
     CHECK(near_color(polar_px(120, 120, 92.0f, 240.0f), 0x00A0FFU, 2), "segment after the gap painted");
 }
 
+/** @brief A track is grey until it is set, and a clear one leaves what is under it. */
+static void test_clear_track(void)
+{
+    const uint32_t under_color = 0x206080U;
+
+    reset_scene();
+    ERNode* root = make_root(0xFF000000U | under_color);
+    ERNode* arc = er_node_create(ER_NODE_ARC);
+    ERProps props;
+    er_props_default(&props);
+    props.width = 200;
+    props.height = 200;
+    props.margin_left = 20;
+    props.margin_top = 20;
+    props.arc_width = 16;
+    props.arc_value = 25.0f;
+    props.arc_max = 100.0f;
+    props.arc_indicator_color = 0xFF00A0FFU;
+    er_node_set_props(arc, &props);
+    er_tree_append_child(root, arc);
+    er_commit();
+    CHECK(near_color(polar_px(120, 120, 92.0f, 300.0f), 0x3A3A3CU, 2), "an unset track is the default grey");
+
+    props.arc_track_color = 0x00000000U;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(near_color(polar_px(120, 120, 92.0f, 300.0f), under_color, 0), "a clear track draws nothing");
+    CHECK(near_color(polar_px(120, 120, 92.0f, 150.0f), 0x00A0FFU, 2), "the indicator still draws over a clear track");
+
+    props.arc_track_color = 0x00FFFFFFU;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(near_color(polar_px(120, 120, 92.0f, 300.0f), under_color, 0), "any colour with no alpha draws nothing");
+}
+
 /** @brief A value change damages a sliver and the incremental frame equals a full repaint. */
 static void test_value_damage(void)
 {
@@ -1657,6 +1692,7 @@ int main(void)
     test_geometry();
     test_showcase();
     test_segments();
+    test_clear_track();
     test_value_damage();
     test_shape_then_value_damage();
     test_grid_damage();

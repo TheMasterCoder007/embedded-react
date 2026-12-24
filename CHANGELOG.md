@@ -76,6 +76,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `er_font_load()` refuses a damaged font instead of reading past it when text is drawn.
 - A `Dial` whose look and value change in the same update repaints fully.
 - A `Dial` with a very thin indicator or segment gap no longer leaves a faint line on the opposite side of the ring.
+- A `Dial` with `trackColor="transparent"` draws no track. In C, `arc_track_color` with no alpha means none, and
+  `er_props_default()` sets the default grey.
 
 ## [0.31.0] - 2026-12-21
 ### Changed

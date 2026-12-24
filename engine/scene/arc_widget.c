@@ -47,7 +47,6 @@
 
 /** @brief Default colours, mirrored from the ERProps docs. */
 #define ARC_DEFAULT_BAND_COLOR 0x33000000U
-#define ARC_DEFAULT_TRACK_COLOR 0xFF3A3A3CU
 #define ARC_DEFAULT_INDICATOR_COLOR 0xFF0A84FFU
 #define ARC_DEFAULT_KNOB_COLOR 0xFFFFFFFFU
 
@@ -307,9 +306,10 @@ void er_arc_render(ERNode* node, int box_x, int box_y, int width, int height)
     sector.inner_radius = geometry.mid_radius - geometry.width * 0.5f;
     sector.start_deg = geometry.start_angle;
     sector.end_deg = geometry.start_angle + geometry.sweep;
-    sector.color = col_or(props->track_color, ARC_DEFAULT_TRACK_COLOR);
+    sector.color = props->track_color;
     sector.gradient_type = ER_GRADIENT_NONE;
-    er_arc_fill_sector(&sector);
+    if ((sector.color >> 24) != 0U) /* a clear track is a band with nothing under it */
+        er_arc_fill_sector(&sector);
 
     /* 3. Indicator. Single-ended it runs from the sweep start to the value; in RANGE mode it is the band
      *    BETWEEN the two values, so a dual-setpoint dial (a thermostat's AUTO lo..hi) is one node. */

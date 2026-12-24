@@ -4975,6 +4975,9 @@ static uint32_t props_hash32(const void* data, size_t length)
 /* A Modal's backdrop until it sets one: a translucent dim. */
 #define ER_MODAL_DEFAULT_BACKDROP 0x99000000U
 
+/* A Dial's track until it sets one. */
+#define ER_ARC_DEFAULT_TRACK_COLOR 0xFF3A3A3CU
+
 void er_props_default(ERProps* props)
 {
     if (!props)
@@ -5030,6 +5033,7 @@ void er_props_default(ERProps* props)
     props->animating = 1;                          /* ActivityIndicator spins by default. */
     props->shadow_color = ER_DEFAULT_SHADOW_COLOR; /* Opaque black shadow unless overridden. */
     props->backdrop_color = ER_MODAL_DEFAULT_BACKDROP; /* A Modal dims the screen unless overridden. */
+    props->arc_track_color = ER_ARC_DEFAULT_TRACK_COLOR; /* A Dial draws a grey track unless overridden. */
 }
 
 /**
