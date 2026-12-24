@@ -22,6 +22,7 @@
 // The check is source-driven: it reads string and template literals (plus JSX element text, for the
 // unbundled `.jsx` the AOT flow compiles). Non-ASCII from a runtime source — a fetched string,
 // String.fromCharCode — can't be seen here. Comments are skipped: an em dash in prose is not text.
+import {parseExpression} from '@babel/parser';
 import {
   ASCII_FIRST,
   ASCII_LAST,
@@ -126,6 +127,33 @@ function ignorable(codepoint: number): boolean {
 // expression child stays out of it — its own literals are already covered by LITERALS.
 const JSX_TEXT = />([^<>{}]+)</g;
 
+// A character reference in JSX text or a JSX attribute string: `&#x6F22;`, `&#28450;`, `&deg;`.
+const JSX_REFERENCE = /&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/g;
+
+const jsxReferences = new Map<string, string>();
+
+/** Resolves JSX character references the way the compiler's parser does, so both read the same text. */
+function decodeJsxReferences(text: string): string {
+  return text.replace(JSX_REFERENCE, reference => {
+    let decoded = jsxReferences.get(reference);
+    if (decoded === undefined) {
+      decoded = reference;
+      try {
+        const element = parseExpression(`<a>${reference}</a>`, {
+          plugins: ['jsx'],
+        });
+        const child =
+          element.type === 'JSXElement' ? element.children[0] : undefined;
+        if (child?.type === 'JSXText') decoded = child.value;
+      } catch {
+        // Not a reference the parser knows: the text as written.
+      }
+      jsxReferences.set(reference, decoded);
+    }
+    return decoded;
+  });
+}
+
 /**
  * Collects every non-ASCII character that appears in the app's rendered text.
  *
@@ -154,10 +182,16 @@ export function scanTextCodepoints(
   // Blank each token out as it is read, so the JSX pass below sees neither strings (already
   // collected) nor comments (never rendered) — only real element text.
   const bare = source.replace(LITERALS, token => {
-    if (token[0] !== '/') collect(decodeEscapes(token.slice(1, -1)));
+    if (token[0] !== '/') {
+      const text = decodeEscapes(token.slice(1, -1));
+      // A quoted string may be a JSX attribute, which takes references too.
+      collect(jsx && token[0] !== '`' ? decodeJsxReferences(text) : text);
+    }
     return ' '.repeat(token.length);
   });
-  if (jsx) for (const match of bare.matchAll(JSX_TEXT)) collect(match[1]);
+  if (jsx)
+    for (const match of bare.matchAll(JSX_TEXT))
+      collect(decodeJsxReferences(match[1]));
   return found;
 }
 

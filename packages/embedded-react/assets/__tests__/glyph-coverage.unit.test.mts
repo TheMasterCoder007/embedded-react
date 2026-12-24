@@ -75,6 +75,16 @@ describe('scanTextCodepoints', () => {
     expect(found.get(0x00b0)).toContain('21°');
   });
 
+  it('reads JSX character references as the characters they stand for', () => {
+    const options = {jsx: true};
+    expect(cps(`<Text>&#x6F22;&#28450; 24&deg;</Text>`, options)).toEqual([
+      0x00b0, 0x6f22,
+    ]);
+    expect(cps(`<Text title="&#x6F22;" />`, options)).toEqual([0x6f22]);
+    expect(cps(`<Text>&notareference; &amp; &lt;</Text>`, options)).toEqual([]);
+    expect(cps(`const t = '&#x6F22;';`)).toEqual([]); // plain JS keeps the text as written
+  });
+
   it('reads JSX element text only when asked (unbundled .jsx)', () => {
     const jsx = `<Text style={s}>LEVEL \u03C0</Text>`; // a bundler would have made this a literal
     expect(cps(jsx)).toEqual([]);
