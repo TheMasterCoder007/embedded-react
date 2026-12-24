@@ -1057,9 +1057,8 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
 
         if (*cursor == ' ' || *cursor == '\t')
         {
-            /* Record end of the current word before consuming whitespace. */
-            word_end = cursor;
-            word_end_width = line_width;
+            const char* current_word_end = cursor;
+            const int current_word_width = line_width;
             if (!ends_with_whitespace)
             {
                 whitespace_start = cursor;
@@ -1071,8 +1070,17 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
                 uint32_t codepoint = utf8_next(&cursor);
                 line_width += drawn_adv(breaker, whitespace_position, codepoint);
             }
-            next_word = cursor;
-            has_break = true;
+            /* The whitespace is a break point, unless a CJK closing mark follows it and the line has an
+             * earlier one to break at instead. */
+            const char* after_whitespace = cursor;
+            const uint32_t following_codepoint = utf8_next(&after_whitespace);
+            if (!has_break || !is_cjk(following_codepoint) || !no_line_start(following_codepoint))
+            {
+                word_end = current_word_end;
+                word_end_width = current_word_width;
+                next_word = cursor;
+                has_break = true;
+            }
             ends_with_whitespace = true;
             previous_codepoint = 0;
             continue;

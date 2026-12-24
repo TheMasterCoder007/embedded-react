@@ -542,6 +542,13 @@ int main(void)
             {"only closers", "\u3002\u3002\u3002", "\u3002\u3002", "\u3002\u3002", "\u3002"},
             {"latin word", "abcdef", "abc", "abc", "def"},
             {"space wins", "ab \u4E16\u754C", "ab ", "ab", "\u4E16\u754C"},
+            {"space before a closer",
+             "\u4E16\u754C\u4E16 \u3002",
+             "\u4E16\u754C\u4E16",
+             "\u4E16\u754C",
+             "\u4E16 \u3002"},
+            {"only break is a space", "\u4E16 \u3002\u4E16", "\u4E16", "\u4E16", "\u3002"},
+            {"space before an ASCII closer", "ab cd .e", "ab cd", "ab cd", ".e"},
         };
         ERTextRenderParams cjk_params;
         memset(&cjk_params, 0, sizeof(cjk_params));
