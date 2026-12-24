@@ -32,10 +32,11 @@
 #define ER_SCROLL_FRICTION 0.002f      /**< Velocity decay per millisecond (≈ React Native deceleration:0.998/frame). */
 #define ER_SCROLL_VELOCITY_STOP 0.001f /**< Velocity magnitude below which momentum scrolling stops. */
 #define ER_SCROLL_VELOCITY_WINDOW_MS                                                                                   \
-    200U                              /**< Maximum age in ms of the last recorded move used for velocity estimation. */
-#define ER_SCROLL_SETTLE_MS 300U      /**< Time a snap or an animated scroll takes to ease to its target. */
-#define ER_SCROLL_FLICK_VELOCITY 0.3f /**< Release speed in px/ms above which a snapping drag is a flick. */
-#define ER_SCROLL_MAX_SETTLES 4U      /**< ScrollViews that ease at once; one more jumps to its target. */
+    200U                               /**< Maximum age in ms of the last recorded move used for velocity estimation. */
+#define ER_SCROLL_RELEASE_REST_MS 100U /**< A finger still for longer than this before it lifts leaves no fling. */
+#define ER_SCROLL_SETTLE_MS 300U       /**< Time a snap or an animated scroll takes to ease to its target. */
+#define ER_SCROLL_FLICK_VELOCITY 0.3f  /**< Release speed in px/ms above which a snapping drag is a flick. */
+#define ER_SCROLL_MAX_SETTLES 4U       /**< ScrollViews that ease at once; one more jumps to its target. */
 #define ER_ARC_HIT_GATE_MARGIN                                                                                         \
     16 /**< Pixels past an Arc's box and knob reach that still enter its precise hit test.                             \
         */
@@ -1942,10 +1943,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                 dispatch_to_node_data(responder, ER_EVENT_RESPONDER_RELEASE, &gesture);
                 responder = er_node_deref(touch->responder);
 
-                /* Final velocity update for ScrollView responders: if real time elapsed
-                 * between the last MOVE and this UP (finger held still before release),
-                 * re-sample to capture deceleration.  Velocity was already set during the
-                 * last MOVE and is kept unchanged when elapsed == 0. */
+                /* The last move set the content's speed; the release may update it. */
                 if (responder && (responder->type == ER_NODE_SCROLL_VIEW || responder->type == ER_NODE_FLAT_LIST))
                 {
                     const uint32_t now_ms = er_now_ms();
@@ -1970,7 +1968,17 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                     }
                     else
                     {
-                        if (elapsed > 0U && elapsed <= ER_SCROLL_VELOCITY_WINDOW_MS)
+                        /* A release at a new point measures the speed again. One at the same point keeps
+                         * the drag's speed, unless the finger rested there first. */
+                        const bool moved = x != touch->previous_move_x || y != touch->previous_move_y;
+                        const uint32_t fling_window_ms =
+                            moved ? ER_SCROLL_VELOCITY_WINDOW_MS : ER_SCROLL_RELEASE_REST_MS;
+                        if (elapsed > fling_window_ms)
+                        {
+                            responder->scroll_velocity_x = 0.0f;
+                            responder->scroll_velocity_y = 0.0f;
+                        }
+                        else if (elapsed > 0U && moved)
                         {
                             responder->scroll_velocity_x = -(float)(x - touch->previous_move_x) / (float)elapsed;
                             responder->scroll_velocity_y = -(float)(y - touch->previous_move_y) / (float)elapsed;

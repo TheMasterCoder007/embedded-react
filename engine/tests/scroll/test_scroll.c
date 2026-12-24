@@ -654,6 +654,94 @@ static void test_momentum_advances_offset(void)
 }
 
 /**
+ * @brief A release reported a frame after the last move, at the same point, keeps the fling.
+ */
+static void test_momentum_survives_late_release(void)
+{
+    printf("test_momentum_survives_late_release\n");
+    TestCtx test_context;
+    ERBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    ScrollRecord record = {0};
+    er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
+
+    er_touch(0, ER_TOUCH_DOWN, 100, 150);
+    er_tick(30U);
+    touch_move(100, 120);
+    er_tick(30U);
+    touch_move(100, 90);
+    er_tick(30U);
+    er_touch(0, ER_TOUCH_UP, 100, 90);
+
+    const float offset_at_release = record.last_y;
+    er_tick(30U);
+    ASSERT(record.last_y > offset_at_release);
+}
+
+/**
+ * @brief A finger that rests before it lifts flings nothing.
+ */
+static void test_rest_before_release_stops(void)
+{
+    printf("test_rest_before_release_stops\n");
+    TestCtx test_context;
+    ERBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    ScrollRecord record = {0};
+    er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
+
+    /* A slow drag, so the content is still short of its end when the finger lifts. */
+    er_touch(0, ER_TOUCH_DOWN, 100, 120);
+    er_tick(30U);
+    touch_move(100, 112);
+    for (int frame_index = 0; frame_index < 10; frame_index++)
+        er_tick(30U); /* the finger holds still for 300 ms */
+    er_touch(0, ER_TOUCH_UP, 100, 112);
+
+    const float offset_at_release = record.last_y;
+    ASSERT(offset_at_release < 100.0f);
+    er_tick(30U);
+    er_tick(30U);
+    ASSERT(record.last_y == offset_at_release);
+}
+
+/**
+ * @brief A release at a new point measures the speed again.
+ */
+static void test_release_at_new_point_measures_speed(void)
+{
+    printf("test_release_at_new_point_measures_speed\n");
+    TestCtx test_context;
+    ERBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    ScrollRecord record = {0};
+    er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
+
+    er_touch(0, ER_TOUCH_DOWN, 100, 120);
+    er_tick(30U);
+    touch_move(100, 112);
+    for (int frame_index = 0; frame_index < 5; frame_index++)
+        er_tick(30U);
+    er_touch(0, ER_TOUCH_UP, 100, 142); /* 150 ms later, back the other way */
+
+    const float offset_at_release = record.last_y;
+    er_tick(30U);
+    ASSERT(record.last_y < offset_at_release);
+}
+
+/**
  * @brief Momentum velocity decays to zero and the scroll offset stabilises.
  */
 static void test_momentum_decays(void)
@@ -1130,6 +1218,9 @@ int main(void)
     test_clip_shows_scrolled_in();
     test_gesture_claims_scroll_view();
     test_momentum_advances_offset();
+    test_momentum_survives_late_release();
+    test_rest_before_release_stops();
+    test_release_at_new_point_measures_speed();
     test_momentum_decays();
     test_paging_short_drag_returns();
     test_paging_long_drag_advances();
