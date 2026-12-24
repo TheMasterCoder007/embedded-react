@@ -101,25 +101,47 @@ static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ct
 }
 
 /**
- * @brief Backend copy_rect callback — no-op stub.
+ * @brief Backend copy_rect callback: draws each covered pixel as fill_cb would a one-pixel fill.
  *
- * @param[in] source  Source pixel buffer (unused).
- * @param[in] stride  Source stride in bytes (unused).
- * @param[in] x       Destination X coordinate (unused).
- * @param[in] y       Destination Y coordinate (unused).
- * @param[in] width   Width in pixels (unused).
- * @param[in] height  Height in pixels (unused).
- * @param[in] ctx     Opaque context (unused).
+ * A rounded rect's corners arrive this way, as premultiplied blocks whose uncovered pixels have no alpha.
+ *
+ * @param[in] source  Premultiplied ARGB8888 source buffer.
+ * @param[in] stride  Source stride in bytes.
+ * @param[in] x       Destination X coordinate.
+ * @param[in] y       Destination Y coordinate.
+ * @param[in] width   Width in pixels.
+ * @param[in] height  Height in pixels.
+ * @param[in] ctx     Pointer to the TestCtx to update.
  */
 static void copy_cb(const void* source, int stride, int x, int y, int width, int height, void* ctx)
 {
-    (void)source;
-    (void)stride;
-    (void)x;
-    (void)y;
-    (void)width;
-    (void)height;
-    (void)ctx;
+    TestCtx* test_context = ctx;
+    if (x < 0 || y < 0 || x + width > test_context->framebuffer_width || y + height > test_context->framebuffer_height)
+    {
+        test_context->out_of_bounds++;
+        return;
+    }
+    for (int row = 0; row < height; row++)
+    {
+        const uint32_t* source_row = (const uint32_t*)((const uint8_t*)source + (size_t)row * (size_t)stride);
+        for (int column = 0; column < width; column++)
+        {
+            const uint32_t premultiplied = source_row[column];
+            const uint32_t alpha = premultiplied >> 24;
+            if (alpha == 0U)
+                continue;
+            /* Back to the straight-alpha color fill_cb takes. */
+            uint32_t argb = alpha << 24;
+            for (int shift = 0; shift < 24; shift += 8)
+            {
+                const uint32_t channel = (((premultiplied >> shift) & 0xFFU) * 255U + alpha / 2U) / alpha;
+                argb |= (channel > 255U ? 255U : channel) << shift;
+            }
+            test_context->pixels++;
+            uint32_t* pixel = &test_context->framebuffer[(y + row) * test_context->framebuffer_width + x + column];
+            *pixel = test_context->blend ? over(argb, *pixel) : argb;
+        }
+    }
 }
 
 /**

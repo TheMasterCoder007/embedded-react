@@ -1546,7 +1546,8 @@ static void test_text_input_max_length(void)
 
 /** @brief The props a controlled input's handler gives it back, and what it does with an edit. */
 static ERProps s_controlled_props;
-static enum {
+static enum
+{
     CONTROLLED_ACCEPT,
     CONTROLLED_REFUSE,
     CONTROLLED_REPLACE,
@@ -2259,7 +2260,8 @@ static void test_keyboard_layout_per_input(void)
 #define LOOK_LABEL_COLOR 0xFFFF0000U
 #define LOOK_KEY_WIDTH (SCREEN_WIDTH / 4)
 
-/** @brief blend_rect that composites, so labels and icons reach the framebuffer. */
+/** @brief blend_rect that composites, so labels and icons reach the framebuffer. It rounds, so a key's
+ *         corner pixels over a panel of the key's color come out as that color. */
 static void fb_blend_over(
     const void* source, int source_stride_bytes, uint8_t alpha, int x, int y, int width, int height, void* ctx)
 {
@@ -2272,12 +2274,12 @@ static void fb_blend_over(
             if (y + row < 0 || y + row >= SCREEN_HEIGHT || x + column < 0 || x + column >= SCREEN_WIDTH)
                 continue;
             uint32_t* target = &s_framebuffer[(y + row) * SCREEN_WIDTH + x + column];
-            const uint32_t source_alpha = (source_row[column] >> 24) * alpha / 255U;
+            const uint32_t source_alpha = ((source_row[column] >> 24) * alpha + 127U) / 255U;
             uint32_t blended = 0xFF000000U;
             for (int shift = 0; shift < 24; shift += 8)
             {
-                const uint32_t above = ((source_row[column] >> shift) & 0xFFU) * alpha / 255U;
-                const uint32_t below = ((*target >> shift) & 0xFFU) * (255U - source_alpha) / 255U;
+                const uint32_t above = (((source_row[column] >> shift) & 0xFFU) * alpha + 127U) / 255U;
+                const uint32_t below = (((*target >> shift) & 0xFFU) * (255U - source_alpha) + 127U) / 255U;
                 blended |= (above + below > 255U ? 255U : above + below) << shift;
             }
             *target = blended;
