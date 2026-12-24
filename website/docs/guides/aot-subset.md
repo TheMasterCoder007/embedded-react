@@ -603,7 +603,8 @@ work in text and wherever else a string is built: a string state's setter, a lis
 
 Text can only show glyphs its font bakes. The built-in font has printable ASCII plus a fixed symbol
 set: `×`, `•`, `−`, `–` and `—` are there; `·` and `✕` are not, and render as `?`. An imported font
-has ASCII plus what `assets.config.js` adds. The build warns about any character it cannot find. See
+has ASCII, the characters in the app's strings and what `assets.config.js` adds. The build warns about any
+character the font file has no glyph for. See
 [Assets](../concepts/assets.md).
 
 ## Animation

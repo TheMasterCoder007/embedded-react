@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-// Build-time glyph-coverage check: a character the app renders but the bake has no glyph for is
-// silently substituted with '?' by the engine (er_font_glyph() in engine/font/font_bitmap.c), so the
-// only way to find out used to be looking at the device. Every bake path (build, pack, sim, hot
-// reload, AOT) runs this over the app source and warns with the `assets.config.js` line that fixes it.
+// Build-time glyph scan and coverage check. Every bake path (build, pack, sim, hot reload, AOT) scans
+// the app source for the characters its text uses and bakes them into each imported font. A character
+// a font still has no glyph for is silently substituted with '?' by the engine (er_font_glyph() in
+// engine/font/font_bitmap.c), so the check warns about it with what fixes it.
 //
 // The check is source-driven: it reads string and template literals (plus JSX element text, for the
 // unbundled `.jsx` the AOT flow compiles). Non-ASCII from a runtime source — a fetched string,
@@ -162,17 +162,28 @@ export function scanTextCodepoints(
 }
 
 /**
+ * The non-ASCII characters a source renders, which every imported font is baked with.
+ *
+ * @param source  JS source to scan.
+ * @param opts    Passed through to scanTextCodepoints (e.g. `{jsx: true}`).
+ * @returns Sorted codepoints.
+ */
+export function textCodepoints(source: string, opts?: ScanOptions): number[] {
+  return [...scanTextCodepoints(source, opts).keys()].sort(
+    (left, right) => left - right,
+  );
+}
+
+/**
  * Compact signature of the non-ASCII characters a source renders. Watch loops fold this into their
- * "did the asset inputs change?" key so new text is re-checked, not just new fonts.
+ * "did the asset inputs change?" key so new text is re-baked, not just new fonts.
  *
  * @param source  JS source to scan.
  * @param opts    Passed through to scanTextCodepoints (e.g. `{jsx: true}`).
  * @returns Sorted codepoints, comma-joined.
  */
 export function textSignature(source: string, opts?: ScanOptions): string {
-  return [...scanTextCodepoints(source, opts).keys()]
-    .sort((left, right) => left - right)
-    .join(',');
+  return textCodepoints(source, opts).join(',');
 }
 
 /** A one-line, printable window of `text` around the character at `at` (a UTF-16 index). */
@@ -314,9 +325,9 @@ export function formatMissingGlyphs(
   const fix = perFamily.length
     ? `  fix: assets.config.js → fonts: {${perFamily.join(', ')}}`
     : fonts.length
-      ? `  fix: bake these from a font that has them (assets.config.js → fonts: {<Family>: {extraGlyphs: ...}})`
-      : `  fix: the built-in font covers ASCII + common symbols only — import a .ttf/.otf and bake the\n` +
-        `       rest with assets.config.js → fonts: {<Family>: {extraGlyphs: ${JSON.stringify(missing.map(glyph => glyph.char).join(''))}}}`;
+      ? `  fix: draw this text with a font that has them`
+      : `  fix: the built-in font covers ASCII + common symbols only — import a .ttf/.otf that has the\n` +
+        `       rest, and the build bakes them from the app's text`;
 
   return (
     `embedded-react: ${missing.length} character(s) in the app's text have no baked glyph and will ` +

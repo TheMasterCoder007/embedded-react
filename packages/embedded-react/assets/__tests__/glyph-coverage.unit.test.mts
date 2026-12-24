@@ -22,11 +22,13 @@ import {readFileSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {bakeFont, BUILTIN_EXTRAS} from '../bake-font.mts';
+import {resolveFontJobs} from '../font-config.mts';
 import {
   BUILTIN_FAMILY,
   findMissingGlyphs,
   formatMissingGlyphs,
   scanTextCodepoints,
+  textCodepoints,
   textSignature,
   warnMissingGlyphs,
 } from '../glyph-coverage.mts';
@@ -166,6 +168,65 @@ describe('findMissingGlyphs', () => {
     expect(missing.map(missingGlyph => missingGlyph.missingFrom)).toEqual([
       ['Other'],
     ]);
+  });
+});
+
+describe('baking the characters the scan finds', () => {
+  /** Bakes Inter the way a bake path does, with the app's text fed in. */
+  const bakeFor = (source, fontConfig = {}) =>
+    resolveFontJobs(
+      new Map([['Inter', INTER]]),
+      fontConfig,
+      [16],
+      textCodepoints(source),
+    ).map(job => bakeFont(job));
+  const extrasOf = font => font.sizes[0].extras.map(extra => extra.codepoint);
+
+  it('lists the codepoints sorted', () => {
+    expect(textCodepoints(`const t = '\u2318 \xB0';`)).toEqual([
+      0x00b0, 0x2318,
+    ]);
+  });
+
+  it("bakes the app's characters with nothing in the config", () => {
+    const source = `const t = '24\xB0 \u2318';`;
+    const fonts = bakeFor(source);
+    expect(extrasOf(fonts[0])).toEqual([0x00b0, 0x2318]);
+    expect(findMissingGlyphs({source, fonts})).toEqual([]);
+  });
+
+  it('adds them to what the config asks for', () => {
+    const fonts = bakeFor(`const t = '\u2318';`, {
+      Inter: {glyphs: 'minimal', extraGlyphs: '№'},
+    });
+    const extras = extrasOf(fonts[0]);
+    expect(extras).toContain(0x2318); // from the text
+    expect(extras).toContain(0x2116); // from extraGlyphs
+    expect(extras).toContain(0x2026); // from the set
+    expect(extras).toEqual([...extras].sort((left, right) => left - right));
+  });
+
+  it('bakes them at every size', () => {
+    const [font] = resolveFontJobs(
+      new Map([['Inter', INTER]]),
+      {},
+      [12, 24],
+      textCodepoints(`const t = '\xB0';`),
+    ).map(job => bakeFont(job));
+    expect(font.sizes.map(size => size.extras.length)).toEqual([1, 1]);
+  });
+
+  it('still warns about a character the font file has no glyph for', () => {
+    const source = `const t = '\xB0\u6F22';`;
+    const fonts = bakeFor(source);
+    expect(extrasOf(fonts[0])).toEqual([0x00b0]);
+    const missing = findMissingGlyphs({source, fonts});
+    expect(missing.map(glyph => glyph.char)).toEqual(['漢']);
+    expect(missing[0].noGlyphIn).toEqual(['Inter']);
+    const text = formatMissingGlyphs(missing, fonts);
+    expect(text).toContain('the font file itself has no glyph');
+    expect(text).toContain('fix: draw this text with a font that has them');
+    expect(text).not.toContain('extraGlyphs');
   });
 });
 

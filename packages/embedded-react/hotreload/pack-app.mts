@@ -61,7 +61,8 @@ export async function packAppContainer({
     await import('../assets/bundle-positions.mts');
   const {analyzeFontSizes, warnFontSizes} =
     await import('../assets/font-sizes.mts');
-  const {warnMissingGlyphs} = await import('../assets/glyph-coverage.mts');
+  const {textCodepoints, warnMissingGlyphs} =
+    await import('../assets/glyph-coverage.mts');
   const {emitAssetPack} = await import('../assets/emit-pack.mts');
   const {emitContainer} = await import('../assets/emit-container.mts');
   const {imageAssetName, registerSvgVectorLoader} =
@@ -181,7 +182,12 @@ export async function packAppContainer({
   const fontConfig = config.fonts || {};
   const builtinSizes = resolveBuiltinSizes(config);
   const imageConfig = config.images || {};
-  const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
+  const fontJobs = resolveFontJobs(
+    fonts,
+    fontConfig,
+    usedSizes.sizes,
+    textCodepoints(bundleSource),
+  );
   const imageJobs = [...images.entries()].map(([name, path]) => ({
     path,
     name,

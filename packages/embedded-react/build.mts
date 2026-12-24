@@ -33,6 +33,7 @@ import {dirname, resolve, basename} from 'node:path';
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {bakeAssets} from './assets/index.mts';
 import {resolveBuiltinSizes, resolveFontJobs} from './assets/font-config.mts';
+import {textCodepoints} from './assets/glyph-coverage.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
 import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes} from './assets/font-sizes.mts';
@@ -153,7 +154,12 @@ const fontConfig = config.fonts || {};
 const builtinSizes = resolveBuiltinSizes(config);
 const imageConfig = config.images || {};
 
-const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
+const fontJobs = resolveFontJobs(
+  fonts,
+  fontConfig,
+  usedSizes.sizes,
+  textCodepoints(bundleSource),
+);
 const imageJobs = [...images.entries()].map(([name, path]) => ({
   path,
   name,

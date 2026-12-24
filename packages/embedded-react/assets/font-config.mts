@@ -68,12 +68,14 @@ export function resolveBuiltinSizes(config: AssetsConfig): readonly number[] {
  * @param fonts            Discovered imports: family → .ttf/.otf path.
  * @param fontConfig       assets.config.js `fonts` block, keyed by family.
  * @param discoveredSizes  Sizes the bundle uses (font-sizes.mts analyzeFontSizes).
+ * @param textGlyphs       Codepoints the app's text uses (glyph-coverage.mts textCodepoints), baked into every font.
  * @returns One bakeFont() job per imported font.
  */
 export function resolveFontJobs(
   fonts: Map<string, string>,
   fontConfig: Record<string, FontConfig> = {},
   discoveredSizes: number[] = [],
+  textGlyphs: readonly number[] = [],
 ): FontJob[] {
   return [...fonts.entries()].map(([family, path]) => {
     const familyConfig = fontConfig[family] || {};
@@ -88,6 +90,7 @@ export function resolveFontJobs(
       bpp: familyConfig.bpp ?? DEFAULT_BPP,
       glyphs: familyConfig.glyphs ?? 'ascii',
       extraGlyphs: familyConfig.extraGlyphs,
+      textGlyphs,
     };
   });
 }

@@ -270,7 +270,8 @@ async function bakeAssets({
     await import('../assets/font-config.mts');
   const {analyzeFontSizes, warnFontSizes} =
     await import('../assets/font-sizes.mts');
-  const {warnMissingGlyphs} = await import('../assets/glyph-coverage.mts');
+  const {textCodepoints, warnMissingGlyphs} =
+    await import('../assets/glyph-coverage.mts');
   const {emitAssetPack} = await import('../assets/emit-pack.mts');
 
   const usedSizes = analyzeFontSizes(source, locate);
@@ -288,7 +289,12 @@ async function bakeAssets({
   const builtinSizes = resolveBuiltinSizes(config);
   const imageConfig = config.images || {};
 
-  const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
+  const fontJobs = resolveFontJobs(
+    fonts,
+    fontConfig,
+    usedSizes.sizes,
+    textCodepoints(source),
+  );
   const imageJobs = [...images.entries()].map(([name, path]) => ({
     path,
     name,

@@ -13,6 +13,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 ### Added
 
 - Flow B: the `textAlign` style on `Text`.
+- An imported font bakes the characters the app's strings use, with no `extraGlyphs` list.
 - Text breaks lines between Chinese, Japanese and Korean characters, and keeps closing punctuation off the start of a
   line and opening brackets off the end.
 - Text draws at sizes up to 500 px in both flows, from an imported font.

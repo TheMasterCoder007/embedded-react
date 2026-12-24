@@ -44,6 +44,8 @@ export interface FontJob {
   glyphs?: string | readonly (number | string)[];
   /** Per-app additions on top of `glyphs`. */
   extraGlyphs?: GlyphSpec;
+  /** Codepoints the app's own text uses, found by the build's scan. */
+  textGlyphs?: readonly number[];
 }
 
 /** One glyph, as the engine's ERGlyphInfo. */
@@ -91,6 +93,8 @@ export const ASCII_LAST = 0x7e;
 
 const SPACE_CODEPOINT = 0x20;
 const MAX_CODEPOINT = 0x10ffff;
+/** A size's extras count is a u16 in the pack and in ERBitmapFont. */
+const MAX_EXTRAS = 0xffff;
 const SUPPORTED_BPP = [1, 2, 4, 8];
 const DEFAULT_BPP = 4;
 const BITS_PER_BYTE = 8;
@@ -190,14 +194,17 @@ function toCodepoints(
  *
  * `glyphs` picks the baseline: 'ascii' (none), a named set, or an explicit list. `extraGlyphs` adds
  * the per-app characters no named set can cover, as codepoints or as the characters themselves.
+ * `textGlyphs` adds the characters the build found in the app's text.
  *
  * @param glyphs       'ascii', a named set, or explicit codepoints.
  * @param extraGlyphs  Per-app additions, on top of `glyphs`.
+ * @param textGlyphs   Codepoints the app's text uses.
  * @returns Sorted extra codepoints outside the dense ASCII range.
  */
 export function resolveExtras(
   glyphs: FontJob['glyphs'],
   extraGlyphs?: GlyphSpec,
+  textGlyphs: readonly number[] = [],
 ): number[] {
   let codepoints: number[];
   if (!glyphs || glyphs === 'ascii') codepoints = [];
@@ -216,6 +223,7 @@ export function resolveExtras(
       `extraGlyphs: "${extraGlyphs}" is a named glyph set — put it in \`glyphs\` (extraGlyphs takes the characters themselves)`,
     );
   codepoints.push(...toCodepoints(extraGlyphs, 'extraGlyphs'));
+  for (const codepoint of textGlyphs) codepoints.push(codepoint);
 
   return [...new Set(codepoints)]
     .filter(codepoint => codepoint < ASCII_FIRST || codepoint > ASCII_LAST)
@@ -300,6 +308,7 @@ export function bakeFont({
   bpp = DEFAULT_BPP,
   glyphs = 'ascii',
   extraGlyphs,
+  textGlyphs,
 }: FontJob): BakedFont {
   if (!SUPPORTED_BPP.includes(bpp))
     throw new Error(`bpp must be 1, 2, 4, or 8 (got ${bpp})`);
@@ -309,7 +318,11 @@ export function bakeFont({
       `font "${family}" can't be baked at ${oversized}px: the largest font size is ${FONT_SIZE_MAX}px`,
     );
   const font = opentype.parse(fs.readFileSync(path).buffer);
-  const extraCodepoints = resolveExtras(glyphs, extraGlyphs);
+  const extraCodepoints = resolveExtras(glyphs, extraGlyphs, textGlyphs);
+  if (extraCodepoints.length > MAX_EXTRAS)
+    throw new Error(
+      `font "${family}" can't bake ${extraCodepoints.length} glyphs beyond ASCII: a font holds ${MAX_EXTRAS}`,
+    );
 
   const bakedSizes: BakedFontSize[] = [];
   for (const pixelSize of sizes) {
