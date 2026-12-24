@@ -344,6 +344,9 @@ static int test_overflowing_child(TestCtx* test_context)
     return EXIT_SUCCESS;
 }
 
+/** @brief The node type the transformed-child scenes use for their group: a View, or a Modal with no backdrop. */
+static ERNodeType s_group_type = ER_NODE_VIEW;
+
 /**
  * @brief Draws a translucent group with a child that a transform moves 12 px down and right of its corner.
  *
@@ -366,8 +369,9 @@ draw_transformed_child(TestCtx* test_context, int group_size, int child_size, bo
     root_props.background_color = 0xFFFFFFFFU;
     er_node_set_props(root, &root_props);
 
-    ERNode* group = er_node_create(ER_NODE_VIEW);
+    ERNode* group = er_node_create(s_group_type);
     ERProps group_props = props_default();
+    group_props.modal_visible = 1U; /* read by a Modal only */
     group_props.position = ER_POSITION_ABSOLUTE;
     group_props.left = 0;
     group_props.top = 0;
@@ -423,6 +427,7 @@ static int test_group_opacity_change(TestCtx* test_context, int child_size, bool
     for (size_t step = 0; step < sizeof(k_opacities) / sizeof(k_opacities[0]); step++)
     {
         ERProps group_props = props_default();
+        group_props.modal_visible = 1U;
         group_props.position = ER_POSITION_ABSOLUTE;
         group_props.left = 0;
         group_props.top = 0;
@@ -661,6 +666,11 @@ int main(void)
     {
         if (test_group_opacity_change(&test_context, k_child_sizes[size_index], false) != EXIT_SUCCESS)
             return EXIT_FAILURE;
+        s_group_type = ER_NODE_MODAL;
+        const int modal_result = test_group_opacity_change(&test_context, k_child_sizes[size_index], false);
+        s_group_type = ER_NODE_VIEW;
+        if (modal_result != EXIT_SUCCESS)
+            return fail("(the group was a Modal)");
 #if ERUI_TRANSFORMS_FULL
         if (test_group_opacity_change(&test_context, k_child_sizes[size_index], true) != EXIT_SUCCESS)
             return EXIT_FAILURE;

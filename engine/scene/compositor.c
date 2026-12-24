@@ -6028,6 +6028,8 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.view.border_color = props->border_color;
             node->props.view.border_width = props->border_width;
             node->props.view.border_radius = props->border_radius;
+            if (node->props.view.opacity != props->opacity)
+                node->opacity_changed = true;
             node->props.view.opacity = props->opacity;
             node->modal_visible = props->modal_visible;
             node->modal_backdrop_color = props->backdrop_color;
