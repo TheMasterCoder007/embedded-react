@@ -962,6 +962,59 @@ static void test_second_finger_leaves_drag_alone(void)
 }
 
 /**
+ * @brief Drags content that has nowhere to go, then taps before the next tick, and checks the tap presses.
+ *
+ * @param[in] child_height  Height of each of the three children.
+ * @param[in] offset        Scroll offset to start from.
+ * @param[in] distance_x    Length of the drag to the left.
+ * @param[in] distance_y    Length of the drag upward.
+ */
+static void check_tap_after_stuck_drag(int16_t child_height, float offset, int distance_x, int distance_y)
+{
+    TestCtx test_context;
+    ERBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    int press_count = 0;
+    ERNode* children[] = {first_child, second_child, third_child};
+    for (int child_index = 0; child_index < 3; child_index++)
+    {
+        ERProps props = make_props();
+        props.width = 200;
+        props.height = child_height;
+        er_node_set_props(children[child_index], &props);
+        er_event_set(children[child_index], ER_EVENT_PRESS, count_press, &press_count);
+    }
+    er_commit();
+    er_scroll_view_set_offset(scroll_view, 0.0f, offset);
+
+    er_touch(0, ER_TOUCH_DOWN, 150, 140);
+    er_tick(16U);
+    touch_move(150 - distance_x, 140 - distance_y);
+    er_touch(0, ER_TOUCH_UP, 150 - distance_x, 140 - distance_y);
+
+    press_count = 0; /* only the tap counts */
+    er_touch(0, ER_TOUCH_DOWN, 100, 75);
+    er_touch(0, ER_TOUCH_UP, 100, 75);
+    ASSERT_EQ(press_count, 1);
+}
+
+/**
+ * @brief A drag that can't move the content leaves nothing for the next touch to stop, so a tap presses.
+ */
+static void test_tap_after_stuck_drag_presses(void)
+{
+    printf("test_tap_after_stuck_drag_presses\n");
+    check_tap_after_stuck_drag(50, 0.0f, 0, 40);    /* content that fits */
+    check_tap_after_stuck_drag(100, 0.0f, 40, 0);   /* sideways on a vertical list */
+    check_tap_after_stuck_drag(100, 100.0f, 0, 40); /* past the end */
+    check_tap_after_stuck_drag(100, 0.0f, 0, -40);  /* past the start */
+}
+
+/**
  * @brief Momentum velocity decays to zero and the scroll offset stabilises.
  */
 static void test_momentum_decays(void)
@@ -1447,6 +1500,7 @@ int main(void)
     test_caught_content_follows_finger();
     test_tap_on_slow_content_presses();
     test_second_finger_leaves_drag_alone();
+    test_tap_after_stuck_drag_presses();
     test_momentum_decays();
     test_paging_short_drag_returns();
     test_paging_long_drag_advances();

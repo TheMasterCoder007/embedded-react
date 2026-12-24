@@ -933,6 +933,26 @@ static const ERTouchState* scroll_view_drag(const ERNode* scroll_view)
 }
 
 /**
+ * @brief Gets the speed a ScrollView's content is coasting at.
+ *
+ * An axis with nowhere left to go in its direction does not count.
+ *
+ * @param[in] scroll_view  ScrollView to measure.
+ *
+ * @return Speed of the faster axis in px/ms.
+ */
+static float coasting_speed(const ERNode* scroll_view)
+{
+    ERScrollOffset offset;
+    er_scroll_view_get_offset(scroll_view, &offset);
+    const float velocity_x = scroll_view->scroll_velocity_x;
+    const float velocity_y = scroll_view->scroll_velocity_y;
+    const bool can_move_x = velocity_x < 0.0f ? offset.x > 0.0f : offset.x < offset.max_x;
+    const bool can_move_y = velocity_y < 0.0f ? offset.y > 0.0f : offset.y < offset.max_y;
+    return fmaxf(can_move_x ? fabsf(velocity_x) : 0.0f, can_move_y ? fabsf(velocity_y) : 0.0f);
+}
+
+/**
  * @brief Stops the coasting content under a new touch.
  *
  * Content another finger is dragging is left alone.
@@ -947,10 +967,10 @@ static ERNode* catch_coasting_scroll_view(ERNode* node)
     for (ERNode* scroll_view = find_scroll_view_ancestor(node); scroll_view;
          scroll_view = find_scroll_view_ancestor(er_get_node(scroll_view->parent_tag)))
     {
-        const float speed = fmaxf(fabsf(scroll_view->scroll_velocity_x), fabsf(scroll_view->scroll_velocity_y));
-        if (speed == 0.0f || scroll_view_drag(scroll_view))
+        if (scroll_view_drag(scroll_view))
             continue;
 
+        const float speed = coasting_speed(scroll_view);
         scroll_view->scroll_velocity_x = 0.0f;
         scroll_view->scroll_velocity_y = 0.0f;
         if (!caught && speed >= ER_SCROLL_CATCH_VELOCITY)
