@@ -70,6 +70,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - The Flow B package format is 2.0, the format 1.0 freezes. Firmware no longer loads packages from older builds, and
   refuses a package with a section it doesn't know. Rebuild firmware and apps together.
 - Dials and `<Svg>` arcs draw faster, with the same pixels. The ESP32-S3 example sets `ERUI_ARC_SPAN_CACHE=16`.
+- A cached `<Svg>` repaints and moves faster, most of all one with a top-to-bottom gradient, with the same pixels.
+  The ESP32-S3 example sets `ERUI_MAX_VECTOR_ROW=1536` and `ERUI_VECTOR_CACHE_NODES=12`.
 
 ### Fixed
 

@@ -80,12 +80,16 @@ er_engine_flags(${COMPONENT_LIB}
 
     # Vector (SVG) pools. The per-node op-tape storage pool (vector_store.o) is mapped to PSRAM by
     # linker_psram.lf, so ERUI_MAX_VECTOR_NODES can be raised well past the profile's 8, handy for icon- or
-    # vector-heavy screens. The hot rasterize scratch (vector.o) stays in internal DRAM, so its caps keep
-    # the profile's sizes.
+    # vector-heavy screens. The hot rasterize scratch (vector.o) stays in internal DRAM, so its other caps
+    # keep the profile's sizes.
     ERUI_MAX_VECTOR_NODES=32
-    # Edge cache (vector_cache.c): cached rasterizer geometry so a static <Svg> repainted under a moving
-    # sibling's damage skips re-tessellation. The pool also lives in PSRAM (linker_psram.lf). ~85 KB per node.
-    ERUI_VECTOR_CACHE_NODES=2
+    # The widest <Svg> row, 10 B of internal RAM a pixel: past the panel's 800 px for a chart that scrolls
+    # sideways. A wider drawing is not painted.
+    ERUI_MAX_VECTOR_ROW=1536
+    # Edge cache (vector_cache.c): the edges and coverage of a static <Svg>, so repainting or moving it skips
+    # the rasterizer. One entry for each <Svg> on a busy screen. The pool also lives in PSRAM
+    # (linker_psram.lf), ~135 KB per node.
+    ERUI_VECTOR_CACHE_NODES=12
     # Arc half-chord tables, ~0.5 KB each. A dial uses four, and a screen of three animating dials needs 12.
     ERUI_ARC_SPAN_CACHE=16
 

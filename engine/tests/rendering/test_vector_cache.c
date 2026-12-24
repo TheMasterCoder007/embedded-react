@@ -134,7 +134,8 @@ matches_reference(int slot, int move_x, int move_y, int clip_left, int clip_top,
  * @brief Checks that a cached drawing painted from its coverage runs matches the uncached render.
  *
  * Covers a translucent even-odd fill with a translucent stroke, a gradient fill, a round-capped partial arc,
- * a translucent disc and a large opaque one, whole, moved and under clips that cut rows and runs.
+ * a translucent disc and a large opaque one, and a wide fill in a vertical gradient, whole, moved and under
+ * clips that cut rows and runs.
  */
 static int test_runs(void)
 {
@@ -206,29 +207,56 @@ static int test_runs(void)
                           21.5f,
                           0.0f,
                           6.2832f,
-                          0};
+                          0,
+                          /* a wide quad in a vertical gradient, over the arcs */
+                          ER_VECTOR_OP_SHAPE,
+                          5,
+                          ER_VECTOR_OP_MOVE,
+                          8.4f,
+                          100.2f,
+                          ER_VECTOR_OP_LINE,
+                          120.3f,
+                          96.0f,
+                          ER_VECTOR_OP_LINE,
+                          112.0f,
+                          125.5f,
+                          ER_VECTOR_OP_LINE,
+                          20.6f,
+                          122.1f,
+                          ER_VECTOR_OP_CLOSE};
     const int tape_count = (int)(sizeof(tape) / sizeof(tape[0]));
-    const ERVectorPaint paints[5] = {
+    const ERVectorPaint paints[6] = {
         {0x803355AAU, 0xA0FFFFFFU, 3.0f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_EVENODD, 0, 0},
         {0x00000000U, 0xFF101010U, 1.5f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 1, 0},
         {0x00000000U, 0xC022CC44U, 7.0f, 0.0f, ER_VECTOR_CAP_ROUND, ER_VECTOR_JOIN_ROUND, ER_VECTOR_FILL_NONZERO, 0, 0},
         {0xFF884422U, 0xFFDDDDDDU, 4.0f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 0, 0},
         {0x6020A0F0U, 0x90FFFF00U, 2.5f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 0, 0},
+        {0x00000000U, 0x00000000U, 0.0f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 2, 0},
     };
-    ERVectorGradient gradient;
-    memset(&gradient, 0, sizeof(gradient));
-    gradient.type = ER_GRADIENT_LINEAR;
-    gradient.stop_count = 2;
-    gradient.stops[0].color = 0xFFFF0000U;
-    gradient.stops[0].position = 0.0f;
-    gradient.stops[1].color = 0x400000FFU;
-    gradient.stops[1].position = 1.0f;
-    gradient.ax = 66.0f;
-    gradient.ay = 8.0f;
-    gradient.bx = 121.0f;
-    gradient.by = 49.0f;
+    ERVectorGradient gradients[2];
+    memset(gradients, 0, sizeof(gradients));
+    gradients[0].type = ER_GRADIENT_LINEAR;
+    gradients[0].stop_count = 2;
+    gradients[0].stops[0].color = 0xFFFF0000U;
+    gradients[0].stops[0].position = 0.0f;
+    gradients[0].stops[1].color = 0x400000FFU;
+    gradients[0].stops[1].position = 1.0f;
+    gradients[0].ax = 66.0f;
+    gradients[0].ay = 8.0f;
+    gradients[0].bx = 121.0f;
+    gradients[0].by = 49.0f;
+    gradients[1].type = ER_GRADIENT_LINEAR;
+    gradients[1].stop_count = 2;
+    gradients[1].stops[0].color = 0xC000FF80U;
+    gradients[1].stops[0].position = 0.0f;
+    gradients[1].stops[1].color = 0x10FFFFFFU;
+    gradients[1].stops[1].position = 1.0f;
+    gradients[1].ax = 64.0f;
+    gradients[1].ay = 97.0f;
+    gradients[1].bx = 64.0f;
+    gradients[1].by = 124.0f;
 
-    const int slot = er_vector_store(-1, tape, tape_count, paints, 5, &gradient, 1);
+    const int slot = er_vector_store(-1, tape, tape_count, paints, 6, gradients, 2);
     if (slot < 0)
         return fail("runs: no storage slot");
 
@@ -242,9 +270,9 @@ static int test_runs(void)
         if (!matches_reference(slot, 0, 0, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT))
             return fail("runs: a whole render differs from the reference");
 #if RUNS_ON
-    /* Two replays of the star's fill and stroke, the quad's stroke and three arcs, plus the quad's fill where
-     * gradients are built in. */
-    if (er_vector_run_pass_count() != 12U && er_vector_run_pass_count() != 14U)
+    /* Two replays of the star's fill and stroke, the quad's stroke and three arcs, plus the fills of both
+     * gradient quads where gradients are built in. */
+    if (er_vector_run_pass_count() != 12U && er_vector_run_pass_count() != 16U)
         return fail("runs: a replay did not paint every pass from its runs");
 #else
     if (er_vector_run_pass_count() != 0U)

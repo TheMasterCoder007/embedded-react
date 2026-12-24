@@ -761,6 +761,26 @@ static const ERVectorGradient* resolve_grad(int gradient_number,
     resolved->by += (float)origin_y;
     return resolved;
 }
+
+/**
+ * @brief Whether a gradient paints every pixel of a row the same colour: an untransformed linear gradient
+ *        whose axis is vertical, so the position along it does not depend on x.
+ */
+static inline bool grad_row_constant(const ERVectorGradient* gradient)
+{
+    return !s_transform && gradient->type == ER_GRADIENT_LINEAR && gradient->bx == gradient->ax;
+}
+
+/** @brief The premultiplied colour of a row-constant gradient on row @p row_y, as emit_row samples it at @p x. */
+static inline uint32_t grad_row_pixel(const ERVectorGradient* gradient, int x, int row_y)
+{
+    const float position = vgrad_t(gradient, (float)x + 0.5f, (float)row_y + 0.5f);
+    const float scaled = position * (float)ERUI_VECTOR_GRAD_LUT;
+    const int lut_index = !(scaled > 0.0f)                        ? 0
+                          : scaled >= (float)ERUI_VECTOR_GRAD_LUT ? ERUI_VECTOR_GRAD_LUT - 1
+                                                                  : (int)scaled;
+    return s_gradient_lut[lut_index];
+}
 #endif /* ERUI_GRADIENT */
 
 /** @brief Hands @p pixel_count staged pixels of s_row, starting at clip-local @p x0, to the backend as one blend. */
@@ -826,6 +846,9 @@ static void emit_row(uint32_t color, const ERVectorGradient* gradient, int row_y
     if (gradient)
     {
         const int pixel_count = high - low;
+        /* A vertical linear gradient has one colour per row: look it up once, not per pixel. */
+        const bool row_constant = grad_row_constant(gradient);
+        const uint32_t row_pixel = row_constant ? grad_row_pixel(gradient, clip_x0 + low, row_y) : 0U;
         for (int offset = 0; offset < pixel_count; offset++)
         {
             float coverage = s_cover[low + offset];
@@ -837,6 +860,13 @@ static void emit_row(uint32_t color, const ERVectorGradient* gradient, int row_y
             }
             if (coverage > 1.0f)
                 coverage = 1.0f;
+            if (row_constant)
+            {
+                const uint32_t coverage_byte = (uint32_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f);
+                /* Scaling by full coverage gives the pixel back unchanged. */
+                s_row[offset] = coverage_byte == ER_CHANNEL_MAX ? row_pixel : vgrad_scale(row_pixel, coverage_byte);
+                continue;
+            }
             /* position -> LUT index (clamped; eval clamps to the endpoint colours, so an out-of-range position pins to
              * an end). The LUT entry is premultiplied, so scaling all four channels by coverage finishes the pixel — no
              * per-pixel stop interpolation or premultiply. */
@@ -4114,6 +4144,131 @@ static inline const uint8_t* run_read(const uint8_t* token, uint32_t* kind, int*
 }
 
 /**
+ * @brief Paints a pass from its coverage runs straight to the backend, for a plain colour or a gradient with
+ *        one colour per row (@p gradient, its LUT built).
+ *
+ * Writes what emit_row writes for the same coverage, without setting the coverage out as floats and scanning
+ * the row for it: a gap costs its token, however wide.
+ */
+static void runs_replay_direct(const ERVecCache* entry,
+                               const ERVecRuns* runs,
+                               uint32_t color,
+                               const ERVectorGradient* gradient,
+                               int clip_x0,
+                               int clip_y0,
+                               int clip_x1,
+                               int clip_y1)
+{
+#if !ERUI_GRADIENT
+    (void)gradient;
+#endif
+    const uint32_t paint_alpha = (color >> 24) & 0xFFU;
+    const uint32_t color_red = (color >> 16) & 0xFFU, color_green = (color >> 8) & 0xFFU, color_blue = color & 0xFFU;
+    const uint32_t solid_pixel = (paint_alpha << 24)
+                                 | (((color_red * paint_alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX) << 16)
+                                 | (((color_green * paint_alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX) << 8)
+                                 | ((color_blue * paint_alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX);
+    const uint8_t* row = entry->run_pool + runs->start;
+    const int row_end = runs->y0 + runs->rows < clip_y1 ? runs->y0 + runs->rows : clip_y1;
+    for (int row_y = runs->y0; row_y < row_end; row_y++)
+    {
+        const uint8_t* token = row + VEC_RUN_ROW_HEADER;
+        row = token + (row[0] | (row[1] << 8));
+        if (row_y < clip_y0 || token == row)
+            continue;
+        uint32_t full_pixel = solid_pixel;
+#if ERUI_GRADIENT
+        if (gradient)
+            full_pixel = grad_row_pixel(gradient, clip_x0, row_y);
+#endif
+        uint32_t last_alpha = VEC_NO_ALPHA, last_pixel = 0U;
+        int column = runs->x0;
+        int stretch_start = 0, staged_count = 0; /* pixels staged in s_row, from column stretch_start */
+        while (token < row && column < clip_x1)
+        {
+            uint32_t kind;
+            int length;
+            token = run_read(token, &kind, &length);
+            const uint8_t* cover = token;
+            int start = column, end = column + length;
+            column = end;
+            if (kind == ER_VEC_RUN_COVER)
+                token += length;
+            if (start < clip_x0)
+            {
+                cover += clip_x0 - start;
+                start = clip_x0;
+            }
+            if (end > clip_x1)
+                end = clip_x1;
+            if (end <= start)
+                continue; /* left of the clip: nothing is staged yet */
+            if (kind == ER_VEC_RUN_GAP)
+            {
+                if (staged_count > 0)
+                {
+                    flush_row(stretch_start, staged_count, row_y, 0);
+                    staged_count = 0;
+                }
+                continue;
+            }
+            if (kind == ER_VEC_RUN_FULL)
+            {
+                if (!gradient && end - start >= VEC_ROW_FILL_MIN)
+                {
+                    if (staged_count > 0)
+                    {
+                        flush_row(stretch_start, staged_count, row_y, 0);
+                        staged_count = 0;
+                    }
+                    er_blit_fill(color, start + s_paint_move_x, row_y + s_paint_move_y, end - start, 1);
+                    continue;
+                }
+                if (staged_count == 0)
+                    stretch_start = start;
+                for (int pixel = start; pixel < end; pixel++)
+                    s_row[staged_count++] = full_pixel;
+                continue;
+            }
+            for (int pixel = start; pixel < end; pixel++)
+            {
+                const uint32_t coverage = cover[pixel - start];
+                if (gradient)
+                {
+                    if (staged_count == 0)
+                        stretch_start = pixel;
+                    s_row[staged_count++] = vgrad_scale(full_pixel, coverage);
+                    continue;
+                }
+                const uint32_t alpha = (paint_alpha * coverage + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX;
+                if (alpha == 0U)
+                {
+                    /* Too faint to show: it ends the stretch, as an uncovered pixel does. */
+                    if (staged_count > 0)
+                    {
+                        flush_row(stretch_start, staged_count, row_y, 0);
+                        staged_count = 0;
+                    }
+                    continue;
+                }
+                if (alpha != last_alpha)
+                {
+                    last_alpha = alpha;
+                    last_pixel = (alpha << 24) | (((color_red * alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX) << 16)
+                                 | (((color_green * alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX) << 8)
+                                 | ((color_blue * alpha + ER_CHANNEL_ROUND) / ER_CHANNEL_MAX);
+                }
+                if (staged_count == 0)
+                    stretch_start = pixel;
+                s_row[staged_count++] = last_pixel;
+            }
+        }
+        if (staged_count > 0)
+            flush_row(stretch_start, staged_count, row_y, 0);
+    }
+}
+
+/**
  * @brief Paints a pass from its coverage runs: each row's coverage is set out as the rasterizer leaves it,
  *        and emitted the same way.
  */
@@ -4139,7 +4294,15 @@ static void runs_replay(const ERVecCache* entry,
 #if ERUI_GRADIENT
     if (gradient)
         build_grad_lut(gradient);
+    const bool direct = !s_image_fill.entry && (!gradient || grad_row_constant(gradient));
+#else
+    const bool direct = !s_image_fill.entry;
 #endif
+    if (direct)
+    {
+        runs_replay_direct(entry, runs, color, gradient, clip_x0, clip_y0, clip_x1, clip_y1);
+        return;
+    }
     const uint8_t* row = entry->run_pool + runs->start;
     const int row_end = runs->y0 + runs->rows < clip_y1 ? runs->y0 + runs->rows : clip_y1;
     for (int row_y = runs->y0; row_y < row_end; row_y++)
