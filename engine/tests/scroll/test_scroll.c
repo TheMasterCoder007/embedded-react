@@ -742,6 +742,226 @@ static void test_release_at_new_point_measures_speed(void)
 }
 
 /**
+ * @brief Content stays under a finger that stops moving but does not lift.
+ */
+static void test_held_finger_holds_content(void)
+{
+    printf("test_held_finger_holds_content\n");
+    TestCtx test_context;
+    ERBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    ScrollRecord record = {0};
+    er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
+
+    er_touch(0, ER_TOUCH_DOWN, 100, 150);
+    er_tick(30U);
+    touch_move(100, 120);
+    for (int frame_index = 0; frame_index < 10; frame_index++)
+    {
+        er_tick(30U);
+        ASSERT_FLOAT_NEAR(record.last_y, 30.0f, 0.01f);
+    }
+    er_touch(0, ER_TOUCH_UP, 100, 120);
+}
+
+/**
+ * @brief A touch cancelled after the finger rested flings nothing.
+ */
+static void test_cancel_after_rest_stops(void)
+{
+    printf("test_cancel_after_rest_stops\n");
+    TestCtx test_context;
+    ERBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    ScrollRecord record = {0};
+    er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
+
+    er_touch(0, ER_TOUCH_DOWN, 100, 150);
+    er_tick(30U);
+    touch_move(100, 120);
+    for (int frame_index = 0; frame_index < 10; frame_index++)
+        er_tick(30U);
+    er_touch(0, ER_TOUCH_CANCEL, 100, 120);
+    er_tick(30U);
+    er_tick(30U);
+    ASSERT_FLOAT_NEAR(record.last_y, 30.0f, 0.01f);
+}
+
+/**
+ * @brief ER_EVENT_PRESS callback that counts presses.
+ *
+ * @param[in] node  Pressed node (unused).
+ * @param[in] data  Event payload (unused).
+ * @param[in] user  Pointer to the count.
+ */
+static void count_press(ERNode* node, const EREventData* data, void* user)
+{
+    (void)node;
+    (void)data;
+    (*(int*)user)++;
+}
+
+/**
+ * @brief Drags the content up and lets go, so it coasts.
+ *
+ * @param[in] distance     Length of the drag in pixels.
+ * @param[in] duration_ms  Time the drag takes.
+ */
+static void fling_content(int distance, uint32_t duration_ms)
+{
+    er_touch(0, ER_TOUCH_DOWN, 100, 150);
+    er_tick(duration_ms);
+    touch_move(100, 150 - distance);
+    er_touch(0, ER_TOUCH_UP, 100, 150 - distance);
+}
+
+/**
+ * @brief A touch on coasting content stops it and presses nothing; the next tap presses.
+ */
+static void test_touch_stops_coasting_content(void)
+{
+    printf("test_touch_stops_coasting_content\n");
+    TestCtx test_context;
+    ERBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    ScrollRecord record = {0};
+    er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
+    int press_count = 0;
+    er_event_set(second_child, ER_EVENT_PRESS, count_press, &press_count);
+
+    ScrollRecord ended = {0};
+    er_event_set(scroll_view, ER_EVENT_MOMENTUM_SCROLL_END, on_scroll_end, &ended);
+
+    fling_content(20, 30U);
+    er_tick(30U);
+    const float offset_at_touch = record.last_y;
+    ASSERT(offset_at_touch > 20.0f);
+
+    er_touch(0, ER_TOUCH_DOWN, 100, 100);
+    er_tick(30U);
+    er_touch(0, ER_TOUCH_UP, 100, 100);
+    er_tick(30U);
+    er_tick(30U);
+    ASSERT_FLOAT_NEAR(record.last_y, offset_at_touch, 0.01f);
+    ASSERT_EQ(press_count, 0);
+    ASSERT_EQ(ended.count, 1);
+
+    er_touch(0, ER_TOUCH_DOWN, 100, 100);
+    er_tick(30U);
+    er_touch(0, ER_TOUCH_UP, 100, 100);
+    ASSERT_EQ(press_count, 1);
+}
+
+/**
+ * @brief A finger that stops coasting content can drag it on from there.
+ */
+static void test_caught_content_follows_finger(void)
+{
+    printf("test_caught_content_follows_finger\n");
+    TestCtx test_context;
+    ERBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    ScrollRecord record = {0};
+    er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
+    int press_count = 0;
+    er_event_set(second_child, ER_EVENT_PRESS, count_press, &press_count);
+
+    fling_content(20, 30U);
+    er_tick(30U);
+    const float offset_at_touch = record.last_y;
+
+    er_touch(0, ER_TOUCH_DOWN, 100, 100);
+    er_tick(30U);
+    touch_move(100, 90);
+    ASSERT_FLOAT_NEAR(record.last_y, offset_at_touch + 10.0f, 0.01f);
+
+    er_touch(0, ER_TOUCH_UP, 100, 90);
+    er_tick(30U);
+    ASSERT(record.last_y > offset_at_touch + 10.0f);
+    ASSERT_EQ(press_count, 0);
+}
+
+/**
+ * @brief A tap on content that has all but stopped stops it and still presses.
+ */
+static void test_tap_on_slow_content_presses(void)
+{
+    printf("test_tap_on_slow_content_presses\n");
+    TestCtx test_context;
+    ERBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    ScrollRecord record = {0};
+    er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
+    int press_count = 0;
+    er_event_set(second_child, ER_EVENT_PRESS, count_press, &press_count);
+
+    fling_content(6, 60U);
+    for (int frame_index = 0; frame_index < 15; frame_index++)
+        er_tick(30U);
+    const float offset_at_touch = record.last_y;
+
+    er_touch(0, ER_TOUCH_DOWN, 100, 100);
+    er_tick(30U);
+    er_touch(0, ER_TOUCH_UP, 100, 100);
+    er_tick(30U);
+    ASSERT_FLOAT_NEAR(record.last_y, offset_at_touch, 0.001f);
+    ASSERT_EQ(press_count, 1);
+}
+
+/**
+ * @brief A second finger on content the first is dragging does not take it.
+ */
+static void test_second_finger_leaves_drag_alone(void)
+{
+    printf("test_second_finger_leaves_drag_alone\n");
+    TestCtx test_context;
+    ERBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    ScrollRecord record = {0};
+    er_event_set(scroll_view, ER_EVENT_SCROLL, on_scroll, &record);
+    int press_count = 0;
+    er_event_set(second_child, ER_EVENT_PRESS, count_press, &press_count);
+
+    er_touch(0, ER_TOUCH_DOWN, 100, 150);
+    er_tick(30U);
+    touch_move(100, 130);
+    er_touch(1, ER_TOUCH_DOWN, 50, 100);
+    er_tick(30U);
+    er_touch(1, ER_TOUCH_UP, 50, 100);
+    ASSERT_EQ(press_count, 1);
+
+    touch_move(100, 110);
+    ASSERT_FLOAT_NEAR(record.last_y, 40.0f, 0.01f);
+    er_touch(0, ER_TOUCH_UP, 100, 110);
+    er_tick(30U);
+    ASSERT(record.last_y > 40.0f);
+}
+
+/**
  * @brief Momentum velocity decays to zero and the scroll offset stabilises.
  */
 static void test_momentum_decays(void)
@@ -1221,6 +1441,12 @@ int main(void)
     test_momentum_survives_late_release();
     test_rest_before_release_stops();
     test_release_at_new_point_measures_speed();
+    test_held_finger_holds_content();
+    test_cancel_after_rest_stops();
+    test_touch_stops_coasting_content();
+    test_caught_content_follows_finger();
+    test_tap_on_slow_content_presses();
+    test_second_finger_leaves_drag_alone();
     test_momentum_decays();
     test_paging_short_drag_returns();
     test_paging_long_drag_advances();
