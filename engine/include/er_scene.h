@@ -1179,7 +1179,8 @@ extern "C"
      *
      * ERProps is mostly zero-defaulted, but several fields have non-zero defaults that must be seeded
      * before er_node_set_props (layout fields → ER_LAYOUT_AUTO, opacity → 255, transform origin → 0.5,
-     * editable/animating → 1, shadow_color → opaque black). Always start from this, then assign only
+     * editable/animating → 1, shadow_color → opaque black, backdrop_color → the dim, arc_track_color →
+     * grey). Always start from this, then assign only
      * the props you set — both so unset fields behave correctly and so byte-identical prop bags hash
      * equal (er_node_set_props skips no-op updates). Used by the QuickJS bridge and the Flow B AOT
      * codegen alike, so they produce identical bags.
