@@ -33,7 +33,7 @@ import {resolveBuiltinSizes, resolveFontJobs} from './assets/font-config.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
 import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes, fontSizeSignature} from './assets/font-sizes.mts';
-import {textSignature} from './assets/glyph-coverage.mts';
+import {textCodepoints, textSignature} from './assets/glyph-coverage.mts';
 import {imageAssetName, registerSvgVectorLoader} from './assets/svg-loader.mts';
 import {transformPersist} from './persist-transform.mts';
 import {loadAppFile, loadDependencyFile} from './aot/app-file-loader.mts';
@@ -113,7 +113,12 @@ async function bakePack() {
   const builtinSizes = resolveBuiltinSizes(assetsConfig);
   const imageConfig = assetsConfig.images || {};
 
-  const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
+  const fontJobs = resolveFontJobs(
+    fonts,
+    fontConfig,
+    usedSizes.sizes,
+    textCodepoints(bundleSource),
+  );
   const imageJobs = [...images.entries()].map(([name, path]) => ({
     path,
     name,

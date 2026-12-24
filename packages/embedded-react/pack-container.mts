@@ -46,7 +46,7 @@ import {resolveBuiltinSizes, resolveFontJobs} from './assets/font-config.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
 import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes, warnFontSizes} from './assets/font-sizes.mts';
-import {warnMissingGlyphs} from './assets/glyph-coverage.mts';
+import {textCodepoints, warnMissingGlyphs} from './assets/glyph-coverage.mts';
 import {emitAssetPack} from './assets/emit-pack.mts';
 import {emitContainer} from './assets/emit-container.mts';
 import {imageAssetName, registerSvgVectorLoader} from './assets/svg-loader.mts';
@@ -173,7 +173,12 @@ const fontConfig = config.fonts || {};
 const builtinSizes = resolveBuiltinSizes(config);
 const imageConfig = config.images || {};
 
-const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
+const fontJobs = resolveFontJobs(
+  fonts,
+  fontConfig,
+  usedSizes.sizes,
+  textCodepoints(bundleSource),
+);
 const imageJobs = [...images.entries()].map(([name, path]) => ({
   path,
   name,

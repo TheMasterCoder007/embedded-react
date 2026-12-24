@@ -30,7 +30,11 @@ import {
   MAX_BAKED_SIZES,
   warnFontSizes,
 } from '../assets/font-sizes.mts';
-import {BUILTIN_FAMILY, warnMissingGlyphs} from '../assets/glyph-coverage.mts';
+import {
+  BUILTIN_FAMILY,
+  textCodepoints,
+  warnMissingGlyphs,
+} from '../assets/glyph-coverage.mts';
 import type {FontJob} from '../assets/bake-font.mts';
 import type {Locate} from '../assets/bundle-positions.mts';
 import type {ImageJob} from '../assets/bake-image.mts';
@@ -95,6 +99,7 @@ export function bakePackageAssets(
   // A size state drives isn't known to the compiler, so such a family takes every size the source names too.
   const used = analyzeFontSizes(source, locate);
   const usedBy = new Map<string, number[]>();
+  const textGlyphs = textCodepoints(source, {jsx: true});
   const fontJobs: FontJob[] = [];
   for (const font of result.fonts) {
     const sizes = font.openSizes
@@ -116,6 +121,7 @@ export function bakePackageAssets(
       new Map([[font.family, path]]),
       assetsConfig.fonts,
       sizes,
+      textGlyphs,
     );
     if (job.sizes.length > MAX_BAKED_SIZES) {
       throw new Error(

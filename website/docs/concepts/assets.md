@@ -45,9 +45,25 @@ embedded-react: 1 font size(s) are past the 500px limit and will render at 500px
 
 A size past 500 pinned in `assets.config.js` (below) stops the build instead.
 
-Only the glyphs you ask for are baked: printable ASCII plus a named symbol set, and whatever
-characters you add. The build checks the app's text against what was baked and warns about any
-character with no glyph, since the engine draws `?` for it and nothing else would tell you.
+Only the glyphs an app needs are baked: printable ASCII, every other character the build finds in
+the app's strings, and whatever `assets.config.js` adds. Each imported font gets all of them, so
+Chinese, Japanese or Korean text needs nothing beyond importing a font that has the characters.
+
+The build cannot see text that arrives at runtime, such as a name read from a sensor or a server.
+List those characters in `glyphs` or `extraGlyphs` (below).
+
+The build warns about a character the font file itself has no glyph for, since the engine draws
+`?` for it and nothing else would tell you:
+
+```text
+embedded-react: 1 character(s) in the app's text have no baked glyph and will render as '?':
+  U+6F22 '漢'  missing from Inter (the font file itself has no glyph for it — pick a font that covers it)   in "漢字"
+  fix: draw this text with a font that has them
+```
+
+The check covers every imported font, because the build does not know which font draws which
+string. An app that draws Latin text in one font and Chinese in another gets this warning for the
+first font, and can ignore it.
 
 ## The built-in font
 
@@ -90,7 +106,7 @@ export default {
       sizes: [14, 18, 24], // pin the sizes instead of relying on discovery
       bpp: 4, // 1, 2, 4 or 8 bits of anti-aliasing per pixel
       glyphs: 'common', // 'ascii' | 'minimal' | 'common' | 'greek' | 'common-greek' | [codepoints]
-      extraGlyphs: '⌘⏻№', // this app's own characters, on top of the set
+      extraGlyphs: '⌘⏻№', // characters only runtime text uses, on top of the set
     },
   },
   builtinFont: {sizes: [16, 24]}, // the built-in sizes your firmware has
@@ -99,6 +115,23 @@ export default {
   },
 };
 ```
+
+## Chinese, Japanese and Korean text
+
+A hanzi, kanji or hangul glyph fills its box, so it costs more than a Latin letter: about **140 B**
+at 16 px and `bpp: 4`, plus 20 B for its table entry. That is paid once per baked size, in every
+imported font that has the character. These are bitmap bytes for one hanzi, which vary a little
+with the font:
+
+| Size  | `bpp: 4` (default) | `bpp: 1` |
+| ----- | ------------------ | -------- |
+| 16 px | 120 to 140 B       | 30 B     |
+| 24 px | 235 B              | 65 B     |
+| 32 px | 365 B              | 115 B    |
+
+An app with 500 distinct characters at 16 px carries about 80 KB of glyphs, and the same again for each
+further size. To keep it down, draw the text at few sizes, lower `bpp`, and keep the font's
+`glyphs` and `extraGlyphs` lists to what runtime text needs.
 
 ## Large text
 

@@ -264,12 +264,40 @@ describe('bakeFont', () => {
     expect(baked.path).toBe(INTER);
   });
 
+  it('bakes the text glyphs beside the configured ones, once each', () => {
+    const baked = bakeFont({
+      path: INTER,
+      family: 'Inter',
+      sizes: [16],
+      extraGlyphs: '°',
+      textGlyphs: [0x2318, 0x00b0, 0x41],
+    });
+    expect(baked.sizes[0].extras.map(extra => extra.codepoint)).toEqual([
+      0x00b0, 0x2318,
+    ]);
+  });
+
   it('skips an extra glyph the font file has no glyph for', () => {
     const baked = bakeFont({
       path: INTER,
       family: 'Inter',
       sizes: [16],
       extraGlyphs: '°漢',
+    });
+    expect(baked.sizes[0].extras.map(extra => extra.codepoint)).toEqual([
+      0x00b0,
+    ]);
+  });
+
+  it('counts only the glyphs the font has against the extras limit', () => {
+    const requested = [0x00b0];
+    for (let codepoint = 0x20000; codepoint < 0x20000 + 0x10000; codepoint++)
+      requested.push(codepoint); // none of these are in Inter
+    const baked = bakeFont({
+      path: INTER,
+      family: 'Inter',
+      sizes: [16],
+      textGlyphs: requested,
     });
     expect(baked.sizes[0].extras.map(extra => extra.codepoint)).toEqual([
       0x00b0,

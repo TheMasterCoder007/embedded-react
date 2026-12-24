@@ -45,7 +45,7 @@ const {POSITION_MAP, positionMapPath, readBundleLocator} =
   await import('./assets/bundle-positions.mts');
 const {analyzeFontSizes, fontSizeSignature, warnFontSizes} =
   await import('./assets/font-sizes.mts');
-const {textSignature, warnMissingGlyphs} =
+const {textCodepoints, textSignature, warnMissingGlyphs} =
   await import('./assets/glyph-coverage.mts');
 const {imageAssetName, registerSvgVectorLoader} =
   await import('./assets/svg-loader.mts');
@@ -133,7 +133,12 @@ function createBundle({
     const builtinSizes = resolveBuiltinSizes(assetsConfig);
     const imageConfig = assetsConfig.images || {};
 
-    const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
+    const fontJobs = resolveFontJobs(
+      fonts,
+      fontConfig,
+      usedSizes.sizes,
+      textCodepoints(bundleSource),
+    );
     const imageJobs = [...images.entries()].map(([name, path]) => ({
       path,
       name,

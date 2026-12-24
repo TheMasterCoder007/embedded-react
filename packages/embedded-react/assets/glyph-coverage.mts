@@ -14,14 +14,15 @@
  * limitations under the License.
  */
 
-// Build-time glyph-coverage check: a character the app renders but the bake has no glyph for is
-// silently substituted with '?' by the engine (er_font_glyph() in engine/font/font_bitmap.c), so the
-// only way to find out used to be looking at the device. Every bake path (build, pack, sim, hot
-// reload, AOT) runs this over the app source and warns with the `assets.config.js` line that fixes it.
+// Build-time glyph scan and coverage check. Every bake path (build, pack, sim, hot reload, AOT) scans
+// the app source for the characters its text uses and bakes them into each imported font. A character
+// a font still has no glyph for is silently substituted with '?' by the engine (er_font_glyph() in
+// engine/font/font_bitmap.c), so the check warns about it with what fixes it.
 //
 // The check is source-driven: it reads string and template literals (plus JSX element text, for the
 // unbundled `.jsx` the AOT flow compiles). Non-ASCII from a runtime source — a fetched string,
 // String.fromCharCode — can't be seen here. Comments are skipped: an em dash in prose is not text.
+import {parse, parseExpression} from '@babel/parser';
 import {
   ASCII_FIRST,
   ASCII_LAST,
@@ -126,6 +127,73 @@ function ignorable(codepoint: number): boolean {
 // expression child stays out of it — its own literals are already covered by LITERALS.
 const JSX_TEXT = />([^<>{}]+)</g;
 
+// A character reference in JSX text or a JSX attribute string: `&#x6F22;`, `&#28450;`, `&deg;`.
+const JSX_REFERENCE = /&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/g;
+
+const jsxReferences = new Map<string, string>();
+
+/** Resolves JSX character references the way the compiler's parser does, so both read the same text. */
+function decodeJsxReferences(text: string): string {
+  return text.replace(JSX_REFERENCE, reference => {
+    let decoded = jsxReferences.get(reference);
+    if (decoded === undefined) {
+      decoded = reference;
+      try {
+        const element = parseExpression(`<a>${reference}</a>`, {
+          plugins: ['jsx'],
+        });
+        const child =
+          element.type === 'JSXElement' ? element.children[0] : undefined;
+        if (child?.type === 'JSXText') decoded = child.value;
+      } catch {
+        // Not a reference the parser knows: the text as written.
+      }
+      jsxReferences.set(reference, decoded);
+    }
+    return decoded;
+  });
+}
+
+/**
+ * Finds the quoted strings that are JSX attribute values, which take character references where a
+ * JavaScript string does not.
+ *
+ * @returns Where each one starts in `source`. Empty when the source does not parse.
+ */
+function jsxAttributeStrings(source: string): Set<number> {
+  const starts = new Set<number>();
+  if (!JSX_REFERENCE.test(source)) return starts;
+  JSX_REFERENCE.lastIndex = 0;
+  let program: unknown;
+  try {
+    program = parse(source, {
+      sourceType: 'module',
+      plugins: ['jsx', 'typescript'],
+      errorRecovery: true,
+    }).program;
+  } catch {
+    return starts;
+  }
+  const visit = (node: unknown) => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    const record = node as Record<string, unknown>;
+    if (typeof record.type !== 'string') return;
+    if (record.type === 'JSXAttribute') {
+      const value = record.value as {type?: string; start?: number} | null;
+      if (value?.type === 'StringLiteral' && typeof value.start === 'number')
+        starts.add(value.start);
+    }
+    for (const key in record)
+      if (key !== 'loc' && key !== 'leadingComments') visit(record[key]);
+  };
+  visit(program);
+  return starts;
+}
+
 /**
  * Collects every non-ASCII character that appears in the app's rendered text.
  *
@@ -153,26 +221,43 @@ export function scanTextCodepoints(
 
   // Blank each token out as it is read, so the JSX pass below sees neither strings (already
   // collected) nor comments (never rendered) — only real element text.
-  const bare = source.replace(LITERALS, token => {
-    if (token[0] !== '/') collect(decodeEscapes(token.slice(1, -1)));
+  const attributeStrings = jsx ? jsxAttributeStrings(source) : new Set();
+  const bare = source.replace(LITERALS, (token, offset: number) => {
+    if (token[0] !== '/') {
+      const text = decodeEscapes(token.slice(1, -1));
+      collect(attributeStrings.has(offset) ? decodeJsxReferences(text) : text);
+    }
     return ' '.repeat(token.length);
   });
-  if (jsx) for (const match of bare.matchAll(JSX_TEXT)) collect(match[1]);
+  if (jsx)
+    for (const match of bare.matchAll(JSX_TEXT))
+      collect(decodeJsxReferences(match[1]));
   return found;
 }
 
 /**
+ * The non-ASCII characters a source renders, which every imported font is baked with.
+ *
+ * @param source  JS source to scan.
+ * @param opts    Passed through to scanTextCodepoints (e.g. `{jsx: true}`).
+ * @returns Sorted codepoints.
+ */
+export function textCodepoints(source: string, opts?: ScanOptions): number[] {
+  return [...scanTextCodepoints(source, opts).keys()].sort(
+    (left, right) => left - right,
+  );
+}
+
+/**
  * Compact signature of the non-ASCII characters a source renders. Watch loops fold this into their
- * "did the asset inputs change?" key so new text is re-checked, not just new fonts.
+ * "did the asset inputs change?" key so new text is re-baked, not just new fonts.
  *
  * @param source  JS source to scan.
  * @param opts    Passed through to scanTextCodepoints (e.g. `{jsx: true}`).
  * @returns Sorted codepoints, comma-joined.
  */
 export function textSignature(source: string, opts?: ScanOptions): string {
-  return [...scanTextCodepoints(source, opts).keys()]
-    .sort((left, right) => left - right)
-    .join(',');
+  return textCodepoints(source, opts).join(',');
 }
 
 /** A one-line, printable window of `text` around the character at `at` (a UTF-16 index). */
@@ -314,9 +399,9 @@ export function formatMissingGlyphs(
   const fix = perFamily.length
     ? `  fix: assets.config.js → fonts: {${perFamily.join(', ')}}`
     : fonts.length
-      ? `  fix: bake these from a font that has them (assets.config.js → fonts: {<Family>: {extraGlyphs: ...}})`
-      : `  fix: the built-in font covers ASCII + common symbols only — import a .ttf/.otf and bake the\n` +
-        `       rest with assets.config.js → fonts: {<Family>: {extraGlyphs: ${JSON.stringify(missing.map(glyph => glyph.char).join(''))}}}`;
+      ? `  fix: draw this text with a font that has them`
+      : `  fix: the built-in font covers ASCII + common symbols only — import a .ttf/.otf that has the\n` +
+        `       rest, and the build bakes them from the app's text`;
 
   return (
     `embedded-react: ${missing.length} character(s) in the app's text have no baked glyph and will ` +
