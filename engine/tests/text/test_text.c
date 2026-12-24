@@ -512,6 +512,89 @@ int main(void)
             return fail("measure_lines: spans did not break the way the joined string does");
     }
 
+    /* CJK text breaks between its characters, never before closing punctuation or after an opening bracket. */
+    {
+        static const struct
+        {
+            const char* name;
+            const char* text;
+            const char* fits;   /* the width to break at is the width of this text */
+            const char* first;  /* what the first line must draw */
+            const char* second; /* what the second line must draw */
+        } cases[] = {
+            {"mixed text",
+             "Hello \u4E16\u754C\u4E16\u754C",
+             "Hello \u4E16\u754C",
+             "Hello \u4E16\u754C",
+             "\u4E16\u754C"},
+            {"ideographs", "\u4E16\u754C\u4E16\u754C", "\u4E16\u754C", "\u4E16\u754C", "\u4E16\u754C"},
+            {"kana", "\u304B\u306A\u30AB\u30CA", "\u304B\u306A", "\u304B\u306A", "\u30AB\u30CA"},
+            {"hangul", "\uD55C\uAE00\uD55C\uAE00", "\uD55C\uAE00", "\uD55C\uAE00", "\uD55C\uAE00"},
+            {"latin then CJK", "ab\u4E16\u754C", "ab\u4E16", "ab\u4E16", "\u754C"},
+            {"CJK then latin", "\u4E16\u754Cab", "\u4E16\u754Ca", "\u4E16\u754C", "ab"},
+            {"full stop", "\u4E16\u754C\u3002\u4E16", "\u4E16\u754C", "\u4E16", "\u754C\u3002"},
+            {"comma", "\u4E16\u754C\u3001\u4E16", "\u4E16\u754C", "\u4E16", "\u754C\u3001"},
+            {"fullwidth bracket", "\u4E16\u754C\uFF09\u4E16", "\u4E16\u754C", "\u4E16", "\u754C\uFF09"},
+            {"ASCII full stop", "\u4E16\u754C.\u4E16\u754C", "\u4E16\u754C", "\u4E16", "\u754C."},
+            {"two closers", "\u4E16\u754C\u300D\u3002\u4E16", "\u4E16\u754C\u300D", "\u4E16", "\u754C\u300D\u3002"},
+            {"opening bracket", "\u4E16\u300C\u754C\u4E16", "\u4E16\u300C", "\u4E16", "\u300C\u754C"},
+            {"ASCII opening bracket", "\u4E16(\u754C\u4E16", "\u4E16(", "\u4E16", "(\u754C"},
+            {"only closers", "\u3002\u3002\u3002", "\u3002\u3002", "\u3002\u3002", "\u3002"},
+            {"latin word", "abcdef", "abc", "abc", "def"},
+            {"space wins", "ab \u4E16\u754C", "ab ", "ab", "\u4E16\u754C"},
+            {"ideographic space",
+             "\u4E16\u754C\u3000\u4E16\u754C",
+             "\u4E16\u754C\u3000",
+             "\u4E16\u754C\u3000",
+             "\u4E16\u754C"},
+            {"ideographic space stays", "\u4E16\u754C\u3000\u4E16", "\u4E16\u754C", "\u4E16", "\u754C\u3000"},
+            {"space before a closer",
+             "\u4E16\u754C\u4E16 \u3002",
+             "\u4E16\u754C\u4E16",
+             "\u4E16\u754C",
+             "\u4E16 \u3002"},
+            {"only break is a space", "\u4E16 \u3002\u4E16", "\u4E16", "\u4E16", "\u3002"},
+            {"space before an ASCII closer", "ab cd .e", "ab cd", "ab cd", ".e"},
+        };
+        ERTextRenderParams cjk_params;
+        memset(&cjk_params, 0, sizeof(cjk_params));
+        cjk_params.font_size = 14;
+        for (size_t case_index = 0; case_index < sizeof(cases) / sizeof(cases[0]); case_index++)
+        {
+            int fit_width = 0;
+            er_text_measure(cases[case_index].fits, 14, NULL, 0, 0, &fit_width, &dummy);
+            const char* expected[2] = {cases[case_index].first, cases[case_index].second};
+            const char* position = cases[case_index].text;
+            for (int line_index = 0; line_index < 2; line_index++)
+            {
+                const char* line_start = NULL;
+                int line_length = 0;
+                position = er_text_next_line(&cjk_params, fit_width, position, &line_start, &line_length);
+                if (!position || (size_t)line_length != strlen(expected[line_index])
+                    || memcmp(line_start, expected[line_index], (size_t)line_length) != 0)
+                {
+                    printf("CJK break case: %s, line %d\n", cases[case_index].name, line_index + 1);
+                    return fail("CJK text did not break where expected");
+                }
+            }
+
+            /* Measuring counts the lines the breaker makes. */
+            int measured_lines = 0, walked_lines = 0, measured_width = 0;
+            cjk_params.text = cases[case_index].text;
+            er_text_measure_lines(&cjk_params, fit_width, &measured_width, &measured_lines);
+            position = cases[case_index].text;
+            const char* line_start = NULL;
+            int line_length = 0;
+            while ((position = er_text_next_line(&cjk_params, fit_width, position, &line_start, &line_length)) != NULL)
+                walked_lines++;
+            if (measured_lines != walked_lines || measured_width > fit_width)
+            {
+                printf("CJK break case: %s\n", cases[case_index].name);
+                return fail("CJK text measured differently from how it breaks");
+            }
+        }
+    }
+
     /* UTF-8: 2-byte sequence measures wider than the plain ASCII baseline. */
     int plain_width = 0, symbol_width = 0;
     er_text_measure("23C", 16, NULL, 0, 0, &plain_width, &dummy);
