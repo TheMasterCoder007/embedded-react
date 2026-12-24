@@ -16,6 +16,7 @@
 
 #include "er_host.h"
 #include "er_scene.h"
+#include "renderer_internal.h"
 #include "text_renderer.h"
 #include <stdbool.h>
 #include <stdio.h>
@@ -286,6 +287,9 @@ static size_t encode_sample(uint8_t* bytes, int bits_per_pixel)
 /** @brief Pixels the encoding tests draw into. */
 static uint32_t s_canvas[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
 
+/** @brief Backend calls the canvas has taken. */
+static int s_canvas_calls;
+
 /** @brief Blends one premultiplied pixel over the canvas, if it is on it. */
 static void canvas_blend(uint32_t source, int x, int y)
 {
@@ -303,6 +307,7 @@ static void canvas_blend(uint32_t source, int x, int y)
 static void canvas_fill_cb(uint32_t argb, int x, int y, int width, int height, void* ctx)
 {
     (void)ctx;
+    s_canvas_calls++;
     const uint32_t alpha = argb >> 24;
     const uint32_t source = (alpha << 24) | ((argb >> 16 & 0xFFU) * alpha / 255U) << 16
                             | ((argb >> 8 & 0xFFU) * alpha / 255U) << 8 | (argb & 0xFFU) * alpha / 255U;
@@ -314,6 +319,7 @@ static void canvas_fill_cb(uint32_t argb, int x, int y, int width, int height, v
 static void canvas_copy_cb(const void* source, int stride, int x, int y, int width, int height, void* ctx)
 {
     (void)ctx;
+    s_canvas_calls++;
     for (int row = 0; row < height; row++)
         for (int column = 0; column < width; column++)
             canvas_blend(((const uint32_t*)source)[row * (stride / 4) + column], x + column, y + row);
@@ -384,6 +390,98 @@ static int test_glyph_encodings(void)
             {
                 fprintf(stderr, "%d bits, variant %d: ", bits_per_pixel, variant);
                 return fail("a glyph stored as runs did not draw as the raw one does");
+            }
+        }
+    }
+    er_font_clear();
+    return 0;
+}
+
+/**
+ * @brief Verifies a glyph sent to the backend in blocks of rows draws the same pixels as one sent row by row.
+ *
+ * The sample glyph is too wide for blocks, so drawn whole it goes row by row. Cut to a narrow clip it goes in
+ * blocks, and must match the whole draw inside the clip and leave the canvas alone outside it.
+ *
+ * @return 0 on success, 1 on failure.
+ */
+static int test_glyph_blocks(void)
+{
+    static uint8_t bitmaps[2][SAMPLE_BYTES_MAX];
+    static uint32_t whole[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+    static const uint32_t colors[] = {0xFFFF8040U, 0x80FF8040U};
+    static const ERRect clips[] = {{0, 0, 16, 60}, {8, 3, 16, 14}, {186, 5, 16, 60}, {40, 0, 60, 60}};
+    const uint32_t background = 0xFF204060U;
+    ERBackend backend = {0};
+    backend.fill_rect = canvas_fill_cb;
+    backend.copy_rect = canvas_copy_cb;
+    er_set_backend(&backend);
+
+    for (int bits_per_pixel = 2; bits_per_pixel <= 8; bits_per_pixel *= 2)
+    {
+        size_t raw_length = 0;
+        for (int row = 0; row < SAMPLE_HEIGHT; row++)
+            raw_length += pack_sample(&bitmaps[0][raw_length], bits_per_pixel, row, 0, SAMPLE_WIDTH);
+        encode_sample(bitmaps[1], bits_per_pixel);
+
+        for (int encoding = 0; encoding < 2; encoding++)
+        {
+            const ERGlyphInfo glyph = {.width = SAMPLE_WIDTH,
+                                       .height = SAMPLE_HEIGHT,
+                                       .x_offset = 3,
+                                       .advance = 210,
+                                       .encoding = encoding ? ER_GLYPH_RLE : ER_GLYPH_RAW};
+            const ERBitmapFont font = {.bitmap = bitmaps[encoding],
+                                       .glyphs = &glyph,
+                                       .first = 'A',
+                                       .last = 'A',
+                                       .pixel_size = 24,
+                                       .line_height = 24,
+                                       .baseline = 24,
+                                       .format = (uint8_t)bits_per_pixel};
+            er_font_clear();
+            er_font_register("Sample", &font);
+
+            for (int variant = 0; variant < 2 * 4; variant++)
+            {
+                const ERRect clip = clips[variant >> 1];
+                ERTextRenderParams params;
+                memset(&params, 0, sizeof(params));
+                params.text = "A";
+                params.font_size = 24;
+                params.font_family = "Sample";
+                params.color = colors[variant & 1];
+                params.clip = (ERRect){0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
+                for (int pixel = 0; pixel < FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT; pixel++)
+                    s_canvas[pixel] = background;
+                er_text_render(&params);
+                memcpy(whole, s_canvas, sizeof(whole));
+
+                for (int pixel = 0; pixel < FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT; pixel++)
+                    s_canvas[pixel] = background;
+                s_canvas_calls = 0;
+                er_push_clip_rect(clip.x, clip.y, clip.width, clip.height);
+                er_text_render(&params);
+                er_pop_clip_rect();
+
+                for (int y = 0; y < FRAMEBUFFER_HEIGHT; y++)
+                    for (int x = 0; x < FRAMEBUFFER_WIDTH; x++)
+                    {
+                        const bool inside =
+                            x >= clip.x && x < clip.x + clip.width && y >= clip.y && y < clip.y + clip.height;
+                        const uint32_t expected = inside ? whole[y * FRAMEBUFFER_WIDTH + x] : background;
+                        if (s_canvas[y * FRAMEBUFFER_WIDTH + x] != expected)
+                        {
+                            fprintf(stderr, "%d bits, encoding %d, variant %d: ", bits_per_pixel, encoding, variant);
+                            return fail("a glyph drawn in blocks did not match the one drawn row by row");
+                        }
+                    }
+                /* The 16 pixel clips fit blocks of 8 rows in every profile. */
+                if (clip.width == 16 && s_canvas_calls > 3)
+                {
+                    fprintf(stderr, "%d bits, encoding %d, variant %d: ", bits_per_pixel, encoding, variant);
+                    return fail("a narrow glyph took a backend call per row");
+                }
             }
         }
     }
@@ -1157,6 +1255,9 @@ int main(void)
     }
 
     if (test_glyph_encodings() != 0)
+        return EXIT_FAILURE;
+
+    if (test_glyph_blocks() != 0)
         return EXIT_FAILURE;
 
     return EXIT_SUCCESS;
