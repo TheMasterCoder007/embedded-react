@@ -951,6 +951,87 @@ static void test_row_fills(void)
     }
 }
 
+/** @brief Draws one opaque sector over a cleared screen, plain or as a conic ramp of its one colour. */
+static void
+draw_sector(const float* shape, bool round_caps, bool as_ramp, int clip_x0, int clip_y0, int clip_x1, int clip_y1)
+{
+    static const ERGradientStop stops[2] = {{0xFF3070C0U, 0.0f}, {0xFF3070C0U, 1.0f}};
+    for (int index = 0; index < SCREEN * SCREEN; index++)
+        s_framebuffer[index] = 0xFF102030U;
+    ERArcSector sector;
+    memset(&sector, 0, sizeof(sector));
+    sector.center_x = shape[0];
+    sector.center_y = shape[1];
+    sector.inner_radius = shape[2];
+    sector.outer_radius = shape[3];
+    sector.start_deg = shape[4];
+    sector.end_deg = shape[5];
+    sector.cap = (uint8_t)(round_caps ? ER_ARC_CAP_ROUND : ER_ARC_CAP_BUTT);
+    sector.color = 0xFF3070C0U;
+    if (as_ramp)
+    {
+        sector.gradient_type = ER_GRADIENT_CONIC;
+        sector.gradient_stops = stops;
+        sector.gradient_stop_count = 2U;
+    }
+    sector.clip_x0 = clip_x0;
+    sector.clip_y0 = clip_y0;
+    sector.clip_x1 = clip_x1;
+    sector.clip_y1 = clip_y1;
+    er_arc_fill_sector(&sector);
+}
+
+/** @brief A sector's filled runs and its clipped rows paint what the per-pixel rows of the whole sector paint. */
+static void test_sector_runs(void)
+{
+    /* centre x, centre y, inner radius, outer radius, start, end */
+    static const float shapes[][6] = {
+        {120.0f, 120.0f, 0.0f, 100.0f, 20.0f, 110.0f},   /* pie slice */
+        {120.0f, 120.0f, 40.0f, 100.0f, 135.0f, 405.0f}, /* dial track, past half a turn */
+        {120.5f, 119.5f, 50.0f, 100.5f, -90.0f, 90.0f},  /* exactly half a turn, between pixels */
+        {117.3f, 122.8f, 40.4f, 99.7f, 200.0f, 340.0f},  /* off the pixel grid */
+        {120.0f, 120.0f, 40.0f, 100.0f, 0.0f, 90.0f},    /* both rays level with a row or a column */
+        {120.0f, 120.0f, 40.0f, 100.0f, 10.0f, 359.0f},  /* a one-degree opening */
+        {120.0f, 120.0f, 0.0f, 100.0f, 250.0f, 250.75f}, /* a sliver */
+    };
+    static const int clips[][4] = {
+        {90, 30, 200, 60}, {0, 150, 70, 151}, {119, 0, 121, SCREEN}, {180, 180, SCREEN, SCREEN}};
+    for (size_t shape = 0; shape < sizeof(shapes) / sizeof(shapes[0]); shape++)
+        for (int round_caps = 0; round_caps < 2; round_caps++)
+        {
+            s_fill_calls = 0;
+            draw_sector(shapes[shape], round_caps != 0, true, 0, 0, SCREEN, SCREEN);
+            CHECK(s_fill_calls == 0, "a ramp paints every row per pixel");
+            memcpy(s_snapshot_a, s_framebuffer, sizeof(s_snapshot_a));
+            draw_sector(shapes[shape], round_caps != 0, false, 0, 0, SCREEN, SCREEN);
+            CHECK(memcmp(s_snapshot_a, s_framebuffer, sizeof(s_snapshot_a)) == 0,
+                  "a sector's filled runs paint the same pixels as per-pixel rows");
+            if (shape < 6)
+                CHECK(s_fill_calls > 0, "an opaque sector fills its covered runs");
+
+            for (size_t clip = 0; clip < sizeof(clips) / sizeof(clips[0]); clip++)
+            {
+                draw_sector(shapes[shape],
+                            round_caps != 0,
+                            false,
+                            clips[clip][0],
+                            clips[clip][1],
+                            clips[clip][2],
+                            clips[clip][3]);
+                bool same = true;
+                for (int y = 0; y < SCREEN; y++)
+                    for (int x = 0; x < SCREEN; x++)
+                    {
+                        const bool inside =
+                            x >= clips[clip][0] && x < clips[clip][2] && y >= clips[clip][1] && y < clips[clip][3];
+                        if (s_framebuffer[y * SCREEN + x] != (inside ? s_snapshot_a[y * SCREEN + x] : 0xFF102030U))
+                            same = false;
+                    }
+                CHECK(same, "a clipped sector paints the whole sector's pixels inside the clip and none outside");
+            }
+        }
+}
+
 /** @brief Draws one opaque 60..100 ring sector around (120,120) over a cleared screen. */
 static void draw_thin_sector(float start_degrees, float end_degrees, uint32_t segments, float gap_degrees)
 {
@@ -1703,6 +1784,7 @@ int main(void)
     test_overhang();
     test_span_cache();
     test_row_fills();
+    test_sector_runs();
     test_thin_sweep_far_side();
     test_svg_native_parity();
     test_svg_circle_route();

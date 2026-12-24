@@ -99,7 +99,8 @@ to include the knob if you need to transform such a dial.
 `<Arc>` and `<Circle>`) is routed to the same rasterizer rather than tessellated, so it is
 pixel-identical to a native arc at a fraction of the cost. Half-chords are cached per radius
 (`ERUI_ARC_SPAN_CACHE` entries of `ERUI_MAX_ARC_RADIUS` rows, about 4 KB; a larger radius computes
-its chords directly); the shared cache makes arc nodes single-core, like vector nodes.
+its chords directly); the shared cache makes arc nodes single-core, like vector nodes. A screen with
+more than two dials animating at once needs more entries than the default 8, at four per dial.
 
 ## Frame instrumentation
 

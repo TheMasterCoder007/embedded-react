@@ -86,6 +86,8 @@ er_engine_flags(${COMPONENT_LIB}
     # Edge cache (vector_cache.c): cached rasterizer geometry so a static <Svg> repainted under a moving
     # sibling's damage skips re-tessellation. The pool also lives in PSRAM (linker_psram.lf). ~85 KB per node.
     ERUI_VECTOR_CACHE_NODES=2
+    # Arc half-chord tables, ~0.5 KB each. A dial uses four, and a screen of three animating dials needs 12.
+    ERUI_ARC_SPAN_CACHE=16
 
     # The built-in font sizes the demos and the starter use, beside 16 px, which is on by default.
     ERUI_FONT_INTER_10=1
