@@ -875,7 +875,10 @@ static uint32_t fold_fullwidth(uint32_t codepoint)
     return codepoint;
 }
 
-/** @brief Whether a codepoint must not start a line: closing punctuation, closing brackets and iteration marks. */
+/**
+ * @brief Whether a codepoint must not start a line: closing punctuation, closing brackets, iteration marks and
+ *        the ideographic space, which stays at the end of the line before it.
+ */
 static bool no_line_start(uint32_t codepoint)
 {
     switch (fold_fullwidth(codepoint))
@@ -895,6 +898,7 @@ static bool no_line_start(uint32_t codepoint)
         case 0x201DU: /* ” */
         case 0x2025U: /* ‥ */
         case 0x2026U: /* … */
+        case 0x3000U: /* ideographic space */
         case 0x3001U: /* 、 */
         case 0x3002U: /* 。 */
         case 0x3005U: /* 々 */
