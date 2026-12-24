@@ -112,6 +112,20 @@ static bool block_in_clip(int x, int y, int width, int height)
 }
 
 /**
+ * @brief Whether corner blocks reach the framebuffer as the row path's fills do.
+ *
+ * Under an inherited alpha a copy becomes a blend, and a scratch capture premultiplies a fill its own way:
+ * neither need round as those fills do. A backend with no copy_rect would drop the blocks.
+ *
+ * @return true when the block path may be taken.
+ */
+static bool corner_blocks_usable(void)
+{
+    const ERBackend* backend = er_backend();
+    return er_get_draw_alpha() == ER_ALPHA_OPAQUE && !er_scratch_active() && backend && backend->copy_rect;
+}
+
+/**
  * @brief Paints the corner rows of an opaque rounded rect: a block for each corner and a fill between them.
  *
  * What the row-by-row path writes, in far fewer backend calls: on a framebuffer in slow memory the fixed
@@ -239,11 +253,8 @@ void er_rrect_fill(uint32_t argb, int x, int y, int width, int height, int radiu
     if (middle_height > 0)
         er_blit_fill(argb, x, y + corner_radius, width, middle_height);
 
-    /* An opaque box with ordinary corners paints them as four blocks. Under an inherited alpha a copy
-     * becomes a blend, and a scratch capture premultiplies a fill its own way: neither need round as the
-     * fills below do, so both keep the row path. */
-    if ((argb >> 24) == ER_ALPHA_OPAQUE && corner_radius <= CORNER_BLOCK_RADIUS_MAX
-        && er_get_draw_alpha() == ER_ALPHA_OPAQUE && !er_scratch_active())
+    /* An opaque box with ordinary corners paints them as four blocks. */
+    if ((argb >> 24) == ER_ALPHA_OPAQUE && corner_radius <= CORNER_BLOCK_RADIUS_MAX && corner_blocks_usable())
     {
         fill_corner_blocks(argb, x, y, width, height, corner_radius);
         return;
@@ -1352,13 +1363,11 @@ static void fill_bordered_opaque(uint32_t background_argb,
 
     /* Ordinary corners go to the backend as blocks: for each corner the border's pixels, then the
      * background's over them, and a fill of each color between the two corners of a band. It is what the
-     * rows below paint, in a handful of calls where they make one for every fringe pixel. Under an
-     * inherited alpha or a scratch capture a copy need not round as those fills do, so both keep the rows. */
+     * rows below paint, in a handful of calls where they make one for every fringe pixel. */
     const int top_band = straight_top;
     const int bottom_band = height - straight_bottom;
     if (!bands_overlap && top_band <= CORNER_BLOCK_RADIUS_MAX && bottom_band <= CORNER_BLOCK_RADIUS_MAX
-        && 2 * top_band <= width && 2 * bottom_band <= width && er_get_draw_alpha() == ER_ALPHA_OPAQUE
-        && !er_scratch_active())
+        && 2 * top_band <= width && 2 * bottom_band <= width && corner_blocks_usable())
     {
         uint32_t border_block[CORNER_BLOCK_RADIUS_MAX * CORNER_BLOCK_RADIUS_MAX];
         uint32_t background_block[CORNER_BLOCK_RADIUS_MAX * CORNER_BLOCK_RADIUS_MAX];
