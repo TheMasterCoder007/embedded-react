@@ -108,6 +108,12 @@ jobs:
         run: cmake --build engine/build-ci-noocc
       - name: Test (occlusion culling off)
         run: ctest --test-dir engine/build-ci-noocc --output-on-failure
+      # The cull may only skip pixels nobody sees: 3,000 random box trees must draw the same frames with it
+      # on (the first pass's build) and off.
+      - name: Compare frames (occlusion culling on and off)
+        run: |
+          test "$(engine/build-ci/tests/rendering/test_occlusion hash)" = \
+               "$(engine/build-ci-noocc/tests/rendering/test_occlusion hash)"
       # Fifth pass with rotateX/rotateY/perspective. ERUI_3D_TRANSFORMS is OFF by default and was off in
       # every pass above, so the whole 3D path — the homography + projected AABB in transform.c, the 3D
       # branches of the damage pre-pass and hit-testing — were never compiled, and the scenarios guarding

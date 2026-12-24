@@ -1965,14 +1965,22 @@ static bool node_subtree_screen_rect(const ERNode* node, int* rect_x, int* rect_
  * to the clippers keeps a scroll's dirty region inside the list, so siblings outside it aren't dragged into
  * the repaint and momentarily cleared. (node_screen_rect itself stays un-clipped so move-detection holds.)
  * Sets w/h to 0 when fully outside a clipper.
+ *
+ * @param[in]     node        Node the rect belongs to.
+ * @param[in]     as_painted  The rect is where the node was painted: skip an ancestor that only now clips.
+ * @param[in,out] rect_x      Rect left edge.
+ * @param[in,out] rect_y      Rect top edge.
+ * @param[in,out] rect_width  Rect width.
+ * @param[in,out] rect_height Rect height.
  */
-static void clip_rect_to_clippers(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
+static void clip_rect_to_clippers_as(
+    const ERNode* node, bool as_painted, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
 {
     int left = *rect_x, top = *rect_y, right = *rect_x + *rect_width, bottom = *rect_y + *rect_height;
     const ERNode* ancestor = er_get_node(node->parent_tag);
     while (ancestor)
     {
-        const bool clips = node_clips_children(ancestor);
+        const bool clips = node_clips_children(ancestor) && !(as_painted && ancestor->overflow_toggled);
         int ancestor_x, ancestor_y, ancestor_width, ancestor_height;
         if (clips && node_screen_rect(ancestor, &ancestor_x, &ancestor_y, &ancestor_width, &ancestor_height))
         {
@@ -1991,6 +1999,24 @@ static void clip_rect_to_clippers(const ERNode* node, int* rect_x, int* rect_y, 
     *rect_y = top;
     *rect_width = (right > left) ? (right - left) : 0;
     *rect_height = (bottom > top) ? (bottom - top) : 0;
+}
+
+/** @brief clip_rect_to_clippers_as() for a rect the node is at now, or is about to paint at. */
+static void clip_rect_to_clippers(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
+{
+    clip_rect_to_clippers_as(node, false, rect_x, rect_y, rect_width, rect_height);
+}
+
+/**
+ * @brief clip_rect_to_clippers() for the rect a node was last painted at, which it is about to vacate.
+ *
+ * An ancestor that started clipping in this commit did not hold the node when it was painted, so its box
+ * says nothing about where those pixels are. The subtree bounds noted when it started clipping cover its
+ * plain descendants but not a translated one, whose old pixels would be left behind.
+ */
+static void clip_trail_to_clippers(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
+{
+    clip_rect_to_clippers_as(node, true, rect_x, rect_y, rect_width, rect_height);
 }
 
 /**
@@ -2126,7 +2152,7 @@ static bool escalate_damage_to_capture(ERNode* node,
     {
         int old_x = (int)node->last_paint_rect.x, old_y = (int)node->last_paint_rect.y,
             old_width = (int)node->last_paint_rect.width, old_height = (int)node->last_paint_rect.height;
-        clip_rect_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
+        clip_trail_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
         add_damage(damage, old_x, old_y, old_width, old_height, root_left, root_top, root_right, root_bottom);
         report_repaint_clamped(old_x, old_y, old_width, old_height, root_left, root_top, root_right, root_bottom);
     }
@@ -2496,6 +2522,101 @@ static bool composite_from_cache(
 #endif
 }
 
+/** @brief Grows the edges of a region to take in a rect. */
+static void region_add_rect(int* left, int* top, int* right, int* bottom, int x, int y, int width, int height)
+{
+    if (width <= 0 || height <= 0)
+        return;
+    if (x < *left)
+        *left = x;
+    if (y < *top)
+        *top = y;
+    if (x + width > *right)
+        *right = x + width;
+    if (y + height > *bottom)
+        *bottom = y + height;
+}
+
+/**
+ * @brief Grows a region to take in where the transformed nodes below a node paint.
+ *
+ * The cached subtree bounds are laid-out boxes: a node that is translated, rotated or scaled, and
+ * everything under it, paints somewhere else. Subtrees with no transform are skipped, since the cached
+ * bounds already hold them.
+ *
+ * @param[in]     parent    Node whose children to measure.
+ * @param[in]     moved     An ancestor below the group is transformed, so every node here paints off its box.
+ * @param[in]     offset_x  Added to a screen rect to put it in the space the group is painted in.
+ * @param[in]     offset_y  Vertical counterpart.
+ * @param[in,out] left      Region left edge.
+ * @param[in,out] top       Region top edge.
+ * @param[in,out] right     Region right edge.
+ * @param[in,out] bottom    Region bottom edge.
+ *
+ * @return false when a node's paint could not be bounded.
+ */
+static bool region_add_transformed(
+    ERNode* parent, bool moved, int offset_x, int offset_y, int* left, int* top, int* right, int* bottom)
+{
+    ERChildCursor cursor;
+    for (ERNode* child = er_child_first(&cursor, parent); child; child = er_child_next(&cursor))
+    {
+        if (child->layout.display == ER_DISPLAY_NONE || child->subtree_hidden)
+            continue;
+        const bool child_moved = moved || child->has_transform;
+        if (!child_moved && child->subtree_prunable)
+            continue;
+        if (child_moved)
+        {
+            int x, y, width, height;
+            if (node_screen_rect(child, &x, &y, &width, &height))
+            {
+                region_add_rect(left, top, right, bottom, x + offset_x, y + offset_y, width, height);
+            }
+            else
+            {
+                /* Rotated or scaled: its transformed bounds, and its plain box in case it is painted
+                 * without the transform. */
+                NodeTransformDamage transform_damage = {0};
+                if (!node_transform_damage(child, &transform_damage))
+                    return false;
+                region_add_rect(left,
+                                top,
+                                right,
+                                bottom,
+                                transform_damage.footprint_x + offset_x,
+                                transform_damage.footprint_y + offset_y,
+                                transform_damage.footprint_width,
+                                transform_damage.footprint_height);
+                if (transform_damage.hedge)
+                    region_add_rect(left,
+                                    top,
+                                    right,
+                                    bottom,
+                                    transform_damage.hedge_x + offset_x,
+                                    transform_damage.hedge_y + offset_y,
+                                    transform_damage.hedge_width,
+                                    transform_damage.hedge_height);
+                int scroll_x, scroll_y;
+                node_ancestor_scroll(child, &scroll_x, &scroll_y);
+                region_add_rect(left,
+                                top,
+                                right,
+                                bottom,
+                                (int)child->animated.x - scroll_x + offset_x,
+                                (int)child->animated.y - scroll_y - s_keyboard_avoid_y + offset_y,
+                                (int)child->animated.width,
+                                (int)child->animated.height);
+            }
+        }
+        /* A clipping node keeps its children inside the box just added. */
+        if (!node_clips_children(child)
+            && !region_add_transformed(child, child_moved, offset_x, offset_y, left, top, right, bottom))
+            return false;
+    }
+    return true;
+}
+
 /**
  * @brief Composites a node subtree at a group alpha through the scratch strip pool.
  *
@@ -2547,6 +2668,35 @@ static bool composite_with_opacity(
             region_right = subtree_right;
         if (subtree_bottom > region_bottom)
             region_bottom = subtree_bottom;
+    }
+    /* Those bounds are laid-out boxes, so a transformed descendant is added where it really paints: a
+     * translated child would otherwise be cut off at the edge of the group. */
+    if (!node->subtree_prunable && !node_clips_children(node))
+    {
+        int group_x, group_y, group_width, group_height;
+        const bool bounded = node_screen_rect(node, &group_x, &group_y, &group_width, &group_height)
+                             && region_add_transformed(node,
+                                                       false,
+                                                       box_x - group_x,
+                                                       box_y - group_y,
+                                                       &region_left,
+                                                       &region_top,
+                                                       &region_right,
+                                                       &region_bottom);
+        const ERNode* root = er_get_root_node();
+        if (!bounded && root)
+        {
+            /* A rotated or scaled group is painted in its own space, where those measurements do not
+             * apply, and some transforms have no bounds: take the whole screen and let the clip narrow it. */
+            region_add_rect(&region_left,
+                            &region_top,
+                            &region_right,
+                            &region_bottom,
+                            root->computed.x,
+                            root->computed.y,
+                            root->computed.width,
+                            root->computed.height);
+        }
     }
     int clip_x, clip_y, clip_width, clip_height;
     if (er_get_clip_rect(&clip_x, &clip_y, &clip_width, &clip_height))
@@ -2679,12 +2829,11 @@ static bool composite_with_opacity(
     return true;
 }
 
-/** @brief How far one edge's opaque fill is set in: the corner radius, or a partly opaque border band. */
-static int edge_opaque_inset(int border_width, uint32_t border_color, int radius)
+/** @brief The width of one edge's border when it is partly opaque, which hides nothing, or 0. */
+static int edge_opaque_band(int border_width, uint32_t border_color)
 {
     const uint32_t alpha = border_color >> 24;
-    const int band = (border_width > 0 && alpha != 0U && alpha != 0xFFU) ? border_width : 0;
-    return band > radius ? band : radius;
+    return (border_width > 0 && alpha != 0U && alpha != 0xFFU) ? border_width : 0;
 }
 
 /**
@@ -2713,22 +2862,26 @@ static bool modal_backdrop_covers(const ERNode* modal, int rect_x, int rect_y, i
            && rect_y + rect_height <= root_y + (int)root->computed.height;
 }
 
-/**
- * @brief The part of a View-family node's box that its own background fills at full alpha.
- *
- * The box is set in by the largest corner radius and by any partly opaque border, as node_covers_opaque()
- * describes. The caller has already checked the node's type, visibility, transform and opacity.
- *
- * @param[in]  node         View, ScrollView, Pressable or FlatList node.
- * @param[in]  translate_x  Scroll translation in effect for node.
- * @param[in]  translate_y  Vertical counterpart.
- * @param[out] opaque_box   The filled box, in screen space.
- *
- * @return false when the background is translucent, a gradient, or leaves no box.
- */
-static bool view_opaque_box(const ERNode* node, int translate_x, int translate_y, ERRect* opaque_box)
+/** @brief How far a View-family node's opaque fill is set in from its box. */
+typedef struct
 {
-    const ERViewProps* view_props = &node->props.view;
+    int radius;      /**< Largest corner radius: the corner squares of this size are not filled whole. */
+    int band_left;   /**< Width of a partly opaque left border, or 0. */
+    int band_top;    /**< Top counterpart. */
+    int band_right;  /**< Right counterpart. */
+    int band_bottom; /**< Bottom counterpart. */
+} EROpaqueInsets;
+
+/**
+ * @brief Finds how far a View-family node's background is set in before it fills at full alpha.
+ *
+ * @param[in]  view_props  The node's visual properties.
+ * @param[out] insets      The corner radius and the partly opaque border bands.
+ *
+ * @return false when the background is translucent or a gradient.
+ */
+static bool view_opaque_insets(const ERViewProps* view_props, EROpaqueInsets* insets)
+{
     if ((view_props->background_color >> 24) != 0xFFU)
         return false;
 #if ERUI_GRADIENT
@@ -2769,15 +2922,45 @@ static bool view_opaque_box(const ERNode* node, int translate_x, int translate_y
     const uint32_t border_color_bottom =
         view_props->border_bottom_color ? view_props->border_bottom_color : view_props->border_color;
 
-    const int inset_left = edge_opaque_inset(border_width_left, border_color_left, radius);
-    const int inset_top = edge_opaque_inset(border_width_top, border_color_top, radius);
-    const int inset_right = edge_opaque_inset(border_width_right, border_color_right, radius);
-    const int inset_bottom = edge_opaque_inset(border_width_bottom, border_color_bottom, radius);
+    insets->radius = radius;
+    insets->band_left = edge_opaque_band(border_width_left, border_color_left);
+    insets->band_top = edge_opaque_band(border_width_top, border_color_top);
+    insets->band_right = edge_opaque_band(border_width_right, border_color_right);
+    insets->band_bottom = edge_opaque_band(border_width_bottom, border_color_bottom);
+    return true;
+}
 
-    const int left = node->animated.x - translate_x + inset_left;
-    const int top = node->animated.y - translate_y + inset_top;
-    const int right = node->animated.x - translate_x + node->animated.width - inset_right;
-    const int bottom = node->animated.y - translate_y + node->animated.height - inset_bottom;
+/** @brief The larger of two insets. */
+static inline int inset_max(int first, int second)
+{
+    return first > second ? first : second;
+}
+
+/**
+ * @brief The part of a View-family node's box that its own background fills at full alpha.
+ *
+ * The box is set in by the largest corner radius and by any partly opaque border, as node_covers_opaque()
+ * describes. The caller has already checked the node's type, visibility, transform and opacity.
+ *
+ * @param[in]  node         View, ScrollView, Pressable or FlatList node.
+ * @param[in]  translate_x  Scroll translation in effect for node.
+ * @param[in]  translate_y  Vertical counterpart.
+ * @param[out] opaque_box   The filled box, in screen space.
+ *
+ * @return false when the background is translucent, a gradient, or leaves no box.
+ */
+static bool view_opaque_box(const ERNode* node, int translate_x, int translate_y, ERRect* opaque_box)
+{
+    EROpaqueInsets insets;
+    if (!view_opaque_insets(&node->props.view, &insets))
+        return false;
+
+    const int left = node->animated.x - translate_x + inset_max(insets.band_left, insets.radius);
+    const int top = node->animated.y - translate_y + inset_max(insets.band_top, insets.radius);
+    const int right =
+        node->animated.x - translate_x + node->animated.width - inset_max(insets.band_right, insets.radius);
+    const int bottom =
+        node->animated.y - translate_y + node->animated.height - inset_max(insets.band_bottom, insets.radius);
 
     if (right <= left || bottom <= top)
         return false;
@@ -2969,6 +3152,252 @@ static bool subtree_covered_rect(
         found = true;
     }
     return found;
+}
+
+/** @brief Whether a box has a background to save painting: a colour with any alpha, or a gradient. */
+static bool view_has_fill(const ERViewProps* view_props)
+{
+#if ERUI_GRADIENT
+    if (view_props->gradient_type != ER_GRADIENT_NONE && view_props->gradient_stop_count >= 2U)
+        return true;
+#endif
+    return (view_props->background_color >> 24) != 0U;
+}
+
+/** @brief Opaque boxes a background is painted around, two to a rounded child; the rest are painted under. */
+#define BACKGROUND_HOLES_MAX 16
+/** @brief A background is painted around its children only when they hide at least this many of its pixels. */
+#define BACKGROUND_HOLES_MIN_PIXELS 4096
+
+/**
+ * @brief Collects the opaque boxes a node's subtree paints inside a region, each clipped to it.
+ *
+ * The same nodes subtree_covered_rect() looks through, but every box is kept instead of one rect that
+ * joins them: cards with gaps between them cover no region whole, yet hide most of the page behind them.
+ * A box with rounded corners gives two rects, which leave out only its corner squares.
+ *
+ * @param[in]     node         Node to test, with its subtree.
+ * @param[in]     translate_x  Scroll translation in effect for node.
+ * @param[in]     translate_y  Vertical counterpart.
+ * @param[in]     region       Screen rect being repainted.
+ * @param[in]     depth        Levels of children left to look through.
+ * @param[in,out] holes        Boxes found so far, BACKGROUND_HOLES_MAX of them at most.
+ * @param[in,out] hole_count   How many.
+ */
+static void subtree_opaque_boxes(const ERNode* node,
+                                 int translate_x,
+                                 int translate_y,
+                                 const ERRect* region,
+                                 int depth,
+                                 ERRect* holes,
+                                 int* hole_count)
+{
+    if (*hole_count >= BACKGROUND_HOLES_MAX)
+        return;
+    if (node->layout.display == ER_DISPLAY_NONE || node->subtree_hidden || node->has_transform)
+        return;
+    if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
+        && node->type != ER_NODE_FLAT_LIST)
+        return;
+    if (node->props.view.opacity != ER_ALPHA_OPAQUE)
+        return;
+
+    const ERRect node_box = {
+        node->animated.x - translate_x, node->animated.y - translate_y, node->animated.width, node->animated.height};
+    EROpaqueInsets insets;
+    if (view_opaque_insets(&node->props.view, &insets))
+    {
+        /* Rounded corners leave a cross filled whole: the box less its top and bottom strips, and the
+         * box less its left and right ones. A square box is the one rect. */
+        const int inset_left = inset_max(insets.band_left, insets.radius);
+        const int inset_top = inset_max(insets.band_top, insets.radius);
+        const int inset_right = inset_max(insets.band_right, insets.radius);
+        const int inset_bottom = inset_max(insets.band_bottom, insets.radius);
+        ERRect wide = {node_box.x + insets.band_left,
+                       node_box.y + inset_top,
+                       node_box.width - insets.band_left - insets.band_right,
+                       node_box.height - inset_top - inset_bottom};
+        if (rect_clip_to(&wide, region))
+            holes[(*hole_count)++] = wide;
+        ERRect tall = {node_box.x + inset_left,
+                       node_box.y + insets.band_top,
+                       node_box.width - inset_left - inset_right,
+                       node_box.height - insets.band_top - insets.band_bottom};
+        if (insets.radius > 0 && *hole_count < BACKGROUND_HOLES_MAX && rect_clip_to(&tall, region))
+            holes[(*hole_count)++] = tall;
+        return;
+    }
+    if (depth <= 0)
+        return;
+
+    ERRect child_region = *region;
+    if (node_clips_children(node) && !rect_clip_to(&child_region, &node_box))
+        return;
+    const bool is_scroller = (node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_FLAT_LIST);
+    const int child_translate_x = is_scroller ? translate_x + (int)node->scroll_offset_x : translate_x;
+    const int child_translate_y = is_scroller ? translate_y + (int)node->scroll_offset_y : translate_y;
+    ERChildCursor cursor;
+    for (const ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor))
+        subtree_opaque_boxes(child, child_translate_x, child_translate_y, &child_region, depth - 1, holes, hole_count);
+}
+
+static void paint_node(ERNode* node, int box_x, int box_y, int width, int height);
+
+/** @brief Paints a node under a clip of one piece of the region. */
+static void paint_node_piece(ERNode* node, int box_x, int box_y, int width, int height, int x0, int y0, int x1, int y1)
+{
+    er_push_clip_rect(x0, y0, x1 - x0, y1 - y0);
+    paint_node(node, box_x, box_y, width, height);
+    er_pop_clip_rect();
+}
+
+/**
+ * @brief Paints a node everywhere in a region except inside the given boxes, which its children then paint.
+ *
+ * The region is cut into rows at every box's top and bottom; within a row each box spans it whole, so what
+ * is left is the stretches between them. Rows that leave the same stretches are painted as one.
+ *
+ * @param[in] node        Node to paint.
+ * @param[in] box_x       Its box, as paint_node() takes it.
+ * @param[in] box_y       Its box top.
+ * @param[in] width       Its box width.
+ * @param[in] height      Its box height.
+ * @param[in] region      Screen rect being repainted.
+ * @param[in] holes       Boxes to leave out, each inside the region.
+ * @param[in] hole_count  How many, at most BACKGROUND_HOLES_MAX.
+ */
+static void paint_node_around(ERNode* node,
+                              int box_x,
+                              int box_y,
+                              int width,
+                              int height,
+                              const ERRect* region,
+                              const ERRect* holes,
+                              int hole_count)
+{
+    /* Row boundaries: the region's top and bottom and every box's, sorted, once each. */
+    int cuts[2 * BACKGROUND_HOLES_MAX + 2];
+    int cut_count = 0;
+    cuts[cut_count++] = region->y;
+    cuts[cut_count++] = region->y + region->height;
+    for (int hole_index = 0; hole_index < hole_count; hole_index++)
+    {
+        cuts[cut_count++] = holes[hole_index].y;
+        cuts[cut_count++] = holes[hole_index].y + holes[hole_index].height;
+    }
+    for (int index = 1; index < cut_count; index++)
+    {
+        const int value = cuts[index];
+        int slot = index;
+        while (slot > 0 && cuts[slot - 1] > value)
+        {
+            cuts[slot] = cuts[slot - 1];
+            slot--;
+        }
+        cuts[slot] = value;
+    }
+
+    /* The stretches left in the rows gathered so far, as x0,x1 pairs, and where those rows start. */
+    int pending[2 * (BACKGROUND_HOLES_MAX + 1)];
+    int pending_count = -1, pending_top = 0;
+    const int region_right = region->x + region->width;
+    for (int cut_index = 0; cut_index + 1 <= cut_count; cut_index++)
+    {
+        int gaps[2 * (BACKGROUND_HOLES_MAX + 1)];
+        int gap_count = 0;
+        const bool last = cut_index + 1 == cut_count;
+        const int row_top = cuts[cut_index];
+        const int row_bottom = last ? row_top : cuts[cut_index + 1];
+        if (!last)
+        {
+            if (row_bottom == row_top)
+                continue;
+            /* The boxes across this row, left to right. */
+            int order[BACKGROUND_HOLES_MAX];
+            int across = 0;
+            for (int hole_index = 0; hole_index < hole_count; hole_index++)
+            {
+                const ERRect* hole = &holes[hole_index];
+                if (hole->y > row_top || hole->y + hole->height < row_bottom)
+                    continue;
+                int slot = across++;
+                while (slot > 0 && holes[order[slot - 1]].x > hole->x)
+                {
+                    order[slot] = order[slot - 1];
+                    slot--;
+                }
+                order[slot] = hole_index;
+            }
+            int x = region->x;
+            for (int index = 0; index < across; index++)
+            {
+                const ERRect* hole = &holes[order[index]];
+                if (hole->x > x)
+                {
+                    gaps[gap_count++] = x;
+                    gaps[gap_count++] = hole->x;
+                }
+                if (hole->x + hole->width > x)
+                    x = hole->x + hole->width;
+            }
+            if (x < region_right)
+            {
+                gaps[gap_count++] = x;
+                gaps[gap_count++] = region_right;
+            }
+            if (pending_count == gap_count && memcmp(pending, gaps, sizeof(int) * (size_t)gap_count) == 0)
+                continue; /* the same stretches as the rows above: one taller piece */
+        }
+        for (int index = 0; index + 1 < pending_count; index += 2)
+            paint_node_piece(
+                node, box_x, box_y, width, height, pending[index], pending_top, pending[index + 1], row_top);
+        if (last)
+            break;
+        memcpy(pending, gaps, sizeof(int) * (size_t)gap_count);
+        pending_count = gap_count;
+        pending_top = row_top;
+    }
+}
+
+/**
+ * @brief Paints a node around the opaque boxes its children are about to paint, when they hide enough.
+ *
+ * Kept out of render_node_content() so the list of boxes is not on the stack at every level of the tree.
+ *
+ * @param[in] node               Node to paint, with children.
+ * @param[in] box_x              Its box, as paint_node() takes it.
+ * @param[in] box_y              Its box top.
+ * @param[in] width              Its box width.
+ * @param[in] height             Its box height.
+ * @param[in] region             Screen rect being repainted, already narrowed to the box when the node clips.
+ * @param[in] child_translate_x  Scroll translation in effect for the children.
+ * @param[in] child_translate_y  Vertical counterpart.
+ *
+ * @return false when nothing was painted: the node is still to be painted whole.
+ */
+static ER_NOINLINE bool paint_node_around_children(ERNode* node,
+                                                   int box_x,
+                                                   int box_y,
+                                                   int width,
+                                                   int height,
+                                                   const ERRect* region,
+                                                   int child_translate_x,
+                                                   int child_translate_y)
+{
+    ERRect holes[BACKGROUND_HOLES_MAX];
+    int hole_count = 0;
+    ERChildCursor cursor;
+    for (const ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor))
+        subtree_opaque_boxes(
+            child, child_translate_x, child_translate_y, region, OCCLUSION_SEARCH_DEPTH, holes, &hole_count);
+    /* Two boxes that overlap are counted twice, which only matters to how sure the saving is. */
+    int32_t hidden_pixels = 0;
+    for (int hole_index = 0; hole_index < hole_count; hole_index++)
+        hidden_pixels += (int32_t)holes[hole_index].width * holes[hole_index].height;
+    if (hidden_pixels < BACKGROUND_HOLES_MIN_PIXELS)
+        return false;
+    paint_node_around(node, box_x, box_y, width, height, region, holes, hole_count);
+    return true;
 }
 
 /** @brief Whether @p byte is a UTF-8 continuation byte: part of the character before it. */
@@ -4315,6 +4744,8 @@ static void render_node_content(ERNode* node,
     int occluder_index = -1;
     /* Several children cover the region between them, though maybe none does alone. */
     bool children_cover = false;
+    /* The region the cull tested, kept for painting this node's background around its children. */
+    ERRect cull_region = {0, 0, 0, 0};
 #if ERUI_OCCLUSION_CULLING
     if (!occluded && er_child_first(&cursor, node) && er_get_draw_alpha() == ER_ALPHA_OPAQUE)
     {
@@ -4372,6 +4803,8 @@ static void render_node_content(ERNode* node,
                 covered = piece;
         }
         children_cover = covered.width == region_width && covered.height == region_height;
+        if (region_width > 0 && region_height > 0)
+            cull_region = region;
     }
 #endif
 
@@ -4380,7 +4813,18 @@ static void render_node_content(ERNode* node,
     const bool self_covered = (occluder_index >= 0 || children_cover) && (node->type != ER_NODE_MODAL);
     const bool should_render = needs_paint && !occluded && !self_covered;
 
-    if (should_render)
+    /* Children that cover the region only in part, as cards on a page do, still hide what is under
+     * them: a plain box is painted around the opaque boxes its subtree is about to paint, not under them.
+     * A box painted through a matrix is left alone, since the pieces are cut in screen space. */
+    bool painted_around = false;
+#if ERUI_OCCLUSION_CULLING
+    if (should_render && cull_region.width > 0 && !cc()->direct_transform_active && view_has_fill(&node->props.view)
+        && (node->type == ER_NODE_VIEW || node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_PRESSABLE
+            || node->type == ER_NODE_FLAT_LIST))
+        painted_around = paint_node_around_children(
+            node, box_x, box_y, width, height, &cull_region, child_translate_x, child_translate_y);
+#endif
+    if (should_render && !painted_around)
         paint_node(node, box_x, box_y, width, height);
 
     /* A one-shot sub-region damage rect that was never consumed (the node is buried this commit)
@@ -8471,7 +8915,7 @@ void er_commit(void)
                             int old_x = (int)node->last_paint_rect.x, old_y = (int)node->last_paint_rect.y,
                                 old_width = (int)node->last_paint_rect.width,
                                 old_height = (int)node->last_paint_rect.height;
-                            clip_rect_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
+                            clip_trail_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
                             add_damage(&damage,
                                        old_x,
                                        old_y,
@@ -8650,7 +9094,7 @@ void er_commit(void)
             {
                 int old_x = (int)node->last_paint_rect.x, old_y = (int)node->last_paint_rect.y,
                     old_width = (int)node->last_paint_rect.width, old_height = (int)node->last_paint_rect.height;
-                clip_rect_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
+                clip_trail_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
                 add_damage(&damage,
                            old_x,
                            old_y,

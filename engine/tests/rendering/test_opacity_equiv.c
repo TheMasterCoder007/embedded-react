@@ -344,6 +344,70 @@ static int test_overflowing_child(TestCtx* test_context)
     return EXIT_SUCCESS;
 }
 
+/**
+ * @brief Checks that a child moved past its translucent group's box by a transform composites with the group.
+ *
+ * The group's bounds are laid-out boxes, which a transform does not move: the child was cut off at them.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ * @param[in]     rotate        Also turn the child a quarter turn, which takes the capture path.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ */
+static int test_transformed_child(TestCtx* test_context, bool rotate)
+{
+    er_reset();
+    memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = FRAMEBUFFER_WIDTH;
+    root_props.height = FRAMEBUFFER_HEIGHT;
+    root_props.background_color = 0xFFFFFFFFU;
+    er_node_set_props(root, &root_props);
+
+    ERNode* group = er_node_create(ER_NODE_VIEW);
+    ERProps group_props = props_default();
+    group_props.position = ER_POSITION_ABSOLUTE;
+    group_props.left = 0;
+    group_props.top = 0;
+    group_props.width = 8;
+    group_props.height = 8;
+    group_props.opacity = 128U;
+    er_node_set_props(group, &group_props);
+
+    /* Laid out in the group's corner, drawn 12 px down and right of it. */
+    ERNode* child = er_node_create(ER_NODE_VIEW);
+    ERProps child_props = props_default();
+    child_props.position = ER_POSITION_ABSOLUTE;
+    child_props.left = 0;
+    child_props.top = 0;
+    child_props.width = 12;
+    child_props.height = 12;
+    child_props.background_color = 0xFFFF0000U;
+    child_props.transform_translate_x = 12.0f;
+    child_props.transform_translate_y = 12.0f;
+    if (rotate)
+    {
+        child_props.transform_rotate_z = 90.0f;
+        child_props.transform_origin_x = -1.0f; /* about its centre, so the square stays where it is */
+        child_props.transform_origin_y = -1.0f;
+    }
+    er_node_set_props(child, &child_props);
+
+    er_tree_append_child(group, child);
+    er_tree_append_child(root, group);
+    er_tree_set_root(root);
+    er_commit();
+
+    if (test_context->framebuffer[18 * FRAMEBUFFER_WIDTH + 18] != 0xFFFF7F7FU) /* red at alpha 128 over white */
+        return fail(rotate ? "rotated child: cut off at its translucent group's laid-out bounds"
+                           : "translated child: cut off at its translucent group's laid-out bounds");
+    if (test_context->framebuffer[4 * FRAMEBUFFER_WIDTH + 4] != 0xFFFFFFFFU)
+        return fail("transformed child: drawn where it was laid out");
+    return EXIT_SUCCESS;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private — case 2, the seeded soak
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -526,6 +590,12 @@ int main(void)
 
     if (test_overflowing_child(&test_context) != EXIT_SUCCESS)
         return EXIT_FAILURE;
+    if (test_transformed_child(&test_context, false) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+#if ERUI_TRANSFORMS_FULL
+    if (test_transformed_child(&test_context, true) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+#endif
 
     test_context.framebuffer_width = FUZZ_SCREEN;
     test_context.framebuffer_height = FUZZ_SCREEN;

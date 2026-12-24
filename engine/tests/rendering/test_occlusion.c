@@ -29,7 +29,10 @@
  *   - a translated node buried inside a clipping container still records its translated box, and a
  *     rotated one keeps the container from being buried at all,
  *   - pixel equivalence: the culled frame is byte-identical to one rendered with everything drawn,
- *   - pages: a page inside a ScrollView hides the root's background, alone or with the page beside it.
+ *   - pages: a page inside a ScrollView hides the root's background, alone or with the page beside it,
+ *   - cards: a background is painted around opaque children that leave gaps, not under them,
+ *   - random box trees: no frame depends on what the panel held before, and every incremental commit
+ *     matches a full repaint.
  *
  * The assertions that a layer WAS skipped are the only ones gated on ERUI_OCCLUSION_CULLING; every
  * "must still paint" and "must look identical" check has to hold with the cull compiled out too.
@@ -64,11 +67,15 @@ static int s_fill_count;
 /* Every backend op, not just fills: a transformed node reaches the panel through copy/blend, so a
  * fill-only counter would score "painted nothing" for a subtree that painted plenty. */
 static int s_operation_count;
+/* Pixels filled in one colour, for measuring how much of a background was painted. */
+static uint32_t s_watched_color;
+static long s_watched_pixels;
 
 static void log_reset(void)
 {
     s_fill_count = 0;
     s_operation_count = 0;
+    s_watched_pixels = 0;
 }
 
 /** @brief Whether any fill this frame used the given colour (alpha included). */
@@ -102,6 +109,8 @@ static void fb_fill(uint32_t argb, int x, int y, int width, int height, void* ct
         {
             if (column < 0 || column >= SCREEN)
                 continue;
+            if (argb == s_watched_color)
+                s_watched_pixels++;
             uint32_t* destination = &s_framebuffer[row * SCREEN + column];
             if (alpha == 0xFFU)
             {
@@ -923,10 +932,260 @@ static int check_pages_that_do_not_cover(void)
     return EXIT_SUCCESS;
 }
 
-int main(void)
+/** @brief Colours of the two cards the paint-around test puts on the root. */
+#define COLOR_CARD_ONE 0xFF223344U
+#define COLOR_CARD_TWO 0xFF556677U
+#define CARD_SIZE 80
+
+/* Two opaque cards with a gap between them cover no region whole, but the root's background is still
+ * painted only where they leave it showing. */
+static int check_background_painted_around_cards(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = box(0, 0, SCREEN, SCREEN, COLOR_ROOT);
+    root_props.position = ER_POSITION_RELATIVE;
+    er_node_set_props(root, &root_props);
+
+    /* The cards sit in a wrapper with no background, as cards in a page's row do. */
+    ERNode* row = er_node_create(ER_NODE_VIEW);
+    ERProps row_props = box(0, 0, SCREEN, SCREEN, 0U);
+    er_node_set_props(row, &row_props);
+    ERNode* card_one = er_node_create(ER_NODE_VIEW);
+    ERProps card_one_props = box(10, 20, CARD_SIZE, CARD_SIZE, COLOR_CARD_ONE);
+    er_node_set_props(card_one, &card_one_props);
+    ERNode* card_two = er_node_create(ER_NODE_VIEW);
+    ERProps card_two_props = box(110, 60, CARD_SIZE, CARD_SIZE, COLOR_CARD_TWO);
+    er_node_set_props(card_two, &card_two_props);
+    er_tree_append_child(row, card_one);
+    er_tree_append_child(row, card_two);
+    er_tree_append_child(root, row);
+    er_tree_set_root(root);
+
+    s_watched_color = COLOR_ROOT;
+    full_frame();
+    const long root_pixels = s_watched_pixels;
+    s_watched_color = 0U;
+#if ERUI_OCCLUSION_CULLING
+    if (root_pixels != (long)SCREEN * SCREEN - 2L * CARD_SIZE * CARD_SIZE)
+        return fail("root background was not painted around its two cards");
+#else
+    if (root_pixels != (long)SCREEN * SCREEN)
+        return fail("root background was not painted whole with the cull off");
+#endif
+    for (int row_index = 0; row_index < SCREEN; row_index++)
+    {
+        for (int column = 0; column < SCREEN; column++)
+        {
+            const bool in_one =
+                column >= 10 && column < 10 + CARD_SIZE && row_index >= 20 && row_index < 20 + CARD_SIZE;
+            const bool in_two =
+                column >= 110 && column < 110 + CARD_SIZE && row_index >= 60 && row_index < 60 + CARD_SIZE;
+            const uint32_t expected = in_one ? COLOR_CARD_ONE : in_two ? COLOR_CARD_TWO : COLOR_ROOT;
+            if ((s_framebuffer[row_index * SCREEN + column] & 0x00FFFFFFU) != (expected & 0x00FFFFFFU))
+                return fail("a pixel around the cards has the wrong colour");
+        }
+    }
+
+    /* A small card hides too little to be worth cutting the background up for. */
+    ERProps small_props = box(10, 20, 20, 20, COLOR_CARD_ONE);
+    er_node_set_props(card_one, &small_props);
+    er_tree_remove_child(row, card_two);
+    s_watched_color = COLOR_ROOT;
+    full_frame();
+    const long whole_pixels = s_watched_pixels;
+    s_watched_color = 0U;
+    if (whole_pixels != (long)SCREEN * SCREEN)
+        return fail("root background was cut up for a card too small to pay for it");
+    return EXIT_SUCCESS;
+}
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Random box trees
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+#define RANDOM_TREES 300         /* trees a normal run draws */
+#define RANDOM_TREES_HASHED 3000 /* trees the `hash` run draws */
+#define RANDOM_NODES_MAX 24
+#define RANDOM_COMMITS 6
+
+static uint32_t s_random_state;
+
+/** @brief The next value of a fixed sequence, below @p limit. */
+static uint32_t random_below(uint32_t limit)
+{
+    s_random_state = s_random_state * 1664525U + 1013904223U;
+    return (s_random_state >> 8) % limit;
+}
+
+/** @brief Whether to take a choice made @p percent of the time. */
+static bool random_chance(uint32_t percent)
+{
+    return random_below(100U) < percent;
+}
+
+/** @brief A box with a random place, fill, corners, border, opacity, clipping and translate. */
+static ERProps random_box(void)
+{
+    const uint32_t rgb = random_below(0x1000000U);
+    uint32_t argb = 0xFF000000U | rgb; /* opaque more often than not: those are the boxes that hide */
+    if (random_chance(20U))
+        argb = ((40U + random_below(200U)) << 24) | rgb;
+    else if (random_chance(25U))
+        argb = 0U;
+    ERProps props = box((int)random_below(180U) - 20,
+                        (int)random_below(180U) - 20,
+                        10 + (int)random_below(170U),
+                        10 + (int)random_below(170U),
+                        argb);
+    if (random_chance(30U))
+        props.border_radius = (int16_t)(1 + random_below(24U));
+    if (random_chance(25U))
+    {
+        props.border_width = (int16_t)(1 + random_below(6U));
+        props.border_color = (random_chance(50U) ? 0xFF000000U : 0x80000000U) | random_below(0x1000000U);
+    }
+    if (random_chance(10U))
+        props.opacity = (uint8_t)(100U + random_below(155U));
+    if (random_chance(20U))
+        props.overflow = ER_OVERFLOW_HIDDEN;
+    if (random_chance(8U))
+    {
+        props.transform_translate_x = (float)((int)random_below(60U) - 30);
+        props.transform_translate_y = (float)((int)random_below(60U) - 30);
+    }
+    return props;
+}
+
+/** @brief Folds a frame into a hash of every frame drawn so far. */
+static uint32_t hash_frame(uint32_t hash)
+{
+    for (int pixel = 0; pixel < SCREEN * SCREEN; pixel++)
+        hash = (hash ^ s_framebuffer[pixel]) * 16777619U;
+    return hash;
+}
+
+/**
+ * @brief Draws the scene whole over two different panels and checks both come out the same.
+ *
+ * The root is opaque and fills the screen, so a pixel that differs was either left unpainted or blended
+ * with something that should have been painted under it.
+ *
+ * @return false when the frame depends on what the panel held.
+ */
+static bool full_frame_ignores_panel(void)
+{
+    static uint32_t first[SCREEN * SCREEN];
+    for (int pixel = 0; pixel < SCREEN * SCREEN; pixel++)
+        s_framebuffer[pixel] = 0xFFFF00FFU;
+    full_frame();
+    memcpy(first, s_framebuffer, sizeof(first));
+    for (int pixel = 0; pixel < SCREEN * SCREEN; pixel++)
+        s_framebuffer[pixel] = 0xFF00FF00U;
+    full_frame();
+    return memcmp(first, s_framebuffer, sizeof(first)) == 0;
+}
+
+/**
+ * @brief Draws random trees of boxes, each as a full frame and then through a run of incremental commits.
+ *
+ * @param[in]  tree_count  How many trees.
+ * @param[out] out_hash    Hash of every full frame, for comparing two builds.
+ */
+static int random_trees(int tree_count, uint32_t* out_hash)
+{
+    static uint32_t incremental[SCREEN * SCREEN];
+    uint32_t hash = 2166136261U;
+    s_random_state = 826U;
+    for (int tree_index = 0; tree_index < tree_count; tree_index++)
+    {
+        er_reset();
+        ERNode* nodes[RANDOM_NODES_MAX];
+        int node_count = 0;
+        ERNode* root = er_node_create(ER_NODE_VIEW);
+        ERProps root_props = box(0, 0, SCREEN, SCREEN, 0xFF000000U | random_below(0x1000000U));
+        root_props.position = ER_POSITION_RELATIVE;
+        er_node_set_props(root, &root_props);
+        nodes[node_count++] = root;
+
+        const int wanted = 2 + (int)random_below(RANDOM_NODES_MAX - 2);
+        while (node_count < wanted)
+        {
+            /* Parents are picked from the nodes so far, which nests some boxes several levels down. */
+            ERNode* parent = nodes[random_below((uint32_t)node_count)];
+            const ERNodeType type = random_chance(15U)   ? ER_NODE_SCROLL_VIEW
+                                    : random_chance(10U) ? ER_NODE_PRESSABLE
+                                                         : ER_NODE_VIEW;
+            ERNode* node = er_node_create(type);
+            const ERProps props = random_box();
+            er_node_set_props(node, &props);
+            er_tree_append_child(parent, node);
+            nodes[node_count++] = node;
+        }
+        er_tree_set_root(root);
+        full_frame(); /* content is measured before it can be scrolled */
+        for (int node_index = 1; node_index < node_count; node_index++)
+        {
+            if (er_node_get_type(nodes[node_index]) == ER_NODE_SCROLL_VIEW)
+                er_scroll_view_set_offset(nodes[node_index], (int)random_below(60U), (int)random_below(60U));
+        }
+        if (!full_frame_ignores_panel())
+        {
+            fprintf(stderr, "tree %d\n", tree_index);
+            return fail("a full frame of a random tree depends on what the panel held");
+        }
+        hash = hash_frame(hash);
+
+        for (int commit_index = 0; commit_index < RANDOM_COMMITS; commit_index++)
+        {
+            ERNode* node = nodes[1 + random_below((uint32_t)node_count - 1U)];
+            if (er_node_get_type(node) == ER_NODE_SCROLL_VIEW && random_chance(50U))
+                er_scroll_view_set_offset(node, (int)random_below(60U), (int)random_below(60U));
+            else
+            {
+                const ERProps props = random_box();
+                er_node_set_props(node, &props);
+            }
+            er_commit();
+            memcpy(incremental, s_framebuffer, sizeof(incremental));
+            if (!full_frame_ignores_panel())
+            {
+                fprintf(stderr, "tree %d commit %d\n", tree_index, commit_index);
+                return fail("a full frame of a changed random tree depends on what the panel held");
+            }
+            if (memcmp(incremental, s_framebuffer, sizeof(incremental)) != 0)
+            {
+                fprintf(stderr, "tree %d commit %d\n", tree_index, commit_index);
+                return fail("an incremental commit of a random tree differs from a full repaint");
+            }
+            hash = hash_frame(hash);
+        }
+    }
+    if (out_hash)
+        *out_hash = hash;
+    return EXIT_SUCCESS;
+}
+
+static int check_random_trees(void)
+{
+    return random_trees(RANDOM_TREES, NULL);
+}
+
+/* With `hash` as the only argument, prints a hash of the random trees' frames instead of running the
+ * checks: a build with the cull compiled out must print the same one. */
+int main(int argc, char** argv)
 {
     static const ERBackend k_backend = {.fill_rect = fb_fill, .copy_rect = fb_copy, .blend_rect = fb_blend};
     er_set_backend(&k_backend);
+
+    if (argc > 1 && strcmp(argv[1], "hash") == 0)
+    {
+        uint32_t hash = 0U;
+        const int result = random_trees(RANDOM_TREES_HASHED, &hash);
+        if (result == EXIT_SUCCESS)
+            printf("%08x\n", (unsigned)hash);
+        return result;
+    }
 
     int (*const cases[])(void) = {
         check_opaque_cover_culls,
@@ -949,6 +1208,8 @@ int main(void)
         check_pixel_equivalence,
         check_pages_cull_root_background,
         check_pages_that_do_not_cover,
+        check_background_painted_around_cards,
+        check_random_trees,
     };
 
     for (size_t case_index = 0; case_index < sizeof(cases) / sizeof(cases[0]); case_index++)

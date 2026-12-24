@@ -36,6 +36,9 @@
  * shown a present ago. Reaching the second buffer is the multi-buffer damage debt's job, and if the
  * toggle's damage never entered the debt set, every check above would still pass while the panel
  * ghosted the overflow on every other flip.
+ *
+ * One more case: a translated child paints past its parent, and the parent moves and starts clipping in
+ * the same commit. The pixels the child leaves are in neither of the parent's boxes.
  */
 
 #include "er_host.h"
@@ -485,6 +488,64 @@ static int check_page_flip(void)
  - Test
  ---------------------------------------------------------------------------------------------------------------------*/
 
+#define MOVED_PARENT_COLOR 0xFF335577u
+#define MOVED_CHILD_COLOR 0xFF66CC33u
+
+/* The child is drawn 30 px left of its parent by a translate. When the parent moves away and starts
+ * clipping at once, the strip the child covered beside the parent's old box has to be erased. */
+static int check_translated_child_of_new_clipper(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = SCREEN_WIDTH;
+    root_props.height = SCREEN_HEIGHT;
+    root_props.background_color = BACKGROUND_COLOR;
+    er_node_set_props(root, &root_props);
+
+    ERNode* parent = er_node_create(ER_NODE_VIEW);
+    ERProps parent_props = props_default();
+    parent_props.position = ER_POSITION_ABSOLUTE;
+    parent_props.left = 100;
+    parent_props.top = 40;
+    parent_props.width = 80;
+    parent_props.height = 80;
+    parent_props.background_color = MOVED_PARENT_COLOR;
+    er_node_set_props(parent, &parent_props);
+
+    ERNode* child = er_node_create(ER_NODE_VIEW);
+    ERProps child_props = props_default();
+    child_props.position = ER_POSITION_ABSOLUTE;
+    child_props.left = 0;
+    child_props.top = 10;
+    child_props.width = 40;
+    child_props.height = 40;
+    child_props.background_color = MOVED_CHILD_COLOR;
+    child_props.transform_translate_x = -30.0f;
+    er_node_set_props(child, &child_props);
+
+    er_tree_append_child(parent, child);
+    er_tree_append_child(root, parent);
+    er_tree_set_root(root);
+    er_force_full_repaint();
+    er_commit();
+    if (at(80, 70) != (MOVED_CHILD_COLOR & 0xFFFFFFu))
+        return fail("the translated child is not drawn beside its parent");
+
+    parent_props.left = 120;
+    parent_props.top = 120;
+    parent_props.width = 60;
+    parent_props.height = 60;
+    parent_props.overflow = ER_OVERFLOW_HIDDEN;
+    er_node_set_props(parent, &parent_props);
+    er_commit();
+    if (at(80, 70) != (BACKGROUND_COLOR & 0xFFFFFFu))
+        return fail("a translated child left pixels behind when its parent moved and started clipping");
+    if (!matches_full_repaint("translated child of a new clipper"))
+        return fail("a parent that moved and started clipping drifted from a full repaint");
+    return 0;
+}
+
 int main(void)
 {
     static ERBackend backend;
@@ -591,6 +652,10 @@ int main(void)
     }
 
     if (check_page_flip() != 0)
+        return EXIT_FAILURE;
+
+    s_draw = 0;
+    if (check_translated_child_of_new_clipper() != 0)
         return EXIT_FAILURE;
 
     printf("PASS: overflow toggle damage (both directions, locality, idle cost, page-flip replay)\n");
