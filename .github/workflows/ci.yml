@@ -112,8 +112,10 @@ jobs:
       # on (the first pass's build) and off.
       - name: Compare frames (occlusion culling on and off)
         run: |
-          test "$(engine/build-ci/tests/rendering/test_occlusion hash)" = \
-               "$(engine/build-ci-noocc/tests/rendering/test_occlusion hash)"
+          culled="$(engine/build-ci/tests/rendering/test_occlusion hash)"
+          unculled="$(engine/build-ci-noocc/tests/rendering/test_occlusion hash)"
+          echo "cull on: $culled, cull off: $unculled"
+          test -n "$culled" && test "$culled" = "$unculled"
       # The fade cache is off by default, so its path through a translucent group is never compiled above.
       - name: Configure (fade cache on)
         run: >
