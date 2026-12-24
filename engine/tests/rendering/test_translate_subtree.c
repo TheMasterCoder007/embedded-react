@@ -404,6 +404,114 @@ static int check_translate_brings_child_into_view(void)
     return EXIT_SUCCESS;
 }
 
+/* A container out of view fades while a child that reaches past it is in view: the child shows the fade. */
+static int check_fade_with_child_in_view(void)
+{
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = SCREEN;
+    root_props.height = SCREEN;
+    root_props.background_color = 0xFFFFFFFFU;
+    er_node_set_props(root, &root_props);
+
+    ERNode* parent = er_node_create(ER_NODE_VIEW);
+    ERProps parent_props = props_default();
+    parent_props.position = ER_POSITION_ABSOLUTE;
+    parent_props.left = -300;
+    parent_props.top = 0;
+    parent_props.width = 60;
+    parent_props.height = 60;
+    parent_props.background_color = 0xFF000000U | BLUE;
+    er_node_set_props(parent, &parent_props);
+
+    ERNode* child = er_node_create(ER_NODE_VIEW);
+    ERProps child_props = props_default();
+    child_props.position = ER_POSITION_ABSOLUTE;
+    child_props.left = 320;
+    child_props.top = 20;
+    child_props.width = 80;
+    child_props.height = 80;
+    child_props.background_color = 0xFF000000U | GREEN;
+    er_node_set_props(child, &child_props);
+
+    er_tree_append_child(parent, child);
+    er_tree_append_child(root, parent);
+    er_tree_set_root(root);
+    settle();
+    if (px_at(40, 40) != GREEN)
+        return fail("the child is not in view before the fade", 0);
+
+    parent_props.opacity = 128U;
+    er_node_set_props(parent, &parent_props);
+    er_commit();
+
+    if (px_at(40, 40) == GREEN)
+        return fail("the child in view kept its old opacity", 0);
+    if (!matches_full_repaint())
+        return fail("the fade differs from a full repaint", 0);
+    er_commit();
+    if (!matches_full_repaint())
+        return fail("the commit after the fade differs from a full repaint", 0);
+    return EXIT_SUCCESS;
+}
+
+#if ERUI_TRANSFORMS_FULL
+/* A rotated box is carried out of view by its parent and back to where it was: it is drawn again. */
+static int check_rotated_child_carried_out_and_back(void)
+{
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = SCREEN;
+    root_props.height = SCREEN;
+    root_props.background_color = 0xFFFFFFFFU;
+    er_node_set_props(root, &root_props);
+
+    ERNode* parent = er_node_create(ER_NODE_VIEW);
+    ERProps parent_props = props_default();
+    parent_props.position = ER_POSITION_ABSOLUTE;
+    parent_props.left = 20;
+    parent_props.top = 20;
+    parent_props.width = 100;
+    parent_props.height = 100;
+    parent_props.overflow = ER_OVERFLOW_HIDDEN;
+    er_node_set_props(parent, &parent_props);
+
+    ERNode* child = er_node_create(ER_NODE_VIEW);
+    ERProps child_props = props_default();
+    child_props.position = ER_POSITION_ABSOLUTE;
+    child_props.left = 20;
+    child_props.top = 20;
+    child_props.width = 40;
+    child_props.height = 40;
+    child_props.background_color = 0xFF000000U | GREEN;
+    child_props.transform_rotate_z = 30.0f;
+    er_node_set_props(child, &child_props);
+
+    er_tree_append_child(parent, child);
+    er_tree_append_child(root, parent);
+    er_tree_set_root(root);
+    settle();
+    if (px_at(60, 60) != GREEN)
+        return fail("the rotated child is not in view to start with", 0);
+
+    parent_props.left = 600;
+    er_node_set_props(parent, &parent_props);
+    er_commit();
+    if (px_at(60, 60) != WHITE || !matches_full_repaint())
+        return fail("the rotated child was not erased when carried out of view", 0);
+    er_commit();
+
+    parent_props.left = 20;
+    er_node_set_props(parent, &parent_props);
+    er_commit();
+    if (px_at(60, 60) != GREEN)
+        return fail("the rotated child was not drawn when carried back", 0);
+    if (!matches_full_repaint())
+        return fail("the rotated child carried back differs from a full repaint", 0);
+    return EXIT_SUCCESS;
+}
+#endif
+
 int main(void)
 {
     static const ERBackend k_backend = {.fill_rect = fb_fill, .blend_rect = fb_blend};
@@ -424,6 +532,10 @@ int main(void)
         check_nested_translate,
         check_inner_move_under_translate,
         check_translate_brings_child_into_view,
+        check_fade_with_child_in_view,
+#if ERUI_TRANSFORMS_FULL
+        check_rotated_child_carried_out_and_back,
+#endif
     };
     for (size_t case_index = 0; case_index < sizeof(cases) / sizeof(cases[0]); case_index++)
     {
