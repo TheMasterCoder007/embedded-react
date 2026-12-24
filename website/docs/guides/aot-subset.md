@@ -526,7 +526,7 @@ module-level `const`.
   object. A state-driven value works on colors, `opacity`, sizes, margins, padding, `gap`,
   `flexGrow`/`flexShrink`, border radii, `borderWidth`, `zIndex`, `fontSize`, `lineHeight`,
   `letterSpacing` and the enums `flexDirection`, `flexWrap`, `alignItems`, `alignSelf`, `justifyContent`,
-  `position` and `display`. The other keys, `flex`, `flexBasis`, `left`/`top`/`right`/`bottom` and `fontWeight`
+  `position`, `display` and `textAlign`. The other keys, `flex`, `flexBasis`, `left`/`top`/`right`/`bottom` and `fontWeight`
   among them, must be constants or a ternary of constants.
 - A `transform` takes constant, state-driven and animated entries in one array:
   ``transform: [{translateX: 10}, {rotate: `${turn}deg`}, {scale: pulse}]``. The array is written in
@@ -538,8 +538,8 @@ module-level `const`.
 - `fontFamily` takes an imported font (`import Manrope from './Manrope-Light.ttf'`), on a `Text` and a
   `TextInput`. It can follow state as a ternary of imported fonts, and every imported font is then baked
   at that text's sizes. A weight is its own file and its own family.
-- `textAlign` and `overflow` are not in the subset. Center text with a wrapping `View` and
-  `alignItems: 'center'`.
+- `textAlign` takes `auto`, `left`, `center` or `right` on a `Text`, and can follow state as a ternary of them.
+- `overflow` is not in the subset.
 
 ### Themes
 

@@ -12,6 +12,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 ## [Unreleased]
 ### Added
 
+- Flow B: the `textAlign` style on `Text`.
 - Text draws at sizes up to 500 px in both flows, from an imported font.
 - The build warns about a font size past 500 px, with the file and line.
 - The built-in font comes in every even size from 8 to 48 px, with a build flag for each: `ERUI_FONT_INTER_24=1`.
