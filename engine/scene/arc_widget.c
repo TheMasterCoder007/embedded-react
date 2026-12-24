@@ -398,6 +398,15 @@ static bool arc_set_end(ERNode* node, bool low, float value)
         return false;
     *slot = value;
 
+    /* A node already waiting for its whole box (a new one, or one whose shape changed earlier in this
+     * commit) keeps that: a sub-arc recorded now would stand in for it and leave the rest stale. */
+    if ((node->dirty || node->source_dirty) && !node->vector_has_dirty)
+    {
+        if (node->props.arc.knob == ER_ARC_KNOB_CHILD)
+            er_request_layout_pass(node); /* the child still follows the value */
+        return true;
+    }
+
     const int width = (int)node->computed.width, height = (int)node->computed.height;
     if (width <= 0 || height <= 0)
         return true; /* not laid out yet: the first paint covers everything */

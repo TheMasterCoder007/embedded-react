@@ -438,6 +438,37 @@ static void test_value_damage(void)
           "track recolour repaints the whole box");
 }
 
+/** @brief A value change after a shape change in the same commit still repaints the whole dial. */
+static void test_shape_then_value_damage(void)
+{
+    reset_scene();
+    ERNode* root = make_root(0xFF202020U);
+    ERNode* arc = er_node_create(ER_NODE_ARC);
+    ERProps props = arc_props();
+    er_node_set_props(arc, &props);
+    er_tree_append_child(root, arc);
+    er_commit();
+
+    props.arc_track_color = 0xFF808080U;
+    er_node_set_props(arc, &props);
+    props.arc_value = 30.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    ERRect dirty;
+    CHECK(er_get_dirty_rect(&dirty) && dirty.width >= 200 && dirty.height >= 200,
+          "a value change keeps the whole-box repaint a shape change asked for");
+    /* The track at 300°, far from the value's 202.5° → 216° sliver. */
+    CHECK(near_color(polar_px(120.0f, 120.0f, 92.0f, 300.0f), 0x808080U, 2), "the track shows its new colour");
+
+    uint32_t snapshot[SCREEN * SCREEN];
+    memcpy(snapshot, s_framebuffer, sizeof(snapshot));
+    memset(s_framebuffer, 0, sizeof(s_framebuffer));
+    er_force_full_repaint();
+    er_commit();
+    CHECK(memcmp(snapshot, s_framebuffer, sizeof(snapshot)) == 0,
+          "shape then value in one commit is byte-identical to a full repaint");
+}
+
 /** @brief ER_PROP_ARC_VALUE animates natively and each tick damages only the moved sliver. */
 static void test_native_animation(void)
 {
@@ -1569,6 +1600,7 @@ int main(void)
     test_showcase();
     test_segments();
     test_value_damage();
+    test_shape_then_value_damage();
     test_grid_damage();
     test_native_animation();
     test_drag();
