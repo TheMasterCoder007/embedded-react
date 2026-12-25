@@ -39,6 +39,8 @@
 #include "erb_package_reload.h"
 #endif
 
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -50,12 +52,13 @@
 
 static const char* TAG = "embedded-react";
 
-/** @brief The app's mutable state, in fast internal RAM since the VM's registers live here. */
+/** @brief The app's mutable state. In PSRAM: internal RAM goes to the panel's bounce buffers, and the VM measured
+ *         no slower with the arena there. */
 #ifndef ER_BOARD_ARENA_BYTES
 #define ER_BOARD_ARENA_BYTES (32 * 1024)
 #endif
 
-static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
+static EXT_RAM_BSS_ATTR uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 
 /**
  * @brief Fonts a package may bring, one per family and size. Each takes a ERBitmapFont here; its glyph tables and
@@ -354,6 +357,11 @@ static void run_app(void)
             if (s_boot_report[0])
             {
                 ESP_LOGI(TAG, "%s", s_boot_report);
+                ESP_LOGI(TAG,
+                         "panel: %s; internal RAM free %u B, largest block %u B",
+                         board_display_last_note(),
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
                 s_boot_report[0] = '\0';
             }
 #if ERUI_RENDER_WORKERS > 1

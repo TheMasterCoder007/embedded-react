@@ -265,8 +265,9 @@ bool board_display_init(esp_lcd_panel_handle_t* out_panel)
 
     /* Bounce-buffer sizes to try, in scanlines, largest first. They are DMA-capable INTERNAL RAM —
        the framebuffer living in PSRAM does nothing to relieve that — and internal RAM is both scarce
-       and fragmented by the time the panel comes up (the 64 KB main-task stack is the other big
-       tenant). 10 lines is what this panel wants for a smooth PSRAM-fb DMA; the smaller sizes refill
+       and fragmented by the time the panel comes up (the main-task stack, the opacity strips and the
+       vector rasterizer's buffers are the big tenants). 10 lines is what this panel wants for a
+       smooth PSRAM-fb DMA; the smaller sizes refill
        more often and a slow bus can underrun, but a slightly flickery panel beats the headless
        fallback a single failed allocation used to cause. */
     static const int k_bounce_lines[] = {10, 6, 4};
