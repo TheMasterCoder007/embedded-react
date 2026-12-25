@@ -678,6 +678,75 @@ static int run_scene(uint32_t seed, Mode mode)
     return -1;
 }
 
+#if ERUI_SHADOWS
+/**
+ * @brief Scrolls a see-through list inside a card that casts a shadow, and counts the moves made.
+ *
+ * A shadow shows through a card that is not opaque, so the list's pixels are not flat behind its rows
+ * and must be repainted. Behind an opaque card the shadow is hidden, and the pixels can move.
+ */
+static int moves_over_shadowed_card(uint32_t card_color)
+{
+    static ERBackend backend;
+    memset(&backend, 0, sizeof(backend));
+    backend.fill_rect = fill_rect;
+    backend.copy_rect = copy_rect;
+    backend.blend_rect = blend_rect;
+    backend.buffer_scroll = buffer_scroll;
+    s_buffer_count = 1;
+    s_back = 0;
+    s_presented = 0;
+    er_reset();
+    er_set_backend(&backend);
+    er_set_display_buffer_count(1);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = PANEL_WIDTH;
+    props.height = PANEL_HEIGHT;
+    props.background_color = 0xFF203040U;
+    er_node_set_props(root, &props);
+
+    ERNode* card = er_node_create(ER_NODE_VIEW);
+    const ERRect card_box = {10, 10, 70, 60};
+    props = props_absolute(&card_box, card_color);
+    props.shadow_color = 0xFF000000U;
+    props.shadow_opacity = 0.6f;
+    props.shadow_radius = 4;
+    props.shadow_offset_y = 3.0f;
+    er_node_set_props(card, &props);
+    er_tree_append_child(root, card);
+
+    ERNode* list = er_node_create(ER_NODE_SCROLL_VIEW);
+    const ERRect list_box = {5, 5, 60, 50};
+    props = props_absolute(&list_box, 0U);
+    props.overflow = ER_OVERFLOW_SCROLL;
+    er_node_set_props(list, &props);
+    er_tree_append_child(card, list);
+    for (int row_index = 0; row_index < 8; row_index++)
+    {
+        ERNode* row = er_node_create(ER_NODE_VIEW);
+        props = props_default();
+        props.height = 14;
+        props.margin = 2;
+        props.flex_shrink = 0;
+        props.background_color = 0xFF000000U | (uint32_t)(0x202020 * (row_index + 1));
+        er_node_set_props(row, &props);
+        er_tree_append_child(list, row);
+    }
+    er_tree_set_root(root);
+    er_commit();
+
+    s_move_calls = 0;
+    for (int step = 1; step <= 6; step++)
+    {
+        er_scroll_view_set_offset(list, 0.0f, (float)(step * 5));
+        er_commit();
+    }
+    return s_move_calls;
+}
+#endif
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -688,6 +757,19 @@ int main(void)
     const char* const scenes_text = getenv("ER_SCROLL_MOVE_SCENES");
     if (scenes_text && atoi(scenes_text) > 0)
         scene_count = atoi(scenes_text);
+
+#if ERUI_SHADOWS
+    if (moves_over_shadowed_card(0x80FFFFFFU) != 0 || moves_over_shadowed_card(0x00000000U) != 0)
+    {
+        fprintf(stderr, "FAIL: pixels moved over a shadow that shows through its card\n");
+        return EXIT_FAILURE;
+    }
+    if (moves_over_shadowed_card(0xFFFFFFFFU) != 6)
+    {
+        fprintf(stderr, "FAIL: no move over an opaque card that casts a shadow\n");
+        return EXIT_FAILURE;
+    }
+#endif
 
     int moves[MODE_COUNT] = {0};
     for (int scene = 0; scene < scene_count; scene++)

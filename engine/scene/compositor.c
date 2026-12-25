@@ -8697,6 +8697,11 @@ static bool scroll_shift_area_is_plain(const ERNode* scroller, const ERRect* are
                 return false;
             if ((view->background_color >> 24) == ER_ALPHA_OPAQUE)
                 backed = true;
+#if ERUI_SHADOWS
+            /* A shadow shows through a box that is not opaque, and around it: neither is flat. */
+            if (!backed && (view->shadow_opacity > 0.0f || view->elevation > 0))
+                return false;
+#endif
         }
         if (!from)
             continue;
