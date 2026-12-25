@@ -90,6 +90,25 @@ void er_arc_render(ERNode* node, int box_x, int box_y, int width, int height);
 int er_arc_refresh_overhang(ERNode* node);
 
 /**
+ * @brief Narrows an arc's damage when only its start or sweep angle changed.
+ *
+ * A dial whose angles are driven from the app (a share-of-the-circle gauge) changes only next to its two
+ * ends. When nothing else differs from @p before, and the shape is one this can bound (one plain colour,
+ * no segments, band or knob, single-ended, the value unchanged, both sweeps under a full turn and on the
+ * same side of a half turn), the changed slivers are recorded as the node's pending damage in place of
+ * its whole box.
+ *
+ * The caller must not ask while the node already waits for a repaint of its whole box.
+ *
+ * @param[in,out] node             Arc node, holding the new props.
+ * @param[in]     before           Its props before the update.
+ * @param[in]     value_unchanged  Neither end's value moved in this update.
+ *
+ * @return true when the damage was narrowed; false when the whole box must be repainted.
+ */
+bool er_arc_damage_angles(ERNode* node, const ERArcProps* before, bool value_unchanged);
+
+/**
  * @brief Applies a new value (props or animation) and records the damage it implies.
  *
  * Clamps to the range, and when only the value moved, narrows the node's pending damage to the swept

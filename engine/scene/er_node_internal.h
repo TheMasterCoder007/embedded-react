@@ -504,6 +504,10 @@ struct ERNode
      * commit (instead of the whole node box) — lets an interactive vector update just the changed area. */
     bool vector_has_dirty;
     int16_t vector_dirty_x, vector_dirty_y, vector_dirty_width, vector_dirty_height;
+    /* An arc whose two ends both moved: a second node-local rect beside the one above, read only while
+     * vector_has_dirty is set. One rect over both ends would take in most of the dial between them. */
+    bool arc_has_dirty2;
+    int16_t arc_dirty2_x, arc_dirty2_y, arc_dirty2_width, arc_dirty2_height;
     /* Subtree paint bounds (computed coords), refreshed at layout: the union of this node's box and all
      * descendants that can paint outside it. render_tree skips a subtree whose bounds miss the damage,
      * turning the per-commit walk from O(all nodes) into O(nodes near the change). subtree_prunable is

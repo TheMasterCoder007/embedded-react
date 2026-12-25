@@ -76,6 +76,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   refuses a package with a section it doesn't know. Rebuild firmware and apps together.
 - Dials and `<Svg>` arcs draw faster, with the same pixels. The ESP32-S3 example sets `ERUI_ARC_SPAN_CACHE=16`.
 - A cached `<Svg>` repaints and moves faster, most of all one with a top-to-bottom gradient, with the same pixels.
+- A `Dial` whose angles change, or whose band moves at both ends, repaints only the ends that moved.
   The ESP32-S3 example sets `ERUI_MAX_VECTOR_ROW=1536` and `ERUI_VECTOR_CACHE_NODES=12`.
 
 ### Fixed
@@ -89,6 +90,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A `Dial` that moves and changes value in the same update reports its whole box as repainted.
 - A view given a new `zIndex` redraws its children that paint outside its box.
 - A `Dial` whose look and value change in the same update repaints fully.
+- A `Dial` that turns into a range shows the band its props ask for.
 - A `Dial` with a very thin indicator or segment gap no longer leaves a faint line on the opposite side of the ring.
 - A `Dial` with `trackColor="transparent"` draws no track. In C, `arc_track_color` with no alpha means none, and
   `er_props_default()` sets the default grey.
