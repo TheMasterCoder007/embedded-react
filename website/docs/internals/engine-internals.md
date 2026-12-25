@@ -237,6 +237,15 @@ pays for it; a node whose geometry does not fit (a gauge face with 60 round-capp
 An entry serves the `<Svg>` wherever it moves to: a drawing in a scrolling list or on a sliding page is
 built once, and each replay paints it moved by whole pixels from where it was recorded.
 
+A drawing is also cached **while the screen is idle**. After three commits in a row that paint nothing
+and store no drawing, with no finger down, each further idle commit does one step for one `<Svg>` that
+has no entry: it
+records the edges, or builds the next 16,000 pixels or so of coverage, and draws nothing. A page waiting
+off screen then slides in from the cache. A step only takes a free entry, never one in use, and skips a
+hidden node and one drawn through a transform. A drawing that changes before its entry was painted from
+is not cached this way again until it has been painted twice unchanged. Recording the edges is one step,
+however long the drawing, so an input that arrives during it waits for it.
+
 A transformed `<Svg>` is cached untransformed, and each replay applies the current matrix. A drawing
 that turns every frame is flattened and stroked once. Its entry also keeps the horizontal edges an
 unturned drawing drops, so it can hold more edges than the same drawing at rest.

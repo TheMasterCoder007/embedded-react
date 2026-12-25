@@ -56,8 +56,9 @@ static ERVecCache s_entries[ERUI_VECTOR_CACHE_NODES];
  */
 typedef struct
 {
-    bool armed;   /**< A previous render already missed on this detail and no store has intervened since. */
-    bool blocked; /**< Geometry overflowed the entry; do not record again for this tape. */
+    bool armed;        /**< A previous render already missed on this detail and no store has intervened since. */
+    bool blocked;      /**< Geometry overflowed the entry; do not record again for this tape. */
+    bool ahead_unused; /**< An entry recorded ahead was dropped by a store before a render used it. */
     int detail;
 } VecCachePending;
 
@@ -96,6 +97,7 @@ const ERVecCache* er_vector_cache_lookup(int slot, int detail)
     if (entry && entry->valid && entry->detail == detail)
     {
         entry->stamp = ++s_tick;
+        entry->ahead = false;
         s_hits++;
         return entry;
     }
@@ -140,9 +142,41 @@ ERVecCache* er_vector_cache_begin(int slot, int origin_x, int origin_y, int deta
     entry->pass_count = 0;
     entry->edge_count = 0;
     entry->runs_tried = false;
+    entry->runs_open = false;
+    entry->runs_pass = 0;
     entry->run_bytes = 0;
+    entry->ahead = false;
+    pending->ahead_unused = false; /* static by the usual rule */
     s_recording = entry;
     return entry;
+}
+
+ERVecCache* er_vector_cache_begin_ahead(int slot, int origin_x, int origin_y)
+{
+    if (slot < 0 || slot >= ERUI_MAX_VECTOR_NODES || s_recording)
+        return 0;
+    ensure_init();
+    VecCachePending* pending = &s_pending[slot];
+    if (pending->blocked || pending->ahead_unused || entry_for_slot(slot) || !entry_for_slot(-1))
+        return 0;
+    pending->armed = true;
+    pending->detail = 0;
+    ERVecCache* entry = er_vector_cache_begin(slot, origin_x, origin_y, 0);
+    if (entry)
+    {
+        entry->stamp = 0; /* older than any entry a render has used */
+        entry->ahead = true;
+    }
+    return entry;
+}
+
+ERVecCache* er_vector_cache_peek(int slot)
+{
+    if (slot < 0)
+        return 0;
+    ensure_init();
+    ERVecCache* entry = entry_for_slot(slot);
+    return (entry && entry->valid && entry->detail == 0) ? entry : 0;
 }
 
 void er_vector_cache_finish(ERVecCache* entry, bool success)
@@ -176,6 +210,8 @@ void er_vector_cache_invalidate_slot(int slot)
         return;
     ensure_init();
     ERVecCache* entry = entry_for_slot(slot);
+    /* A drawing that changes between pauses is recorded ahead once, not after every change. */
+    const bool ahead_unused = entry && entry->valid && entry->ahead;
     if (entry)
     {
         entry->slot = -1;
@@ -188,7 +224,16 @@ void er_vector_cache_invalidate_slot(int slot)
     {
         s_pending[slot].armed = false;
         s_pending[slot].blocked = false;
+        if (ahead_unused)
+            s_pending[slot].ahead_unused = true;
     }
+}
+
+void er_vector_cache_free_slot(int slot)
+{
+    er_vector_cache_invalidate_slot(slot);
+    if (slot >= 0 && slot < ERUI_MAX_VECTOR_NODES)
+        s_pending[slot].ahead_unused = false;
 }
 
 void er_vector_cache_reset(void)
@@ -204,6 +249,7 @@ void er_vector_cache_reset(void)
     {
         s_pending[entry_index].armed = false;
         s_pending[entry_index].blocked = false;
+        s_pending[entry_index].ahead_unused = false;
     }
     s_recording = 0;
     /* Stats are per process (like the warn-once latches), not per scene: not cleared here. */
@@ -243,6 +289,20 @@ ERVecCache* er_vector_cache_begin(int slot, int origin_x, int origin_y, int deta
     return 0;
 }
 
+ERVecCache* er_vector_cache_begin_ahead(int slot, int origin_x, int origin_y)
+{
+    (void)slot;
+    (void)origin_x;
+    (void)origin_y;
+    return 0;
+}
+
+ERVecCache* er_vector_cache_peek(int slot)
+{
+    (void)slot;
+    return 0;
+}
+
 void er_vector_cache_finish(ERVecCache* entry, bool success)
 {
     (void)entry;
@@ -250,6 +310,11 @@ void er_vector_cache_finish(ERVecCache* entry, bool success)
 }
 
 void er_vector_cache_invalidate_slot(int slot)
+{
+    (void)slot;
+}
+
+void er_vector_cache_free_slot(int slot)
 {
     (void)slot;
 }

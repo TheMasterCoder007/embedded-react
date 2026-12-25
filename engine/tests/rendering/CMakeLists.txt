@@ -166,6 +166,14 @@ target_include_directories(test_vector_cache PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
 add_test(NAME rendering_vector_cache COMMAND test_vector_cache)
 
+add_executable(test_vector_prepare test_vector_prepare.c)
+target_link_libraries(test_vector_prepare PRIVATE embedded-react)
+# test_vector_prepare needs engine/rendering for vector.h (a private engine header), and engine/core for
+# renderer_internal.h (er_force_full_repaint) and the er_diagnostics.h vector.h pulls in.
+target_include_directories(test_vector_prepare PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
+add_test(NAME rendering_vector_prepare COMMAND test_vector_prepare)
+
 add_executable(test_vector_transform test_vector_transform.c)
 target_link_libraries(test_vector_transform PRIVATE embedded-react)
 # test_vector_transform needs engine/rendering for vector.h (a private engine header), and engine/core for

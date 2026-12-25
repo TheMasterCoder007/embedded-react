@@ -122,7 +122,12 @@ struct ERVecCache
     uint32_t stamp;
     int pass_count;
     int edge_count;
-    bool runs_tried; /**< The passes' runs were built, as far as they fit. */
+    bool runs_tried;        /**< The passes' runs were built, as far as they fit. */
+    bool runs_open;         /**< The pass at runs_pass has part of its rows built. */
+    int32_t runs_pass;      /**< The next pass to build runs for. */
+    int32_t runs_row;       /**< The next row of the open pass. */
+    int32_t runs_row_start; /**< Where the open pass's last row starts in the run pool. */
+    bool ahead;             /**< Recorded before its node was drawn, and no render has used it yet. */
     int32_t run_bytes;
     ERVecPass passes[ERUI_VECTOR_CACHE_PASSES];
     ERVecEdge edges[ERUI_VECTOR_CACHE_EDGES];

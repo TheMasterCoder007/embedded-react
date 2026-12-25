@@ -150,7 +150,7 @@ void er_vector_free(int slot)
     if (slot >= 0 && slot < ERUI_MAX_VECTOR_NODES)
     {
         s_slots[slot].used = false;
-        er_vector_cache_invalidate_slot(slot); /* the slot may be re-issued to a different node */
+        er_vector_cache_free_slot(slot); /* the slot may be re-issued to a different node */
     }
 }
 
