@@ -466,6 +466,60 @@ static int test_auto_cards(void)
     return EXIT_SUCCESS;
 }
 
+/** @brief Two changes in one row: an item that measures the same still gives up width to a sibling that grew. */
+static int test_sibling_takes_width(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    er_node_set_props(root, &props);
+
+    ERNode* row = er_node_create(ER_NODE_VIEW);
+    props = props_default();
+    props.width = 300;
+    props.height = 40;
+    props.flex_direction = ER_FLEX_ROW;
+    er_node_set_props(row, &props);
+    er_tree_append_child(root, row);
+
+    ERNode* flexed_item = er_node_create(ER_NODE_VIEW);
+    props = props_default();
+    props.flex_grow = 1;
+    er_node_set_props(flexed_item, &props);
+    er_tree_append_child(row, flexed_item);
+
+    ERNode* texts[2];
+    for (int text_index = 0; text_index < 2; text_index++)
+    {
+        texts[text_index] = er_node_create(ER_NODE_TEXT);
+        props = props_default();
+        props.font_size = 14;
+        props.text = "Idle";
+        er_node_set_props(texts[text_index], &props);
+        er_tree_append_child(text_index == 0 ? flexed_item : row, texts[text_index]);
+    }
+    er_tree_set_root(root);
+    er_commit();
+
+    const int16_t flexed_width = flexed_item->computed.width;
+    /* The same letters, so the flexed item measures what it did. */
+    props.text = "Idel";
+    er_node_set_props(texts[0], &props);
+    props.text = "Heating up";
+    er_node_set_props(texts[1], &props);
+    er_commit();
+    int text_width = 0, text_height = 0;
+    er_text_measure("Heating up", 14, NULL, 0, 0, &text_width, &text_height);
+    if (flexed_item->computed.width >= flexed_width || flexed_item->computed.width + texts[1]->computed.width != 300
+        || texts[1]->computed.width != text_width)
+        return fail("sibling takes width: the flexed item kept the width it had before its sibling grew");
+
+    er_reset();
+    return EXIT_SUCCESS;
+}
+
 /** @brief A flex: 1 column under the root is settled by the root, so a change inside it stays inside it. */
 static int test_flexed_column(void)
 {
@@ -877,6 +931,8 @@ int main(void)
     if (test_fixed_cards() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (test_auto_cards() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (test_sibling_takes_width() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (test_flexed_column() != EXIT_SUCCESS)
         return EXIT_FAILURE;

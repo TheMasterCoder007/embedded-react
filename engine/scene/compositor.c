@@ -377,6 +377,8 @@ static bool s_layout_all = true;
 /* The subtrees to re-solve when the whole tree does not need it: each is a node whose own box
  * cannot change with what is inside it (er_layout_solve_root). */
 static uint16_t s_layout_roots[ER_LAYOUT_ROOTS_MAX];
+/** @brief ERNode::serial of each entry of s_layout_roots: a root destroyed before the commit is not solved. */
+static uint32_t s_layout_root_serials[ER_LAYOUT_ROOTS_MAX];
 /** @brief For each entry of s_layout_roots, the node its change is at: the pass may start nearer to it. */
 static ERNodeRef s_layout_origins[ER_LAYOUT_ROOTS_MAX];
 static uint8_t s_layout_root_count = 0;
@@ -962,6 +964,7 @@ static void mark_layout_from(ERNode* node)
         return;
     }
     s_layout_origins[s_layout_root_count] = er_node_ref(node);
+    s_layout_root_serials[s_layout_root_count] = solve_root->serial;
     s_layout_roots[s_layout_root_count++] = solve_root->tag;
 }
 
@@ -8598,6 +8601,13 @@ void er_commit(void)
     for (uint8_t root_index = 0; root_index < marked_root_count; root_index++)
     {
         const ERNode* marked = er_get_node(marked_roots[root_index]);
+        /* A root that has gone is dropped, and so is a new node in its slot: whatever took the root out
+         * of the tree asked for the layout that closes up around it. */
+        if (marked && marked->serial != s_layout_root_serials[root_index])
+        {
+            marked = NULL;
+            marked_roots[root_index] = ER_INVALID_TAG;
+        }
         const ERNode* above = er_node_deref(s_layout_origins[root_index]);
         while (above && above != marked)
             above = er_get_node(above->parent_tag);
