@@ -35,6 +35,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A background is painted around the opaque boxes on top of it, not under them.
 - Upright text reaches the backend a block of glyph rows at a time, not a row at a time.
 - Opaque rounded rects send each corner to the backend as a block, and skip the corners a repaint leaves out.
+- A change on a node that is out of view is settled once, not measured again on every frame.
 - Build flags follow one naming scheme, with no aliases for the old names: `ERUI_` for the engine, `ERB_` for the Flow B
   runtime, `ER_BACKEND_` for backends, `ER_BRIDGE_` for the QuickJS bridge, `ER_BOARD_` for the examples and `ER_AOT_`
   for the compiler. `MAX` comes first in a name that has it, and every firmware flag is a CMake option, in the
@@ -83,6 +84,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A translated box no longer leaves pixels behind when its parent moves and starts clipping in the same update.
 - `embedded-react flash` no longer leaves the ESP32-P4 hung after writing a package.
 - `er_font_load()` refuses a damaged font instead of reading past it when text is drawn.
+- A view given a `transform` in a re-render draws its children where they land.
+- A `Dial` that moves and changes value in the same update reports its whole box as repainted.
+- A view given a new `zIndex` redraws its children that paint outside its box.
 - A `Dial` whose look and value change in the same update repaints fully.
 - A `Dial` with a very thin indicator or segment gap no longer leaves a faint line on the opposite side of the ring.
 - A `Dial` with `trackColor="transparent"` draws no track. In C, `arc_track_color` with no alpha means none, and

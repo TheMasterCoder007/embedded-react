@@ -82,7 +82,12 @@ static inline bool cursor_blink_on(uint64_t now_ms)
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static ERNode s_nodes[ERUI_MAX_NODES];
+/* Per node: 0 when none of its flags is set, so the per-commit loops can skip it. */
 static uint8_t s_node_flagged[ERUI_MAX_NODES];
+#define NODE_FLAG_SET 1U     /**< A dirty flag is set. */
+#define NODE_FLAG_LEADS 2U   /**< Sweep only: on the way from the root to a change still waiting. */
+#define NODE_FLAG_SETTLED 3U /**< Its change has nothing in view: cleared after the paint whether painted or not. */
+#define NODE_FLAG_SETTLED_TRANSFORMED 4U /**< The same, for a node measured by its transformed footprint. */
 static uint16_t s_next_tag = 0;
 static uint16_t s_free_list[ERUI_MAX_NODES]; /**< LIFO stack of destroyed node slots available for reuse. */
 static uint16_t s_free_count = 0;            /**< Number of entries currently in s_free_list. */
@@ -840,7 +845,8 @@ void er_display_present(void)
 static void set_dirty(ERNode* node)
 {
     node->dirty = true;
-    s_node_flagged[node->tag] = 1U;
+    if (!s_node_flagged[node->tag])
+        s_node_flagged[node->tag] = NODE_FLAG_SET;
 }
 
 /* Global content generation: advanced by every mutation that changes rendered subtree content
@@ -1738,6 +1744,12 @@ static void node_untransformed_screen_rect(
 }
 #endif /* ERUI_TRANSFORMS_FULL */
 
+/** @brief Whether a rect has no pixel inside the given bounds. */
+static bool rect_out_of_view(int x, int y, int width, int height, int left, int top, int right, int bottom)
+{
+    return width <= 0 || height <= 0 || x >= right || y >= bottom || x + width <= left || y + height <= top;
+}
+
 /** @brief What the damage pre-pass expects a full-transform node's next paint to cover. */
 typedef struct
 {
@@ -1747,6 +1759,7 @@ latter already grown by the arc/shadow reach the fallback paints. */
     int hedge_x, hedge_y, hedge_width,
         hedge_height; /**< The OTHER candidate footprint — meaningful only when `hedge`. */
     bool hedge;       /**< Damage both candidates: which one the paint uses is not decided here. */
+    bool raw;         /**< `footprint` is the raw box, not the transformed AABB. */
 } NodeTransformDamage;
 
 #if ERUI_TRANSFORMS_FULL
@@ -1833,6 +1846,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
     node_ancestor_scroll(node, &scroll_x, &scroll_y);
 
     damage->hedge = false;
+    damage->raw = false;
     /* A node that transforms directly has no capture to be refused: size and ancestors do not matter. */
     const bool direct = er_node_transforms_directly(node);
     if (!direct && !er_transform_source_fits((int)node->animated.width, (int)node->animated.height))
@@ -1847,6 +1861,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
                                        &damage->footprint_y,
                                        &damage->footprint_width,
                                        &damage->footprint_height);
+        damage->raw = true;
         clip_transform_damage(damage);
         return true;
     }
@@ -1874,6 +1889,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
                                        &damage->footprint_y,
                                        &damage->footprint_width,
                                        &damage->footprint_height);
+        damage->raw = true;
         clip_transform_damage(damage);
         return true;
     }
@@ -1892,6 +1908,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
         /* Carried over from the last paint, not predicted from size, so the capture may succeed this
          * commit and paint the AABB instead. Damage both rather than risk scissoring away its own paint. */
         damage->hedge = true;
+        damage->raw = true;
         node_untransformed_screen_rect(node,
                                        scroll_x,
                                        scroll_y,
@@ -2111,6 +2128,8 @@ modal_scrim_damage(ERNode* node, ERDamageSet* damage, int root_left, int root_to
  * @param[in]     report                                     Report the region as repainted too (for a descendant that
  * is not source_dirty, so render_tree's accumulator will never report it).
  * @param[in]     root_left,root_top,root_right,root_bottom  Root bounds the insert is clamped to.
+ * @param[out]    in_view                                    Set when true is returned: whether any rect damaged
+ * here has a pixel inside the root bounds.
  *
  * @return true when the ancestor's footprint was damaged; false when it could not be bounded, in
  *         which case the caller falls back to measuring the descendant itself.
@@ -2122,7 +2141,8 @@ static bool escalate_damage_to_capture(ERNode* node,
                                        int root_left,
                                        int root_top,
                                        int root_right,
-                                       int root_bottom)
+                                       int root_bottom,
+                                       bool* in_view)
 {
     NodeTransformDamage transform_damage = {0};
     if (!node_transform_damage(capturing, &transform_damage))
@@ -2132,6 +2152,7 @@ static bool escalate_damage_to_capture(ERNode* node,
         new_width = transform_damage.footprint_width, new_height = transform_damage.footprint_height;
     clip_rect_to_clippers(capturing, &new_x, &new_y, &new_width, &new_height);
     add_damage(damage, new_x, new_y, new_width, new_height, root_left, root_top, root_right, root_bottom);
+    *in_view = !rect_out_of_view(new_x, new_y, new_width, new_height, root_left, root_top, root_right, root_bottom);
     if (report)
         report_repaint_clamped(new_x, new_y, new_width, new_height, root_left, root_top, root_right, root_bottom);
 
@@ -2141,6 +2162,9 @@ static bool escalate_damage_to_capture(ERNode* node,
             hedge_width = transform_damage.hedge_width, hedge_height = transform_damage.hedge_height;
         clip_rect_to_clippers(capturing, &hedge_x, &hedge_y, &hedge_width, &hedge_height);
         add_damage(damage, hedge_x, hedge_y, hedge_width, hedge_height, root_left, root_top, root_right, root_bottom);
+        if (!rect_out_of_view(
+                hedge_x, hedge_y, hedge_width, hedge_height, root_left, root_top, root_right, root_bottom))
+            *in_view = true;
         if (report)
             report_repaint_clamped(
                 hedge_x, hedge_y, hedge_width, hedge_height, root_left, root_top, root_right, root_bottom);
@@ -2155,7 +2179,38 @@ static bool escalate_damage_to_capture(ERNode* node,
         clip_trail_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
         add_damage(damage, old_x, old_y, old_width, old_height, root_left, root_top, root_right, root_bottom);
         report_repaint_clamped(old_x, old_y, old_width, old_height, root_left, root_top, root_right, root_bottom);
+        if (!rect_out_of_view(old_x, old_y, old_width, old_height, root_left, root_top, root_right, root_bottom))
+            *in_view = true;
     }
+    return true;
+}
+
+/**
+ * @brief escalate_damage_to_capture() for the damage pass, which also settles a change that has nothing in view.
+ *
+ * A changed node inside a capture that is out of view cannot be reached by the paint. When the capture
+ * comes into view its whole footprint is damaged, and the node is drawn with it.
+ *
+ * @param[in] tag  Pool tag of @p node. The other parameters are escalate_damage_to_capture()'s.
+ *
+ * @return What escalate_damage_to_capture() returned.
+ */
+static bool escalate_or_settle(uint16_t tag,
+                               ERNode* node,
+                               ERNode* capturing,
+                               ERDamageSet* damage,
+                               bool report,
+                               int root_left,
+                               int root_top,
+                               int root_right,
+                               int root_bottom)
+{
+    bool in_view = false;
+    if (!escalate_damage_to_capture(
+            node, capturing, damage, report, root_left, root_top, root_right, root_bottom, &in_view))
+        return false;
+    if (node->source_dirty && !in_view)
+        s_node_flagged[tag] = NODE_FLAG_SETTLED;
     return true;
 }
 
@@ -2345,7 +2400,7 @@ void er_mark_dirty_upward_opacity(ERNode* node)
     }
 #endif
     if (node)
-        node->opacity_changed = true;
+        node->subtree_restyled = true;
     er_mark_dirty_upward_visual(node);
 }
 
@@ -5760,6 +5815,9 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     spec->top_percent = props->top_percent;
     spec->right_percent = props->right_percent;
     spec->bottom_percent = props->bottom_percent;
+    /* A new stacking order redraws the descendants against the siblings, wherever they paint. */
+    if (node->z_index != props->z_index)
+        node->subtree_restyled = true;
     node->z_index = props->z_index;
     node->pointer_events = props->pointer_events;
     node->hit_slop_left = props->hit_slop_left;
@@ -5785,7 +5843,17 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     node->transform_rotate_x = er_nan_or(props->transform_rotate_x, 0.0f);
     node->transform_rotate_y = er_nan_or(props->transform_rotate_y, 0.0f);
     node->transform_perspective = er_nan_or(props->transform_perspective, 0.0f);
+    const bool had_transform = node->has_transform;
     node->has_transform = er_node_transform_is_set(node);
+    /* The cached prune and cull flags follow this one, and a transform alone runs no layout pass to
+     * refresh them: without this a node given a translate is pruned by the bounds of where it was. */
+    bool refresh_bounds = node->has_transform != had_transform;
+#if ERUI_TRANSFORMS_FULL
+    if (er_node_has_complex_transform(node) && !node->subtree_complex_transform)
+        refresh_bounds = true;
+#endif
+    if (refresh_bounds)
+        er_request_subtree_bounds_pass();
 
     /* Copy type-specific visual props. */
     switch (node->type)
@@ -5812,7 +5880,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.view.border_bottom_color = props->border_bottom_color;
             node->props.view.border_style = props->border_style;
             if (node->props.view.opacity != props->opacity)
-                node->opacity_changed = true;
+                node->subtree_restyled = true;
             node->props.view.opacity = props->opacity;
             copy_view_shadow_and_gradient(node, props);
             break;
@@ -6029,7 +6097,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.view.border_width = props->border_width;
             node->props.view.border_radius = props->border_radius;
             if (node->props.view.opacity != props->opacity)
-                node->opacity_changed = true;
+                node->subtree_restyled = true;
             node->props.view.opacity = props->opacity;
             node->modal_visible = props->modal_visible;
             node->modal_backdrop_color = props->backdrop_color;
@@ -6108,7 +6176,8 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             clip_rect_to_clippers(node, &bounds_x, &bounds_y, &bounds_width, &bounds_height);
             note_vacated_rect(node, bounds_x, bounds_y, bounds_width, bounds_height);
             node->overflow_toggled = true;
-            s_node_flagged[node->tag] = 1U;
+            if (!s_node_flagged[node->tag])
+                s_node_flagged[node->tag] = NODE_FLAG_SET;
         }
         else
         {
@@ -8396,7 +8465,8 @@ static void mark_descendants_changed(const ERNode* changed)
         if (!node->ancestor_changed)
         {
             node->ancestor_changed = true;
-            s_node_flagged[node->tag] = 1U;
+            if (!s_node_flagged[node->tag])
+                s_node_flagged[node->tag] = NODE_FLAG_SET;
             next = er_get_node(node->first_child_tag);
         }
         while (!next)
@@ -8796,8 +8866,15 @@ void er_commit(void)
                  * region on screen, and its AABB already covers the whole subtree. */
                 ERNode* const overflow_capturing = capturing_transform_ancestor(node);
                 if (overflow_capturing
-                    && escalate_damage_to_capture(
-                        node, overflow_capturing, &damage, false, render_left, render_top, render_right, render_bottom))
+                    && escalate_or_settle(tag,
+                                          node,
+                                          overflow_capturing,
+                                          &damage,
+                                          false,
+                                          render_left,
+                                          render_top,
+                                          render_right,
+                                          render_bottom))
                     continue;
                 /* This node clipped or unclipped its children since the last commit. Its own box is
                  * damaged below like any visual change; the half the box cannot express is the region
@@ -8833,14 +8910,14 @@ void er_commit(void)
                                        render_right,
                                        render_bottom);
             }
-            if (node->opacity_changed && node->source_dirty && !node_clips_children(node)
+            if (node->subtree_restyled && node->source_dirty && !node_clips_children(node)
                 && !capturing_transform_ancestor(node))
             {
                 /* The node's own box is damaged below like any visual change. Its descendants are drawn
-                 * at the new alpha too, and the ones that paint outside the box did not change or move,
-                 * so nothing else damages them: add the subtree bounds, and where its transformed
-                 * descendants really paint. A node that cannot be measured is rotated or scaled, and its
-                 * own footprint below covers what it captures. */
+                 * at the new alpha or stacking order too, and the ones that paint outside the box did not change or
+                 * move, so nothing else damages them: add the subtree bounds, and where its transformed descendants
+                 * really paint. A node that cannot be measured is rotated or scaled, and its own footprint below covers
+                 * what it captures. */
                 int bounds_x, bounds_y, bounds_width, bounds_height;
                 if (node_subtree_screen_rect(node, &bounds_x, &bounds_y, &bounds_width, &bounds_height))
                 {
@@ -8877,7 +8954,8 @@ void er_commit(void)
             /* Asked before the rect is measured, because the answer must not depend on which helper
              * manages to measure it: the backdrop covers the root either way. Both branches below
              * hand a changed scrim modal straight to modal_scrim_damage(). */
-            const bool scrim_modal = (node->type == ER_NODE_MODAL && (modal_has_scrim(node) || node->modal_scrim_shown));
+            const bool scrim_modal =
+                (node->type == ER_NODE_MODAL && (modal_has_scrim(node) || node->modal_scrim_shown));
             int rect_x, rect_y, rect_width, rect_height;
             if (!node_screen_rect(node, &rect_x, &rect_y, &rect_width, &rect_height))
             {
@@ -8920,14 +8998,15 @@ void er_commit(void)
                          * never reach. The ancestor's AABB is where they actually land. */
                         ERNode* const capturing = capturing_transform_ancestor(node);
                         if (capturing
-                            && escalate_damage_to_capture(node,
-                                                          capturing,
-                                                          &damage,
-                                                          !node->source_dirty,
-                                                          render_left,
-                                                          render_top,
-                                                          render_right,
-                                                          render_bottom))
+                            && escalate_or_settle(tag,
+                                                  node,
+                                                  capturing,
+                                                  &damage,
+                                                  !node->source_dirty,
+                                                  render_left,
+                                                  render_top,
+                                                  render_right,
+                                                  render_bottom))
                             continue;
                         int new_x = transform_damage.footprint_x, new_y = transform_damage.footprint_y,
                             new_width = transform_damage.footprint_width,
@@ -8942,6 +9021,8 @@ void er_commit(void)
                                    render_top,
                                    render_right,
                                    render_bottom); /* new footprint */
+                        const bool out_of_view = rect_out_of_view(
+                            new_x, new_y, new_width, new_height, render_left, render_top, render_right, render_bottom);
                         if (!node->source_dirty)
                             report_repaint_clamped(new_x,
                                                    new_y,
@@ -9003,6 +9084,11 @@ void er_commit(void)
                                                    render_right,
                                                    render_bottom);
                         }
+                        /* A changed node with nothing in view is settled, as an untransformed one is
+                         * further down: the paint cannot reach it. A node whose footprint is in doubt is
+                         * left for the walk, which records what the paint would do. */
+                        if (node->source_dirty && !transform_damage.hedge && out_of_view)
+                            s_node_flagged[tag] = NODE_FLAG_SETTLED_TRANSFORMED;
                     }
                     continue;
                 }
@@ -9029,8 +9115,8 @@ void er_commit(void)
                      * the ancestor's blit. Beats a full-screen repaint per animated frame. */
                     ERNode* const capturing = capturing_transform_ancestor(node);
                     if (capturing
-                        && escalate_damage_to_capture(
-                            node, capturing, &damage, false, render_left, render_top, render_right, render_bottom))
+                        && escalate_or_settle(
+                            tag, node, capturing, &damage, false, render_left, render_top, render_right, render_bottom))
                         continue;
                     trackable = false;
                     break;
@@ -9110,17 +9196,22 @@ void er_commit(void)
             {
                 ERNode* const capturing = capturing_transform_ancestor(node);
                 if (capturing
-                    && escalate_damage_to_capture(node,
-                                                  capturing,
-                                                  &damage,
-                                                  !node->source_dirty,
-                                                  render_left,
-                                                  render_top,
-                                                  render_right,
-                                                  render_bottom))
+                    && escalate_or_settle(tag,
+                                          node,
+                                          capturing,
+                                          &damage,
+                                          !node->source_dirty,
+                                          render_left,
+                                          render_top,
+                                          render_right,
+                                          render_bottom))
                     continue;
             }
-            if ((node->type == ER_NODE_VECTOR || node->type == ER_NODE_ARC) && node->vector_has_dirty && !moved)
+            /* A part-update stands for the whole box when the node moved, or was settled out of view
+             * and so has none of itself on the panel. Dropped here, so the paint reports the whole box too. */
+            if (node->vector_has_dirty && (moved || !node->has_last_paint))
+                node->vector_has_dirty = false;
+            if ((node->type == ER_NODE_VECTOR || node->type == ER_NODE_ARC) && node->vector_has_dirty)
             {
                 /* Sub-region vector update: damage only the app-supplied changed rect (node-local →
                  * screen), not the whole box. The caller's rect already covers old+new content, so the
@@ -9136,6 +9227,14 @@ void er_commit(void)
                            render_top,
                            render_right,
                            render_bottom);
+                /* With none of its box in view the change is settled, as a whole-box change is below:
+                 * an arc animating on a page beside the one on screen is the usual case. */
+                int shown_x = rect_x, shown_y = rect_y, shown_width = rect_width, shown_height = rect_height;
+                clip_rect_to_clippers(node, &shown_x, &shown_y, &shown_width, &shown_height);
+                if (node->source_dirty
+                    && (shown_width <= 0 || shown_height <= 0 || shown_x >= render_right || shown_y >= render_bottom
+                        || shown_x + shown_width <= render_left || shown_y + shown_height <= render_top))
+                    s_node_flagged[tag] = NODE_FLAG_SETTLED;
                 continue;
             }
             /* Clip both contributions to any clipping ancestor (ScrollView / overflow:hidden) so a scrolled
@@ -9198,6 +9297,19 @@ void er_commit(void)
                 if (new_width <= 0 || new_height <= 0 || off_screen)
                     node->has_last_paint = false;
             }
+            /* The same node's change is settled too. It has no pixel to repaint, and the paint cannot
+             * reach it to clear the flag, so left set it would have this node and everything under it
+             * measured again on every commit until it came into view: a page beside the one on screen
+             * costs a whole pass over its nodes per frame. With no paint record it comes back as the
+             * clipped-away node above does: whatever brings it into view moves an ancestor, which has
+             * it measured, and a node in view with no record is damaged where it stands.
+             *
+             * It is only marked here. The flag is cleared after the paint, so the rest of this pass
+             * and the paint read it as they would have. */
+            if (node->source_dirty
+                && (new_width <= 0 || new_height <= 0 || new_x >= render_right || new_y >= render_bottom
+                    || new_x + new_width <= render_left || new_y + new_height <= render_top))
+                s_node_flagged[tag] = NODE_FLAG_SETTLED;
         }
         /* Padding + clamping happened per-insert (add_damage), so an empty set covers both "nothing
          * changed" and "every change clamped off-screen". rb_* stays the set's bounding box — the
@@ -9589,7 +9701,14 @@ void er_commit(void)
              * is not walked. The walk is marked occluded, which is exactly
              * "do the bookkeeping, emit nothing": parent_dirty = false alone would not do it, since
              * the dirty chain reaches the ROOT and its background would repaint the whole screen. */
+            /* The walk is for a change still waiting. The changes the damage pass settled, those of
+             * nodes with nothing in view, leave only repaint flags, which the sweep below drops. */
+            bool change_waiting = false;
             if (root->dirty || s_orphan_dirty)
+                for (int tag = 0; tag < (int)ERUI_MAX_NODES && !change_waiting; tag++)
+                    change_waiting = s_node_flagged[tag] && s_node_flagged[tag] < NODE_FLAG_SETTLED
+                                     && s_nodes[tag].in_use && s_nodes[tag].source_dirty;
+            if (change_waiting)
                 render_tree(root, false, true, 0, s_keyboard_avoid_y);
         }
         else if (render_full)
@@ -9748,9 +9867,10 @@ void er_commit(void)
     /* Sequential post-pass: clear the dirty flags of every node painted this commit. A node with no flag
      * set has none to clear. The paint
      * traversal itself only stamps painted_seq (an idempotent same-value write), so concurrent
-     * workers never race on flag mutation, and a dirty node that was NOT painted (e.g. scrolled
-     * offscreen) keeps its flags — exactly the previous clear-during-paint semantics. */
+     * workers never race on flag mutation. A dirty node that was NOT painted keeps its flags, unless
+     * the damage pass settled it: its change has nothing in view. */
     bool orphan_dirty = false;
+    bool left_dirty = false; /* a node keeps its repaint flag */
     for (int tag = 0; tag < (int)ERUI_MAX_NODES; tag++)
     {
         if (!s_node_flagged[tag])
@@ -9763,22 +9883,83 @@ void er_commit(void)
         }
 
         pool_node->overflow_toggled = false;
-        pool_node->opacity_changed = false;
+        pool_node->subtree_restyled = false;
         pool_node->ancestor_changed = false;
+        const uint8_t settled = s_node_flagged[tag];
         if (pool_node->painted_sequence == s_commit_sequence || pool_node->subtree_hidden)
         {
             pool_node->dirty = false;
             pool_node->source_dirty = false;
         }
-        else if (pool_node->dirty)
+        else
         {
-            /* Left dirty. Its parent may be cleared later in this loop. */
-            const ERNode* parent = er_get_node(pool_node->parent_tag);
-            if (parent && (!parent->dirty || parent->painted_sequence == s_commit_sequence || parent->subtree_hidden))
-                orphan_dirty = true;
+            if (settled >= NODE_FLAG_SETTLED && pool_node->source_dirty)
+            {
+                /* Nothing of it is in view and the paint did not reach it. A part-update goes with the
+                 * change, so the paint that next reaches the node draws all of it. */
+                pool_node->source_dirty = false;
+                pool_node->vector_has_dirty = false;
+                NodeTransformDamage transform_damage = {0};
+                if (settled == NODE_FLAG_SETTLED_TRANSFORMED && node_transform_damage(pool_node, &transform_damage))
+                {
+                    /* Recorded where it stands, as a paint would have, so a later move into view reads as one. */
+                    int record_x = transform_damage.footprint_x, record_y = transform_damage.footprint_y,
+                        record_width = transform_damage.footprint_width,
+                        record_height = transform_damage.footprint_height;
+                    clip_rect_axis(&record_x, &record_width);
+                    clip_rect_axis(&record_y, &record_height);
+                    pool_node->last_paint_rect.x = (int16_t)record_x;
+                    pool_node->last_paint_rect.y = (int16_t)record_y;
+                    pool_node->last_paint_rect.width = (int16_t)record_width;
+                    pool_node->last_paint_rect.height = (int16_t)record_height;
+                    pool_node->last_paint_untransformed = transform_damage.raw;
+                    pool_node->has_last_paint = true;
+                }
+            }
+            if (pool_node->dirty)
+            {
+                /* Left dirty. Its parent may be cleared later in this loop. */
+                const ERNode* parent = er_get_node(pool_node->parent_tag);
+                if (parent
+                    && (!parent->dirty || parent->painted_sequence == s_commit_sequence || parent->subtree_hidden))
+                    orphan_dirty = true;
+                left_dirty = true;
+            }
         }
-        if (!pool_node->dirty && !pool_node->source_dirty)
+        s_node_flagged[tag] = (pool_node->dirty || pool_node->source_dirty) ? NODE_FLAG_SET : 0U;
+    }
+
+    /* A repaint flag left on a node that was not painted exists to lead a later paint to a change still
+     * waiting below it. With no such change it leads nowhere and nothing can clear it: the nodes of a
+     * page beside the one on screen would stay flagged, and the root with them, so every commit would
+     * walk the tree for a change that is not there. The chains that still lead somewhere are marked;
+     * the rest are dropped. */
+    if (left_dirty)
+    {
+        bool change_waiting = false;
+        for (int tag = 0; tag < (int)ERUI_MAX_NODES; tag++)
+        {
+            if (!s_node_flagged[tag] || !s_nodes[tag].source_dirty)
+                continue;
+            change_waiting = true;
+            for (ERNode* chain = &s_nodes[tag]; chain && s_node_flagged[chain->tag] != NODE_FLAG_LEADS;
+                 chain = er_get_node(chain->parent_tag))
+                s_node_flagged[chain->tag] = NODE_FLAG_LEADS;
+        }
+        for (int tag = 0; tag < (int)ERUI_MAX_NODES; tag++)
+        {
+            if (!s_node_flagged[tag])
+                continue;
+            if (s_node_flagged[tag] == NODE_FLAG_LEADS)
+            {
+                s_node_flagged[tag] = NODE_FLAG_SET;
+                continue;
+            }
+            s_nodes[tag].dirty = false;
             s_node_flagged[tag] = 0U;
+        }
+        if (!change_waiting)
+            orphan_dirty = false;
     }
     s_orphan_dirty = orphan_dirty;
 
