@@ -872,6 +872,112 @@ int main(void)
         }
     }
 
+    /* --- a circle's seam draws no join, wherever the node sits --- */
+    /* MOVE to the arc's start, the ARC, CLOSE: rounding can put the MOVE a hair off the arc's own first point, at
+     * one origin and not at another. Taken as a segment, that hair has no direction, and a miter join turned from it
+     * changes the ring at its seam. */
+    {
+        static uint32_t at_rest[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+        const float center_x = 50.0f, center_y = 40.0f;
+        const ERVectorPaint paint = {
+            0, 0xFF66CCFFu, 8.0f, 4.0f, ER_VECTOR_CAP_SQUARE, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO};
+        for (int radius_step = 0; radius_step < 8; radius_step++)
+        {
+            const float radius = 6.10435f + 1.37f * (float)radius_step;
+            const float tape[] = {ER_VECTOR_OP_SHAPE,
+                                  0,
+                                  ER_VECTOR_OP_MOVE,
+                                  center_x + radius,
+                                  center_y,
+                                  ER_VECTOR_OP_ARC,
+                                  center_x,
+                                  center_y,
+                                  radius,
+                                  0.0f,
+                                  TWO_PI,
+                                  0,
+                                  ER_VECTOR_OP_CLOSE};
+            for (int origin = 0; origin < 32; origin++)
+            {
+                reset(&test_context);
+                er_vector_render(tape,
+                                 (int)(sizeof(tape) / sizeof(tape[0])),
+                                 &paint,
+                                 1,
+                                 NULL,
+                                 0,
+                                 origin,
+                                 origin,
+                                 0,
+                                 0,
+                                 FRAMEBUFFER_WIDTH,
+                                 FRAMEBUFFER_HEIGHT);
+                if (origin == 0)
+                {
+                    memcpy(at_rest, framebuffer, sizeof(at_rest));
+                    continue;
+                }
+                /* The ring moved by whole pixels: a pixel's coverage may round the other way, and no more. */
+                for (int y = origin; y < FRAMEBUFFER_HEIGHT; y++)
+                    for (int x = origin; x < FRAMEBUFFER_WIDTH; x++)
+                    {
+                        const int moved_alpha = (int)(px(&test_context, x, y) >> 24);
+                        const int rest_alpha = (int)(at_rest[(y - origin) * FRAMEBUFFER_WIDTH + (x - origin)] >> 24);
+                        if (abs(moved_alpha - rest_alpha) > 4)
+                            return fail("circle seam: the ring changes with the node's origin (a join at the seam)");
+                    }
+            }
+        }
+    }
+
+    /* --- a round join where the path doubles back caps the tip, wherever the node sits --- */
+    /* The two segments are exactly opposite, so the half circle between them can round to either way round. It has
+     * to go round the tip. */
+    {
+        const float tape[] = {ER_VECTOR_OP_SHAPE,
+                              0,
+                              ER_VECTOR_OP_MOVE,
+                              64.25f,
+                              83.25f,
+                              ER_VECTOR_OP_LINE,
+                              100.25f,
+                              65.25f,
+                              ER_VECTOR_OP_LINE,
+                              79.75f,
+                              75.5f};
+        const float stroke_widths[] = {4.75f, 5.5f, 6.5f};
+        for (int width_index = 0; width_index < 3; width_index++)
+        {
+            const ERVectorPaint paint = {0,
+                                         0xFF66CCFFu,
+                                         stroke_widths[width_index],
+                                         4.0f,
+                                         ER_VECTOR_CAP_BUTT,
+                                         ER_VECTOR_JOIN_ROUND,
+                                         ER_VECTOR_FILL_NONZERO};
+            for (int origin_y = 0; origin_y < 8; origin_y++)
+                for (int origin_x = 0; origin_x < 8; origin_x++)
+                {
+                    reset(&test_context);
+                    er_vector_render(tape,
+                                     (int)(sizeof(tape) / sizeof(tape[0])),
+                                     &paint,
+                                     1,
+                                     NULL,
+                                     0,
+                                     origin_x,
+                                     origin_y,
+                                     0,
+                                     0,
+                                     FRAMEBUFFER_WIDTH,
+                                     FRAMEBUFFER_HEIGHT);
+                    /* A pixel past the tip, inside the half disc. */
+                    if (!is_solid(px(&test_context, 101 + origin_x, 64 + origin_y), 0x66CCFFu))
+                        return fail("doubled-back round join: the tip is not capped");
+                }
+        }
+    }
+
     /* --- storage pool exhaustion is flagged, not silent --- */
     {
         er_vector_reset();

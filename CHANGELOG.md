@@ -102,6 +102,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A `ScrollView` or `FlatList` keeps its fling when the release is reported a frame after the last move.
 - A `ScrollView` or `FlatList` no longer slides on under a finger that stops moving but stays down.
 - A touch on a coasting `ScrollView` or `FlatList` stops it, without pressing what is under the finger.
+- An `Svg` repainted from its cache matches its first draw exactly, also when part of it is left of the screen.
+- A stroked circle in an `Svg` no longer gets a stray corner at its seam at some positions.
+- A round line join where a path doubles straight back always rounds the tip.
 
 ## [0.31.0] - 2026-12-21
 ### Changed
