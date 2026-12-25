@@ -342,12 +342,14 @@ static void pt_add(float x, float y)
     if (s_subpath_count == 0)
         return;
     /* Drop a point that lands on the last one. Float rounding can put the same point a hair apart, an arc's start
-     * and the MOVE to it for one, and a segment that short has no direction for a join to turn from. */
+     * and the MOVE to it for one, and a segment that short has no direction for a join to turn from. The reach
+     * shrinks as a transform scales the node up, like the other tolerances. */
+    const float epsilon = VEC_POINT_EPSILON / s_detail;
     VecSub* subpath = &s_subpaths[s_subpath_count - 1];
     if (subpath->count > 0)
     {
         const int last = subpath->start + subpath->count - 1;
-        if (fabsf(s_point_x[last] - x) <= VEC_POINT_EPSILON && fabsf(s_point_y[last] - y) <= VEC_POINT_EPSILON)
+        if (fabsf(s_point_x[last] - x) <= epsilon && fabsf(s_point_y[last] - y) <= epsilon)
             return;
     }
     s_point_x[s_point_count] = x;
