@@ -143,6 +143,24 @@ extern "C"
 
         /** @brief Copy these rects from the buffer presented last into the buffer about to be drawn. */
         void (*buffer_sync)(const struct ERRect* rects, int count, void* ctx);
+
+        /*------------------------------------------------------------------------------------------------
+         - Scroll by moving pixels (optional). When one ScrollView's offset is all that moved its
+           content, the engine has the backend move the frame it already drew: every pixel p of `area`
+           whose source p - (dx, dy) is also in `area` takes that source's value from the frame presented
+           last. The rest of `area` (the strip the move exposed) is left alone: the engine draws it, and
+           whatever does not move with the content, as usual. A scroll then costs a copy and a strip,
+           not a repaint of the viewport. With one framebuffer the source is the buffer itself, and the
+           move must be safe for the overlap. With er_set_display_buffer_count() above 1 it is the
+           buffer presented last, as for buffer_sync, which must be set too. Unlike buffer_sync the move
+           changes what is on screen, so a backend that presents only what was painted counts the area
+           as painted. The area can take in the rect of er_set_reserved_rect(): a host that draws
+           there puts its pixels back after the move. Leave NULL to have scrolls repainted. A backend
+           that bands (band_height or band_pixels) is never asked.
+         ------------------------------------------------------------------------------------------------*/
+
+        /** @brief Fill `area` with the last frame's pixels moved by (dx, dy); see above. */
+        void (*buffer_scroll)(const struct ERRect* area, int dx, int dy, void* ctx);
     } ERBackend;
 
     /**

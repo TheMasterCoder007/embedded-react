@@ -172,6 +172,7 @@ The backends' flags:
 | ------------------------------------------------------------------ | -------------------------------------------- | ----------- | -------------------------------------------------------------------------- |
 | `ER_BACKEND_DIRECT`                                                | `esp32-lcd`                                  | 1           | Draws RGB565 straight into the panel's framebuffer                         |
 | `ER_BACKEND_BUFFER_SYNC`                                           | `esp32-lcd`, `esp32-dsi`                     | 1           | Copies what a flipped framebuffer missed; 0 has the engine redraw it       |
+| `ER_BACKEND_BUFFER_SCROLL`                                         | `esp32-lcd`                                  | 1           | Moves a scrolled area's pixels; 0 has the engine redraw it                 |
 | `ER_BACKEND_PIE`                                                   | `esp32-lcd`                                  | 1           | The ESP32-S3's vector instructions for blends                              |
 | `ER_BACKEND_PPA`                                                   | `esp32-lcd`, `esp32-dsi`                     | 0, 1        | The ESP32-P4's pixel accelerator for fills and copies                      |
 | `ER_BACKEND_PPA_MIN_PIXELS`                                        | `esp32-lcd`                                  | 4096        | The smallest operation sent to it                                          |

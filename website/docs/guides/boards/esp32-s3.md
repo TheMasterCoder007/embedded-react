@@ -129,7 +129,9 @@ blend loops) and lets the LCD peripheral DMA the framebuffer out; the host calls
 three framebuffers it can composite straight into them (`ER_BACKEND_DIRECT`); three framebuffers means
 a frame never waits on the display. Before a frame is drawn, the backend copies whatever that
 framebuffer missed while the others were shown from the one shown last (`ER_BACKEND_BUFFER_SYNC`), so the
-engine draws only the frame's own changes. A rotated panel or an ARGB8888 build always takes the copy
+engine draws only the frame's own changes. A scroll is drawn the same way (`ER_BACKEND_BUFFER_SCROLL`):
+the backend moves the list's pixels from the last frame, and the engine draws the strip that came into
+view and anything floating over the list. A rotated panel or an ARGB8888 build always takes the copy
 path: the engine draws into a separate canonical framebuffer that is copied to the panel on present.
 With two or three panel framebuffers the copy path page flips too: present waits for the last flip,
 copies what the back framebuffer missed from the one shown last, turns the frame's changes into it, and

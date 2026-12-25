@@ -29,6 +29,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   drawing, and the firmware refuses one past `ERUI_MAX_OPACITY_DEPTH`, the transform source or the vector limits.
 - Flow B: a refusal over an engine limit names the build flag, both amounts and the source line.
 - `er_pool_limits()` reports the opacity depth, the transform source's size and the vector limits.
+- A scroll moves the pixels already on screen and draws only what came into view, on a backend with the new
+  `buffer_scroll` hook. `esp32-lcd` has it in direct mode; `ER_BACKEND_BUFFER_SCROLL=0` turns it off.
 
 ### Changed
 
