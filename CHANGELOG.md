@@ -36,6 +36,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Upright text reaches the backend a block of glyph rows at a time, not a row at a time.
 - Opaque rounded rects send each corner to the backend as a block, and skip the corners a repaint leaves out.
 - A change on a node that is out of view is settled once, not measured again on every frame.
+- A change lays out only the nearest box around it whose size stays the same, not the whole page.
 - Build flags follow one naming scheme, with no aliases for the old names: `ERUI_` for the engine, `ERB_` for the Flow B
   runtime, `ER_BACKEND_` for backends, `ER_BRIDGE_` for the QuickJS bridge, `ER_BOARD_` for the examples and `ER_AOT_`
   for the compiler. `MAX` comes first in a name that has it, and every firmware flag is a CMake option, in the

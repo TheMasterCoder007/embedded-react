@@ -372,11 +372,13 @@ static ERDamageSet s_removed_set;
 static bool s_layout_all = true;
 
 /** @brief Subtrees a commit can re-solve on their own before it falls back to the whole tree. */
-#define ER_LAYOUT_ROOTS_MAX 8
+#define ER_LAYOUT_ROOTS_MAX 16
 
 /* The subtrees to re-solve when the whole tree does not need it: each is a node whose own box
  * cannot change with what is inside it (er_layout_solve_root). */
 static uint16_t s_layout_roots[ER_LAYOUT_ROOTS_MAX];
+/** @brief For each entry of s_layout_roots, the node its change is at: the pass may start nearer to it. */
+static uint16_t s_layout_origins[ER_LAYOUT_ROOTS_MAX];
 static uint8_t s_layout_root_count = 0;
 /* Cached subtree paint bounds (sub_* / subtree_prunable) need recomputing, but nothing moved: set by
  * er_request_subtree_bounds_pass() so an animation-only frame can refresh them without a layout pass. */
@@ -951,13 +953,14 @@ static void mark_layout_from(ERNode* node)
     }
 
     for (uint8_t root_index = 0; root_index < s_layout_root_count; root_index++)
-        if (s_layout_roots[root_index] == solve_root->tag)
+        if (s_layout_roots[root_index] == solve_root->tag && s_layout_origins[root_index] == node->tag)
             return;
     if (s_layout_root_count == ER_LAYOUT_ROOTS_MAX)
     {
         s_layout_all = true;
         return;
     }
+    s_layout_origins[s_layout_root_count] = node->tag;
     s_layout_roots[s_layout_root_count++] = solve_root->tag;
 }
 
@@ -8587,6 +8590,19 @@ void er_commit(void)
     uint16_t marked_roots[ER_LAYOUT_ROOTS_MAX];
     const uint8_t marked_root_count = layout_whole ? 0U : s_layout_root_count;
     memcpy(marked_roots, s_layout_roots, sizeof(marked_roots));
+    /* Each change is solved from the lowest node above it that still measures as it did, which is often
+     * well below the root it was marked with. A change whose node has since gone keeps that root. */
+    uint16_t marked_origins[ER_LAYOUT_ROOTS_MAX];
+    for (uint8_t root_index = 0; root_index < marked_root_count; root_index++)
+    {
+        const ERNode* marked = er_get_node(marked_roots[root_index]);
+        const ERNode* above = er_get_node(s_layout_origins[root_index]);
+        while (above && above != marked)
+            above = er_get_node(above->parent_tag);
+        marked_origins[root_index] = (marked && above == marked) ? s_layout_origins[root_index] : ER_INVALID_TAG;
+    }
+    if (marked_root_count > 0U)
+        er_layout_settle_roots(marked_roots, marked_origins, marked_root_count);
     s_layout_all = false;
     s_layout_root_count = 0;
     if (layout_whole)
@@ -8612,6 +8628,11 @@ void er_commit(void)
         {
             ERNode* subtree = layout_root_to_solve(marked_roots, marked_root_count, root_index);
             if (!subtree)
+                continue;
+            bool solved_already = false; /* two changes can settle on one node */
+            for (uint8_t earlier_index = 0; earlier_index < root_index && !solved_already; earlier_index++)
+                solved_already = marked_roots[earlier_index] == marked_roots[root_index];
+            if (solved_already)
                 continue;
             er_layout_compute_subtree(subtree->tag);
             anchor_arc_children(subtree);

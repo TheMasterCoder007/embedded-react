@@ -40,7 +40,11 @@
 /** @brief Nodes in the random tree, the root included. */
 #define RANDOM_NODES 48
 /** @brief Random trees built. */
-#define RANDOM_TREES 40
+#ifndef RANDOM_TREES
+#define RANDOM_TREES 200
+#endif
+/** @brief Most changes made before one commit. */
+#define RANDOM_CHANGES_PER_COMMIT 14
 /** @brief Changes made to each random tree, each followed by a commit. */
 #define RANDOM_CHANGES 150
 
@@ -252,8 +256,9 @@ static int test_random_trees(void)
 
         for (int change_index = 0; change_index < RANDOM_CHANGES; change_index++)
         {
-            /* One to three changes per commit, so several subtrees are marked at once. */
-            const int changes = 1 + (int)random_below(3);
+            /* Mostly one to three changes per commit, so several subtrees are marked at once, and now
+             * and then enough to fill the list of them. */
+            const int changes = 1 + (int)random_below(one_in(4) ? RANDOM_CHANGES_PER_COMMIT : 3);
             for (int change = 0; change < changes; change++)
             {
                 const int node_index = 1 + (int)random_below(RANDOM_NODES - 1);
@@ -358,6 +363,82 @@ static int test_fixed_cards(void)
     er_commit();
     if (er_text_measure_count() - whole_measures < (uint32_t)CARDS)
         return fail("fixed cards: a whole pass no longer measures every label, so the check above proves nothing");
+
+    er_reset();
+    return EXIT_SUCCESS;
+}
+
+/** @brief Cards with no fixed size: a change that leaves a box's size alone lays out that box alone. */
+static int test_auto_cards(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = SCREEN_WIDTH;
+    props.height = SCREEN_HEIGHT;
+    props.flex_direction = ER_FLEX_ROW;
+    er_node_set_props(root, &props);
+
+    ERNode* page = er_node_create(ER_NODE_VIEW);
+    props = props_default();
+    props.flex_grow = 1;
+    props.flex_basis = 0;
+    er_node_set_props(page, &props);
+    er_tree_append_child(root, page);
+
+    enum
+    {
+        CARDS = 12
+    };
+    ERNode* cards[CARDS];
+    ERNode* labels[CARDS];
+    for (int card_index = 0; card_index < CARDS; card_index++)
+    {
+        cards[card_index] = er_node_create(ER_NODE_VIEW);
+        props = props_default();
+        props.padding = 2;
+        er_node_set_props(cards[card_index], &props);
+
+        ERNode* value_box = er_node_create(ER_NODE_VIEW);
+        props = props_default();
+        props.width = 100;
+        er_node_set_props(value_box, &props);
+
+        labels[card_index] = er_node_create(ER_NODE_TEXT);
+        props = props_default();
+        props.font_size = 14;
+        props.text = "Idle";
+        er_node_set_props(labels[card_index], &props);
+        er_tree_append_child(value_box, labels[card_index]);
+        er_tree_append_child(cards[card_index], value_box);
+        er_tree_append_child(page, cards[card_index]);
+    }
+    er_tree_set_root(root);
+    er_commit();
+
+    /* The value's box is as wide and as tall as before, so nothing outside it is measured. */
+    props.text = "Heat";
+    er_node_set_props(labels[0], &props);
+    const uint32_t measures = er_text_measure_count();
+    er_commit();
+    const uint32_t subtree_measures = er_text_measure_count() - measures;
+
+    const uint32_t whole_before = er_text_measure_count();
+    er_tree_set_root(root);
+    er_commit();
+    const uint32_t whole_measures = er_text_measure_count() - whole_before;
+    if (whole_measures < (uint32_t)CARDS)
+        return fail("auto cards: a whole pass no longer measures every label, so the check below proves nothing");
+    if (!WHOLE_PASS_FOLLOWS && subtree_measures >= whole_measures / 2U)
+        return fail("auto cards: new text of the same height measured the other cards");
+
+    /* Text that wraps makes its card taller, and the cards below it move down. */
+    const int16_t second_card_y = cards[1]->computed.y;
+    props.text = "A longer line of text that wraps in its box";
+    er_node_set_props(labels[0], &props);
+    er_commit();
+    if (cards[1]->computed.y <= second_card_y)
+        return fail("auto cards: a card that grew did not move the card below it");
 
     er_reset();
     return EXIT_SUCCESS;
@@ -772,6 +853,8 @@ int main(void)
     er_set_backend(&backend);
 
     if (test_fixed_cards() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (test_auto_cards() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (test_flexed_column() != EXIT_SUCCESS)
         return EXIT_FAILURE;

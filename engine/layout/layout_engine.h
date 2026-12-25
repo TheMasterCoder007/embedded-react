@@ -57,4 +57,18 @@ void er_layout_compute_subtree(uint16_t tag);
  */
 ERNode* er_layout_solve_root(ERNode* node);
 
+/**
+ * @brief Narrows each subtree to re-solve to the lowest node, from its change up, that still measures as it did.
+ *
+ * A parent sizes a child from what the child measures at the widths it offers it. A node between a
+ * change and its root that measures now what it measured the last time its parent asked takes the same
+ * box again, so nothing outside it moves: a figure that changes inside a card re-solves the card and
+ * not the page. A node with no earlier measurement to compare with is passed over.
+ *
+ * @param[in,out] roots    For each change, what er_layout_solve_root() returned; receives the node to re-solve from.
+ * @param[in]     origins  For each change, the node it is at: at or below its root, or ER_INVALID_TAG to leave the root.
+ * @param[in]     count    Number of changes.
+ */
+void er_layout_settle_roots(uint16_t* roots, const uint16_t* origins, uint8_t count);
+
 #endif

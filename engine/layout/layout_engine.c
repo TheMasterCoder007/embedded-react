@@ -89,6 +89,10 @@ static int16_t s_line_cross[ERUI_MAX_NODES];
 
 static MeasureCacheEntry s_measure_cache[ERUI_MAX_NODES][MEASURE_CACHE_WAYS];
 static uint16_t s_measure_generation; /**< Current layout pass id; 0 means "no pass has run yet". */
+/** @brief Set for a node measured at more widths in its last pass than the cache keeps. */
+static uint8_t s_measure_evicted[ERUI_MAX_NODES];
+/** @brief Most nodes er_layout_settle_roots() looks at in one commit, over all its changes. */
+#define SETTLE_CHAIN_NODES 96
 
 /**
  * First s_scratch slot measure_content() has claimed. It takes its rows' items from the TOP of the
@@ -839,6 +843,10 @@ static void cache_put(const uint16_t tag, const int16_t available_width, const i
     if (tag >= (uint16_t)ERUI_MAX_NODES)
         return;
     MeasureCacheEntry* ways = s_measure_cache[tag];
+    if (ways[0].generation != s_measure_generation)
+        s_measure_evicted[tag] = 0U; /* first measurement of a new pass */
+    else if (ways[MEASURE_CACHE_WAYS - 1].generation == s_measure_generation)
+        s_measure_evicted[tag] = 1U; /* one of this pass's own is about to go */
     memmove(&ways[1], &ways[0], sizeof(ways[0]) * (MEASURE_CACHE_WAYS - 1));
     ways[0] = (MeasureCacheEntry){width, height, available_width, s_measure_generation};
 }
@@ -2062,6 +2070,7 @@ static void next_measure_generation(void)
     if (s_measure_generation == 0U)
     {
         memset(s_measure_cache, 0, sizeof(s_measure_cache));
+        memset(s_measure_evicted, 0, sizeof(s_measure_evicted));
         s_measure_generation = 1U;
     }
 }
@@ -2107,6 +2116,68 @@ ERNode* er_layout_solve_root(ERNode* node)
             run_start = NULL;
         }
         node = parent;
+    }
+}
+
+void er_layout_settle_roots(uint16_t* roots, const uint16_t* origins, uint8_t count)
+{
+    /* Every earlier measurement is read before any is asked for again: asking measures a node's whole
+     * subtree afresh, which may hold the next change's nodes. */
+    typedef struct
+    {
+        uint16_t tag;
+        uint8_t change; /* index into roots */
+        bool comparable;
+        MeasureCacheEntry earlier[MEASURE_CACHE_WAYS];
+    } ChainNode;
+    ChainNode chain[SETTLE_CHAIN_NODES];
+    int chain_count = 0;
+    for (uint8_t change = 0; change < count; change++)
+    {
+        const ERNode* root = er_get_node(roots[change]);
+        ERNode* node = er_get_node(origins[change]);
+        if (!root || !node)
+            continue;
+        for (; node && node != root && chain_count < SETTLE_CHAIN_NODES; node = er_get_node(node->parent_tag))
+        {
+            ChainNode* link = &chain[chain_count++];
+            link->tag = node->tag;
+            link->change = change;
+            /* A node measured at more widths than the cache keeps has one this cannot compare. */
+            link->comparable = node->tag < (uint16_t)ERUI_MAX_NODES && node->layout.display != ER_DISPLAY_NONE
+                               && !s_measure_evicted[node->tag];
+            if (link->comparable)
+                memcpy(link->earlier, s_measure_cache[node->tag], sizeof(link->earlier));
+        }
+        /* Out of room part-way up a chain: the rest of it is not looked at, and the root stands. */
+    }
+
+    next_measure_generation();
+    const uint16_t probe_generation = s_measure_generation;
+    for (int link_index = 0; link_index < chain_count; link_index++)
+    {
+        const ChainNode* link = &chain[link_index];
+        /* Chains are stored origin first: the first node that settles is the lowest. */
+        if (link_index > 0 && chain[link_index - 1].change == link->change && chain[link_index - 1].tag == roots[link->change])
+        {
+            chain[link_index].tag = roots[link->change]; /* carries "settled" along the rest of the chain */
+            continue;
+        }
+        if (!link->comparable)
+            continue;
+        bool compared = false;
+        bool unchanged = true;
+        for (int way = 0; way < MEASURE_CACHE_WAYS && unchanged; way++)
+        {
+            if (link->earlier[way].generation == 0U || link->earlier[way].generation == probe_generation)
+                continue;
+            int16_t width, height;
+            measure_content(link->tag, link->earlier[way].available_width, &width, &height);
+            compared = true;
+            unchanged = (width == link->earlier[way].width && height == link->earlier[way].height);
+        }
+        if (compared && unchanged)
+            roots[link->change] = link->tag;
     }
 }
 
