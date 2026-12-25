@@ -58,6 +58,13 @@ void er_layout_compute_subtree(uint16_t tag);
 ERNode* er_layout_solve_root(ERNode* node);
 
 /**
+ * @brief Drops the measurements kept for a tag, for a new node that takes the slot.
+ *
+ * @param[in] tag  Tag of the node.
+ */
+void er_layout_forget_node(uint16_t tag);
+
+/**
  * @brief Narrows each subtree to re-solve to the lowest node, from its change up, that still measures as it did.
  *
  * A parent sizes a child from what the child measures at the widths it offers it. A node between a

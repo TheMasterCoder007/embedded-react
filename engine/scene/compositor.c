@@ -378,7 +378,7 @@ static bool s_layout_all = true;
  * cannot change with what is inside it (er_layout_solve_root). */
 static uint16_t s_layout_roots[ER_LAYOUT_ROOTS_MAX];
 /** @brief For each entry of s_layout_roots, the node its change is at: the pass may start nearer to it. */
-static uint16_t s_layout_origins[ER_LAYOUT_ROOTS_MAX];
+static ERNodeRef s_layout_origins[ER_LAYOUT_ROOTS_MAX];
 static uint8_t s_layout_root_count = 0;
 /* Cached subtree paint bounds (sub_* / subtree_prunable) need recomputing, but nothing moved: set by
  * er_request_subtree_bounds_pass() so an animation-only frame can refresh them without a layout pass. */
@@ -953,14 +953,15 @@ static void mark_layout_from(ERNode* node)
     }
 
     for (uint8_t root_index = 0; root_index < s_layout_root_count; root_index++)
-        if (s_layout_roots[root_index] == solve_root->tag && s_layout_origins[root_index] == node->tag)
+        if (s_layout_roots[root_index] == solve_root->tag && s_layout_origins[root_index].tag == node->tag
+            && s_layout_origins[root_index].serial == node->serial)
             return;
     if (s_layout_root_count == ER_LAYOUT_ROOTS_MAX)
     {
         s_layout_all = true;
         return;
     }
-    s_layout_origins[s_layout_root_count] = node->tag;
+    s_layout_origins[s_layout_root_count] = er_node_ref(node);
     s_layout_roots[s_layout_root_count++] = solve_root->tag;
 }
 
@@ -5304,6 +5305,7 @@ ERNode* er_node_create(ERNodeType type)
     memset(node, 0, sizeof(ERNode));
 
     node->tag = tag;
+    er_layout_forget_node(tag); /* the slot's last node left its measurements behind */
     node->serial = s_node_serial;
     s_node_serial = er_node_next_serial(s_node_serial);
     node->parent_tag = ER_INVALID_TAG;
@@ -8596,10 +8598,10 @@ void er_commit(void)
     for (uint8_t root_index = 0; root_index < marked_root_count; root_index++)
     {
         const ERNode* marked = er_get_node(marked_roots[root_index]);
-        const ERNode* above = er_get_node(s_layout_origins[root_index]);
+        const ERNode* above = er_node_deref(s_layout_origins[root_index]);
         while (above && above != marked)
             above = er_get_node(above->parent_tag);
-        marked_origins[root_index] = (marked && above == marked) ? s_layout_origins[root_index] : ER_INVALID_TAG;
+        marked_origins[root_index] = (marked && above == marked) ? s_layout_origins[root_index].tag : ER_INVALID_TAG;
     }
     if (marked_root_count > 0U)
         er_layout_settle_roots(marked_roots, marked_origins, marked_root_count);

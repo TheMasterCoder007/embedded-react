@@ -263,7 +263,29 @@ static int test_random_trees(void)
             {
                 const int node_index = 1 + (int)random_below(RANDOM_NODES - 1);
                 ERNode* node = nodes[node_index];
-                if (one_in(4))
+                if (node->first_child_tag == ER_INVALID_TAG && one_in(10))
+                {
+                    /* A new node in the slot of one just destroyed, which the next commit lays out. */
+                    int parent_index = (int)random_below(RANDOM_NODES);
+                    if (is_text[parent_index] || parent_index == node_index)
+                        continue;
+                    ERNode* old_parent = er_get_node(node->parent_tag);
+                    if (old_parent)
+                        er_tree_remove_child(old_parent, node);
+                    er_node_destroy(node);
+                    node = er_node_create(is_text[node_index] ? ER_NODE_TEXT : ER_NODE_VIEW);
+                    nodes[node_index] = node;
+                    const ERProps props = random_props(is_text[node_index]);
+                    er_node_set_props(node, &props);
+                    er_tree_append_child(nodes[parent_index], node);
+                    /* Sometimes changed again once it is in the tree, so the change is at the new node. */
+                    if (one_in(2))
+                    {
+                        const ERProps later_props = random_props(is_text[node_index]);
+                        er_node_set_props(node, &later_props);
+                    }
+                }
+                else if (one_in(4))
                 {
                     int parent_index = (int)random_below(RANDOM_NODES);
                     if (is_text[parent_index] || is_inside(nodes[parent_index], node))

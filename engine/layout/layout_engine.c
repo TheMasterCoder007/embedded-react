@@ -2119,6 +2119,14 @@ ERNode* er_layout_solve_root(ERNode* node)
     }
 }
 
+void er_layout_forget_node(uint16_t tag)
+{
+    if (tag >= (uint16_t)ERUI_MAX_NODES)
+        return;
+    memset(s_measure_cache[tag], 0, sizeof(s_measure_cache[tag]));
+    s_measure_evicted[tag] = 0U;
+}
+
 void er_layout_settle_roots(uint16_t* roots, const uint16_t* origins, uint8_t count)
 {
     /* Every earlier measurement is read before any is asked for again: asking measures a node's whole
