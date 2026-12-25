@@ -212,6 +212,11 @@ bool er_vector_prepare_slot(int slot, int origin_x, int origin_y);
  * instead of re-flattening and re-stroking the tape. See ERUI_VECTOR_CACHE_NODES; with the cache
  * compiled out (or on a miss) this renders exactly like er_vector_render().
  *
+ * A cached drawing painted at the origin it was recorded at matches the tape render pixel for pixel, under any
+ * clip. Painted at another origin it is the recording moved by whole pixels. A tape render at that origin builds
+ * its geometry again from there, in floats, so it can differ from the moved recording by a pixel's coverage
+ * rounding the other way, or by a curve flattened one step differently: under a pixel of edge, never a shape.
+ *
  * With a transform the geometry is built in layout space and its edges take the matrix, so strokes and
  * gradients turn and scale with the shape, and nothing is captured into a buffer. The cache then keeps
  * layout-space edges and applies the matrix on replay.

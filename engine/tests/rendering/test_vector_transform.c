@@ -303,6 +303,32 @@ static int check_rotate_and_scale(void)
     return EXIT_SUCCESS;
 }
 
+/** @brief A segment too short to see at rest is still drawn once a transform scales it up. */
+static int check_short_segment_scaled(void)
+{
+    er_vector_reset();
+    const ERVectorPaint paint = {0x00000000u,
+                                 STROKE_COLOR,
+                                 1.0f,
+                                 0.0f,
+                                 ER_VECTOR_CAP_SQUARE,
+                                 ER_VECTOR_JOIN_MITER,
+                                 ER_VECTOR_FILL_NONZERO,
+                                 0,
+                                 0};
+    /* A dot with square caps: without its direction there is no cap to draw. */
+    const float dot[] = {ER_VECTOR_OP_SHAPE, 0, ER_VECTOR_OP_MOVE, 8.0f, 8.0f, ER_VECTOR_OP_LINE, 8.0015f, 8.0f};
+    const int slot = er_vector_store(-1, dot, 8, &paint, 1, NULL, 0);
+    if (slot < 0)
+        return fail("short segment: no storage slot");
+    ERVectorTransform scaled = make_transform(8.0f, 0.0f, 0.0f, 8.0f, 0.0f, 0.0f);
+    scaled.box_x1 = scaled.box_y1 = (float)RASTER_SIDE / 8.0f;
+    render(slot, 0, 0, &scaled);
+    if (get_pixel(64, 64) != STROKE_COLOR)
+        return fail("a short segment scaled up by a transform was dropped");
+    return EXIT_SUCCESS;
+}
+
 /** @brief Ink is clipped to the turned box, not to its screen bounds. */
 static int check_box_clip(void)
 {
@@ -594,8 +620,8 @@ int main(void)
     er_set_backend(&backend);
 
     if (check_translate_matches_origin() != EXIT_SUCCESS || check_rotate_and_scale() != EXIT_SUCCESS
-        || check_box_clip() != EXIT_SUCCESS || check_arc_route() != EXIT_SUCCESS
-        || check_cache_replay() != EXIT_SUCCESS)
+        || check_box_clip() != EXIT_SUCCESS || check_arc_route() != EXIT_SUCCESS || check_cache_replay() != EXIT_SUCCESS
+        || check_short_segment_scaled() != EXIT_SUCCESS)
         return EXIT_FAILURE;
 #if ERUI_GRADIENT
     if (check_gradient_follows() != EXIT_SUCCESS)

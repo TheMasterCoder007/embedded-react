@@ -100,7 +100,8 @@
 #define VEC_DISC_SEGMENTS_MIN 8       /**< Below this a small cap reads as a visible polygon. */
 #define VEC_DISC_SEGMENTS_MAX 28      /**< Above this a large cap costs edges without looking rounder. */
 #define VEC_JOIN_ARC_STEP 0.4f        /**< Round-join fan step in radians (~23 deg); one triangle per step. */
-#define VEC_CLOSE_EPSILON 0.05f /**< Under this gap, a CLOSE that misses its start point counts as landing on it. */
+#define VEC_CLOSE_EPSILON 0.05f  /**< Under this gap, a CLOSE that misses its start point counts as landing on it. */
+#define VEC_POINT_EPSILON 0.002f /**< Points this close (px) on each axis are one point. */
 
 /* Coverage at or above which a pixel quantizes to alpha 255 ((uint32)(c * 255 + 0.5f) == 255) — i.e.
  * where a row stops being an AA fringe and becomes solid paint. */
@@ -340,12 +341,15 @@ static void pt_add(float x, float y)
     }
     if (s_subpath_count == 0)
         return;
-    /* Drop exact duplicates (zero-length segments add nothing and bloat the edge list). */
+    /* Drop a point that lands on the last one. Float rounding can put the same point a hair apart, an arc's start
+     * and the MOVE to it for one, and a segment that short has no direction for a join to turn from. The reach
+     * shrinks as a transform scales the node up, like the other tolerances. */
+    const float epsilon = VEC_POINT_EPSILON / s_detail;
     VecSub* subpath = &s_subpaths[s_subpath_count - 1];
     if (subpath->count > 0)
     {
         const int last = subpath->start + subpath->count - 1;
-        if (s_point_x[last] == x && s_point_y[last] == y)
+        if (fabsf(s_point_x[last] - x) <= epsilon && fabsf(s_point_y[last] - y) <= epsilon)
             return;
     }
     s_point_x[s_point_count] = x;
@@ -546,17 +550,22 @@ static void cover_span(float span_start, float span_end, float weight, int clip_
      * turn (int)floorf(...) into a wild index that writes s_cover[] out of bounds. Defense in depth. */
     if (!isfinite(span_start) || !isfinite(span_end))
         return;
-    span_start -= (float)clip_x0;
-    span_end -= (float)clip_x0;
-    if (span_start < 0.0f)
-        span_start = 0.0f;
-    if (span_end > (float)width)
-        span_end = (float)width;
+    if (span_start < (float)clip_x0)
+        span_start = (float)clip_x0;
+    if (span_end > (float)(clip_x0 + width))
+        span_end = (float)(clip_x0 + width);
     if (span_end <= span_start)
         return;
-    /* Both are zero or more here, where the cast is the floor. */
-    int cell_start = (int)span_start;
-    int cell_end = (int)span_end;
+    /* A pixel's share is worked out in screen space, so it is the same wherever the clip starts: a cached
+     * drawing is rasterized under another clip than the one it is drawn under. */
+    int screen_start = (int)span_start;
+    if ((float)screen_start > span_start)
+        screen_start--; /* the cast rounds a negative toward zero */
+    int screen_end = (int)span_end;
+    if ((float)screen_end > span_end)
+        screen_end--;
+    const int cell_start = screen_start - clip_x0;
+    const int cell_end = screen_end - clip_x0;
     int high; /* highest cell index written, for the touched-range tracker */
     if (cell_start == cell_end)
     {
@@ -565,12 +574,12 @@ static void cover_span(float span_start, float span_end, float weight, int clip_
     }
     else
     {
-        s_cover[cell_start] += weight * ((float)(cell_start + 1) - span_start);
+        s_cover[cell_start] += weight * ((float)(screen_start + 1) - span_start);
         for (int cell = cell_start + 1; cell < cell_end; cell++)
             s_cover[cell] += weight;
         if (cell_end < width)
         {
-            s_cover[cell_end] += weight * (span_end - (float)cell_end);
+            s_cover[cell_end] += weight * (span_end - (float)screen_end);
             high = cell_end;
         }
         else
@@ -1857,6 +1866,10 @@ static void add_join(float vertex_x,
             turn -= 2.0f * ER_PI;
         while (turn < -ER_PI)
             turn += 2.0f * ER_PI;
+        /* A path that doubles back turns by half a circle, and rounding can wrap that to either sign. The fan
+         * goes round the tip, the way the outer side was picked. */
+        if (in_x * out_x + in_y * out_y < 0.0f && (side > 0.0f) == (turn > 0.0f))
+            turn += (side > 0.0f) ? -2.0f * ER_PI : 2.0f * ER_PI;
         /* A NaN corner (app geometry) gives a NaN turn, which the int cast would leave undefined. */
         int steps = fabsf(turn) < INFINITY ? (int)ceilf(fabsf(turn) / VEC_JOIN_ARC_STEP) : 1;
         if (steps < 1)
