@@ -92,7 +92,18 @@ static uint16_t s_measure_generation; /**< Current layout pass id; 0 means "no p
 /** @brief Set for a node measured at more widths in its last pass than the cache keeps. */
 static uint8_t s_measure_evicted[ERUI_MAX_NODES];
 /** @brief Most nodes er_layout_settle_roots() looks at in one commit, over all its changes. */
-#define SETTLE_CHAIN_NODES 96
+#define SETTLE_CHAIN_NODES ((ERUI_MAX_NODES) < 96 ? (ERUI_MAX_NODES) : 96)
+
+/** @brief A node between a change and its root, with what it measured before the commit. */
+typedef struct
+{
+    uint16_t tag;
+    uint8_t change; /**< Index into the roots er_layout_settle_roots() was given. */
+    bool comparable;
+    MeasureCacheEntry earlier[MEASURE_CACHE_WAYS];
+} SettleChainNode;
+/** @brief Kept off the stack: measuring recurses while the chain is in use. */
+static SettleChainNode s_settle_chain[SETTLE_CHAIN_NODES];
 
 /**
  * First s_scratch slot measure_content() has claimed. It takes its rows' items from the TOP of the
@@ -2131,14 +2142,7 @@ void er_layout_settle_roots(uint16_t* roots, const uint16_t* origins, uint8_t co
 {
     /* Every earlier measurement is read before any is asked for again: asking measures a node's whole
      * subtree afresh, which may hold the next change's nodes. */
-    typedef struct
-    {
-        uint16_t tag;
-        uint8_t change; /* index into roots */
-        bool comparable;
-        MeasureCacheEntry earlier[MEASURE_CACHE_WAYS];
-    } ChainNode;
-    ChainNode chain[SETTLE_CHAIN_NODES];
+    SettleChainNode* chain = s_settle_chain;
     int chain_count = 0;
     for (uint8_t change = 0; change < count; change++)
     {
@@ -2148,7 +2152,7 @@ void er_layout_settle_roots(uint16_t* roots, const uint16_t* origins, uint8_t co
             continue;
         for (; node && node != root && chain_count < SETTLE_CHAIN_NODES; node = er_get_node(node->parent_tag))
         {
-            ChainNode* link = &chain[chain_count++];
+            SettleChainNode* link = &chain[chain_count++];
             link->tag = node->tag;
             link->change = change;
             /* A node measured at more widths than the cache keeps has one this cannot compare. */
@@ -2164,7 +2168,7 @@ void er_layout_settle_roots(uint16_t* roots, const uint16_t* origins, uint8_t co
     const uint16_t probe_generation = s_measure_generation;
     for (int link_index = 0; link_index < chain_count; link_index++)
     {
-        const ChainNode* link = &chain[link_index];
+        const SettleChainNode* link = &chain[link_index];
         /* Chains are stored origin first: the first node that settles is the lowest. */
         if (link_index > 0 && chain[link_index - 1].change == link->change && chain[link_index - 1].tag == roots[link->change])
         {
