@@ -1372,6 +1372,47 @@ static void test_paging_runs_no_layout(void)
 }
 
 /**
+ * @brief ER_EVENT_MOMENTUM_SCROLL_END callback that eases the content back to the top, the first time only.
+ *
+ * @param[in] node  ScrollView that came to rest.
+ * @param[in] data  Event data carrying the resting offset.
+ * @param[in] user  ScrollRecord to store it in.
+ */
+static void on_scroll_end_return_to_top(ERNode* node, const EREventData* data, void* user)
+{
+    ScrollRecord* record = (ScrollRecord*)user;
+    on_scroll(node, data, user);
+    if (record->count == 1)
+        er_scroll_view_scroll_to(node, 0.0f, 0.0f, true);
+}
+
+/**
+ * @brief A scroll started from the momentum-end handler runs and reports its own rest.
+ */
+static void test_scroll_started_at_momentum_end_runs(void)
+{
+    printf("test_scroll_started_at_momentum_end_runs\n");
+    TestCtx test_context;
+    ERBackend backend;
+    setup_backend(&test_context, &backend);
+
+    ERNode *scroll_view, *first_child, *second_child, *third_child;
+    build_scene(&scroll_view, &first_child, &second_child, &third_child);
+
+    ScrollRecord ended = {0};
+    er_event_set(scroll_view, ER_EVENT_MOMENTUM_SCROLL_END, on_scroll_end_return_to_top, &ended);
+
+    fling_content(20, 30U);
+    run_frames(8000U);
+    ASSERT_EQ(ended.count, 2);
+    ASSERT_FLOAT_NEAR(ended.last_y, 0.0f, 0.01f);
+
+    /* Idle frames after the rest report nothing more. */
+    run_frames(500U);
+    ASSERT_EQ(ended.count, 2);
+}
+
+/**
  * @brief A ScrollView that coasts reports its rest once, when the fling has run out.
  */
 static void test_momentum_end_fires_once(void)
@@ -1510,6 +1551,7 @@ int main(void)
     test_animated_scroll_to();
     test_paging_runs_no_layout();
     test_momentum_end_fires_once();
+    test_scroll_started_at_momentum_end_runs();
 
     if (g_failures == 0)
         printf(PASS " all scroll tests passed\n");

@@ -145,6 +145,10 @@ static ERTouchState s_touches[ER_MAX_TOUCHES];
 /** @brief The eases in progress. */
 static ERScrollSettle s_settles[ER_SCROLL_MAX_SETTLES];
 
+/** @brief A ScrollView may be coasting or owe a momentum-end event. While clear, er_input_tick skips its
+ *         pass over the node pool. */
+static bool s_momentum_watch;
+
 /** @brief Per-finger move coalescing buffer, drained by er_input_flush_moves(). */
 static ERPendingMove s_pending_moves[ER_MAX_TOUCHES];
 
@@ -1013,6 +1017,7 @@ static void scroll_settle_start(ERNode* scroll_view, float target_x, float targe
     scroll_view->scroll_velocity_x = 0.0f;
     scroll_view->scroll_velocity_y = 0.0f;
     scroll_view->scroll_flags |= ER_SCROLL_FLAG_END_PENDING;
+    s_momentum_watch = true;
 
     ERScrollOffset offset;
     er_scroll_view_get_offset(scroll_view, &offset);
@@ -1106,6 +1111,7 @@ static void scroll_view_release(ERNode* scroll_view, const ERTouchState* touch, 
         return;
 
     scroll_view->scroll_flags |= ER_SCROLL_FLAG_END_PENDING;
+    s_momentum_watch = true;
     if (!scroll_view_snaps(scroll_view))
         return;
 
@@ -1423,6 +1429,7 @@ void er_input_reset(void)
         }
     }
     memset(s_settles, 0, sizeof(s_settles));
+    s_momentum_watch = false;
 }
 
 void er_input_forget_node(uint16_t tag)
@@ -1498,6 +1505,11 @@ void er_input_tick(uint32_t delta_ms)
     const float decay_factor = 1.0f - ER_SCROLL_FRICTION * (float)delta_ms;
     const float factor = decay_factor < 0.0f ? 0.0f : decay_factor;
 
+    /* The usual frame: nothing is coasting or waiting to report its stop. */
+    if (!s_momentum_watch)
+        return;
+    s_momentum_watch = false;
+
     for (uint16_t tag = 0U; tag < (uint16_t)ERUI_MAX_NODES; tag++)
     {
         ERNode* scroll_view = er_get_node(tag);
@@ -1534,7 +1546,10 @@ void er_input_tick(uint32_t delta_ms)
             scroll_view = er_node_deref(scroll_view_ref);
             ERScrollOffset offset;
             if (!scroll_view || !er_scroll_view_get_offset(scroll_view, &offset))
+            {
+                s_momentum_watch = s_momentum_watch || scroll_view != NULL;
                 continue;
+            }
 
             /* Content held at an end of its range has nowhere left to coast. */
             if ((scroll_view->scroll_velocity_x < 0.0f && offset.x <= 0.0f)
@@ -1559,6 +1574,14 @@ void er_input_tick(uint32_t delta_ms)
                 handler->callback(scroll_view, &data, handler->user_data);
             }
         }
+
+        /* Still moving, or its stop still unreported: the next tick comes back. The handler is app code
+         * and may have destroyed the node, so it is read again. */
+        scroll_view = er_get_node(tag);
+        if (scroll_view && (scroll_view->type == ER_NODE_SCROLL_VIEW || scroll_view->type == ER_NODE_FLAT_LIST)
+            && (scroll_view->scroll_velocity_x != 0.0f || scroll_view->scroll_velocity_y != 0.0f
+                || (scroll_view->scroll_flags & ER_SCROLL_FLAG_END_PENDING) != 0U))
+            s_momentum_watch = true;
     }
 }
 
@@ -1942,6 +1965,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                     {
                         active->scroll_velocity_x = -touch->velocity_x;
                         active->scroll_velocity_y = -touch->velocity_y;
+                        s_momentum_watch = true;
                     }
 
                     er_scroll_view_set_offset(
@@ -2066,6 +2090,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                         {
                             responder->scroll_velocity_x = -(float)(x - touch->previous_move_x) / (float)elapsed;
                             responder->scroll_velocity_y = -(float)(y - touch->previous_move_y) / (float)elapsed;
+                            s_momentum_watch = true;
                         }
                         scroll_view_release(responder, touch, 0.0f, 0.0f);
                     }
