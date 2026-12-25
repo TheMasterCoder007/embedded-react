@@ -473,6 +473,214 @@ static void test_value_damage(void)
           "track recolour repaints the whole box");
 }
 
+/** @brief Counts the pixels the backend wrote since s_touched was last cleared. */
+static int touched_count(void)
+{
+    int count = 0;
+    for (int index = 0; index < SCREEN * SCREEN; index++)
+        count += s_touched[index] ? 1 : 0;
+    return count;
+}
+
+/** @brief Checks the framebuffer against a forced full repaint of the same scene. */
+static bool matches_full_repaint(void)
+{
+    static uint32_t incremental[SCREEN * SCREEN];
+    memcpy(incremental, s_framebuffer, sizeof(incremental));
+    memset(s_framebuffer, 0, sizeof(s_framebuffer));
+    er_force_full_repaint();
+    er_commit();
+    return memcmp(incremental, s_framebuffer, sizeof(incremental)) == 0;
+}
+
+static uint32_t s_random_state = 0x2545F491U;
+
+/** @brief A repeatable random number in [0, limit). */
+static uint32_t random_below(uint32_t limit)
+{
+    s_random_state = s_random_state * 1664525U + 1013904223U;
+    return (s_random_state >> 8) % limit;
+}
+
+/** @brief An angle change repaints the slivers at the ends, and a band's two ends keep a rect each. */
+static void test_angle_damage(void)
+{
+    const int box_area = 200 * 200;
+    ERRect dirty;
+
+    /* A longer sweep moves the far end and the value's angle; the start stays put. */
+    reset_scene();
+    ERNode* root = make_root(0xFF202020U);
+    ERNode* arc = er_node_create(ER_NODE_ARC);
+    ERProps props = arc_props();
+    props.arc_start_angle = 135.0f;
+    props.arc_sweep_angle = 200.0f;
+    er_node_set_props(arc, &props);
+    er_tree_append_child(root, arc);
+    er_commit();
+    memset(s_touched, 0, sizeof(s_touched));
+    props.arc_sweep_angle = 220.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(touched_count() < box_area / 4, "a sweep change repaints the ends, not the box");
+    CHECK(matches_full_repaint(), "a sweep change matches a full repaint");
+
+    memset(s_touched, 0, sizeof(s_touched));
+    props.arc_start_angle = 150.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(touched_count() < box_area / 4, "a start change repaints the ends, not the box");
+    CHECK(matches_full_repaint(), "a start change matches a full repaint");
+
+    /* Shapes the slivers cannot bound repaint whole. */
+    props.arc_segments = 6;
+    er_node_set_props(arc, &props);
+    er_commit();
+    props.arc_sweep_angle = 240.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(er_get_dirty_rect(&dirty) && dirty.width >= 200 && dirty.height >= 200,
+          "a segmented dial repaints whole on an angle change");
+    CHECK(matches_full_repaint(), "a segmented angle change matches a full repaint");
+    props.arc_segments = 0;
+    props.arc_sweep_angle = 170.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(er_get_dirty_rect(&dirty) && dirty.width >= 200 && dirty.height >= 200,
+          "a sweep crossing a half turn repaints whole");
+    CHECK(matches_full_repaint(), "a sweep crossing a half turn matches a full repaint");
+
+    /* A band whose two ends move in one commit: the ends sit across the ring from each other. */
+    reset_scene();
+    root = make_root(0xFF202020U);
+    arc = er_node_create(ER_NODE_ARC);
+    props = arc_props();
+    props.arc_range = 1;
+    props.arc_value_start = 20.0f;
+    props.arc_value = 70.0f;
+    er_node_set_props(arc, &props);
+    er_tree_append_child(root, arc);
+    er_commit();
+    memset(s_touched, 0, sizeof(s_touched));
+    props.arc_value_start = 25.0f;
+    props.arc_value = 75.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(touched_count() < box_area / 8, "a band's two ends repaint a rect each");
+    CHECK(matches_full_repaint(), "a band with both ends moved matches a full repaint");
+
+    /* A dial that becomes a band shows the band its props ask for, whatever its low end was before. */
+    reset_scene();
+    root = make_root(0xFF202020U);
+    arc = er_node_create(ER_NODE_ARC);
+    props = arc_props();
+    props.arc_range = 1;
+    props.arc_value_start = 60.0f;
+    props.arc_value = 90.0f;
+    er_node_set_props(arc, &props);
+    er_tree_append_child(root, arc);
+    er_commit();
+    props.arc_range = 0;
+    props.arc_value = 30.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    props.arc_range = 1;
+    props.arc_value_start = 10.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(arc->arc_value_start == 10.0f && arc->arc_value == 30.0f, "a new band takes both ends from its props");
+    CHECK(matches_full_repaint(), "a new band matches a full repaint");
+
+    /* The same props again move an end back from where a drag left it, and that is painted. */
+    CHECK(er_arc_apply_value(arc, 50.0f), "high end moved as a drag moves it");
+    er_mark_dirty_upward(arc);
+    er_commit();
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(arc->arc_value == 30.0f, "the same props put the end back");
+    CHECK(matches_full_repaint(), "an end put back by the same props is repainted");
+
+    /* Random updates, each checked against a full repaint: a single-ended dial, then a band.
+     * ER_ARC_RANDOM_COMMITS runs more of them. */
+    static const float sweep_choices[] = {
+        1.0f, 20.0f, 90.0f, 170.0f, 179.0f, 180.0f, 181.0f, 200.0f, 270.0f, 340.0f, 358.0f, 359.5f, 360.0f};
+    const int sweep_choice_count = (int)(sizeof(sweep_choices) / sizeof(sweep_choices[0]));
+    const char* const commits_text = getenv("ER_ARC_RANDOM_COMMITS");
+    const int commit_count = commits_text ? atoi(commits_text) : 3000;
+    int mismatch_count = 0;
+    for (int commit_index = 0; commit_index < commit_count && mismatch_count < 5; commit_index++)
+    {
+        if (commit_index == 0 || commit_index == commit_count / 2)
+        {
+            reset_scene();
+            root = make_root(0xFF202020U);
+            arc = er_node_create(ER_NODE_ARC);
+            props = arc_props();
+            props.arc_start_angle = 135.0f;
+            props.arc_sweep_angle = 270.0f;
+            props.arc_range = (commit_index == 0) ? 0 : 1;
+            props.arc_value_start = 10.0f;
+            er_node_set_props(arc, &props);
+            er_tree_append_child(root, arc);
+            er_commit();
+        }
+        const int update_count = 1 + (int)random_below(2U); /* sometimes two updates before one commit */
+        for (int update_index = 0; update_index < update_count; update_index++)
+        {
+            const uint32_t change = random_below(16U);
+            if (change < 4U)
+                props.arc_start_angle += (float)random_below(400U) * 0.1f - 20.0f;
+            else if (change < 7U)
+                props.arc_sweep_angle += (float)random_below(400U) * 0.1f - 20.0f;
+            else if (change == 7U)
+                props.arc_sweep_angle = sweep_choices[random_below((uint32_t)sweep_choice_count)];
+            else if (change < 11U)
+                props.arc_value = (float)random_below(1001U) * 0.1f;
+            else if (change < 13U)
+            {
+                /* Both ends of a band at once. */
+                props.arc_value_start = (float)random_below(1001U) * 0.1f;
+                props.arc_value = (float)random_below(1001U) * 0.1f;
+            }
+            else if (change == 13U)
+                props.arc_range = (uint8_t)random_below(2U);
+            else if (change == 14U)
+                props.arc_cap = (random_below(2U) != 0U) ? ER_ARC_CAP_ROUND : ER_ARC_CAP_BUTT;
+            else
+                props.arc_width = (int16_t)(2U + random_below(99U)); /* up to a pie */
+            if (props.arc_value_start > props.arc_value)
+            {
+                const float low_value = props.arc_value;
+                props.arc_value = props.arc_value_start;
+                props.arc_value_start = low_value;
+            }
+            if (props.arc_sweep_angle < 0.5f)
+                props.arc_sweep_angle = 0.5f;
+            if (props.arc_sweep_angle > 360.0f)
+                props.arc_sweep_angle = 360.0f;
+            if (props.arc_start_angle < -720.0f || props.arc_start_angle > 720.0f)
+                props.arc_start_angle = 0.0f;
+            er_node_set_props(arc, &props);
+        }
+        er_commit();
+        if (!matches_full_repaint())
+        {
+            mismatch_count++;
+            fprintf(stderr,
+                    "  commit %d: start %.1f sweep %.1f value %.1f..%.1f range %d cap %d width %d\n",
+                    commit_index,
+                    (double)props.arc_start_angle,
+                    (double)props.arc_sweep_angle,
+                    (double)props.arc_value_start,
+                    (double)props.arc_value,
+                    (int)props.arc_range,
+                    (int)props.arc_cap,
+                    (int)props.arc_width);
+        }
+    }
+    CHECK(mismatch_count == 0, "random dial updates match a full repaint");
+}
+
 /** @brief A value change after a shape change in the same commit still repaints the whole dial. */
 static void test_shape_then_value_damage(void)
 {
@@ -1486,7 +1694,7 @@ static void test_range_conic_damage(void)
     er_tree_append_child(root, arc);
     er_commit();
 
-    /* Move ONLY the low end, the way a drag does (the props path would repaint the whole box). */
+    /* Move ONLY the low end, the way a drag does. */
     static uint32_t incremental[SCREEN * SCREEN];
     CHECK(er_arc_apply_value_start(arc, 45.0f), "low end moved");
     er_mark_dirty_upward(arc);
@@ -1775,6 +1983,7 @@ int main(void)
     test_segments();
     test_clear_track();
     test_value_damage();
+    test_angle_damage();
     test_shape_then_value_damage();
     test_grid_damage();
     test_native_animation();

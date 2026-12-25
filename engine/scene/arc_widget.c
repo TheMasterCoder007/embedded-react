@@ -65,6 +65,12 @@
 
 /** @brief Padding on value-change damage (px): the antialiasing fringe plus rounding. */
 #define ARC_DAMAGE_PAD 1.5f
+/** @brief An angle change at or past this many degrees repaints the whole dial. */
+#define ARC_ANGLE_DAMAGE_MAX 90.0f
+/** @brief How far apart, in pixels at the ring's inner edge, the two rays' lines must stay for that. */
+#define ARC_ANGLE_LINES_APART 3.0f
+/** @brief The two ends take a rect each when together those cover under this share of one rect over both. */
+#define ARC_SPLIT_DAMAGE_GAIN 0.7f
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
@@ -119,6 +125,8 @@ static ERNode* knob_child(const ERNode* node)
 /** @brief Unions a node-local rect into the node's pending vector_dirty rect (or starts one). */
 static void union_local_dirty(ERNode* node, int left, int top, int right, int bottom)
 {
+    if (!node->vector_has_dirty)
+        node->arc_has_dirty2 = false; /* a fresh rect: nothing is left of an earlier commit's second one */
     if (node->vector_has_dirty)
     {
         const int old_left = node->vector_dirty_x, old_top = node->vector_dirty_y;
@@ -137,6 +145,67 @@ static void union_local_dirty(ERNode* node, int left, int top, int right, int bo
     node->vector_dirty_width = (int16_t)(right - left);
     node->vector_dirty_height = (int16_t)(bottom - top);
     node->vector_has_dirty = (right > left && bottom > top);
+}
+
+/**
+ * @brief Adds a node-local rect to the node's pending damage, as a second rect when that is much less to paint.
+ *
+ * A band whose two ends move in one commit changes two stretches that can lie across the ring from each
+ * other. One box around both covers most of the dial, so the stretches keep a rect each while their
+ * areas together are well under the box's. A third stretch joins whichever rect grows least.
+ */
+static void add_local_dirty(ERNode* node, int left, int top, int right, int bottom)
+{
+    if (right <= left || bottom <= top)
+        return;
+    if (!node->vector_has_dirty)
+    {
+        union_local_dirty(node, left, top, right, bottom);
+        return;
+    }
+    const int first_left = node->vector_dirty_x, first_top = node->vector_dirty_y;
+    const int first_right = first_left + node->vector_dirty_width, first_bottom = first_top + node->vector_dirty_height;
+    const int joined_left = left < first_left ? left : first_left, joined_top = top < first_top ? top : first_top;
+    const int joined_right = right > first_right ? right : first_right;
+    const int joined_bottom = bottom > first_bottom ? bottom : first_bottom;
+    const float joined_area = (float)(joined_right - joined_left) * (float)(joined_bottom - joined_top);
+    const float first_area = (float)node->vector_dirty_width * (float)node->vector_dirty_height;
+    const float own_area = (float)(right - left) * (float)(bottom - top);
+    if (!node->arc_has_dirty2)
+    {
+        if (first_area + own_area >= ARC_SPLIT_DAMAGE_GAIN * joined_area)
+        {
+            union_local_dirty(node, left, top, right, bottom);
+            return;
+        }
+        node->arc_dirty2_x = (int16_t)left;
+        node->arc_dirty2_y = (int16_t)top;
+        node->arc_dirty2_width = (int16_t)(right - left);
+        node->arc_dirty2_height = (int16_t)(bottom - top);
+        node->arc_has_dirty2 = true;
+        return;
+    }
+    int second_left = node->arc_dirty2_x, second_top = node->arc_dirty2_y;
+    int second_right = second_left + node->arc_dirty2_width, second_bottom = second_top + node->arc_dirty2_height;
+    const float second_area = (float)node->arc_dirty2_width * (float)node->arc_dirty2_height;
+    if (left < second_left)
+        second_left = left;
+    if (top < second_top)
+        second_top = top;
+    if (right > second_right)
+        second_right = right;
+    if (bottom > second_bottom)
+        second_bottom = bottom;
+    const float second_joined_area = (float)(second_right - second_left) * (float)(second_bottom - second_top);
+    if (joined_area - first_area <= second_joined_area - second_area)
+    {
+        union_local_dirty(node, left, top, right, bottom);
+        return;
+    }
+    node->arc_dirty2_x = (int16_t)second_left;
+    node->arc_dirty2_y = (int16_t)second_top;
+    node->arc_dirty2_width = (int16_t)(second_right - second_left);
+    node->arc_dirty2_height = (int16_t)(second_bottom - second_top);
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -479,13 +548,156 @@ static bool arc_set_end(ERNode* node, bool low, float value)
                 bottom = knob_y + knob_radius;
         }
     }
-    union_local_dirty(node, (int)floorf(left), (int)floorf(top), (int)ceilf(right), (int)ceilf(bottom));
+    add_local_dirty(node, (int)floorf(left), (int)floorf(top), (int)ceilf(right), (int)ceilf(bottom));
 
     /* An anchored child is a real node at a new position: re-run layout so it is re-anchored and the
      * subtree prune bounds cover its new spot (its move then damages itself through the usual path). */
     if (node->props.arc.knob == ER_ARC_KNOB_CHILD)
         er_request_layout_pass(node);
     return true;
+}
+
+bool er_arc_damage_angles(ERNode* node, const ERArcProps* before, bool value_unchanged)
+{
+    ERArcProps* const props = &node->props.arc;
+    if (!value_unchanged)
+        return false;
+    /* Only the two angles may differ. */
+    ERArcProps expected;
+    memcpy(&expected, before, sizeof(expected));
+    expected.start_angle = props->start_angle;
+    expected.sweep_angle = props->sweep_angle;
+    if (memcmp(&expected, props, sizeof(expected)) != 0)
+        return false;
+    /* What moves with the angles besides the two ends: segment gaps, a ramp's colours, a band, a knob,
+     * a range's low end. Those repaint whole. */
+    if (props->segments > 1U || props->gradient_type != 0U || props->band_width > 0 || props->range
+        || props->knob != ER_ARC_KNOB_NONE)
+        return false;
+    const int width = (int)node->computed.width, height = (int)node->computed.height;
+    if (width <= 0 || height <= 0)
+        return false;
+
+    ERArcGeom now;
+    er_arc_geom(node, 0, 0, width, height, &now);
+    ERArcProps after;
+    memcpy(&after, props, sizeof(after));
+    memcpy(props, before, sizeof(*props));
+    ERArcGeom was;
+    er_arc_geom(node, 0, 0, width, height, &was);
+    memcpy(props, &after, sizeof(*props));
+
+    /* An unset sweep falls back to the default arc, a full turn has no ends and no caps, and across a
+     * half turn the two rays combine the other way at the centre. */
+    if (!(before->sweep_angle > 0.0f) || !(props->sweep_angle > 0.0f) || was.sweep >= 360.0f || now.sweep >= 360.0f
+        || (was.sweep <= 180.0f) != (now.sweep <= 180.0f))
+        return false;
+    /* Each ray is one half of a line through the centre, and a pixel's coverage combines both lines. Near
+     * no sweep, a half turn or a full turn the two lines all but coincide, so a ray moving there also
+     * changes pixels along the other line, the far side of the dial included. The slivers hold only while the lines
+     * stay a few pixels apart everywhere on the ring, which a pie (no inner edge) never does. */
+    const float ring_inner = now.mid_radius - now.half_extent;
+    /* The track's sweep before and after, then the indicator's, which is drawn only when it has one. */
+    const float sweeps[4] = {was.sweep,
+                             now.sweep,
+                             er_arc_value_angle(&was, node->arc_value) - was.start_angle,
+                             er_arc_value_angle(&now, node->arc_value) - now.start_angle};
+    for (int sweep_index = 0; sweep_index < 4; sweep_index++)
+    {
+        const float sweep = sweeps[sweep_index];
+        if (sweep_index >= 2 && sweep == 0.0f)
+            continue;
+        const float from_half = fabsf(sweep - 180.0f), from_full = 360.0f - sweep;
+        float closest = (from_half < from_full) ? from_half : from_full;
+        if (sweep < closest)
+            closest = sweep; /* a sliver: the lines coincide again */
+        if (!(ring_inner * closest * ER_DEG2RAD >= ARC_ANGLE_LINES_APART))
+            return false;
+    }
+    /* The slivers are bounded as short sweeps; a jump is not worth bounding. */
+    const float was_end = was.start_angle + was.sweep, now_end = now.start_angle + now.sweep;
+    const float was_value = er_arc_value_angle(&was, node->arc_value);
+    const float now_value = er_arc_value_angle(&now, node->arc_value);
+    if (!(fabsf(now.start_angle - was.start_angle) < ARC_ANGLE_DAMAGE_MAX)
+        || !(fabsf(now_end - was_end) < ARC_ANGLE_DAMAGE_MAX) || !(fabsf(now_value - was_value) < ARC_ANGLE_DAMAGE_MAX))
+        return false;
+
+    /* A point of the ring changes only where it is in one sweep and not the other: between the two
+     * starts or between the two ends, whichever way round the circle either is written. The indicator
+     * runs from the start to the value's angle, so it adds the stretch between that angle's two spots. */
+    const float fringe = ARC_DAMAGE_PAD + ((props->cap == ER_ARC_CAP_ROUND) ? now.width * 0.5f : 0.0f);
+    const float inner_radius = now.mid_radius - now.half_extent, outer_radius = now.mid_radius + now.half_extent;
+    const float stretches[3][2] = {{was.start_angle, now.start_angle}, {was_end, now_end}, {was_value, now_value}};
+    int boxes[3][4]; /* left, top, right, bottom of the start's, the end's and the value's stretch */
+    for (int stretch_index = 0; stretch_index < 3; stretch_index++)
+    {
+        float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f;
+        er_arc_sector_bbox(now.center_x,
+                           now.center_y,
+                           inner_radius,
+                           outer_radius,
+                           stretches[stretch_index][0],
+                           stretches[stretch_index][1],
+                           fringe,
+                           &left,
+                           &top,
+                           &right,
+                           &bottom);
+        boxes[stretch_index][0] = (int)floorf(left);
+        boxes[stretch_index][1] = (int)floorf(top);
+        boxes[stretch_index][2] = (int)ceilf(right);
+        boxes[stretch_index][3] = (int)ceilf(bottom);
+    }
+    /* The start and the end can sit far apart round the dial, and one rect over both takes in most of
+     * what lies between. So the end gets a rect of its own when that is clearly the smaller repaint;
+     * the value's stretch goes with whichever of the two it adds less to. Not on top of a sliver an
+     * earlier update in this commit left: that one is simply grown. */
+    int groups[3][4]; /* [0] start + value, end apart; [1] start, end + value; [2] all in one */
+    int group_ends[2][4];
+    for (int group_index = 0; group_index < 3; group_index++)
+    {
+        memcpy(groups[group_index], boxes[0], sizeof(boxes[0]));
+        if (group_index < 2)
+            memcpy(group_ends[group_index], boxes[1], sizeof(boxes[1]));
+        for (int stretch_index = 1; stretch_index < 3; stretch_index++)
+        {
+            const bool with_end = (group_index == 0 && stretch_index == 1) || (group_index == 1);
+            int* const into = (group_index < 2 && with_end) ? group_ends[group_index] : groups[group_index];
+            if (boxes[stretch_index][0] < into[0])
+                into[0] = boxes[stretch_index][0];
+            if (boxes[stretch_index][1] < into[1])
+                into[1] = boxes[stretch_index][1];
+            if (boxes[stretch_index][2] > into[2])
+                into[2] = boxes[stretch_index][2];
+            if (boxes[stretch_index][3] > into[3])
+                into[3] = boxes[stretch_index][3];
+        }
+    }
+    int areas[3];
+    for (int group_index = 0; group_index < 3; group_index++)
+    {
+        areas[group_index] =
+            (groups[group_index][2] - groups[group_index][0]) * (groups[group_index][3] - groups[group_index][1]);
+        if (group_index < 2)
+            areas[group_index] += (group_ends[group_index][2] - group_ends[group_index][0])
+                                  * (group_ends[group_index][3] - group_ends[group_index][1]);
+    }
+    const int split = (areas[0] <= areas[1]) ? 0 : 1;
+    const bool apart =
+        !node->vector_has_dirty && areas[split] > 0 && (float)areas[split] < ARC_SPLIT_DAMAGE_GAIN * (float)areas[2];
+    const int* const first = apart ? groups[split] : groups[2];
+    /* Added to a sliver an earlier update in this commit left; the caller rules out a whole repaint. */
+    union_local_dirty(node, first[0], first[1], first[2], first[3]);
+    if (apart && node->vector_has_dirty)
+    {
+        const int* const second = group_ends[split];
+        node->arc_dirty2_x = (int16_t)second[0];
+        node->arc_dirty2_y = (int16_t)second[1];
+        node->arc_dirty2_width = (int16_t)(second[2] - second[0]);
+        node->arc_dirty2_height = (int16_t)(second[3] - second[1]);
+        node->arc_has_dirty2 = (second[2] > second[0] && second[3] > second[1]);
+    }
+    return node->vector_has_dirty;
 }
 
 /**

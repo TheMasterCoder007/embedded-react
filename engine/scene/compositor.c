@@ -3986,6 +3986,15 @@ static void render_tree(ERNode* node, bool parent_dirty, bool occluded, int tran
             expand_for_shadow(node, &damage_x, &damage_y, &damage_width, &damage_height);
 #endif
             union_dirty_rect(damage_x, damage_y, damage_width, damage_height);
+            if (node->type == ER_NODE_ARC && node->vector_has_dirty && node->arc_has_dirty2)
+            {
+                int dirty_offset_x, dirty_offset_y;
+                vec_dirty_offset(node, &dirty_offset_x, &dirty_offset_y);
+                union_dirty_rect(box_x + dirty_offset_x + (int)node->arc_dirty2_x,
+                                 box_y + dirty_offset_y + (int)node->arc_dirty2_y,
+                                 (int)node->arc_dirty2_width,
+                                 (int)node->arc_dirty2_height);
+            }
         }
         /* NOT cleared here: er_commit's post-pass clears source_dirty for painted nodes. The
          * painted_seq gate above keeps this block first-visit-only (band strips revisit nodes). */
@@ -6014,12 +6023,21 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
                 arc_props->gradient_stops[stop_index] = props->gradient_stops[stop_index];
             strncpy(arc_props->image_name, props->image_name, ER_IMAGE_NAME_MAX);
             arc_props->image_name[ER_IMAGE_NAME_MAX] = '\0';
+            /* A band's low end is a value: its move is damaged where it is applied below, like the high end's. */
+            before.value_start = arc_props->value_start;
             const bool shape_changed = (memcmp(&before, arc_props, sizeof(before)) != 0);
             /* A child knob sits where the arc's shape puts it. */
             if (shape_changed && (before.knob == ER_ARC_KNOB_CHILD || arc_props->knob == ER_ARC_KNOB_CHILD))
                 mark_layout_from(node);
             /* A native drag owns the value while the finger is down: a React re-render mid-drag (e.g. the
              * readout updating from onChange) must not snap the knob back to the value it rendered with. */
+            const float value_before = node->arc_value, value_start_before = node->arc_value_start;
+            /* An earlier update in this commit (or the node's first paint) already asked for the whole box. */
+            const bool whole_pending = (node->dirty || node->source_dirty) && !node->vector_has_dirty;
+            /* The low end is not kept up while the dial is single-ended. A band starts from the value,
+             * so neither end is held back by where the low end was last left. */
+            if (arc_props->range && !before.range)
+                node->arc_value_start = node->arc_value;
             if (node->arc_drag_finger < 0)
             {
                 /* Order matters in RANGE mode: each end clamps against the other, so widening the band
@@ -6039,10 +6057,17 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             }
             if (shape_changed)
             {
-                /* Anything but the value changed → every pixel may differ: repaint the whole box. */
-                node->vector_has_dirty = false;
+                /* Anything but the value changed → every pixel may differ: repaint the whole box, unless
+                 * only the angles moved, which changes the dial next to its ends alone. */
+                const bool value_unchanged =
+                    (node->arc_value == value_before && node->arc_value_start == value_start_before);
+                if (whole_pending || !er_arc_damage_angles(node, &before, value_unchanged))
+                    node->vector_has_dirty = false;
                 er_arc_refresh_overhang(node);
             }
+            /* The same props can still move an end (back from where a drag left it): that is a repaint too. */
+            if (!props_changed && (node->arc_value != value_before || node->arc_value_start != value_start_before))
+                er_mark_dirty_upward(node);
             break;
         }
         case ER_NODE_VECTOR:
@@ -9260,6 +9285,16 @@ void er_commit(void)
                            render_top,
                            render_right,
                            render_bottom);
+                if (node->type == ER_NODE_ARC && node->arc_has_dirty2)
+                    add_damage(&damage,
+                               box_x + dirty_offset_x + (int)node->arc_dirty2_x,
+                               box_y + dirty_offset_y + (int)node->arc_dirty2_y,
+                               (int)node->arc_dirty2_width,
+                               (int)node->arc_dirty2_height,
+                               render_left,
+                               render_top,
+                               render_right,
+                               render_bottom);
                 /* With none of its box in view the change is settled, as a whole-box change is below:
                  * an arc animating on a page beside the one on screen is the usual case. */
                 int shown_x = rect_x, shown_y = rect_y, shown_width = rect_width, shown_height = rect_height;
