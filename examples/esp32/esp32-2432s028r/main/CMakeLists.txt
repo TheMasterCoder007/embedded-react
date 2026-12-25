@@ -25,3 +25,7 @@ er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_CRASH_TEST)
 
 # The Flow B arena and font table: the defaults are in main.c.
 er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_ARENA_BYTES ER_BOARD_FONT_COUNT)
+
+# A log line for each drawn frame saying where its time went (../../common/frame_log.h):
+# `idf.py -DER_BOARD_FRAME_LOG=1`, or `-DER_BOARD_FRAME_LOG_BLITS=1` to time the backend's draw calls too.
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_FRAME_LOG=0 ER_BOARD_FRAME_LOG_BLITS=0)

@@ -99,6 +99,14 @@
 #define ERUI_PERF_STATS ERUI_PERF_OVERLAY
 #endif
 
+/*
+ * Times every backend draw call for raster_us[ER_PERF_RASTER_BLIT]: two clock reads a call, which adds up on
+ * a frame of many small blits. 0 leaves that time in ER_PERF_RASTER_RENDER and still counts blit_pixels.
+ */
+#ifndef ERUI_PERF_BLIT_TIME
+#define ERUI_PERF_BLIT_TIME ERUI_PERF_STATS
+#endif
+
 /**
  * @brief er_perf_js_begin/end that vanish when the instrumentation is compiled out.
  *

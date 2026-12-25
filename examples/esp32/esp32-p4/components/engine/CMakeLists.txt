@@ -50,9 +50,16 @@ idf_component_register(
 
 # Feature flags, the MCU_PSRAM profile (engine/include/er_pools.h) and the pools this board's 1024x600 panel
 # sizes past it — PUBLIC so dependents (bridge, main) agree on struct layout.
-if (NOT DEFINED ER_BOARD_PERF_DETAIL)
-    set(ER_BOARD_PERF_DETAIL 0)
-endif ()
+# The frame timing log (../../../common/frame_log.h) needs the engine's frame instrumentation, and its blits
+# flag the timing of every draw call.
+set(board_perf_stats 0)
+set(board_perf_blit_time 0)
+if(ER_BOARD_PERF_DETAIL OR ER_BOARD_FRAME_LOG OR ER_BOARD_FRAME_LOG_BLITS)
+    set(board_perf_stats 1)
+endif()
+if(ER_BOARD_PERF_DETAIL OR ER_BOARD_FRAME_LOG_BLITS)
+    set(board_perf_blit_time 1)
+endif()
 include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
 er_engine_flags(${COMPONENT_LIB}
         ERUI_SHADOWS=1
@@ -91,7 +98,8 @@ er_engine_flags(${COMPONENT_LIB}
         # Performance overlay (FPS/CPU/memory, bottom-right)
         ERUI_PERF_OVERLAY=0
         # Engine frame instrumentation (perf_stats.c + the compositor's layout/raster marks)
-        ERUI_PERF_STATS=${ER_BOARD_PERF_DETAIL}
+        ERUI_PERF_STATS=${board_perf_stats}
+        ERUI_PERF_BLIT_TIME=${board_perf_blit_time}
 )
 
 # The engine is platform-neutral C99 developed against desktop GCC; the xtensa GCC 14 toolchain is

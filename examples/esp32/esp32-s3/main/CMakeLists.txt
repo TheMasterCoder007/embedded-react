@@ -65,6 +65,10 @@ include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
 # engine's ERUI_PERF_STATS instrumentation off the same switch.
 er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_PERF_DETAIL=0)
 
+# A log line for each drawn frame saying where its time went (../../common/frame_log.h):
+# `idf.py -DER_BOARD_FRAME_LOG=1`, or `-DER_BOARD_FRAME_LOG_BLITS=1` to time the backend's draw calls too.
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_FRAME_LOG=0 ER_BOARD_FRAME_LOG_BLITS=0)
+
 # Pass the hot-reload switch through to the C (main.c gates the receiver start + persist install on it).
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${ER_BOARD_HOTRELOAD}>)
 

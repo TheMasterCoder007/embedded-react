@@ -34,6 +34,7 @@
 #include "erb_runtime.h"
 #include "esp32_spi_lcd_backend.h"
 #include "fault_record.h"
+#include "frame_log.h"
 #include "native_modules.h"
 
 #if ER_BOARD_HOTRELOAD
@@ -308,6 +309,7 @@ static void run_app(void)
     show_reset_fault(touch);
     native_modules_init();
     load_package(touch);
+    frame_log_init();
 
     /* The software keyboard is compiled in via ERUI_ONSCREEN_KEYBOARD=1 (components/engine/CMakeLists.txt)
      * and auto-shows whenever a TextInput is focused — no runtime call needed. Customise its layout/colours
@@ -324,6 +326,7 @@ static void run_app(void)
     while (true)
     {
         const int64_t frame_start_us = esp_timer_get_time();
+        frame_log_begin();
 
         if (touch)
         {
@@ -353,14 +356,19 @@ static void run_app(void)
         }
 
         er_commit();
+        frame_log_present_begin();
         er_esp32_spi_lcd_present();
+        frame_log_present_end();
 
         const uint32_t now = now_ms();
         const uint32_t delta_ms = now - previous_ms;
+        frame_log_tick_begin();
         er_tick(delta_ms);
         erb_tick(delta_ms); /* advance the app's timers (setInterval/setTimeout); no-op if the app has none */
+        frame_log_tick_end();
         previous_ms = now;
         native_modules_frame(now);
+        frame_log_end();
 
 #ifdef ER_BOARD_CRASH_TEST
         crash_test(now - boot_ms);

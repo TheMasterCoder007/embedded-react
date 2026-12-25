@@ -61,6 +61,16 @@ idf_component_register(
 
 # Feature flags, the MCU profile and the pools this board sizes past it. PUBLIC so dependents (main) agree on
 # struct layout (er_scene.h)
+# The frame timing log (../../../common/frame_log.h) needs the engine's frame instrumentation, and its blits
+# flag the timing of every draw call.
+set(board_perf_stats 0)
+set(board_perf_blit_time 0)
+if(ER_BOARD_FRAME_LOG OR ER_BOARD_FRAME_LOG_BLITS)
+    set(board_perf_stats 1)
+endif()
+if(ER_BOARD_FRAME_LOG_BLITS)
+    set(board_perf_blit_time 1)
+endif()
 include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
 er_engine_flags(${COMPONENT_LIB}
     ERUI_SHADOWS=0
@@ -96,6 +106,9 @@ er_engine_flags(${COMPONENT_LIB}
 
     # Perf overlay off (saves code/RAM); the host doesn't gather metrics either.
     ERUI_PERF_OVERLAY=0
+    # Engine frame instrumentation, on with the frame timing log.
+    ERUI_PERF_STATS=${board_perf_stats}
+    ERUI_PERF_BLIT_TIME=${board_perf_blit_time}
 )
 
 # Engine is platform-neutral C99 vs stricter xtensa GCC + IDF -Werror — keep its diagnostics warnings.
