@@ -86,6 +86,9 @@ static ERNode* s_rows[ROWS_MAX];
 static int s_row_count;
 static bool s_horizontal;
 static bool s_scroller_bordered;
+static uint32_t s_scroller_color;
+static int s_scroller_padding;
+static ERRect s_frame_box;
 static ERRect s_scroller_box;
 static ERRect s_floater_box;
 static ERRect s_reserved;
@@ -326,20 +329,43 @@ static void remove_row(int row_index)
     s_row_count--;
 }
 
-static void set_scroller(void)
+/** @brief Applies the scroller's box, padding and look; a new look only when asked. */
+static void set_scroller(bool restyle)
 {
-    ERProps props = props_absolute(&s_scroller_box, 0U);
+    if (restyle)
+    {
+        /* Mostly see-through or opaque, as lists are; sometimes a tint over what is behind. */
+        const uint32_t fill_kind = random_below(10U);
+        s_scroller_color = fill_kind < 4U ? 0U : random_color(fill_kind < 6U ? 100U : 0U);
+    }
+    ERProps props = props_absolute(&s_scroller_box, s_scroller_color);
     props.overflow = ER_OVERFLOW_SCROLL;
     props.flex_direction = s_horizontal ? ER_FLEX_ROW : ER_FLEX_COLUMN;
-    /* Mostly see-through or opaque, as lists are; sometimes a tint over what is behind. */
-    const uint32_t fill_kind = random_below(10U);
-    props.background_color = fill_kind < 4U ? 0U : random_color(fill_kind < 6U ? 100U : 0U);
+    if (s_scroller_padding > 0)
+        props.padding = s_scroller_padding;
     if (s_scroller_bordered)
     {
         props.border_width = 1;
-        props.border_color = random_color(0U);
+        props.border_color = 0xFF808080U;
     }
     er_node_set_props(s_scroller, &props);
+}
+
+/** @brief Gives the card around the list a random look: see-through, tinted or opaque, clipping, bordered, round. */
+static void set_frame(void)
+{
+    const uint32_t fill_kind = random_below(10U);
+    ERProps props = props_absolute(&s_frame_box, fill_kind < 3U ? 0U : random_color(fill_kind < 5U ? 100U : 0U));
+    if (random_chance(30U))
+        props.overflow = ER_OVERFLOW_HIDDEN;
+    if (random_chance(25U))
+    {
+        props.border_width = (int16_t)random_between(1, 3);
+        props.border_color = random_color(0U);
+    }
+    if (random_chance(25U))
+        props.border_radius = (int16_t)random_between(2, 8);
+    er_node_set_props(s_frame, &props);
 }
 
 static void set_floater(void)
@@ -373,24 +399,12 @@ static void build_scene(void)
     s_frame = s_root;
     if (random_chance(50U))
     {
-        /* A card around the list: see-through, tinted or opaque, sometimes clipping, bordered or round. */
         s_frame = er_node_create(ER_NODE_VIEW);
-        const ERRect frame_box = random_box(PANEL_WIDTH, PANEL_HEIGHT, 60, PANEL_WIDTH, 50, PANEL_HEIGHT);
-        const uint32_t fill_kind = random_below(10U);
-        props = props_absolute(&frame_box, fill_kind < 3U ? 0U : random_color(fill_kind < 5U ? 100U : 0U));
-        if (random_chance(30U))
-            props.overflow = ER_OVERFLOW_HIDDEN;
-        if (random_chance(25U))
-        {
-            props.border_width = (int16_t)random_between(1, 3);
-            props.border_color = random_color(0U);
-        }
-        if (random_chance(25U))
-            props.border_radius = (int16_t)random_between(2, 8);
-        er_node_set_props(s_frame, &props);
+        s_frame_box = random_box(PANEL_WIDTH, PANEL_HEIGHT, 60, PANEL_WIDTH, 50, PANEL_HEIGHT);
+        set_frame();
         er_tree_append_child(s_root, s_frame);
-        parent_width = frame_box.width;
-        parent_height = frame_box.height;
+        parent_width = s_frame_box.width;
+        parent_height = s_frame_box.height;
     }
 
     if (random_chance(20U))
@@ -405,6 +419,7 @@ static void build_scene(void)
 
     s_horizontal = random_chance(30U);
     s_scroller_bordered = random_chance(8U);
+    s_scroller_padding = 0;
     s_scroller = er_node_create(ER_NODE_SCROLL_VIEW);
     s_scroller_box = random_box(parent_width, parent_height, 30, parent_width, 24, parent_height);
     /* Sometimes it hangs past its parent, which then clips it or does not. */
@@ -412,7 +427,7 @@ static void build_scene(void)
         s_scroller_box.x += random_between(-8, 8);
     if (random_chance(15U))
         s_scroller_box.y += random_between(-8, 8);
-    set_scroller();
+    set_scroller(true);
     er_tree_append_child(s_frame, s_scroller);
     s_row_count = 0;
     const int row_count = random_between(4, 10);
@@ -470,7 +485,7 @@ static void apply_changes(void)
     }
     if (!random_chance(35U))
         return;
-    switch (random_below(9U))
+    switch (random_below(13U))
     {
         case 0U:
         case 1U:
@@ -502,7 +517,7 @@ static void apply_changes(void)
             break;
         case 6U:
             s_scroller_bordered = !s_scroller_bordered;
-            set_scroller();
+            set_scroller(random_chance(50U));
             break;
         case 7U:
             /* The list itself moves or changes size. */
@@ -510,8 +525,36 @@ static void apply_changes(void)
             s_scroller_box.height += random_between(-4, 4);
             if (s_scroller_box.height < 12)
                 s_scroller_box.height = 12;
-            set_scroller();
+            set_scroller(false);
             break;
+        case 8U:
+            /* The card around the list changes its look and nothing else. */
+            if (s_frame != s_root)
+                set_frame();
+            break;
+        case 9U:
+            /* The card moves or changes size, and the list with it. */
+            if (s_frame != s_root)
+            {
+                s_frame_box.x += random_between(-3, 3);
+                s_frame_box.height += random_between(-4, 4);
+                set_frame();
+            }
+            break;
+        case 10U:
+            /* The list's padding alone: its rows move, its own look does not change. */
+            s_scroller_padding = random_between(0, 4);
+            set_scroller(false);
+            break;
+        case 11U:
+        {
+            ERProps props = props_default();
+            props.width = PANEL_WIDTH;
+            props.height = PANEL_HEIGHT;
+            props.background_color = random_color(0U);
+            er_node_set_props(s_root, &props);
+            break;
+        }
         default:
             er_force_full_repaint();
             break;
