@@ -79,6 +79,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Dials and `<Svg>` arcs draw faster, with the same pixels. The ESP32-S3 example sets `ERUI_ARC_SPAN_CACHE=16`.
 - A cached `<Svg>` repaints and moves faster, most of all one with a top-to-bottom gradient, with the same pixels.
 - A static `<Svg>` is cached while the screen is idle, so a page slides in without building its drawings on the way.
+- The `esp32-lcd` backend takes no lock per blit, which saves about 0.9 µs a blit on the ESP32-S3.
 - A `Dial` whose angles change, or whose band moves at both ends, repaints only the ends that moved.
   The ESP32-S3 example sets `ERUI_MAX_VECTOR_ROW=1536` and `ERUI_VECTOR_CACHE_NODES=12`.
 
