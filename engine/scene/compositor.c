@@ -2400,7 +2400,7 @@ void er_mark_dirty_upward_opacity(ERNode* node)
     }
 #endif
     if (node)
-        node->opacity_changed = true;
+        node->subtree_restyled = true;
     er_mark_dirty_upward_visual(node);
 }
 
@@ -5815,6 +5815,9 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     spec->top_percent = props->top_percent;
     spec->right_percent = props->right_percent;
     spec->bottom_percent = props->bottom_percent;
+    /* A new stacking order redraws the descendants against the siblings, wherever they paint. */
+    if (node->z_index != props->z_index)
+        node->subtree_restyled = true;
     node->z_index = props->z_index;
     node->pointer_events = props->pointer_events;
     node->hit_slop_left = props->hit_slop_left;
@@ -5877,7 +5880,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.view.border_bottom_color = props->border_bottom_color;
             node->props.view.border_style = props->border_style;
             if (node->props.view.opacity != props->opacity)
-                node->opacity_changed = true;
+                node->subtree_restyled = true;
             node->props.view.opacity = props->opacity;
             copy_view_shadow_and_gradient(node, props);
             break;
@@ -6094,7 +6097,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.view.border_width = props->border_width;
             node->props.view.border_radius = props->border_radius;
             if (node->props.view.opacity != props->opacity)
-                node->opacity_changed = true;
+                node->subtree_restyled = true;
             node->props.view.opacity = props->opacity;
             node->modal_visible = props->modal_visible;
             node->modal_backdrop_color = props->backdrop_color;
@@ -8907,14 +8910,14 @@ void er_commit(void)
                                        render_right,
                                        render_bottom);
             }
-            if (node->opacity_changed && node->source_dirty && !node_clips_children(node)
+            if (node->subtree_restyled && node->source_dirty && !node_clips_children(node)
                 && !capturing_transform_ancestor(node))
             {
                 /* The node's own box is damaged below like any visual change. Its descendants are drawn
-                 * at the new alpha too, and the ones that paint outside the box did not change or move,
-                 * so nothing else damages them: add the subtree bounds, and where its transformed
-                 * descendants really paint. A node that cannot be measured is rotated or scaled, and its
-                 * own footprint below covers what it captures. */
+                 * at the new alpha or stacking order too, and the ones that paint outside the box did not change or
+                 * move, so nothing else damages them: add the subtree bounds, and where its transformed descendants
+                 * really paint. A node that cannot be measured is rotated or scaled, and its own footprint below covers
+                 * what it captures. */
                 int bounds_x, bounds_y, bounds_width, bounds_height;
                 if (node_subtree_screen_rect(node, &bounds_x, &bounds_y, &bounds_width, &bounds_height))
                 {
@@ -9880,7 +9883,7 @@ void er_commit(void)
         }
 
         pool_node->overflow_toggled = false;
-        pool_node->opacity_changed = false;
+        pool_node->subtree_restyled = false;
         pool_node->ancestor_changed = false;
         const uint8_t settled = s_node_flagged[tag];
         if (pool_node->painted_sequence == s_commit_sequence || pool_node->subtree_hidden)

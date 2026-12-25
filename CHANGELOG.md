@@ -86,6 +86,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `er_font_load()` refuses a damaged font instead of reading past it when text is drawn.
 - A view given a `transform` in a re-render draws its children where they land.
 - A `Dial` that moves and changes value in the same update reports its whole box as repainted.
+- A view given a new `zIndex` redraws its children that paint outside its box.
 - A `Dial` whose look and value change in the same update repaints fully.
 - A `Dial` with a very thin indicator or segment gap no longer leaves a faint line on the opposite side of the ring.
 - A `Dial` with `trackColor="transparent"` draws no track. In C, `arc_track_color` with no alpha means none, and

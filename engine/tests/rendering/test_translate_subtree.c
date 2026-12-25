@@ -455,6 +455,65 @@ static int check_fade_with_child_in_view(void)
     return EXIT_SUCCESS;
 }
 
+/* A container out of view is raised above its sibling while a child that reaches past it is in view:
+ * the child is drawn over the sibling. */
+static int check_raise_with_child_in_view(void)
+{
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = SCREEN;
+    root_props.height = SCREEN;
+    root_props.background_color = 0xFFFFFFFFU;
+    er_node_set_props(root, &root_props);
+
+    ERNode* parent = er_node_create(ER_NODE_VIEW);
+    ERProps parent_props = props_default();
+    parent_props.position = ER_POSITION_ABSOLUTE;
+    parent_props.left = -300;
+    parent_props.top = 0;
+    parent_props.width = 60;
+    parent_props.height = 60;
+    er_node_set_props(parent, &parent_props);
+
+    ERNode* child = er_node_create(ER_NODE_VIEW);
+    ERProps child_props = props_default();
+    child_props.position = ER_POSITION_ABSOLUTE;
+    child_props.left = 320;
+    child_props.top = 20;
+    child_props.width = 80;
+    child_props.height = 80;
+    child_props.background_color = 0xFF000000U | GREEN;
+    er_node_set_props(child, &child_props);
+
+    ERNode* sibling = er_node_create(ER_NODE_VIEW);
+    ERProps sibling_props = props_default();
+    sibling_props.position = ER_POSITION_ABSOLUTE;
+    sibling_props.left = 20;
+    sibling_props.top = 20;
+    sibling_props.width = 80;
+    sibling_props.height = 80;
+    sibling_props.background_color = 0xFF000000U | BLUE;
+    er_node_set_props(sibling, &sibling_props);
+
+    er_tree_append_child(parent, child);
+    er_tree_append_child(root, parent);
+    er_tree_append_child(root, sibling);
+    er_tree_set_root(root);
+    settle();
+    if (px_at(40, 40) != BLUE)
+        return fail("the sibling is not on top before the raise", 0);
+
+    parent_props.z_index = 1;
+    er_node_set_props(parent, &parent_props);
+    er_commit();
+
+    if (px_at(40, 40) != GREEN)
+        return fail("the child in view was not drawn over the sibling", 0);
+    if (!matches_full_repaint())
+        return fail("the raise differs from a full repaint", 0);
+    return EXIT_SUCCESS;
+}
+
 #if ERUI_TRANSFORMS_FULL
 /* A rotated box is carried out of view by its parent and back to where it was: it is drawn again. */
 static int check_rotated_child_carried_out_and_back(void)
@@ -533,6 +592,7 @@ int main(void)
         check_inner_move_under_translate,
         check_translate_brings_child_into_view,
         check_fade_with_child_in_view,
+        check_raise_with_child_in_view,
 #if ERUI_TRANSFORMS_FULL
         check_rotated_child_carried_out_and_back,
 #endif

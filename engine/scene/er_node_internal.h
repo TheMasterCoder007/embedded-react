@@ -520,9 +520,10 @@ struct ERNode
      * measures every node by its own rect — cannot otherwise see, so the pre-pass damages the
      * post-layout subtree bounds as well (the pre-change ones were banked when the prop was set). */
     bool overflow_toggled;
-    /* Set for the one commit that follows a change of this node's opacity. The whole subtree is drawn at
-     * the new alpha, so the damage pre-pass adds what the descendants paint outside this box. */
-    bool opacity_changed;
+    /* Set for the one commit that follows a change of this node's opacity or z-index. The whole subtree
+     * is drawn at the new alpha or stacking order, so the damage pre-pass adds what the descendants
+     * paint outside this box. */
+    bool subtree_restyled;
     /* An ancestor changed since the last commit, so this node may have moved with it. Set by the damage
      * pre-pass, cleared by the flag sweep. */
     bool ancestor_changed;
