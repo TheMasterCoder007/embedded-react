@@ -48,12 +48,13 @@
  * framebuffers — no canonical framebuffer and no present copy. The engine's multi-buffer damage
  * replay (er_set_display_buffer_count / er_display_present) brings each buffer up to date: the
  * backend's buffer_sync copies what it missed from the buffer flipped last (ER_BACKEND_BUFFER_SYNC), so
- * the engine draws only each commit's own changes. Present is then just a cache writeback of the
- * dirty window plus a buffer flip; with three framebuffers (num_fbs=3) there is always a swapped-out
- * buffer ready to draw into, so the flip never blocks. The canonical-framebuffer path below remains
- * for rotated configs, ARGB8888 canonical builds, RGB888 panels, and single-framebuffer panels. With 2-3 panel
- * framebuffers it page flips too: present waits for the last flip, copies what the back framebuffer
- * missed from the one flipped last, then turns the frame's changes into it.
+ * the engine draws only each commit's own changes. A scroll is a copy too (ER_BACKEND_BUFFER_SCROLL):
+ * buffer_scroll moves the last frame's pixels, and the engine draws the strip the move exposed.
+ * Present is then just a cache writeback of the dirty window plus a buffer flip; with three framebuffers (num_fbs=3)
+ * there is always a swapped-out buffer ready to draw into, so the flip never blocks. The canonical-framebuffer path
+ * below remains for rotated configs, ARGB8888 canonical builds, RGB888 panels, and single-framebuffer panels. With 2-3
+ * panel framebuffers it page flips too: present waits for the last flip, copies what the back framebuffer missed from
+ * the one flipped last, then turns the frame's changes into it.
  *
  * ROTATION is the engine's (er_set_display_rotation): the canonical framebuffer has the logical shape,
  * and present turns each region into the panel framebuffer with er_rotate_copy().
@@ -132,6 +133,14 @@
  */
 #ifndef ER_BACKEND_BUFFER_SYNC
 #define ER_BACKEND_BUFFER_SYNC 1
+#endif
+
+/**
+ * @brief 1 = in direct mode, a scroll moves the pixels already drawn (buffer_scroll) and the engine draws
+ *         only what the move exposed. 0 = the engine redraws the scrolled area. Needs ER_BACKEND_BUFFER_SYNC.
+ */
+#ifndef ER_BACKEND_BUFFER_SCROLL
+#define ER_BACKEND_BUFFER_SCROLL 1
 #endif
 
 /** @brief 1 = use the ESP32-S3 PIE 128-bit SIMD blend routines (8 px/iteration) for the hot
@@ -530,6 +539,63 @@ static void buffer_sync_cb(const ERRect* rects, int count, void* ctx)
         const ERRect copied = {x, y, width, height};
         union_rect(&s_lcd.synced, &copied);
     }
+}
+
+/**
+ * @brief Direct mode: fills an area of the back framebuffer with the last flipped frame moved by (dx, dy).
+ *
+ * A scroll, drawn as a copy. Only the pixels whose source lies in the area are written; the engine draws
+ * the strip the move exposes. Unlike buffer_sync this changes what is on screen, so it counts as
+ * painting: the area joins the dirty box, and what landed on the overlay is stamped back.
+ */
+static void buffer_scroll_cb(const ERRect* area, int dx, int dy, void* ctx)
+{
+    (void)ctx;
+    int x = area->x;
+    int y = area->y;
+    int width = area->width;
+    int height = area->height;
+    if (!clip_rect(&x, &y, &width, &height))
+    {
+        return;
+    }
+    /* Destination rows and columns whose source, at (column - dx, row - dy), is inside the area. */
+    const int first_column = dx > 0 ? x + dx : x;
+    const int end_column = dx > 0 ? x + width : x + width + dx;
+    const int first_row = dy > 0 ? y + dy : y;
+    const int end_row = dy > 0 ? y + height : y + height + dy;
+    if (end_column <= first_column || end_row <= first_row)
+    {
+        return;
+    }
+    const int previous = (s_lcd.back + s_lcd.panel_framebuffer_count - 1) % s_lcd.panel_framebuffer_count;
+    const uint8_t* source_buffer = s_lcd.panel_framebuffers[previous];
+    uint8_t* destination_buffer = s_lcd.panel_framebuffers[s_lcd.back];
+    const size_t pixel_bytes = (size_t)s_lcd.panel_bytes_per_pixel;
+    const size_t row_bytes = (size_t)(end_column - first_column) * pixel_bytes;
+    flip_gate(); /* the back buffer may still be on screen */
+    if (source_buffer != destination_buffer)
+    {
+        for (int row = first_row; row < end_row; row++)
+        {
+            memcpy(destination_buffer + ((size_t)row * s_lcd.width + first_column) * pixel_bytes,
+                   source_buffer + ((size_t)(row - dy) * s_lcd.width + (first_column - dx)) * pixel_bytes,
+                   row_bytes);
+        }
+    }
+    else
+    {
+        /* One framebuffer: the rows are read from the buffer being written. A move down starts at the
+         * bottom row, so no row is read after it was written, and memmove covers a move within a row. */
+        for (int step = 0; step < end_row - first_row; step++)
+        {
+            const int row = dy > 0 ? end_row - 1 - step : first_row + step;
+            memmove(destination_buffer + ((size_t)row * s_lcd.width + first_column) * pixel_bytes,
+                    source_buffer + ((size_t)(row - dy) * s_lcd.width + (first_column - dx)) * pixel_bytes,
+                    row_bytes);
+        }
+    }
+    mark_dirty(first_column, first_row, end_column - first_column, end_row - first_row);
 }
 
 /** @brief Stamps part of the overlay snapshot back over the framebuffer. */
@@ -2037,6 +2103,8 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
     backend.wait = NULL;
     backend.frame_ready = NULL; /* engine doesn't auto-present; the host calls er_esp32_lcd_present() */
     backend.buffer_sync = (s_lcd.direct && ER_BACKEND_BUFFER_SYNC) ? buffer_sync_cb : NULL;
+    backend.buffer_scroll =
+        (s_lcd.direct && ER_BACKEND_BUFFER_SYNC && ER_BACKEND_BUFFER_SCROLL) ? buffer_scroll_cb : NULL;
     s_lcd.synced = (ERRect){0, 0, 0, 0};
     backend.context = NULL;
     er_set_backend(&backend);

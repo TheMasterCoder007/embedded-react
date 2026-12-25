@@ -426,6 +426,11 @@ struct ERNode
                                        answers from props that may have changed since, which is how
                                        clearing a shadow used to erase only the box (issue #140). */
     bool has_last_paint;          /**< Whether last_paint_rect holds a valid prior-frame rect. */
+    /* A ScrollView whose offset moved since the last commit: the whole-pixel offset the frame on the
+     * panel was drawn at, for a commit that moves those pixels in place of repainting them. */
+    bool scroll_from_set;   /**< scroll_from_x/y are valid: the offset moved since the last commit. */
+    bool scroll_only_dirty; /**< Nothing but the scroll has marked this node changed since then. */
+    int32_t scroll_from_x, scroll_from_y;
     bool last_paint_untransformed; /**< The last paint of this TRANSFORMED node degraded to its raw,
                                         untransformed box: the scratch capture could not be started, so
                                         last_paint_rect holds that box (knob reach and shadow bleed included

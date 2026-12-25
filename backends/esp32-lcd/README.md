@@ -27,7 +27,8 @@ they stay on the CPU. It's off by default: on a 1024x600 RGB888 test scene it to
 commit and 8% off present. The component needs `esp_driver_ppa` and `esp_mm`.
 
 Options: `ER_BACKEND_DIRECT` (default 1), `ER_BACKEND_BUFFER_SYNC` (default 1; 0 has the engine redraw what a
-framebuffer missed instead of copying it), `ER_BACKEND_FB_RGB565` (default 1, 0 on the ESP32-P4; 0 for an
+framebuffer missed instead of copying it), `ER_BACKEND_BUFFER_SCROLL` (default 1; 0 has the engine redraw a
+scrolled area instead of moving its pixels), `ER_BACKEND_FB_RGB565` (default 1, 0 on the ESP32-P4; 0 for an
 ARGB8888 canonical build), `ER_BACKEND_PIE` (default 1; an init-time self-test falls back to the scalar path
 on any mismatch), `ER_BACKEND_PPA` (default 0).
 Used by `examples/esp32/esp32-s3`. An unrotated RGB888 DSI panel draws faster through

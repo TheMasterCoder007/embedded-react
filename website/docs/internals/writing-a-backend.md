@@ -127,6 +127,24 @@ and then repainted.
 
 Without the hook the engine re-renders the debt, as above.
 
+**Scroll by moving pixels.** A scroll or a page slide leaves most of the viewport as it was, a few
+pixels over. A backend that can read the last frame provides `buffer_scroll(area, dx, dy, ctx)`:
+every pixel of `area` whose source, `(dx, dy)` back, is also in `area` takes that pixel of the last
+frame. The engine then draws only the strip the move exposed and whatever changed in its own right.
+
+- With one buffer the source is the buffer itself, so copy in an order that is safe for the overlap.
+  With page flipping it is the buffer presented last, as for `buffer_sync`, which must be set too.
+- Leave the exposed strip alone. The engine draws it after the call.
+- Count the area as painted. Unlike `buffer_sync`, the move changes what is on screen.
+  `er_get_dirty_rect()` and `er_get_dirty_rects()` report it with the commit's damage.
+- The area can take in the rect left to the host with `er_set_reserved_rect()`. Put the host's pixels
+  back after the move. The engine repaints wherever the move carried them.
+- The engine asks only when one ScrollView's offset is all that moved its content and the move is
+  safe: the area sits on a flat opaque background with no border, rounded corner or gradient reaching
+  into it, nothing above it has a transform or a group opacity, no modal, keyboard or layout animation
+  is on screen, and what floats over the list covers under a quarter of it. A banded backend is never
+  asked. Any other scroll is repainted.
+
 **A panel mounted against its scan direction.** `er_set_display_rotation(ER_ROTATION_90, panel_w,
 panel_h)` at init, before the backend comes up, runs the app in the turned (logical) size: a 480×1280
 panel at 90 runs a 1280×480 app, and `er_get_display_size()` gives the size to hand the app. The

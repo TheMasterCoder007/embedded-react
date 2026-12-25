@@ -859,6 +859,9 @@ static void set_dirty(ERNode* node)
  * cached subtree — which keeps the check O(1) and always correct. */
 static uint32_t s_content_generation = 1U;
 
+/** @brief Set while er_scroll_view_set_offset() marks its node: the one change a pixel move can stand in for. */
+static bool s_scroll_marking = false;
+
 void er_mark_dirty_upward_visual(ERNode* node)
 {
     /* A node inside a display:none subtree cannot paint, so changing it changes no pixels. Marking
@@ -874,7 +877,11 @@ void er_mark_dirty_upward_visual(ERNode* node)
      * accumulator can track which pixels actually changed, not which
      * ancestors were incidentally re-rendered to clear the background. */
     if (node)
+    {
         node->source_dirty = true;
+        if (!s_scroll_marking)
+            node->scroll_only_dirty = false; /* changed in its own right: its box is repainted */
+    }
 
     while (node)
     {
@@ -8515,6 +8522,396 @@ static void mark_descendants_changed(const ERNode* changed)
     }
 }
 
+/*----------------------------------------------------------------------------------------------------------------------
+ - Scroll by moving pixels
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** @brief ScrollViews whose offset moved since the last commit, by tag; past this many, all nodes are searched. */
+#define SCROLL_MOVED_MAX 4
+static uint16_t s_scroll_moved_tags[SCROLL_MOVED_MAX];
+static uint8_t s_scroll_moved_count = 0U;
+
+/** @brief Other nodes' paint may cover at most one part in this many of a moved area. */
+#define SCROLL_FIXED_SHARE 4
+
+/** @brief Most rects of other nodes' paint a moved area may hold; past it the scroll is repainted. */
+#define SCROLL_FIXED_MAX 6
+
+/** @brief A commit's pixel move: the backend fills @c area with the last frame moved by (dx, dy). */
+typedef struct
+{
+    bool active;
+    ERRect area;
+    int dx, dy;
+} ScrollShift;
+
+/** @brief What lies in a moved area without moving with it: other nodes' paint, to be drawn again. */
+typedef struct
+{
+    ERRect rects[SCROLL_FIXED_MAX];
+    int count;
+    bool overflow; /**< More rects than fit: the area is not moved. */
+} ScrollFixed;
+
+/**
+ * @brief Takes the ScrollViews that moved since the last commit, leaving none pending.
+ *
+ * @return The one that moved, or NULL when none or several did.
+ */
+static ERNode* scroll_shift_take(void)
+{
+    ERNode* only = NULL;
+    int found = 0;
+    const bool search_all = s_scroll_moved_count > SCROLL_MOVED_MAX;
+    const uint16_t limit = search_all ? (uint16_t)ERUI_MAX_NODES : (uint16_t)s_scroll_moved_count;
+    for (uint16_t index = 0U; index < limit; index++)
+    {
+        ERNode* node = er_get_node(search_all ? index : s_scroll_moved_tags[index]);
+        if (!node || !node->scroll_from_set)
+            continue;
+        node->scroll_from_set = false;
+        only = node;
+        found++;
+    }
+    s_scroll_moved_count = 0U;
+    return (found == 1) ? only : NULL;
+}
+
+/** @brief Notes a rect, already cut to the area, unless a noted one covers it. */
+static void scroll_fixed_add(ScrollFixed* fixed, int left, int top, int right, int bottom)
+{
+    if (left >= right || top >= bottom)
+        return;
+    for (int index = 0; index < fixed->count; index++)
+    {
+        const ERRect* noted = &fixed->rects[index];
+        if (left >= noted->x && top >= noted->y && right <= noted->x + noted->width
+            && bottom <= noted->y + noted->height)
+            return;
+    }
+    if (fixed->count >= SCROLL_FIXED_MAX)
+    {
+        fixed->overflow = true;
+        return;
+    }
+    fixed->rects[fixed->count++] = (ERRect){left, top, right - left, bottom - top};
+}
+
+/**
+ * @brief Notes where a node and everything under it was last painted inside a rect.
+ *
+ * The rect narrows on the way down to what each clipping node let through, so a list's rows that
+ * lie outside its own viewport are not counted.
+ */
+static void scroll_fixed_painted(const ERNode* node, int left, int top, int right, int bottom, ScrollFixed* fixed)
+{
+    if (node->has_last_paint)
+    {
+        const int painted_left = (int)node->last_paint_rect.x, painted_top = (int)node->last_paint_rect.y;
+        const int painted_right = painted_left + (int)node->last_paint_rect.width;
+        const int painted_bottom = painted_top + (int)node->last_paint_rect.height;
+        scroll_fixed_add(fixed,
+                         painted_left > left ? painted_left : left,
+                         painted_top > top ? painted_top : top,
+                         painted_right < right ? painted_right : right,
+                         painted_bottom < bottom ? painted_bottom : bottom);
+        if (node_clips_children(node))
+        {
+            if (painted_left > left)
+                left = painted_left;
+            if (painted_top > top)
+                top = painted_top;
+            if (painted_right < right)
+                right = painted_right;
+            if (painted_bottom < bottom)
+                bottom = painted_bottom;
+        }
+    }
+    else if (node_clips_children(node))
+    {
+        return; /* not painted, so nothing under it was let through */
+    }
+    if (left >= right || top >= bottom || fixed->overflow)
+        return;
+    for (const ERNode* child = er_get_node(node->first_child_tag); child; child = er_get_node(child->next_sibling_tag))
+        scroll_fixed_painted(child, left, top, right, bottom, fixed);
+}
+
+/**
+ * @brief Whether moving the pixels of @p area moves @p scroller's content right, and what else lies there.
+ *
+ * Walks from the scroller to the root. Each node on the way must be a plain box whose own paint is one
+ * colour across the area (no gradient, no group opacity, no border or rounded corner reaching in), up to
+ * the first opaque one, which hides whatever lies further back: a flat colour moved is the same colour.
+ * Every other branch of the tree that reaches into the area, where it is or where it was last painted,
+ * is noted in @p fixed: a button floating over a list does not scroll with it, so the caller draws its
+ * rect again, and the rect the move carried its pixels to.
+ */
+static bool scroll_shift_area_is_plain(const ERNode* scroller, const ERRect* area, ScrollFixed* fixed)
+{
+    const int area_right = area->x + area->width, area_bottom = area->y + area->height;
+    bool backed = false; /* an opaque colour was found behind the content */
+    const ERNode* from = NULL;
+    for (const ERNode* node = scroller; node; from = node, node = er_get_node(node->parent_tag))
+    {
+        if (node->type != ER_NODE_VIEW && node->type != ER_NODE_PRESSABLE && node->type != ER_NODE_SCROLL_VIEW)
+            return false;
+#if ERUI_TRANSFORMS_FULL
+        if (er_node_has_complex_transform(node))
+            return false;
+#endif
+        const ERViewProps* view = &node->props.view;
+        if (view->opacity != ER_ALPHA_OPAQUE)
+            return false;
+        int box_x, box_y, box_width, box_height;
+        if (!node_screen_rect(node, &box_x, &box_y, &box_width, &box_height))
+            return false;
+        if (!backed)
+        {
+            if (view->gradient_type != ER_GRADIENT_NONE)
+                return false;
+            /* A border or a rounded corner is not the background's colour: the area must clear them. */
+            int inset = 0;
+            const int16_t edges[] = {view->border_width,
+                                     view->border_radius,
+                                     view->border_top_left_radius,
+                                     view->border_top_right_radius,
+                                     view->border_bottom_right_radius,
+                                     view->border_bottom_left_radius,
+                                     view->border_left_width,
+                                     view->border_top_width,
+                                     view->border_right_width,
+                                     view->border_bottom_width};
+            for (size_t edge_index = 0; edge_index < sizeof(edges) / sizeof(edges[0]); edge_index++)
+                if ((int)edges[edge_index] > inset)
+                    inset = (int)edges[edge_index];
+            /* The scroller's own box is the viewport, so any edge of its own lies inside the area. */
+            if (inset > 0
+                && (node == scroller || area->x < box_x + inset || area->y < box_y + inset
+                    || area_right > box_x + box_width - inset || area_bottom > box_y + box_height - inset))
+                return false;
+            /* The colour must reach all of the area, or what shows past its box is not flat with it. */
+            if ((view->background_color >> 24) != 0U
+                && (area->x < box_x || area->y < box_y || area_right > box_x + box_width
+                    || area_bottom > box_y + box_height))
+                return false;
+            if ((view->background_color >> 24) == ER_ALPHA_OPAQUE)
+                backed = true;
+#if ERUI_SHADOWS
+            /* A shadow shows through a box that is not opaque, and around it: neither is flat. */
+            if (!backed && (view->shadow_opacity > 0.0f || view->elevation > 0))
+                return false;
+#endif
+        }
+        if (!from)
+            continue;
+        for (const ERNode* child = er_get_node(node->first_child_tag); child;
+             child = er_get_node(child->next_sibling_tag))
+        {
+            if (child == from || child->subtree_hidden)
+                continue;
+            /* What is on the panel is where it was last painted; where it stands now is noted too. */
+            scroll_fixed_painted(child, area->x, area->y, area_right, area_bottom, fixed);
+            int child_x, child_y, child_width, child_height;
+            if (!node_subtree_screen_rect(child, &child_x, &child_y, &child_width, &child_height))
+                return false;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                scroll_fixed_add(fixed,
+                                 child_x > area->x ? child_x : area->x,
+                                 child_y > area->y ? child_y : area->y,
+                                 child_x + child_width < area_right ? child_x + child_width : area_right,
+                                 child_y + child_height < area_bottom ? child_y + child_height : area_bottom);
+                /* Its own box too: the subtree bounds are what its children reach. */
+                if (!node_screen_rect(child, &child_x, &child_y, &child_width, &child_height))
+                    break;
+            }
+            if (fixed->overflow)
+                return false;
+        }
+    }
+    return backed;
+}
+
+/** @brief Damages the part of a moved area that the move carried a rect's pixels to. */
+static void scroll_damage_carried(ERDamageSet* damage,
+                                  const ScrollShift* shift,
+                                  const ERRect* rect,
+                                  int root_left,
+                                  int root_top,
+                                  int root_right,
+                                  int root_bottom)
+{
+    const ERRect* area = &shift->area;
+    int left = rect->x + shift->dx, top = rect->y + shift->dy;
+    int right = left + rect->width, bottom = top + rect->height;
+    if (left < area->x)
+        left = area->x;
+    if (top < area->y)
+        top = area->y;
+    if (right > area->x + area->width)
+        right = area->x + area->width;
+    if (bottom > area->y + area->height)
+        bottom = area->y + area->height;
+    add_damage(damage, left, top, right - left, bottom - top, root_left, root_top, root_right, root_bottom);
+}
+
+/**
+ * @brief Decides whether this commit can move the pixels of a scrolled ScrollView, and prepares it.
+ *
+ * On success the paint records under the scroller are moved with the pixels, so the damage pass that
+ * follows reads its content as in place and measures only what changed besides; the strip the move
+ * exposes is added to the damage, and the scroller is no longer a change in its own right.
+ *
+ * @param[in,out] scroller  The one ScrollView whose offset moved since the last commit.
+ * @param[in,out] damage    This commit's damage, to add the exposed strip to.
+ * @param[in]     root_*    The root's rect, which damage is clamped to.
+ * @param[out]    shift     The move for the backend; active only when the commit can use it.
+ */
+static void scroll_shift_prepare(ERNode* scroller,
+                                 ERDamageSet* damage,
+                                 int root_left,
+                                 int root_top,
+                                 int root_right,
+                                 int root_bottom,
+                                 ScrollShift* shift)
+{
+    shift->active = false;
+    const ERBackend* backend = er_backend();
+    if (!backend || !backend->buffer_scroll || scroller->type != ER_NODE_SCROLL_VIEW || !scroller->scroll_only_dirty
+        || !scroller->source_dirty || scroller->subtree_hidden)
+        return;
+    const int dx = (int)scroller->scroll_from_x - (int)scroller->scroll_offset_x;
+    const int dy = (int)scroller->scroll_from_y - (int)scroller->scroll_offset_y;
+    if (dx == 0 && dy == 0)
+    {
+        scroller->source_dirty = false; /* back where the frame on the panel has it */
+        return;
+    }
+#if ERUI_ONSCREEN_KEYBOARD
+    if (er_kbd_visible() || s_keyboard_painted_strip.height > 0)
+        return;
+#endif
+    if (er_keyboard_active() || er_layout_animation_has_pending() || er_layout_animation_is_active()
+        || er_backend_bands_by_pixels(backend) || backend->band_height > 0)
+        return;
+    if (s_display_buffer_count > 1)
+    {
+        /* The frame to move is the buffer presented last, which must hold every commit so far. */
+        const ERDamageSlot* presented =
+            &s_buffer_debt[(s_current_buffer + s_display_buffer_count - 1) % s_display_buffer_count];
+        if (!backend->buffer_sync || presented->full || presented->set.count != 0U)
+            return;
+    }
+    if (capturing_transform_ancestor(scroller))
+        return;
+    /* The viewport, where it was painted and where it still is. */
+    int box_x, box_y, box_width, box_height;
+    if (!node_screen_rect(scroller, &box_x, &box_y, &box_width, &box_height) || !scroller->has_last_paint
+        || box_x != (int)scroller->last_paint_rect.x || box_y != (int)scroller->last_paint_rect.y
+        || box_width != (int)scroller->last_paint_rect.width || box_height != (int)scroller->last_paint_rect.height)
+        return;
+    int area_x = box_x, area_y = box_y, area_width = box_width, area_height = box_height;
+    clip_rect_to_clippers(scroller, &area_x, &area_y, &area_width, &area_height);
+    int area_right = area_x + area_width, area_bottom = area_y + area_height;
+    if (area_x < root_left)
+        area_x = root_left;
+    if (area_y < root_top)
+        area_y = root_top;
+    if (area_right > root_right)
+        area_right = root_right;
+    if (area_bottom > root_bottom)
+        area_bottom = root_bottom;
+    const ERRect area = {area_x, area_y, area_right - area_x, area_bottom - area_y};
+    const int reach_x = dx < 0 ? -dx : dx, reach_y = dy < 0 ? -dy : dy;
+    if (area.width <= 0 || area.height <= 0 || reach_x >= area.width || reach_y >= area.height)
+        return; /* out of view, or moved so far that nothing of the old frame is left in it */
+    ScrollFixed fixed = {0};
+    if (!scroll_shift_area_is_plain(scroller, &area, &fixed))
+        return;
+    /* A modal is drawn over the scene from wherever it sits in the tree. */
+    for (uint16_t tag = 0U; tag < (uint16_t)ERUI_MAX_NODES; tag++)
+    {
+        const ERNode* node = er_get_node(tag);
+        if (node && node->type == ER_NODE_MODAL && (node->modal_visible || node->modal_scrim_shown))
+            return;
+    }
+    /* Each rect of other paint is drawn twice over, so a move is worth it only while they are small. */
+    int fixed_pixels = 0;
+    for (int index = 0; index < fixed.count; index++)
+        fixed_pixels += fixed.rects[index].width * fixed.rects[index].height;
+    if (fixed_pixels * SCROLL_FIXED_SHARE > area.width * area.height)
+        return;
+
+    shift->active = true;
+    shift->area = area;
+    shift->dx = dx;
+    shift->dy = dy;
+
+    /* The content's pixels move, so where each node under the scroller was painted moves with them. */
+    for (ERNode* node = er_get_node(scroller->first_child_tag); node;)
+    {
+        if (node->has_last_paint)
+        {
+            int record_x = (int)node->last_paint_rect.x + dx, record_y = (int)node->last_paint_rect.y + dy;
+            int record_width = (int)node->last_paint_rect.width, record_height = (int)node->last_paint_rect.height;
+            clip_rect_axis(&record_x, &record_width);
+            clip_rect_axis(&record_y, &record_height);
+            node->last_paint_rect.x = (int16_t)record_x;
+            node->last_paint_rect.y = (int16_t)record_y;
+            node->last_paint_rect.width = (int16_t)record_width;
+            node->last_paint_rect.height = (int16_t)record_height;
+        }
+        ERNode* next = er_get_node(node->first_child_tag);
+        while (!next)
+        {
+            next = er_get_node(node->next_sibling_tag);
+            if (next)
+                break;
+            node = er_get_node(node->parent_tag);
+            if (!node || node == scroller)
+                break;
+        }
+        node = next;
+    }
+    scroller->source_dirty = false; /* its viewport is moved, not repainted */
+
+    /* What the move exposes is drawn: a strip along the edge the content left, on each axis it moved on. */
+    add_damage(damage,
+               dx > 0 ? area.x : area.x + area.width - reach_x,
+               area.y,
+               reach_x,
+               area.height,
+               root_left,
+               root_top,
+               root_right,
+               root_bottom);
+    add_damage(damage,
+               area.x,
+               dy > 0 ? area.y : area.y + area.height - reach_y,
+               area.width,
+               reach_y,
+               root_left,
+               root_top,
+               root_right,
+               root_bottom);
+    /* Other nodes' paint in the viewport: the content under it was not on the panel to move, and the
+     * move carried the paint itself along. Both places are drawn. */
+    for (int index = 0; index < fixed.count; index++)
+    {
+        const ERRect* rect = &fixed.rects[index];
+        add_damage(damage, rect->x, rect->y, rect->width, rect->height, root_left, root_top, root_right, root_bottom);
+        scroll_damage_carried(damage, shift, rect, root_left, root_top, root_right, root_bottom);
+    }
+    /* What a removed node left on the panel was carried along too, whether it was content or not. Where
+     * it was is in the damage already. */
+    for (uint8_t index = 0U; index < s_removed_set.count; index++)
+        scroll_damage_carried(damage, shift, &s_removed_set.rects[index], root_left, root_top, root_right, root_bottom);
+    /* The host's reserved rect holds the host's pixels, which the move carries into the viewport. */
+    if (s_reserved_rect.width > 0 && s_reserved_rect.height > 0)
+        scroll_damage_carried(damage, shift, &s_reserved_rect, root_left, root_top, root_right, root_bottom);
+}
+
 void er_commit(void)
 {
     if (er_error_screen_active())
@@ -8747,6 +9144,9 @@ void er_commit(void)
     int render_bottom = render_top + root->computed.height;
     bool render_full = true;    /* repaint the whole root rect */
     bool nothing_dirty = false; /* tracked, but nothing changed (or changes clamped off-screen) */
+    /* A ScrollView that scrolled and nothing else: its pixels are moved, and only the rest is painted. */
+    ERNode* const scrolled = scroll_shift_take();
+    ScrollShift shift = {0};
     ERDamageSet damage;         /* this commit's repaint rects (only meaningful when narrowed) */
     er_damage_set_clear(&damage);
     if (s_force_full_repaint)
@@ -8892,6 +9292,8 @@ void er_commit(void)
         /* A node moves on screen when layout runs over it, or when it or an ancestor changes (a scroll, a
          * translate). On any other commit a clean node under clean ancestors is where it was painted, and is
          * not measured. A layout pass over a few subtrees flagged their nodes itself. */
+        if (scrolled)
+            scroll_shift_prepare(scrolled, &damage, render_left, render_top, render_right, render_bottom, &shift);
         const bool measure_all = s_measure_all || layout_whole || er_layout_animation_is_active();
         s_measure_all = false;
         if (!measure_all)
@@ -9412,6 +9814,9 @@ void er_commit(void)
      * (2) render the CURRENT buffer over its full debt (bringing it current) and clear it. er_display_present()
      * advances s_current_buffer at each flip, so a buffer's debt accumulates exactly the commits it missed while a
      * different buffer was on screen — converging regardless of how many commits fall between presents. */
+    if (render_full || nothing_dirty)
+        shift.active = false; /* a whole repaint draws the scroll itself */
+    bool shift_applied = false;
     /* The current buffer holds every earlier commit, so only this commit's own damage needs painting. */
     bool buffer_is_current = false;
     /* Part of what the buffer missed was left for this commit's damage rects to repaint whole. */
@@ -9470,6 +9875,22 @@ void er_commit(void)
                         memcpy(s_sync_rects, debt->set.rects, (size_t)sync_count * sizeof(ERRect));
                     }
                 }
+                if (shift.active)
+                {
+                    /* The move below fills its area from the same source, and the strip it leaves is
+                     * repainted whole, so the area is not copied first. */
+                    static ERRect s_uncut_rects[SYNC_RECTS_MAX];
+                    ERDamageSet moved;
+                    er_damage_set_clear(&moved);
+                    moved.rects[0] = shift.area;
+                    moved.count = 1U;
+                    memcpy(s_uncut_rects, s_sync_rects, (size_t)sync_count * sizeof(ERRect));
+                    const int cut_count = rects_subtract(s_sync_rects, sync_count, &moved);
+                    if (cut_count >= 0)
+                        sync_count = cut_count;
+                    else
+                        memcpy(s_sync_rects, s_uncut_rects, (size_t)sync_count * sizeof(ERRect));
+                }
                 ER_PERF_RASTER_END(ER_PERF_RASTER_PREPASS);
                 ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_SYNC);
                 if (sync_count > 0)
@@ -9478,6 +9899,23 @@ void er_commit(void)
                 ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_PREPASS);
                 debt->full = false;
                 er_damage_set_clear(&debt->set);
+            }
+            if (shift.active)
+            {
+                ER_PERF_RASTER_END(ER_PERF_RASTER_PREPASS);
+                ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_SYNC);
+                sync_backend->buffer_scroll(&shift.area, shift.dx, shift.dy, sync_backend->context);
+                ER_PERF_RASTER_END(ER_PERF_RASTER_SYNC);
+                ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_PREPASS);
+                shift_applied = true;
+                /* The other buffers miss the pixels it moved. */
+                for (int buffer = 0; buffer < s_display_buffer_count; buffer++)
+                    if (buffer != s_current_buffer && !s_buffer_debt[buffer].full)
+                        er_damage_set_add(&s_buffer_debt[buffer].set,
+                                          shift.area.x,
+                                          shift.area.y,
+                                          shift.area.width,
+                                          shift.area.height);
             }
             /* The other buffers miss this commit's damage. */
             for (int buffer = 0; buffer < s_display_buffer_count && !nothing_dirty; buffer++)
@@ -9491,6 +9929,11 @@ void er_commit(void)
         }
     }
 
+    if (shift.active && s_display_buffer_count <= 1)
+    {
+        sync_backend->buffer_scroll(&shift.area, shift.dx, shift.dy, sync_backend->context);
+        shift_applied = true;
+    }
     if (s_display_buffer_count > 1 && !buffer_is_current)
     {
         /* (1) Fold this commit's own damage into every buffer's debt. nothing_dirty is checked first because
@@ -9602,6 +10045,8 @@ void er_commit(void)
     {
         /* Nothing painted: no perf contribution (frame counters were reset at frame begin), and the set
          * is left holding the last commit that DID paint. */
+        if (shift_applied)
+            er_damage_set_clear(&s_last_paint_set); /* all but the pixels it moved, added below */
     }
     else if (render_full)
     {
@@ -9619,6 +10064,9 @@ void er_commit(void)
                             damage.rects[rect_index].width,
                             damage.rects[rect_index].height);
     }
+    /* Moved pixels changed on the panel as painted ones did, so a host that transfers the rects sees them. */
+    if (shift_applied)
+        er_damage_set_add(&s_last_paint_set, shift.area.x, shift.area.y, shift.area.width, shift.area.height);
 
     ER_PERF_RASTER_END(ER_PERF_RASTER_PREPASS);
     ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_RENDER);
@@ -9759,7 +10207,10 @@ void er_commit(void)
          * the stale buffer needs them all repainted. Matches the banded path, which always recomposites.
          * A buffer brought up to date by a copy is painted as a single buffer is, unless part of the
          * copy was left out for this commit to repaint. */
-        const bool full_recomposite = (s_display_buffer_count > 1) && (!buffer_is_current || sync_trimmed);
+        /* A commit that moved pixels repaints its rects whole too: the strip the move exposed holds nodes
+         * that did not change, and so carry no flag. */
+        const bool full_recomposite =
+            shift_applied || ((s_display_buffer_count > 1) && (!buffer_is_current || sync_trimmed));
 
         if (nothing_dirty)
         {
@@ -9886,7 +10337,8 @@ void er_commit(void)
          * rect, as a pass would have done. */
         er_push_clip_rect(s_reserved_rect.x, s_reserved_rect.y, s_reserved_rect.width, s_reserved_rect.height);
         render_tree(root,
-                    bands_by_pixels || ((s_display_buffer_count > 1) && (!buffer_is_current || sync_trimmed)),
+                    bands_by_pixels || shift_applied
+                        || ((s_display_buffer_count > 1) && (!buffer_is_current || sync_trimmed)),
                     true,
                     0,
                     s_keyboard_avoid_y);
@@ -10056,6 +10508,19 @@ void er_commit(void)
         s_dirty_rect = painted_rect;
         s_has_dirty = painted_has;
     }
+    if (shift_applied)
+    {
+        /* The moved area is part of what changed, whatever the paint was narrowed to. */
+        const ERRect painted = s_dirty_rect;
+        const bool had = !nothing_dirty && s_has_dirty;
+        const int left = had && painted.x < shift.area.x ? painted.x : shift.area.x;
+        const int top = had && painted.y < shift.area.y ? painted.y : shift.area.y;
+        const int area_right = shift.area.x + shift.area.width, area_bottom = shift.area.y + shift.area.height;
+        const int right = had && painted.x + painted.width > area_right ? painted.x + painted.width : area_right;
+        const int bottom = had && painted.y + painted.height > area_bottom ? painted.y + painted.height : area_bottom;
+        s_dirty_rect = (ERRect){left, top, right - left, bottom - top};
+        s_has_dirty = true;
+    }
 
     s_force_full_repaint = false;
     s_keyboard_dirty = false; /* the keyboard strip (if any) was repainted this commit */
@@ -10209,10 +10674,26 @@ void er_scroll_view_set_offset(ERNode* node, float x, float y)
     /* Content is placed at the whole-pixel offset, so a step that stays within the same pixel (the slow tail
      * of a fling) changes nothing on screen and needs no repaint. */
     const bool moved = (int)x != (int)node->scroll_offset_x || (int)y != (int)node->scroll_offset_y;
+    if (moved && !node->scroll_from_set)
+    {
+        /* The offset the frame on the panel was drawn at, for a commit that moves its pixels. */
+        node->scroll_from_x = (int32_t)node->scroll_offset_x;
+        node->scroll_from_y = (int32_t)node->scroll_offset_y;
+        node->scroll_from_set = true;
+        node->scroll_only_dirty = !node->source_dirty;
+        if (s_scroll_moved_count < SCROLL_MOVED_MAX)
+            s_scroll_moved_tags[s_scroll_moved_count] = node->tag;
+        if (s_scroll_moved_count < UINT8_MAX)
+            s_scroll_moved_count++;
+    }
     node->scroll_offset_x = x;
     node->scroll_offset_y = y;
     if (moved)
+    {
+        s_scroll_marking = true;
         er_mark_dirty_upward(node);
+        s_scroll_marking = false;
+    }
 
     const EREventHandler* handler = &node->events[ER_EVENT_SCROLL];
     if (handler->callback)

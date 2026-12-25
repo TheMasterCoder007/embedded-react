@@ -115,6 +115,8 @@ Three optional extensions cover hardware that the basic contract would waste:
   rotates through, and the engine replays each frame's damage into every buffer so none is left
   stale. A backend that can read its buffers provides `buffer_sync`, and the engine has it copy what
   a buffer missed from the one shown last, so a change is rendered once.
+- **Scroll by moving pixels.** A backend that provides `buffer_scroll` has a scroll drawn as a copy
+  of the last frame, moved, plus the strip that came into view.
 
 [Writing a backend](../internals/writing-a-backend.md) covers the conventions in detail, including
 the one that bites most often: dirty rectangles use an inclusive minimum corner and an exclusive

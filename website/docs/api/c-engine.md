@@ -99,7 +99,8 @@ A page-flipping display tells the engine how many buffers it rotates with
 `er_set_display_buffer_count(n)` (read back with `er_get_display_buffer_count()`) and reports each
 flip with `er_display_present()`; the engine then replays damage into every buffer so none is stale.
 With the backend's `buffer_sync` hook the missed damage is copied from the buffer shown last, not
-rendered again.
+rendered again. With its `buffer_scroll` hook a scroll moves the pixels of the last frame, and only
+the strip that came into view is rendered.
 
 A host that draws something of its own on top of the app, such as the perf overlay, can leave its
 rect to itself with `er_set_reserved_rect(x, y, width, height)`: a commit that paints by damage rect
@@ -192,8 +193,8 @@ due animations. `er_now_ms()` and `er_now_ms64()` read it; JavaScript's `perform
 
 `er_host.h` declares `ERBackend`: `fill_rect`, `copy_rect`, `blend_rect`,
 `wait`, `frame_ready` and a `context` pointer, plus the optional banded rendering (`band_height` or
-`band_pixels`, `band_begin`, `band_flush`), format-aware copy (`copy_rect_format`) and page-flip copy
-(`buffer_sync`) extensions.
+`band_pixels`, `band_begin`, `band_flush`), format-aware copy (`copy_rect_format`), page-flip copy
+(`buffer_sync`) and scroll move (`buffer_scroll`) extensions.
 [Engine and backends](../concepts/engine-and-backends.md) explains the contract and
 [Writing a backend](../internals/writing-a-backend.md) the conventions.
 
