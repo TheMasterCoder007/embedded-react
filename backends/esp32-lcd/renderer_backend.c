@@ -307,6 +307,12 @@ typedef enum
     PANEL_KIND_DSI, /**< MIPI-DSI DPI panel (esp_lcd_new_panel_dpi), e.g. the ESP32-P4. */
 } PanelKind;
 
+/** @brief A dirty box, logical: inclusive min corner, EXCLUSIVE max corner. x_end <= x0 means "empty". */
+typedef struct
+{
+    int x0, y0, x_end, y_end;
+} DirtyBox;
+
 typedef struct
 {
     esp_lcd_panel_handle_t panel;
@@ -336,9 +342,9 @@ typedef struct
     uint32_t flip_frame[TRIPLE_BUFFER_COUNT]; /**< frame_count read after each framebuffer's last flip. */
     ERRect synced; /**< Direct mode: what buffer_sync copied into the back framebuffer, written back from the cache at
                         its flip. Width 0 = nothing. */
-    /* Current dirty box, logical: inclusive min corner, EXCLUSIVE max corner (matches ERRect).
-     * dirty_x_end <= dirty_x0 means "empty". */
-    int dirty_x0, dirty_y0, dirty_x_end, dirty_y_end;
+    /* Current dirty box, one per core: a blit grows its own core's box, so blits take no lock.
+     * They are merged between frames, when no worker is drawing. */
+    DirtyBox dirty[STAGE_CORE_COUNT];
     /* Copy path with page flips: what each panel framebuffer missed while the others were shown, in panel
      * coordinates. Copied from the framebuffer flipped last before the next present into it. */
     ERRect stale[TRIPLE_BUFFER_COUNT];
@@ -352,11 +358,12 @@ typedef struct
     bool overlay_active;
     int overlay_presents_due; /**< Panel framebuffers still missing the last capture. */
     ERRect overlay_fresh;     /**< What the last captures changed, still due to the panel framebuffers. */
-    ERRect overlay_touched;   /**< Where blits landed on the overlay since it was last stamped. */
+    /** Where blits landed on the overlay since it was last stamped, one per core like the dirty box. */
+    ERRect overlay_touched[STAGE_CORE_COUNT];
     /* Saved dirty box around an overlay draw (er_esp32_lcd_overlay_begin): drawing the overlay into
      * the framebuffer to snapshot it must not leave the overlay's rect in the APP dirty box, or it
      * would balloon the app's per-frame flush (overlay corner unioned with far-away app damage). */
-    int saved_dirty_x0, saved_dirty_y0, saved_dirty_x_end, saved_dirty_y_end;
+    DirtyBox saved_dirty[STAGE_CORE_COUNT];
 } ERLcdBackend;
 
 static ERLcdBackend s_lcd;
@@ -374,11 +381,6 @@ static ERLcdBackend s_lcd;
  * wakes the wait, so a leftover give can never let a draw through early. With three framebuffers
  * this effectively never blocks; with two it waits up to one refresh.
  */
-/* Multi-core rendering: render workers on both cores call the blit callbacks concurrently, so
- * the dirty bounding box updates sit inside this spinlock. Uncontended cost is a few cycles per
- * blit — noise next to the pixel work. */
-static portMUX_TYPE s_blit_mux = portMUX_INITIALIZER_UNLOCKED;
-
 static inline void flip_gate(void)
 {
     if (!s_lcd.flip_done)
@@ -430,65 +432,6 @@ static bool clip_rect(int* x, int* y, int* width, int* height)
     return (*width > 0 && *height > 0);
 }
 
-/** @brief Grows the dirty bounding box to include the given (already-clipped) rect.
- *
- * Serialized: concurrent render workers would otherwise lose min/max updates and under-flush. */
-static void mark_dirty(int x, int y, int width, int height)
-{
-    taskENTER_CRITICAL(&s_blit_mux);
-    if (s_lcd.overlay_active)
-    {
-        /* Note what landed on the overlay, so only that is stamped back. */
-        const int left = x > s_lcd.overlay_x ? x : s_lcd.overlay_x;
-        const int top = y > s_lcd.overlay_y ? y : s_lcd.overlay_y;
-        const int right = x + width < s_lcd.overlay_x + s_lcd.overlay_width ? x + width
-                                                                            : s_lcd.overlay_x + s_lcd.overlay_width;
-        const int bottom = y + height < s_lcd.overlay_y + s_lcd.overlay_height ? y + height
-                                                                               : s_lcd.overlay_y + s_lcd.overlay_height;
-        if (right > left && bottom > top)
-        {
-            ERRect* touched = &s_lcd.overlay_touched;
-            if (touched->width <= 0)
-            {
-                *touched = (ERRect){left, top, right - left, bottom - top};
-            }
-            else
-            {
-                const int touched_right = touched->x + touched->width > right ? touched->x + touched->width : right;
-                const int touched_bottom = touched->y + touched->height > bottom ? touched->y + touched->height : bottom;
-                touched->x = touched->x < left ? touched->x : left;
-                touched->y = touched->y < top ? touched->y : top;
-                touched->width = touched_right - touched->x;
-                touched->height = touched_bottom - touched->y;
-            }
-        }
-    }
-    if (x < s_lcd.dirty_x0)
-        s_lcd.dirty_x0 = x;
-    if (y < s_lcd.dirty_y0)
-        s_lcd.dirty_y0 = y;
-    if (x + width > s_lcd.dirty_x_end)
-        s_lcd.dirty_x_end = x + width;
-    if (y + height > s_lcd.dirty_y_end)
-        s_lcd.dirty_y_end = y + height;
-    taskEXIT_CRITICAL(&s_blit_mux);
-}
-
-/** @brief Moves the dirty box into @p box (logical) and empties it; false when it was empty. */
-static bool take_dirty(ERRect* box)
-{
-    const bool has_damage = s_lcd.dirty_x_end > s_lcd.dirty_x0 && s_lcd.dirty_y_end > s_lcd.dirty_y0;
-    box->x = s_lcd.dirty_x0;
-    box->y = s_lcd.dirty_y0;
-    box->width = s_lcd.dirty_x_end - s_lcd.dirty_x0;
-    box->height = s_lcd.dirty_y_end - s_lcd.dirty_y0;
-    s_lcd.dirty_x0 = s_lcd.width;
-    s_lcd.dirty_y0 = s_lcd.height;
-    s_lcd.dirty_x_end = 0;
-    s_lcd.dirty_y_end = 0;
-    return has_damage;
-}
-
 /** @brief Grows @p into to cover @p rect; an empty @p into (width 0) becomes @p rect. */
 static void union_rect(ERRect* into, const ERRect* rect)
 {
@@ -504,6 +447,89 @@ static void union_rect(ERRect* into, const ERRect* rect)
     into->y = into->y < rect->y ? into->y : rect->y;
     into->width = right - into->x;
     into->height = bottom - into->y;
+}
+
+/**
+ * @brief Grows this core's dirty box to include the given (already-clipped) rect.
+ *
+ * Render workers are core-pinned, so each core's box has one writer and needs no lock.
+ */
+static void mark_dirty(int x, int y, int width, int height)
+{
+    const int core = xPortGetCoreID();
+    if (s_lcd.overlay_active)
+    {
+        /* Note what landed on the overlay, so only that is stamped back. */
+        const int left = x > s_lcd.overlay_x ? x : s_lcd.overlay_x;
+        const int top = y > s_lcd.overlay_y ? y : s_lcd.overlay_y;
+        const int right = x + width < s_lcd.overlay_x + s_lcd.overlay_width ? x + width
+                                                                            : s_lcd.overlay_x + s_lcd.overlay_width;
+        const int bottom = y + height < s_lcd.overlay_y + s_lcd.overlay_height ? y + height
+                                                                               : s_lcd.overlay_y + s_lcd.overlay_height;
+        if (right > left && bottom > top)
+        {
+            const ERRect landed = {left, top, right - left, bottom - top};
+            union_rect(&s_lcd.overlay_touched[core], &landed);
+        }
+    }
+    DirtyBox* dirty = &s_lcd.dirty[core];
+    if (x < dirty->x0)
+        dirty->x0 = x;
+    if (y < dirty->y0)
+        dirty->y0 = y;
+    if (x + width > dirty->x_end)
+        dirty->x_end = x + width;
+    if (y + height > dirty->y_end)
+        dirty->y_end = y + height;
+}
+
+/** @brief Sets the dirty box to the given corners, with nothing else pending on any core. */
+static void set_dirty(int x0, int y0, int x_end, int y_end)
+{
+    s_lcd.dirty[0] = (DirtyBox){x0, y0, x_end, y_end};
+    for (int core = 1; core < STAGE_CORE_COUNT; core++)
+    {
+        s_lcd.dirty[core] = (DirtyBox){s_lcd.width, s_lcd.height, 0, 0};
+    }
+}
+
+/** @brief Moves the cores' dirty boxes, merged, into @p box (logical) and empties them; false when all were empty. */
+static bool take_dirty(ERRect* box)
+{
+    DirtyBox merged = s_lcd.dirty[0];
+    for (int core = 1; core < STAGE_CORE_COUNT; core++)
+    {
+        const DirtyBox* dirty = &s_lcd.dirty[core];
+        merged.x0 = dirty->x0 < merged.x0 ? dirty->x0 : merged.x0;
+        merged.y0 = dirty->y0 < merged.y0 ? dirty->y0 : merged.y0;
+        merged.x_end = dirty->x_end > merged.x_end ? dirty->x_end : merged.x_end;
+        merged.y_end = dirty->y_end > merged.y_end ? dirty->y_end : merged.y_end;
+    }
+    box->x = merged.x0;
+    box->y = merged.y0;
+    box->width = merged.x_end - merged.x0;
+    box->height = merged.y_end - merged.y0;
+    set_dirty(s_lcd.width, s_lcd.height, 0, 0);
+    return merged.x_end > merged.x0 && merged.y_end > merged.y0;
+}
+
+/** @brief True when a blit landed on the overlay since it was last stamped. */
+static bool overlay_touched_pending(void)
+{
+    for (int core = 0; core < STAGE_CORE_COUNT; core++)
+    {
+        if (s_lcd.overlay_touched[core].width > 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** @brief Forgets what blits drew over the overlay. */
+static void clear_overlay_touched(void)
+{
+    memset(s_lcd.overlay_touched, 0, sizeof(s_lcd.overlay_touched));
 }
 
 /**
@@ -617,8 +643,11 @@ static void stamp_overlay(const ERRect* area)
 /** @brief Stamps back what blits drew over the overlay, and what the last captures changed when due. */
 static void stamp_overlay_due(bool overlay_due)
 {
-    stamp_overlay(&s_lcd.overlay_touched);
-    s_lcd.overlay_touched = (ERRect){0, 0, 0, 0};
+    for (int core = 0; core < STAGE_CORE_COUNT; core++)
+    {
+        stamp_overlay(&s_lcd.overlay_touched[core]);
+    }
+    clear_overlay_touched();
     if (overlay_due)
     {
         stamp_overlay(&s_lcd.overlay_fresh);
@@ -1588,7 +1617,7 @@ void er_esp32_lcd_present(void)
         ERRect flush = has_damage ? damage : (ERRect){0, 0, 0, 0};
         union_rect(&flush, &s_lcd.synced);
         s_lcd.synced = (ERRect){0, 0, 0, 0};
-        if (overlay_due || s_lcd.overlay_touched.width > 0)
+        if (overlay_due || overlay_touched_pending())
         {
             flip_gate(); /* the stamp writes the back buffer too */
             stamp_overlay_due(overlay_due);
@@ -1680,10 +1709,7 @@ void er_esp32_lcd_present(void)
 /** @brief Puts the dirty box back as it was before the overlay was drawn (see er_esp32_lcd_overlay_begin). */
 static void restore_dirty_box(void)
 {
-    s_lcd.dirty_x0 = s_lcd.saved_dirty_x0;
-    s_lcd.dirty_y0 = s_lcd.saved_dirty_y0;
-    s_lcd.dirty_x_end = s_lcd.saved_dirty_x_end;
-    s_lcd.dirty_y_end = s_lcd.saved_dirty_y_end;
+    memcpy(s_lcd.dirty, s_lcd.saved_dirty, sizeof(s_lcd.dirty));
 }
 
 /** @brief Drops the overlay: the engine paints its rect again. */
@@ -1692,16 +1718,13 @@ static void overlay_drop(void)
     s_lcd.overlay_active = false;
     s_lcd.overlay_presents_due = 0;
     s_lcd.overlay_fresh = (ERRect){0, 0, 0, 0};
-    s_lcd.overlay_touched = (ERRect){0, 0, 0, 0};
+    clear_overlay_touched();
     er_set_reserved_rect(0, 0, 0, 0);
 }
 
 bool er_esp32_lcd_overlay_begin(void)
 {
-    s_lcd.saved_dirty_x0 = s_lcd.dirty_x0;
-    s_lcd.saved_dirty_y0 = s_lcd.dirty_y0;
-    s_lcd.saved_dirty_x_end = s_lcd.dirty_x_end;
-    s_lcd.saved_dirty_y_end = s_lcd.dirty_y_end;
+    memcpy(s_lcd.saved_dirty, s_lcd.dirty, sizeof(s_lcd.saved_dirty));
     if (!s_lcd.overlay_active)
     {
         return false;
@@ -1736,7 +1759,7 @@ void er_esp32_lcd_overlay_capture(const ERRect* panel, const ERRect* drawn)
         fresh = (ERRect){left, top, right - left, bottom - top};
         if (right <= left || bottom <= top)
         {
-            s_lcd.overlay_touched = (ERRect){0, 0, 0, 0};
+            clear_overlay_touched();
             restore_dirty_box();
             return;
         }
@@ -1778,7 +1801,7 @@ void er_esp32_lcd_overlay_capture(const ERRect* panel, const ERRect* drawn)
     union_rect(&s_lcd.overlay_fresh, &fresh);
     s_lcd.overlay_presents_due = s_lcd.panel_framebuffer_count > 1 ? s_lcd.panel_framebuffer_count : 1;
     /* The framebuffer now holds the new overlay, drawn by the host. */
-    s_lcd.overlay_touched = (ERRect){0, 0, 0, 0};
+    clear_overlay_touched();
 
     /* Roll the dirty box back to its pre-overlay state: the overlay goes out as its own region, so it
      * must not stay in (and balloon) the app's per-frame dirty region. */
@@ -1941,10 +1964,7 @@ bool er_esp32_lcd_backend_rotation_changed(void)
         s_lcd.framebuffer[index] = FB_CLEAR_PX;
     }
     /* The whole screen goes out again, to every panel framebuffer, and the overlay waits for its next capture. */
-    s_lcd.dirty_x0 = 0;
-    s_lcd.dirty_y0 = 0;
-    s_lcd.dirty_x_end = width;
-    s_lcd.dirty_y_end = height;
+    set_dirty(0, 0, width, height);
     memset(s_lcd.stale, 0, sizeof(s_lcd.stale));
     s_lcd.present_count = 0;
     overlay_drop();
@@ -1981,10 +2001,7 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
     s_lcd.height = height;
     s_lcd.panel_width = swapped ? height : width;
     s_lcd.panel_height = swapped ? width : height;
-    s_lcd.dirty_x0 = width;
-    s_lcd.dirty_y0 = height;
-    s_lcd.dirty_x_end = 0;
-    s_lcd.dirty_y_end = 0;
+    set_dirty(width, height, 0, 0);
     memset(s_lcd.stale, 0, sizeof(s_lcd.stale));
     s_lcd.present_count = 0;
     s_lcd.overlay_active = false;
