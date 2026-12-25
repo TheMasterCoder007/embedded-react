@@ -31,6 +31,7 @@
 #include "erb_runtime.h"
 #include "esp32_lcd_backend.h"
 #include "fault_record.h"
+#include "frame_log.h"
 #include "host_common.h"
 #include "native_modules.h"
 
@@ -302,6 +303,7 @@ static void run_app(void)
     show_reset_fault(touch);
     native_modules_init();
     load_package(touch);
+    frame_log_init();
 
     /* Frame loop. The press state machine turns GT911 snapshots into down/move/up for the engine. */
     const uint32_t boot_ms = now_ms();
@@ -312,6 +314,7 @@ static void run_app(void)
     while (true)
     {
         const int64_t frame_start_us = esp_timer_get_time();
+        frame_log_begin();
 
         if (touch)
         {
@@ -339,14 +342,19 @@ static void run_app(void)
         }
 
         er_commit();
+        frame_log_present_begin();
         er_esp32_lcd_present();
+        frame_log_present_end();
 
         const uint32_t now = now_ms();
         const uint32_t delta_ms = now - previous_ms;
+        frame_log_tick_begin();
         er_tick(delta_ms);
         erb_tick(delta_ms);
+        frame_log_tick_end();
         previous_ms = now;
         native_modules_frame(now, erb_native_post);
+        frame_log_end();
 
 #if ER_BOARD_HOTRELOAD
         reload_poll();

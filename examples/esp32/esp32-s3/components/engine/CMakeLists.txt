@@ -59,8 +59,15 @@ idf_component_register(
 # ERUI_TRANSFORMS=FULL enables the 2D affine path (scale/rotate) the starter's
 # Animated.timing(scale) logo pulse needs; under TRANSLATE_ONLY that pulse silently does
 # nothing.
-if(NOT DEFINED ER_BOARD_PERF_DETAIL)
-    set(ER_BOARD_PERF_DETAIL 0)
+# The frame timing log (../../../common/frame_log.h) needs the engine's frame instrumentation, and its blits
+# flag the timing of every draw call.
+set(board_perf_stats 0)
+set(board_perf_blit_time 0)
+if(ER_BOARD_PERF_DETAIL OR ER_BOARD_FRAME_LOG OR ER_BOARD_FRAME_LOG_BLITS)
+    set(board_perf_stats 1)
+endif()
+if(ER_BOARD_PERF_DETAIL OR ER_BOARD_FRAME_LOG_BLITS)
+    set(board_perf_blit_time 1)
 endif()
 include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
 er_engine_flags(${COMPONENT_LIB}
@@ -107,8 +114,10 @@ er_engine_flags(${COMPONENT_LIB}
     # Engine frame instrumentation (perf_stats.c, and the compositor's and bridge's marks). Left to itself
     # it would follow ERUI_PERF_OVERLAY (see er_perf.h); the board keys it off ER_BOARD_PERF_DETAIL instead, so
     # the everyday overlay carries no per-frame instrumentation cost. `idf.py -DER_BOARD_PERF_DETAIL=1` turns it
-    # on with main.c's extra overlay lines, and `-DERUI_PERF_STATS=1` turns it on alone.
-    ERUI_PERF_STATS=${ER_BOARD_PERF_DETAIL}
+    # on with main.c's extra overlay lines, `-DER_BOARD_FRAME_LOG=1` with the frame timing log, and
+    # `-DERUI_PERF_STATS=1` turns it on alone.
+    ERUI_PERF_STATS=${board_perf_stats}
+    ERUI_PERF_BLIT_TIME=${board_perf_blit_time}
 )
 # target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_PROF=1) # on-device compositor phase profiling (ERPROF lines)
 

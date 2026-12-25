@@ -41,6 +41,7 @@
 #include "er_slot_reload.h"
 #include "erb_package_slots_esp32.h"
 #include "esp32_lcd_backend.h"
+#include "frame_log.h"
 #include "host_common.h"
 #include "native_modules.h" /* chip and thermometer, for the watch face */
 #include "quickjs.h"        /* JSMallocFunctions (PSRAM JS heap) */
@@ -591,12 +592,15 @@ static void run_app(void)
         const int64_t present_end_us = esp_timer_get_time();
 
         const uint32_t now = now_ms();
+        frame_log_tick_begin();
         er_tick(now - previous_ms);
+        frame_log_tick_end();
         previous_ms = now;
 
         /* Close the frame BEFORE the pacing sleep, so frame_us is work time — the same basis as the
          * CPU-load metric, and the number a frame budget is actually measured against. */
         er_perf_frame_end();
+        frame_log_report();
 
         /* Frame-phase trace: where the frame time goes, averaged over the log window. */
         static uint32_t s_trace_pump_us = 0, s_trace_commit_us = 0, s_trace_present_us = 0, s_trace_frames = 0;

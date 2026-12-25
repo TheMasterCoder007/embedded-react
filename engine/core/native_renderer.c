@@ -135,8 +135,9 @@ static inline NRCtx* rc(void)
  * clamping), so what accumulates is the backend's own pixel-write time and the final pixel count —
  * not the engine-side routing around it. Scratch-buffer writes deliberately do NOT pass through
  * here: they are compositing work and belong to the composite bucket. Two clock reads per backend
- * call when enabled; compiled to nothing when ERUI_PERF_STATS == 0. */
-#if ERUI_PERF_STATS
+ * call with ERUI_PERF_BLIT_TIME, the pixel count alone without it; compiled to nothing when
+ * ERUI_PERF_STATS == 0. */
+#if ERUI_PERF_STATS && ERUI_PERF_BLIT_TIME
 #define ER_BLIT_PERF_BEGIN() const uint32_t blit_start_us = er_perf_now_us()
 #define ER_BLIT_PERF_END(width, height)                                                                                \
     do                                                                                                                 \
@@ -145,6 +146,9 @@ static inline NRCtx* rc(void)
         worker_context->perf_blit_us += er_perf_now_us() - blit_start_us;                                              \
         worker_context->perf_blit_pixels += (uint32_t)(width) * (uint32_t)(height);                                    \
     } while (0)
+#elif ERUI_PERF_STATS
+#define ER_BLIT_PERF_BEGIN() ((void)0)
+#define ER_BLIT_PERF_END(width, height) rc()->perf_blit_pixels += (uint32_t)(width) * (uint32_t)(height)
 #else
 #define ER_BLIT_PERF_BEGIN() ((void)0)
 #define ER_BLIT_PERF_END(width, height) ((void)0)

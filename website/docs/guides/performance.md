@@ -142,6 +142,19 @@ A host without the overlay can still collect the numbers: `ERUI_PERF_STATS=1` co
 instrumentation in without drawing, and `er_perf_get_last()`/`er_perf_get_worst()` read it. The
 engine has no clock of its own; hand it one with `er_perf_set_clock()` or the phase times read 0.
 
+The ESP32 examples can log the split instead, one line for each frame that drew. Build with
+`idf.py -DER_BOARD_FRAME_LOG=1`:
+
+```text
+I (5231) frame: 14820 us: tick=310 layout=420 measure=380 render=9100 sync=1900 present=2200 | dirty=38400 written=51200 px
+```
+
+Times are microseconds, and the frame time holds every part. `measure` is the damage pre-pass, `dirty`
+the pixels that needed repainting and `written` the pixels sent to the backend. `render` includes the
+backend's draw calls. `-DER_BOARD_FRAME_LOG_BLITS=1` times those apart, as `blit=`, by reading the clock
+around every call: about 2 µs a call, which a frame of many small blits will show. The S3's Flow A
+build adds `js=`. Both flags are off by default and cost nothing then.
+
 Two other ways to see cost:
 
 - The ESP32-S3 log prints `alive:` lines with frame counts and free internal RAM; the CYD logs free

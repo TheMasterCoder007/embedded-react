@@ -19,6 +19,7 @@
 #include "network.h"
 #include "native_modules.h"
 #include "render_worker.h"
+#include "frame_log.h"
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -312,9 +313,12 @@ void app_main()
     int last_touch_y = 0;
     bool backlight_on = false;
     uint32_t previous_ms = now_ms();
+    frame_log_init();
 
     while (1)
     {
+        frame_log_begin();
+
         // handle touch
         int touch_x = 0;
         int touch_y = 0;
@@ -358,12 +362,17 @@ void app_main()
         const uint32_t now = now_ms();
         const uint32_t delta_ms = now - previous_ms;
         previous_ms = now;
+        frame_log_tick_begin();
         er_tick(delta_ms);
         erb_tick(delta_ms);
+        frame_log_tick_end();
 
         // commit and present
         er_commit();
+        frame_log_present_begin();
         er_esp32_dsi_present();
+        frame_log_present_end();
+        frame_log_end();
 
         // backlight
         if (!backlight_on)

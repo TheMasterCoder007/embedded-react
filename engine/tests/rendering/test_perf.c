@@ -284,8 +284,15 @@ static int check_raster_split(int screen)
         return fail("mount frame did not time the damage pre-pass");
     if (perf_frame.raster_us[ER_PERF_RASTER_RENDER] == 0U)
         return fail("mount frame did not time the composite passes");
+#if ERUI_PERF_BLIT_TIME
     if (perf_frame.raster_us[ER_PERF_RASTER_BLIT] == 0U)
         return fail("mount frame did not time the backend blits");
+#else
+    if (perf_frame.raster_us[ER_PERF_RASTER_BLIT] != 0U)
+        return fail("mount frame timed the backend blits with the timing off");
+    if (perf_frame.blit_pixels == 0U)
+        return fail("mount frame did not count the blit pixels");
+#endif
     if (perf_frame.raster_us[ER_PERF_RASTER_SWEEP] == 0U)
         return fail("mount frame did not time the dirty-flag sweep");
     /* Disjointness: the buckets must never claim more than the phase they subdivide (RENDER is
@@ -319,8 +326,13 @@ static int check_raster_split(int screen)
     recolour(box, 0xFF22CC88U);
     frame();
     er_perf_get_last(&perf_frame);
+#if ERUI_PERF_BLIT_TIME
     if (perf_frame.raster_us[ER_PERF_RASTER_BLIT] != 2U * g_step)
         return fail("the recolour frame's blit time is not exactly two backend calls (bg + box)");
+#else
+    if (perf_frame.raster_us[ER_PERF_RASTER_BLIT] != 0U)
+        return fail("the recolour frame timed the backend blits with the timing off");
+#endif
     if (perf_frame.blit_pixels < 900U)
         return fail("the recolour frame's blit_pixels does not cover the recoloured box");
     if (perf_frame.blit_pixels <= perf_frame.dirty_pixels)
