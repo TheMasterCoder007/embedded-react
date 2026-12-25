@@ -6895,6 +6895,48 @@ static bool vec_diff_dirty_rect(const float* old_tape,
     return (*rect_width > 0 && *rect_height > 0);
 }
 
+/*----------------------------------------------------------------------------------------------------------------------
+ - Drawings made ready while idle
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** @brief Commits in a row with nothing to paint before a drawing is made ready: a pause, not a gap between frames. */
+#define PREPARE_IDLE_COMMITS 3U
+static uint8_t s_prepare_idle_commits = 0U;
+/** @brief The next node to look at; ERUI_MAX_NODES once every drawing is ready or cannot be. */
+static uint16_t s_prepare_cursor = 0U;
+
+/** @brief Starts the pause over: something was painted, a drawing changed, or a finger is down. */
+static void vector_prepare_restart(void)
+{
+    s_prepare_idle_commits = 0U;
+    s_prepare_cursor = 0U;
+}
+
+/**
+ * @brief Does one step toward a cached drawing for the next vector node that lacks one.
+ *
+ * A vector node pays for its cache over its first three paints: two tessellations and a rasterization of
+ * the whole drawing. For a page not yet shown, those land in the frames that slide it in. One step here
+ * is one node's recording or part of its rasterization, so a commit does at most that much extra.
+ */
+static void vector_prepare_step(void)
+{
+    for (; s_prepare_cursor < (uint16_t)ERUI_MAX_NODES; s_prepare_cursor++)
+    {
+        const ERNode* node = er_get_node(s_prepare_cursor);
+        if (!node || node->type != ER_NODE_VECTOR || node->vector_slot < 0 || node->subtree_hidden)
+            continue;
+        int box_x, box_y, box_width, box_height;
+        if (!node_screen_rect(node, &box_x, &box_y, &box_width, &box_height) || capturing_transform_ancestor(node))
+            continue; /* drawn through a transform, which its cache entry would depend on */
+        er_layout_content_box(&node->layout, &box_x, &box_y, &box_width, &box_height);
+        if (box_width <= 0 || box_height <= 0)
+            continue;
+        if (er_vector_prepare_slot(node->vector_slot, box_x, box_y))
+            return; /* the same node again next time: its next step, or nothing */
+    }
+}
+
 void er_node_set_vector_ops(ERNode* node,
                             const float* ops,
                             int op_count,
@@ -6964,6 +7006,7 @@ void er_node_set_vector_ops(ERNode* node,
 
     node->vector_slot =
         er_vector_store(node->vector_slot, ops, op_count, paints, paint_count, gradients, gradient_count);
+    vector_prepare_restart(); /* a drawing that keeps changing out of view is not at rest */
     if (tight)
     {
         clip_rect_axis(&dirty_x, &dirty_width);
@@ -10536,6 +10579,18 @@ void er_commit(void)
 
     ER_PERF_RASTER_END(ER_PERF_RASTER_SWEEP);
     ER_PERF_END(ER_PERF_PHASE_RASTER);
+
+    /* A commit with nothing to paint has time to spare: a drawing not yet seen is made ready in it. */
+    /* Not under a finger: a step would hold back the answer to its next move. */
+    if (!nothing_dirty || er_touch_active_count() > 0)
+        vector_prepare_restart();
+    else if (s_prepare_cursor < (uint16_t)ERUI_MAX_NODES)
+    {
+        if (s_prepare_idle_commits < PREPARE_IDLE_COMMITS)
+            s_prepare_idle_commits++;
+        else
+            vector_prepare_step();
+    }
 
 #if ER_PROF
     {

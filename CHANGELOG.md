@@ -78,6 +78,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   refuses a package with a section it doesn't know. Rebuild firmware and apps together.
 - Dials and `<Svg>` arcs draw faster, with the same pixels. The ESP32-S3 example sets `ERUI_ARC_SPAN_CACHE=16`.
 - A cached `<Svg>` repaints and moves faster, most of all one with a top-to-bottom gradient, with the same pixels.
+- A static `<Svg>` is cached while the screen is idle, so a page slides in without building its drawings on the way.
 - A `Dial` whose angles change, or whose band moves at both ends, repaints only the ends that moved.
   The ESP32-S3 example sets `ERUI_MAX_VECTOR_ROW=1536` and `ERUI_VECTOR_CACHE_NODES=12`.
 

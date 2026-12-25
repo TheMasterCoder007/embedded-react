@@ -4068,17 +4068,25 @@ static void run_arc_row(int y, int x, const uint32_t* pixels, int count)
     run_put(y, x, 0, pixels, count);
 }
 
+/** @brief Box pixels one idle step rasterizes into coverage runs: a few milliseconds on a small MCU. */
+#define VEC_PREPARE_PIXELS 16384
+
 /**
- * @brief Rasterizes each pass of a screen-space entry once, whole, into coverage runs.
+ * @brief Rasterizes the passes of a screen-space entry into coverage runs, from where the last call stopped.
  *
  * A pass that does not fit the entry's run pool, or is too wide a row to keep, stays on its edges or arc.
+ * A pass of edges is rasterized a band of rows at a time, and the call stops once @p budget box pixels are
+ * done; an arc is done whole.
+ *
+ * @return true once every pass was tried.
  */
-static void runs_build(ERVecCache* entry, const ERVectorPaint* paints, int paint_count)
+static bool runs_build_some(ERVecCache* entry, const ERVectorPaint* paints, int paint_count, int32_t budget)
 {
-    entry->runs_tried = true;
-    for (int pass_index = 0; pass_index < entry->pass_count; pass_index++)
+    for (; entry->runs_pass < entry->pass_count; entry->runs_pass++, entry->runs_open = false)
     {
-        ERVecPass* pass = &entry->passes[pass_index];
+        if (budget <= 0)
+            return false;
+        ERVecPass* pass = &entry->passes[entry->runs_pass];
         if ((int)pass->paint >= paint_count)
             continue;
         const ERVectorPaint* paint = &paints[pass->paint];
@@ -4113,23 +4121,59 @@ static void runs_build(ERVecCache* entry, const ERVectorPaint* paints, int paint
                     break;
                 }
             }
+            budget -= (box[2] - box[0]) * (box[3] - box[1]);
 #endif
             continue;
         }
         if (!run_box(pass->bounds_x0, pass->bounds_y0, pass->bounds_x1, pass->bounds_y1, 0.0f, box))
             continue;
-        run_begin(entry, &pass->runs[0], box[0], box[1]);
+        if (entry->runs_open)
+        {
+            s_run_entry = entry;
+            s_run_target = &pass->runs[0];
+            s_run_row_start = entry->runs_row_start;
+            s_run_cursor = box[0];
+            s_run_failed = false;
+        }
+        else
+        {
+            run_begin(entry, &pass->runs[0], box[0], box[1]);
+            entry->runs_row = box[1];
+        }
+        const int width = box[2] - box[0] > 0 ? box[2] - box[0] : 1;
+        int row_count = budget / width > 0 ? budget / width : 1;
+        if (row_count > box[3] - entry->runs_row)
+            row_count = box[3] - entry->runs_row;
+        const int band_end = entry->runs_row + row_count;
         rasterize(entry->edges + pass->start,
                   pass->count,
                   VEC_RUN_INK,
                   NULL,
                   pass->kind == ER_VEC_PASS_FILL && paint->fill_rule == ER_VECTOR_FILL_EVENODD,
                   box[0],
-                  box[1],
+                  entry->runs_row,
                   box[2],
-                  box[3]);
+                  band_end);
+        budget -= row_count * width;
+        entry->runs_row = band_end;
+        if (band_end < box[3] && !s_run_failed)
+        {
+            /* The rest of this pass waits for the next call. */
+            entry->runs_row_start = s_run_row_start;
+            entry->runs_open = true;
+            s_run_target = 0;
+            return false;
+        }
         (void)run_end();
     }
+    entry->runs_tried = true;
+    return true;
+}
+
+/** @brief Builds what is left of an entry's coverage runs, all at once. */
+static void runs_build(ERVecCache* entry, const ERVectorPaint* paints, int paint_count)
+{
+    (void)runs_build_some(entry, paints, paint_count, INT32_MAX);
 }
 
 /** @brief Reads a token's header. @return The byte after it. */
@@ -4672,6 +4716,47 @@ static int transform_detail(const ERVectorTransform* transform)
     while (detail < VEC_DETAIL_MAX && scale > (float)detail * VEC_DETAIL_STEP)
         detail *= 2;
     return detail;
+}
+
+bool er_vector_prepare_slot(int slot, int origin_x, int origin_y)
+{
+#if ERUI_VECTOR_CACHE_NODES > 0
+    int op_count = 0, paint_count = 0, gradient_count = 0;
+    const float* ops = er_vector_slot_ops(slot, &op_count);
+    const ERVectorPaint* paints = er_vector_slot_paints(slot, &paint_count);
+    const ERVectorGradient* gradients = er_vector_slot_grads(slot, &gradient_count);
+    if (!ops || op_count <= 0)
+        return false;
+    ERVecCache* entry = er_vector_cache_peek(slot);
+    if (entry)
+    {
+#if VEC_RUNS
+        if (!entry->runs_tried)
+        {
+            (void)runs_build_some(entry, paints, paint_count, VEC_PREPARE_PIXELS);
+            return true;
+        }
+#endif
+        return false;
+    }
+    if (tape_skips_cache(ops, op_count))
+        return false;
+    s_recording = er_vector_cache_begin_ahead(slot, origin_x, origin_y);
+    if (!s_recording)
+        return false;
+    s_recording_failed = false;
+    s_node_dash_offset = 0.0f;
+    /* An empty clip: the recording takes the whole geometry, and no pixel is drawn. */
+    render_tape(ops, op_count, paints, paint_count, gradients, gradient_count, origin_x, origin_y, 0, 0, 0, 0);
+    er_vector_cache_finish(s_recording, !s_recording_failed);
+    s_recording = 0;
+    return true;
+#else
+    (void)slot;
+    (void)origin_x;
+    (void)origin_y;
+    return false;
+#endif
 }
 
 void er_vector_render_slot(int slot,
