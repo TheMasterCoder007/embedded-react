@@ -82,6 +82,8 @@ import {
 import {MAX_LIST_CAPACITY} from './options.mts';
 import {fieldsUnder, inferItemStruct, itemReadOf} from './list-items.mts';
 import {helperValueOf, returnedExpression} from './helper-values.mts';
+import {findIndexOf, listCallLoopOf, listCallOf} from './list-calls.mts';
+import {workedValueOf} from './worked-values.mts';
 import {isObjectTree, propertyKey} from './records.mts';
 import {
   builtValueOf,
@@ -1978,6 +1980,10 @@ function itemPathOf(node: t.Node, environment: Env): ItemPath | null {
   if (node.type === 'TSNonNullExpression') {
     return itemPathOf(node.expression, environment);
   }
+  if (node.type === 'CallExpression') {
+    const found = foundItemOf(node, environment);
+    return found ? {item: found, path: []} : null;
+  }
   if (node.type === 'Identifier') {
     const local = environment.locals.get(node.name);
     return local?.struct && local.list ? {item: local, path: []} : null;
@@ -2021,6 +2027,34 @@ function itemPathOf(node: t.Node, environment: Env): ItemPath | null {
 }
 
 /**
+ * The item `items.find(…)` gives: the row its `findIndex` finds, which is no row when it finds none. A field of an
+ * item that isn't there faults, as JS throws; `?.` and a plain value read as undefined.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns The item, or null when the expression is no `find` on a list.
+ */
+export function foundItemOf(node: t.Node, environment: Env): Local | null {
+  let call = node;
+  while (
+    call.type === 'TSNonNullExpression' ||
+    call.type === 'TSAsExpression' ||
+    call.type === 'TSSatisfiesExpression' ||
+    call.type === 'ParenthesizedExpression'
+  ) {
+    call = call.expression;
+  }
+  const listCall = listCallOf(call);
+  if (listCall?.method !== 'find') return null;
+  const list = listValueOf(listCall.list, environment);
+  if (!list) return null;
+  const index = lowerExpr(findIndexOf(call as t.CallExpression), environment);
+  const item = rowItemOf(list, {name: `${list.name}.find()`, index} as Local);
+  return {...item, guarded: !!item.struct!.plain};
+}
+
+/**
  * The source of a read into a list item: a field, or whether an object of fields (or the item) is there, as
  * an object is truthy.
  *
@@ -2055,7 +2089,7 @@ function itemSource(
 }
 
 /**
- * The row of a list a whole item names, `items[i]`, for passing to a component.
+ * The row of a list a whole item names, `items[i]` or the item a `find` gives, for passing to a component.
  *
  * @param node  The expression.
  * @param environment  The expression environment.
@@ -2063,9 +2097,34 @@ function itemSource(
  * @returns The item, or null when it names none.
  */
 export function listItemOf(node: t.Node, environment: Env): Local | null {
-  if (node.type !== 'MemberExpression' || !node.computed) return null;
+  const indexed = node.type === 'MemberExpression' && node.computed;
+  if (!indexed && node.type !== 'Identifier' && !listCallOf(node)) return null;
   const itemPath = itemPathOf(node, environment);
-  return itemPath && !itemPath.item.struct!.plain ? itemPath.item : null;
+  // A name passes this way only for an item a `find` gives; a row's own item passes as the row.
+  return itemPath &&
+    !itemPath.path.length &&
+    !itemPath.item.struct!.plain &&
+    (indexed || itemPath.item.index)
+    ? itemPath.item
+    : null;
+}
+
+/**
+ * The list item a name or a read stands for whole: a loop's or a row's `item`, or `items[i]`.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns The item, or null when it names none, or a plain value.
+ */
+export function wholeItemOf(node: t.Node, environment: Env): Local | null {
+  if (node.type !== 'Identifier' && node.type !== 'MemberExpression') {
+    return null;
+  }
+  const itemPath = itemPathOf(node, environment);
+  return itemPath && !itemPath.path.length && !itemPath.item.struct!.plain
+    ? itemPath.item
+    : null;
 }
 
 /** A read of a state that can hold null, or of a field reached through one with `?.`. */
@@ -2904,8 +2963,8 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       // A name resolves to a local first, then to state, then to a compile-time constant.
       if (environment.locals.has(node.name)) {
         const local = environment.locals.get(node.name)!;
-        // An item of a list of plain values is its one field.
-        if (local.struct?.plain && local.list) {
+        // An item of a list of plain values is its one field; an item a `find` gives reads as whether it is there.
+        if (local.list && (local.struct?.plain || local.index)) {
           return itemSource({item: local, path: []}, location);
         }
         return {kind: 'local', local, location};
@@ -3506,6 +3565,21 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         };
       }
 
+      // `items.find(…)`: whether it found an item, or the plain value it found.
+      const found = foundItemOf(node, environment);
+      if (found) return itemSource({item: found, path: []}, location);
+
+      // `items.some(…)`, `every`, `findIndex` and `reduce`: the loop each stands for, worked out as a value.
+      const listCall = listCallOf(node);
+      if (
+        listCall &&
+        listCall.method !== 'find' &&
+        listValueOf(listCall.list, environment)
+      ) {
+        const loop = listCallLoopOf(node, environment);
+        return workedValueOf(loop.call, loop.name, loop.helper, environment);
+      }
+
       // A helper used as a value: its body as one expression.
       const helperValue = helperValueOf(node, environment);
       if (helperValue) return helperValue;
@@ -3515,6 +3589,15 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         throw aotError(
           'AOT: a string built in place is used where only a kept one can be',
           'build it into a local first: `const text = name.trim();` then use text.',
+        );
+      }
+
+      if (listCall) {
+        throw aotError(
+          `AOT: .${listCall.method} is called on something that is not a list`,
+          'it goes over a list state, a constant array, or a filtered or sorted list: ' +
+            'items.filter(item => item.done).some(item => item.price > 9). A list that `.map` makes is not kept, ' +
+            'so read the items it is made from instead.',
         );
       }
 
@@ -3712,6 +3795,10 @@ export function lowerSourcedWide(
  * @returns The local.
  */
 export function lowerLocal(node: t.Node, environment: Env): Local {
+  // `items.find(…)` is the item it finds, which the name's fields are read from.
+  const found = foundItemOf(node, environment);
+  if (found) return found;
+
   const sourced = lowerSourcedWide(node, environment);
   const {source, expression} = sourced;
   const local = holdLater({source, expression}, shapeOf(expression), () =>

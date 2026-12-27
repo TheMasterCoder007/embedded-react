@@ -117,6 +117,7 @@ import {
   knownTest,
   eitherNullishOf,
   statePresenceOf,
+  foundItemOf,
 } from './expressions.mts';
 import {nullishOf, splitFallback} from './nullable-states.mts';
 import {isFn} from './collect.mts';
@@ -3563,8 +3564,8 @@ function lowerStoreMethod(
 }
 
 /**
- * Binds a `const` that holds no number, boolean or string of its own: a function, which later statements store; a
- * callback list, which they read by the name; or `handlers.indexOf(handler)`, a search of one.
+ * Binds a `const` that holds no number, boolean or string of its own: a function, which later statements store; the
+ * item a `find` gives; a callback list, which they read by the name; or `handlers.indexOf(handler)`, a search of one.
  *
  * @param name  The name declared.
  * @param declarator  The declaration.
@@ -3599,6 +3600,19 @@ function bindStored(
     // The function reads the names around it, its own included.
     functions.set(name, {name, node: init, environment: bound, state});
     return {statements: [{kind: 'debugName', name}], environment: bound};
+  }
+
+  // `const found = items.find(…)`: the item it finds, read by the name.
+  const foundItem = foundItemOf(init, environment);
+  if (foundItem) {
+    mustBeConst('an item a find gives');
+    return {
+      statements: [{kind: 'debugName', name}],
+      environment: {
+        ...environment,
+        locals: locals.set(name, {...foundItem, name}),
+      },
+    };
   }
   if (!environment.storedCallbacks) return null;
 

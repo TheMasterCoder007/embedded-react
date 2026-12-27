@@ -1389,6 +1389,37 @@ const SCENARIOS: Scenario[] = [
     settle: 750,
     flowA: true,
   },
+  // List calls that give one value, on a cart of three items with the second picked.
+  {
+    name: 'list-calls',
+    file: fixture('list-calls'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The picked item marked done, so every item is, then the handler's own calls.
+  {
+    name: 'list-calls-all',
+    file: fixture('list-calls'),
+    screen: PORTRAIT,
+    taps: '92,27 204,27',
+    flowA: true,
+  },
+  // An id no item has: find gives nothing and findIndex -1, in render and in the handler.
+  {
+    name: 'list-calls-none',
+    file: fixture('list-calls'),
+    screen: PORTRAIT,
+    taps: '36,27 36,27 204,27',
+    flowA: true,
+  },
+  // The picked item dropped, then the first one picked and dropped too.
+  {
+    name: 'list-calls-dropped',
+    file: fixture('list-calls'),
+    screen: PORTRAIT,
+    taps: '148,27 204,27 36,27 36,27 36,27 148,27',
+    flowA: true,
+  },
   // Buttons: count, add a row, and a disabled one; a picture with text over it; a section of state rows and a fixed one.
   {name: 'wrappers', file: fixture('wrappers'), screen: PORTRAIT, listCap: 6},
   // count twice, add two rows, then the disabled button, which leaves the count at 2.

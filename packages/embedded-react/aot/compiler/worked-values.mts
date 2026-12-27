@@ -44,6 +44,7 @@ import {
   typeSource,
 } from './expressions.mts';
 import {lowerStmts} from './handlers.mts';
+import {listCallMethodOf} from './list-calls.mts';
 import {helperEnvironment} from './helper-values.mts';
 import type {FunctionHome} from './helper-values.mts';
 import {BOOL, FLOAT, INT, INT64_NUMBER, STRING, TIME} from './ir/types.mts';
@@ -144,7 +145,7 @@ export const runsAsStatements = (helper: FunctionNode): boolean =>
   (loopsIn(helper.body.body) || changesFields(helper.body.body));
 
 /**
- * What a value-giving body is, for errors: `the useMemo for "total"` or `helper "sum"`.
+ * What a value-giving body is, for errors: `the useMemo for "total"`, `helper "sum"` or `a list's .some(…)`.
  *
  * @param name  The helper's name.
  *
@@ -152,8 +153,13 @@ export const runsAsStatements = (helper: FunctionNode): boolean =>
  */
 function describe(name: string): {what: string; memo: string | null} {
   const memo = /^useMemo\((.*)\)$/.exec(name)?.[1] ?? null;
+  const method = listCallMethodOf(name);
   return {
-    what: memo === null ? `helper "${name}"` : `the useMemo for "${memo}"`,
+    what: method
+      ? `a list's .${method}(…)`
+      : memo === null
+        ? `helper "${name}"`
+        : `the useMemo for "${memo}"`,
     memo,
   };
 }
@@ -417,7 +423,7 @@ export function workedValueOf(
     new Out(new Map(), null as unknown as t.Program),
   );
   const count = [...values.values()].reduce((sum, map) => sum + map.size, 0);
-  const label = memo ?? name;
+  const label = memo ?? listCallMethodOf(name) ?? name;
   const worked: ScalarState = {
     kind: 'scalar',
     name: label,
