@@ -560,6 +560,10 @@ static JSValue rt_date_now(JSContext* ctx, JSValueConst this_val, int argc, JSVa
 /** @brief The property a lite Date keeps its time under, in ms since the epoch. */
 #define DATE_TIME_PROPERTY "__ms"
 
+/** @brief The class of a lite Date, so a getter can tell one from any other object. */
+static JSClassID s_date_class_id;
+static const JSClassDef DATE_CLASS = {.class_name = "Date"};
+
 /** @brief The lite Date's getters, each named for the part it reads. */
 static const struct
 {
@@ -596,7 +600,7 @@ static JSValue rt_date_ctor(JSContext* ctx, JSValueConst new_target, int argc, J
     {
         return proto;
     }
-    JSValue date = JS_NewObjectProto(ctx, proto);
+    JSValue date = JS_NewObjectProtoClass(ctx, proto, s_date_class_id);
     JS_FreeValue(ctx, proto);
     if (!JS_IsException(date))
     {
@@ -610,15 +614,14 @@ static JSValue rt_date_part(JSContext* ctx, JSValueConst this_val, int argc, JSV
 {
     (void)argc;
     (void)argv;
+    if (JS_GetClassID(this_val) != s_date_class_id)
+    {
+        return JS_ThrowTypeError(ctx, "not a Date object");
+    }
     JSValue time = JS_GetPropertyStr(ctx, this_val, DATE_TIME_PROPERTY);
     if (JS_IsException(time))
     {
         return time;
-    }
-    if (!JS_IsNumber(time))
-    {
-        JS_FreeValue(ctx, time);
-        return JS_ThrowTypeError(ctx, "not a Date object");
     }
     double epoch_ms = 0.0;
     JS_ToFloat64(ctx, &epoch_ms, time);
@@ -640,6 +643,12 @@ static JSValue rt_date_part(JSContext* ctx, JSValueConst this_val, int argc, JSV
  */
 static void install_date_now(JSContext* ctx)
 {
+    JSRuntime* runtime = JS_GetRuntime(ctx);
+    JS_NewClassID(runtime, &s_date_class_id);
+    if (!JS_IsRegisteredClass(runtime, s_date_class_id))
+    {
+        JS_NewClass(runtime, s_date_class_id, &DATE_CLASS);
+    }
     JSValue global = JS_GetGlobalObject(ctx);
     JSValue date =
         JS_NewCFunction2(ctx, rt_date_ctor, "Date", DATE_CONSTRUCTOR_LENGTH, JS_CFUNC_constructor_or_func, 0);

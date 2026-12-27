@@ -90,6 +90,28 @@ check(
 );
 check(partsOf(new Date(1709208000000)) === '2024 1 29 4 12 0 0', 'a leap day');
 check(Number.isNaN(new Date(NaN).getHours()), 'a time that is none reads NaN');
+const throwsFor = (receiver: unknown): boolean => {
+  try {
+    Date.prototype.getHours.call(receiver as Date);
+    return false;
+  } catch (error) {
+    return error instanceof TypeError;
+  }
+};
+check(
+  throwsFor({__ms: 0}),
+  'a getter refuses an object that only looks like a Date',
+);
+check(
+  throwsFor(Object.create(Date.prototype)),
+  'a getter refuses an object that was not made by Date',
+);
+check(throwsFor(undefined), 'a getter refuses no receiver');
+class Stamp extends Date {}
+check(
+  new Stamp(1700000000000).getHours() === 22,
+  'a subclass of Date still reads its parts',
+);
 __setTimeZone(120);
 check(
   partsOf(new Date(1700000000000)) === '2023 10 15 3 0 13 20',
