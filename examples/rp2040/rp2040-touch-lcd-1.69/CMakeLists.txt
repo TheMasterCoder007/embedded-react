@@ -98,7 +98,7 @@ er_engine_flags(er_engine
     ERUI_ONSCREEN_KEYBOARD=0
     ERUI_TRANSFORMS=TRANSLATE_ONLY
     ERUI_PROFILE=MCU   # the pools for a board with no external RAM (engine/include/er_pools.h)
-    ERUI_MAX_NODES=88  # two-page pager (watch face + level page) is 38 nodes; each node is ~0.7 KB of .bss
+    ERUI_MAX_NODES=84  # two-page pager (watch face + level page) is 38 nodes; each node is ~0.7 KB of .bss
                        # (plus per-node layout work-arrays), so keep this trimmed to fit beside the framebuffer
 
     # The built-in font sizes the watch face uses, beside 16 px, which is on by default.

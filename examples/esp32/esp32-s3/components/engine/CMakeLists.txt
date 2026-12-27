@@ -69,6 +69,12 @@ endif()
 if(ER_BOARD_PERF_DETAIL OR ER_BOARD_FRAME_LOG_BLITS)
     set(board_perf_blit_time 1)
 endif()
+# Wi-Fi needs about 36 KB of internal RAM, and the edge list is the largest pool held there, so the Wi-Fi
+# build halves it. An <Svg> with more edges than this is not painted.
+set(board_vector_edges "")
+if(CONFIG_ER_WIFI)
+    set(board_vector_edges ERUI_MAX_VECTOR_EDGES=1024)
+endif()
 include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
 er_engine_flags(${COMPONENT_LIB}
     ERUI_SHADOWS=0
@@ -90,6 +96,7 @@ er_engine_flags(${COMPONENT_LIB}
     # vector-heavy screens. The hot rasterize scratch (vector.o) stays in internal DRAM, so its other caps
     # keep the profile's sizes.
     ERUI_MAX_VECTOR_NODES=32
+    ${board_vector_edges}
     # The widest <Svg> row, 10 B of internal RAM a pixel: past the panel's 800 px for a chart that scrolls
     # sideways. A wider drawing is not painted.
     ERUI_MAX_VECTOR_ROW=1536

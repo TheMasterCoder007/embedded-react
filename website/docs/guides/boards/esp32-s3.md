@@ -262,7 +262,8 @@ runs in both flows and on a mock in the simulator.
 **What it costs**, measured with the thermostat idle: about 36 KB of internal RAM once WiFi is up,
 which the WiFi build makes room for by cutting the main task stack from 64 to 36 KB (an app that
 recurses deeper than the thermostat gets a JavaScript "stack overflow"; raise
-`CONFIG_ESP_MAIN_TASK_STACK_SIZE` at the cost of WiFi's margin); about 615 KB of flash; and no
+`CONFIG_ESP_MAIN_TASK_STACK_SIZE` at the cost of WiFi's margin) and halving the `<Svg>` edge list to 1,024
+edges (`ERUI_MAX_VECTOR_EDGES`; a drawing with more is not painted); about 615 KB of flash; and no
 measurable change in frame time.
 
 **The saved settings are encrypted**, password included, with a key in eFuse. **The first boot of the
