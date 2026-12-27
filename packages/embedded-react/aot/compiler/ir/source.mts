@@ -20,7 +20,7 @@
 
 import type {SourcePosition} from '../diagnostics.mts';
 import type {Local, RefRecord, ScalarState, ValueRef} from '../types.mts';
-import type {IrExpr} from './expressions.mts';
+import type {DatePartName, IrExpr} from './expressions.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Interfaces
@@ -100,4 +100,6 @@ export type IrSource = Located &
         /** It keeps a whole number whole (floor, abs, min …), so beside a 64-bit value it is 64-bit math. */
         wholeMath: boolean;
       }
+    /** A getter of a Date, read from the milliseconds the Date is made from. */
+    | {kind: 'datePart'; part: DatePartName; time: IrSource}
   );

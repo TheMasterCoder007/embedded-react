@@ -83,7 +83,7 @@ er_engine_flags(${COMPONENT_LIB}
     ERUI_ONSCREEN_KEYBOARD=1
     ERUI_TRANSFORMS=TRANSLATE_ONLY
     ERUI_PROFILE=MCU
-    ERUI_MAX_NODES=78           # the thermostat uses 48; each slot is ~0.7 KB of .bss
+    ERUI_MAX_NODES=70           # the thermostat uses 48; each slot is ~0.7 KB of .bss
     ERUI_MAX_IMAGE_REGISTRY=16  # ~80 B a slot; DRAM here is 93% full
 
     # The SVG/vector rasterizer's static pools, past the profile's for the thermostat's arcs

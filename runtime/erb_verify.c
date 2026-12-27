@@ -28,6 +28,7 @@
 
 #include "er_assets.h"
 #include "er_container.h"
+#include "er_date.h"
 
 #include <string.h>
 
@@ -2826,6 +2827,10 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
         case ERB_OP_SNUM:
             if (operand_c >= ERB_NUMBER_COUNT_)
                 BAD("how a string is read as a number");
+            break;
+        case ERB_OP_DATEPART:
+            if (operand_c >= ER_DATE_PART_COUNT_)
+                BAD("part of a date");
             break;
         case ERB_OP_SPANTEXT:
             if (operand_a >= ER_TEXT_MAX_SPANS || operand_bx >= program->string_count)

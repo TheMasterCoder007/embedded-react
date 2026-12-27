@@ -26,11 +26,13 @@
 #include "er_runtime.h"
 
 #include "er_assets.h"        /* er_assets_load_pack (ERPK asset section of the container) */
+#include "er_date.h"          /* er_date_part, behind the lite Date's getters */
 #include "er_error_screen.h"  /* the error screen JS errors and load failures show */
 #include "er_js_alloc.h"      /* default JS-heap allocator with working GC size accounting */
 #include "er_scene.h"         /* er_reset, er_get_display_size */
 #include "native_ui_bridge.h" /* er_bridge_install / _pump / _run_bytecode / _now_ms */
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,6 +74,9 @@ static size_t s_gc_threshold_default = 0;
 /** @brief Added to the engine clock to make Date.now(): 0, so it reads as uptime, until the host calls
  *         er_runtime_set_wall_clock. Kept across er_runtime_reset, so the time survives a reload. */
 static int64_t s_wall_offset_ms = 0;
+
+/** @brief Local time minus UTC, in minutes, which the lite profile's Date getters add. Kept across a reset. */
+static int32_t s_time_zone_minutes = 0;
 
 /** @brief The error screen's title and hint for a JS error. */
 #define JS_ERROR_TITLE "JS error"
@@ -552,27 +557,114 @@ static JSValue rt_date_now(JSContext* ctx, JSValueConst this_val, int argc, JSVa
 /** @brief `Date.length`, the argument count the constructor declares. */
 #define DATE_CONSTRUCTOR_LENGTH 7
 
-/** @brief `Date()` / `new Date()` without the Date intrinsic: throws, naming the flag that provides them. */
+/** @brief The property a lite Date keeps its time under, in ms since the epoch. */
+#define DATE_TIME_PROPERTY "__ms"
+
+/** @brief The class of a lite Date, so a getter can tell one from any other object. */
+static JSClassID s_date_class_id;
+static const JSClassDef DATE_CLASS = {.class_name = "Date"};
+
+/** @brief The lite Date's getters, each named for the part it reads. */
+static const struct
+{
+    const char* name;
+    ERDatePart part;
+} DATE_GETTERS[] = {
+    {"getHours", ER_DATE_HOURS},
+    {"getMinutes", ER_DATE_MINUTES},
+    {"getSeconds", ER_DATE_SECONDS},
+    {"getDay", ER_DATE_DAY},
+    {"getDate", ER_DATE_DATE},
+    {"getMonth", ER_DATE_MONTH},
+    {"getFullYear", ER_DATE_FULL_YEAR},
+};
+
+/**
+ * @brief `new Date()` / `new Date(ms)` without the Date intrinsic: an object that keeps its time for the getters.
+ *        Anything else a full Date takes throws, naming the flag that provides it.
+ */
 static JSValue rt_date_ctor(JSContext* ctx, JSValueConst new_target, int argc, JSValueConst* argv)
 {
-    (void)new_target;
+    if (JS_IsUndefined(new_target) || argc > 1 || (argc == 1 && !JS_IsNumber(argv[0])))
+    {
+        return JS_ThrowTypeError(
+            ctx, "only Date.now(), new Date() and new Date(ms) are built in; the rest needs ER_JS_INTRINSIC_DATE");
+    }
+    double epoch_ms = (double)(s_wall_offset_ms + (int64_t)er_bridge_now_ms());
+    if (argc == 1 && JS_ToFloat64(ctx, &epoch_ms, argv[0]) < 0)
+    {
+        return JS_EXCEPTION;
+    }
+    JSValue proto = JS_GetPropertyStr(ctx, new_target, "prototype");
+    if (JS_IsException(proto))
+    {
+        return proto;
+    }
+    JSValue date = JS_NewObjectProtoClass(ctx, proto, s_date_class_id);
+    JS_FreeValue(ctx, proto);
+    if (!JS_IsException(date))
+    {
+        JS_DefinePropertyValueStr(ctx, date, DATE_TIME_PROPERTY, JS_NewFloat64(ctx, epoch_ms), 0);
+    }
+    return date;
+}
+
+/** @brief A getter of the lite Date: the part @p magic names, in the host's time zone; NaN when the time is none. */
+static JSValue rt_date_part(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic)
+{
     (void)argc;
     (void)argv;
-    return JS_ThrowTypeError(ctx, "Date objects need ER_JS_INTRINSIC_DATE; only Date.now() is built in");
+    if (JS_GetClassID(this_val) != s_date_class_id)
+    {
+        return JS_ThrowTypeError(ctx, "not a Date object");
+    }
+    JSValue time = JS_GetPropertyStr(ctx, this_val, DATE_TIME_PROPERTY);
+    if (JS_IsException(time))
+    {
+        return time;
+    }
+    double epoch_ms = 0.0;
+    JS_ToFloat64(ctx, &epoch_ms, time);
+    JS_FreeValue(ctx, time);
+    /* The range a JS Date holds: 100 million days either side of the epoch. */
+    if (!(epoch_ms >= -8.64e15 && epoch_ms <= 8.64e15))
+    {
+        return JS_NewFloat64(ctx, NAN);
+    }
+    return JS_NewInt32(ctx, er_date_part((int64_t)epoch_ms, s_time_zone_minutes, (ERDatePart)magic));
 }
 
 /**
- * @brief Installs a stand-in `Date` whose only member is `now()`, for a context without the Date intrinsic.
+ * @brief Installs a stand-in `Date` for a context without the Date intrinsic: `now()`, and objects made from now or
+ *        from milliseconds that read their parts.
  *
- * Without it `Date.now()` is a ReferenceError that kills whatever handler called it. Constructing a
- * date still throws, but says why, and `x instanceof Date` is false instead of a throw.
+ * Without it `Date.now()` is a ReferenceError that kills whatever handler called it. The rest of Date still
+ * throws, but says why.
  */
 static void install_date_now(JSContext* ctx)
 {
+    JSRuntime* runtime = JS_GetRuntime(ctx);
+    JS_NewClassID(runtime, &s_date_class_id);
+    if (!JS_IsRegisteredClass(runtime, s_date_class_id))
+    {
+        JS_NewClass(runtime, s_date_class_id, &DATE_CLASS);
+    }
     JSValue global = JS_GetGlobalObject(ctx);
     JSValue date =
         JS_NewCFunction2(ctx, rt_date_ctor, "Date", DATE_CONSTRUCTOR_LENGTH, JS_CFUNC_constructor_or_func, 0);
     JSValue proto = JS_NewObject(ctx);
+    for (size_t getter = 0; getter < sizeof(DATE_GETTERS) / sizeof(DATE_GETTERS[0]); getter++)
+    {
+        JS_SetPropertyStr(ctx,
+                          proto,
+                          DATE_GETTERS[getter].name,
+                          JS_NewCFunctionMagic(ctx,
+                                               rt_date_part,
+                                               DATE_GETTERS[getter].name,
+                                               0,
+                                               JS_CFUNC_generic_magic,
+                                               (int)DATE_GETTERS[getter].part));
+    }
     JS_SetConstructor(ctx, date, proto);
     JS_FreeValue(ctx, proto);
     JS_SetPropertyStr(ctx, date, "now", JS_NewCFunction(ctx, rt_date_now, "now", 0));
@@ -632,6 +724,11 @@ JSContext* er_js_new_context(JSRuntime* rt, uint32_t extra_intrinsics)
 void er_runtime_set_wall_clock(int64_t epoch_ms)
 {
     s_wall_offset_ms = epoch_ms - (int64_t)er_bridge_now_ms();
+}
+
+void er_runtime_set_time_zone(int32_t offset_minutes)
+{
+    s_time_zone_minutes = offset_minutes;
 }
 
 /** @brief Creates a fresh context and installs the bridge + host globals (used at init and reset). */

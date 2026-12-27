@@ -2717,10 +2717,9 @@ bool erb_native_post(int native, const int32_t* arguments)
     return posted;
 }
 
-void erb_set_wall_clock(int64_t epoch_ms)
+/** @brief Works out everything the date reaches again, after the clock or the time zone moved. */
+static void update_for_date(void)
 {
-    g_erb.wall_clock_base = epoch_ms;
-    g_erb.wall_clock_set_ms = er_now_ms64();
     if (!erb_running())
     {
         return;
@@ -2735,6 +2734,29 @@ void erb_set_wall_clock(int64_t epoch_ms)
     {
         handle_fault();
     }
+}
+
+void erb_set_wall_clock(int64_t epoch_ms)
+{
+    g_erb.wall_clock_base = epoch_ms;
+    g_erb.wall_clock_set_ms = er_now_ms64();
+    update_for_date();
+}
+
+void erb_set_time_zone(int32_t offset_minutes)
+{
+    if (offset_minutes == g_erb.time_zone_minutes)
+    {
+        return;
+    }
+    g_erb.time_zone_minutes = offset_minutes;
+    update_for_date();
+}
+
+void erb_seed_random(uint32_t seed)
+{
+    /* The generator would stay at 0, so a 0 seed becomes 1. */
+    g_erb.random_state = seed ? seed : 1u;
 }
 
 /*----------------------------------------------------------------------------------------------------------------------

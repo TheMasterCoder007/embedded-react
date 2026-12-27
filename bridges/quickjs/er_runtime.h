@@ -55,15 +55,17 @@
  *
  * The runtime creates its context with JS_NewContextRaw and installs only what the React runtime
  * needs: base objects, RegExp, JSON, Map/Set, Promise, plus `performance.now()` (React's scheduler
- * clock) and `Date.now()`, both on the engine clock (see er_runtime_set_wall_clock). Date objects,
- * Proxy, typed arrays, WeakRef/FinalizationRegistry, BigInt and JS-level eval() are NOT available
+ * clock) and `Date.now()`, both on the engine clock (see er_runtime_set_wall_clock), with `new Date()` and
+ * `new Date(ms)` read through getHours, getMinutes, getSeconds, getDay, getDate, getMonth and getFullYear. Full Date
+ * objects, Proxy, typed arrays, WeakRef/FinalizationRegistry, BigInt and JS-level eval() are NOT available
  * unless requested here — each one linked back in costs flash, which is the point of the lite
  * profile. The same set runs everywhere (device, desktop, simulator, runtest), so an app that works
  * in dev works on hardware.
  */
 enum
 {
-    ER_JS_INTRINSIC_DATE = 1u << 0,         /**< Full Date, on the platform clock (Date.now() exists without it). */
+    ER_JS_INTRINSIC_DATE = 1u << 0,         /**< Full Date, on the platform clock (Date.now() and the getters that
+                                                 read a part exist without it). */
     ER_JS_INTRINSIC_PROXY = 1u << 1,        /**< Proxy. */
     ER_JS_INTRINSIC_TYPED_ARRAYS = 1u << 2, /**< TypedArrays / ArrayBuffer / DataView. */
     ER_JS_INTRINSIC_WEAK_REF = 1u << 3,     /**< WeakRef / FinalizationRegistry. */
@@ -214,6 +216,17 @@ JSContext* er_runtime_context(void);
  * @param[in] epoch_ms  Current time, in milliseconds since the Unix epoch.
  */
 void er_runtime_set_wall_clock(int64_t epoch_ms);
+
+/**
+ * @brief Tells the runtime the time zone, which the Date getters (`new Date().getHours()` …) read in. UTC until
+ *        it is called; it survives er_runtime_reset.
+ *
+ * No effect with ER_JS_INTRINSIC_DATE, whose full Date reads the platform's time zone instead.
+ *
+ * @param[in] offset_minutes  Local time minus UTC, in minutes: 60 for UTC+1, -420 for UTC-7. Set it again when
+ *                            daylight saving starts or ends.
+ */
+void er_runtime_set_time_zone(int32_t offset_minutes);
 
 /**
  * @brief Loads an ERCF config container: verifies its CRC + QuickJS version, registers its asset pack,

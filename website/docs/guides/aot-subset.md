@@ -224,7 +224,15 @@ while the code that breaks it is still one line.
 - `Date.now()` and `performance.now()` work and are 64-bit whole milliseconds. Keep a timestamp in
   state, a ref, or a local; compare it; show it; divide it by a constant with `%` or
   `Math.floor/ceil/round/trunc(a / b)`. A plain `/`, a divisor from state, or mixing it with a float
-  or a boolean is a compile error. There are no `Date` objects.
+  or a boolean is a compile error.
+- A `Date` is read at once through `getHours`, `getMinutes`, `getSeconds`, `getDay`, `getDate`, `getMonth` or
+  `getFullYear`: `new Date().getHours()` for now, `new Date(ms).getDay()` for a time in whole milliseconds. Each
+  gives a whole number in the time zone the firmware sets with `erb_set_time_zone()`, UTC until then. A `Date`
+  isn't kept in state, a `const` or a prop: keep the milliseconds. The other methods, such as `getTime` and
+  `toLocaleString`, are refused.
+- `Math.random()` works in a handler, an effect and a timer, and gives a float from 0 up to 1:
+  `Math.floor(Math.random() * 6) + 1` rolls a dice. Keep what it draws in state; in render it is a compile error.
+  The numbers repeat from boot to boot unless the firmware seeds them with `erb_seed_random()`.
 - Whole-number arithmetic is defined at the edges: `+`, `-`, `*` and negation saturate rather than
   overflow, `x % 0` is 0, `x / 0` saturates, and a float that is NaN or out of range becomes 0 or
   the nearest integer. Constant maths is folded at build time.

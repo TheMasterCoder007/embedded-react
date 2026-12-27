@@ -19,6 +19,7 @@
  * calls, text, lists, props, templates, events, timers, effects, animations, inputs, reloads and faults.
  */
 
+#include "er_date.h"
 #include "er_error_screen.h"
 #include "er_node_internal.h"
 #include "erb_debug.h"
@@ -2180,6 +2181,82 @@ static void test_press_location(void)
     CHECK(slot_int(SLOT_COUNT) == -296, "and a point past the node's edge, in its hit slop");
 }
 
+/** @brief Runs a function that takes a time in ms and gives back an int. */
+static int32_t call_at(uint16_t function, int64_t epoch_ms)
+{
+    return call(function, (int32_t)(uint32_t)epoch_ms, (int32_t)((uint64_t)epoch_ms >> 32));
+}
+
+static void test_random_and_dates(void)
+{
+    base();
+    const uint8_t random_types[] = {ERB_TYPE_FLOAT};
+    const uint32_t random_code[] = {OP_ABC(RANDOM, 0, 0, 0), OP_ABC(RET, 0, 0, 0)};
+    const uint16_t random = helper(random_types, 1, 0, ERB_TYPE_FLOAT, random_code, 2);
+    const uint8_t part_types[] = {ERB_TYPE_INT64, ERB_TYPE_PAIR, ERB_TYPE_INT};
+    uint32_t part_code[ER_DATE_PART_COUNT_][2];
+    uint16_t parts[ER_DATE_PART_COUNT_];
+    for (uint32_t part = 0; part < ER_DATE_PART_COUNT_; part++)
+    {
+        part_code[part][0] = OP_ABC(DATEPART, 2, 0, part);
+        part_code[part][1] = OP_ABC(RET, 2, 0, 0);
+        parts[part] = helper(part_types, 3, 2, ERB_TYPE_INT, part_code[part], 2);
+    }
+    CHECK(load(), "loads");
+
+    float first[8];
+    erb_seed_random(1234u);
+    bool in_range = true;
+    bool varies = false;
+    for (uint32_t draw = 0; draw < 8u; draw++)
+    {
+        const int32_t cell = call(random, 0, 0);
+        memcpy(&first[draw], &cell, sizeof(cell));
+        in_range = in_range && first[draw] >= 0.0f && first[draw] < 1.0f;
+        varies = varies || first[draw] != first[0];
+    }
+    CHECK(in_range && varies, "RANDOM gives floats from 0 up to 1 that differ");
+    erb_seed_random(1234u);
+    bool repeats = true;
+    for (uint32_t draw = 0; draw < 8u; draw++)
+    {
+        repeats = repeats && call(random, 0, 0) == bits(first[draw]);
+    }
+    CHECK(repeats, "the same seed gives the same numbers");
+    erb_seed_random(0u);
+    CHECK(call(random, 0, 0) != call(random, 0, 0), "a zero seed still moves on");
+
+    /* 2023-11-14 22:13:20 UTC, a Tuesday. */
+    const int64_t evening = 1700000000000LL;
+    CHECK(call_at(parts[ER_DATE_HOURS], evening) == 22 && call_at(parts[ER_DATE_MINUTES], evening) == 13
+              && call_at(parts[ER_DATE_SECONDS], evening) == 20,
+          "DATEPART reads the time of day");
+    CHECK(call_at(parts[ER_DATE_DAY], evening) == 2 && call_at(parts[ER_DATE_DATE], evening) == 14
+              && call_at(parts[ER_DATE_MONTH], evening) == 10 && call_at(parts[ER_DATE_FULL_YEAR], evening) == 2023,
+          "and the weekday, day, month and year");
+    erb_set_time_zone(120);
+    CHECK(call_at(parts[ER_DATE_HOURS], evening) == 0 && call_at(parts[ER_DATE_DAY], evening) == 3
+              && call_at(parts[ER_DATE_DATE], evening) == 15,
+          "a time zone ahead of UTC moves the date on");
+    erb_set_time_zone(-7 * 60 - 30);
+    CHECK(call_at(parts[ER_DATE_HOURS], evening) == 14 && call_at(parts[ER_DATE_MINUTES], evening) == 43,
+          "one behind UTC by a half hour moves the minutes too");
+    erb_set_time_zone(0);
+    /* 2024-02-29 12:00:00 UTC, a Thursday. */
+    const int64_t leap_day = 1709208000000LL;
+    CHECK(call_at(parts[ER_DATE_DATE], leap_day) == 29 && call_at(parts[ER_DATE_MONTH], leap_day) == 1
+              && call_at(parts[ER_DATE_DAY], leap_day) == 4,
+          "a leap day");
+    CHECK(call_at(parts[ER_DATE_FULL_YEAR], -1) == 1969 && call_at(parts[ER_DATE_MONTH], -1) == 11
+              && call_at(parts[ER_DATE_DATE], -1) == 31 && call_at(parts[ER_DATE_HOURS], -1) == 23
+              && call_at(parts[ER_DATE_SECONDS], -1) == 59 && call_at(parts[ER_DATE_DAY], -1) == 3,
+          "a time before the epoch");
+    CHECK(call_at(parts[ER_DATE_FULL_YEAR], 0) == 1970 && call_at(parts[ER_DATE_DAY], 0) == 4, "the epoch");
+    call_at(parts[ER_DATE_FULL_YEAR], INT64_MAX);
+    call_at(parts[ER_DATE_FULL_YEAR], INT64_MIN);
+    CHECK(s_status == ERB_OK, "the furthest times are read without a fault");
+}
+
 static void test_queries(void)
 {
     base();
@@ -2837,6 +2914,7 @@ int main(void)
     test_vectors();
     test_events_and_inputs();
     test_press_location();
+    test_random_and_dates();
     test_queries();
     test_timers_and_effects();
 #if ERB_DEBUG_TRACE_ENTRIES

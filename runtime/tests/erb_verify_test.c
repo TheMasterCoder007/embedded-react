@@ -19,6 +19,7 @@
  * package passes, and a package that breaks one rule is rejected with that rule's reason.
  */
 
+#include "er_date.h"
 #include "er_host.h"
 #include "erb_internal.h"
 #include "erb_package.h"
@@ -1382,6 +1383,34 @@ static void test_bytecode(void)
         base();
         set_code_types(FUNCTION_TIMER, types, 2, unknown_read, 3);
         EXPECT(ERB_ERROR_BYTECODE, "a way of reading a number there isn't");
+    }
+    {
+        const uint8_t types[] = {ERB_TYPE_INT64, ERB_TYPE_PAIR, ERB_TYPE_INT, ERB_TYPE_FLOAT};
+        const uint32_t code[] = {
+            OP_ABC(DATENOW, 0, 0, 0),
+            OP_ABC(DATEPART, 2, 0, ER_DATE_FULL_YEAR),
+            OP_ABC(RANDOM, 3, 0, 0),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, code, 4);
+        EXPECT(ERB_OK, "a part of a date into an int register and a random number into a float one");
+        const uint32_t unknown_part[] = {
+            OP_ABC(DATENOW, 0, 0, 0),
+            OP_ABC(DATEPART, 2, 0, ER_DATE_PART_COUNT_),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, unknown_part, 3);
+        EXPECT(ERB_ERROR_BYTECODE, "a part of a date there isn't");
+        const uint32_t int_time[] = {OP_ABC(DATEPART, 2, 2, ER_DATE_HOURS), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, int_time, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a part of a date from an int register");
+        const uint32_t int_random[] = {OP_ABC(RANDOM, 2, 0, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, int_random, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a random number into an int register");
     }
     {
         const uint8_t types[] = {ERB_TYPE_INT, ERB_TYPE_FLOAT};

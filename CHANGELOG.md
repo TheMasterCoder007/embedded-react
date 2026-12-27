@@ -19,6 +19,10 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Flow B: `some`, `every`, `find`, `findIndex` and `reduce` on a list.
 - A press handler reads where the press landed in both flows: `event.nativeEvent.locationX`, `locationY`, `pageX` and
   `pageY`.
+- Flow B: `Math.random()` in a handler, an effect and a timer. `erb_seed_random()` seeds it.
+- `new Date()` and `new Date(ms)` read through `getHours`, `getMinutes`, `getSeconds`, `getDay`, `getDate`,
+  `getMonth` and `getFullYear` in both flows. `erb_set_time_zone()` and `er_runtime_set_time_zone()` set their
+  time zone.
 - The ESP32 examples log where each drawn frame's time went, built with `-DER_BOARD_FRAME_LOG=1`.
 - An imported font bakes the characters the app's strings use, with no `extraGlyphs` list.
 - Text breaks lines between Chinese, Japanese and Korean characters, and keeps closing punctuation off the start of a

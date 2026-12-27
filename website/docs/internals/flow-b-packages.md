@@ -608,7 +608,7 @@ extension word is never an instruction, and a branch into one is rejected. The f
 | Animation     | `ASTART` (a descriptor, with `toValue`s from registers), `ASTOP`, `AVSET`, `AVGET`                                                                                                                                                                                                                                                                                                            |
 | Vectors       | `VTAPE` (a tape and its paints into the scratch), `VSET` (a float of it), `VCOMMIT` (to a node, with the tape's paints), `VDIRTY`, `VPAINT`, `VGRAD`, `VCOMMITP`                                                                                                                                                                                                                              |
 | The panel     | `SCREEN` (the real width or height)                                                                                                                                                                                                                                                                                                                                                           |
-| Event data    | `EVT` (`x`, `y`, `dx`, `dy`, `vx`, `vy`, the fingers down, a layout field, where a press is on its node), `NOW`, `DATENOW`                                                                                                                                                                                                                                                                    |
+| Event data    | `EVT` (`x`, `y`, `dx`, `dy`, `vx`, `vy`, the fingers down, a layout field, where a press is on its node), `NOW`, `DATENOW`, `DATEPART` (a part of the local date at a time: hours, minutes, seconds, weekday, day, month or year), `RANDOM` (a float from 0 up to 1)                                                                                                                          |
 | Faults        | `TRAP`, with a reason: what a lowered `throw` or an unreachable branch becomes                                                                                                                                                                                                                                                                                                                |
 | Effects       | `EFFECT` (queue an effect to run after this update pass)                                                                                                                                                                                                                                                                                                                                      |
 
@@ -1002,7 +1002,9 @@ if (erb_package_assets(built_in_package, built_in_bytes, &config, &assets, &asse
 ```
 
 `erb_input_find("steps")` looks an input up once, and `erb_input_set_int()` (or `_bool`, `_float`,
-`_string`) sets it after that. `erb_set_wall_clock()` sets the time `Date.now()` starts from.
+`_string`) sets it after that. `erb_set_wall_clock()` sets the time `Date.now()` starts from,
+`erb_set_time_zone()` the minutes local time is ahead of UTC, which the `Date` getters add, and
+`erb_seed_random()` seeds `Math.random()`, which otherwise gives the same numbers every boot.
 `erb_set_screen_size()` gives the running app [a new screen size](#a-new-screen-size).
 
 ### The debugger's descriptors

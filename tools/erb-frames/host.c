@@ -62,6 +62,9 @@
 /** @brief Date.now() as the app sees it, so a run doesn't depend on the host's clock. */
 #define WALL_CLOCK_MS 1767225600000LL
 
+/** @brief The time zone the app's Date getters read in: one with a half hour, so the minutes move too. */
+#define TIME_ZONE_MINUTES 330
+
 /** @brief The finger every tap and drag uses. */
 #define TOUCH_FINGER 0
 
@@ -594,6 +597,7 @@ static void settle(uint32_t settle_ms)
 static int load_flow_b(void)
 {
     erb_set_wall_clock(WALL_CLOCK_MS);
+    erb_set_time_zone(TIME_ZONE_MINUTES);
     const ErbConfig config = {
         .arena = s_arena,
         .arena_bytes = sizeof(s_arena),
@@ -619,6 +623,7 @@ static int load_flow_b(void)
 static int load_flow_a(void)
 {
     er_runtime_set_wall_clock(WALL_CLOCK_MS);
+    er_runtime_set_time_zone(TIME_ZONE_MINUTES);
     if (s_asset_pack && !er_assets_load_pack(s_asset_pack, s_asset_pack_bytes))
     {
         fprintf(stderr, "the asset pack didn't load\n");

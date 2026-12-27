@@ -304,6 +304,17 @@ export const NumberReader = {
   parseFloat: 2,
 } as const;
 
+/** The part of a date DATEPART reads, by the Date getter that reads it. */
+export const DatePart = {
+  getHours: 0,
+  getMinutes: 1,
+  getSeconds: 2,
+  getDay: 3,
+  getDate: 4,
+  getMonth: 5,
+  getFullYear: 6,
+} as const;
+
 /** The ends FMTTRIM trims. */
 export const TrimEnds = {
   start: 1,
@@ -549,6 +560,8 @@ export const OPCODES: readonly OpcodeInfo[] = [
   ['SNUM', 'abc', 1],
   ['FMTLOWER', 'abc', 1],
   ['FMTTRIM', 'abc', 1],
+  ['RANDOM', 'abc', 1],
+  ['DATEPART', 'abc', 1],
 ];
 
 /*----------------------------------------------------------------------------------------------------------------------

@@ -22,6 +22,7 @@
 #include "frame_log.h"
 
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 
 #include "freertos/FreeRTOS.h"
@@ -65,6 +66,10 @@
 
 // errors
 #define ERROR_HOLD_MS 10000U
+
+// time zone
+#define TIME_ZONE_CHECK_MS 1000U
+#define SECONDS_PER_MINUTE 60
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
@@ -213,6 +218,9 @@ static void load_package(esp_lcd_touch_handle_t touch)
         .native_count = native_module_count,
     };
 
+    // Math.random() gives the same numbers every boot unless it is seeded
+    erb_seed_random(esp_random());
+
     ErbPackageSlotBoot boot;
     const bool running = erb_package_slots_boot(&slots, &config, &boot);
     if (boot.error.status != ERB_OK)
@@ -313,6 +321,7 @@ void app_main()
     int last_touch_y = 0;
     bool backlight_on = false;
     uint32_t previous_ms = now_ms();
+    uint32_t time_zone_checked_ms = previous_ms;
     frame_log_init();
 
     while (1)
@@ -353,6 +362,13 @@ void app_main()
         if (network_poll(&epoch_ms))
         {
             erb_set_wall_clock(epoch_ms);
+        }
+
+        // hand the app the time zone: the app can change it, and daylight saving moves it
+        if (now_ms() - time_zone_checked_ms >= TIME_ZONE_CHECK_MS)
+        {
+            time_zone_checked_ms = now_ms();
+            erb_set_time_zone(network_utc_offset_s() / SECONDS_PER_MINUTE);
         }
 
         // post Wi-Fi status changes and scan results to the app

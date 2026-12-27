@@ -124,6 +124,7 @@ import type {
   WrittenValue,
 } from './types.mts';
 import type {
+  DatePartName,
   EventField,
   FloatMath,
   IrArithmetic,
@@ -230,6 +231,17 @@ const WHOLE_MATH = new Set([
   'max',
 ]);
 
+/** The Date getters, each one part of a date. */
+const DATE_GETTERS: ReadonlySet<string> = new Set<DatePartName>([
+  'getHours',
+  'getMinutes',
+  'getSeconds',
+  'getDay',
+  'getDate',
+  'getMonth',
+  'getFullYear',
+]);
+
 /** The helper that rounds `a / b` for two whole numbers the way each Math function does. */
 const INT_ROUND_DIVISION = new Map<string, WholeHelper>([
   ['floor', 'floordiv'],
@@ -303,15 +315,83 @@ const bool64Error = (what: string): AotError =>
   );
 
 /**
- * Flow A's lite profile has Date.now() and no Date objects, and so does the AOT.
+ * A Date is made only to read one part of it at once, as in Flow A's lite profile: there are no Date objects to
+ * keep.
  *
  * @returns The error, for the caller to throw.
  */
 const dateObjectError = (): AotError =>
   aotError(
-    'AOT: Date objects are not supported — only Date.now()',
-    'keep time as milliseconds from Date.now() and do the calendar math on the number.',
+    'AOT: Date objects are not kept — only Date.now() and a part read at once, as in new Date(ms).getHours()',
+    'keep time as milliseconds from Date.now(), and read a part where it is used with new Date(ms) and ' +
+      'getHours, getMinutes, getSeconds, getDay, getDate, getMonth or getFullYear.',
   );
+
+/**
+ * The Date a getter is called on at once, `new Date()` or `new Date(ms)`, when `node` is such a call.
+ *
+ * @param node  The call.
+ * @param environment  The expression environment.
+ *
+ * @returns The getter and the Date's argument (null for now), or null when the call is something else.
+ */
+function dateGetterOf(
+  node: t.CallExpression,
+  environment: Env,
+): {part: DatePartName; time: t.Expression | null} | null {
+  const {callee} = node;
+  if (
+    callee.type !== 'MemberExpression' ||
+    callee.computed ||
+    callee.property.type !== 'Identifier' ||
+    callee.object.type !== 'NewExpression' ||
+    callee.object.callee.type !== 'Identifier' ||
+    callee.object.callee.name !== 'Date' ||
+    environment.shadowedClock?.has(callee.object)
+  ) {
+    return null;
+  }
+
+  const getter = callee.property.name;
+  const dateArguments = callee.object.arguments;
+  if (!DATE_GETTERS.has(getter) || node.arguments.length) {
+    throw aotError(
+      `AOT: unsupported Date method ${getter}(…)`,
+      'a Date gives getHours(), getMinutes(), getSeconds(), getDay(), getDate(), getMonth() and ' +
+        'getFullYear(), each with no arguments. Build other text from those parts.',
+    );
+  }
+  if (dateArguments.length > 1 || dateArguments[0]?.type === 'SpreadElement') {
+    throw aotError(
+      'AOT: a Date is made from now or from milliseconds: new Date() or new Date(ms)',
+      'pass the milliseconds since the epoch, as Date.now() gives them.',
+    );
+  }
+
+  return {
+    part: getter as DatePartName,
+    time: (dateArguments[0] as t.Expression | undefined) ?? null,
+  };
+}
+
+/**
+ * Types a Date getter: the time it reads has to be whole milliseconds.
+ *
+ * @param part  The getter.
+ * @param time  The time, typed.
+ *
+ * @returns The part, an int.
+ */
+function typeDatePart(part: DatePartName, time: IrExpr): IrExpr {
+  if (time.type.kind !== 'int' && time.type.kind !== 'int64') {
+    throw aotError(
+      `AOT: new Date(ms) takes whole milliseconds, not a ${time.type.kind}`,
+      'pass a whole number, e.g. a state that holds Date.now(), or Math.floor(ms).',
+    );
+  }
+
+  return {kind: 'datePart', part, time, type: INT};
+}
 
 /**
  * The `Date` / `performance` calls whose name is the app's own binding — a const, a param, an import —
@@ -1625,6 +1705,9 @@ export function typeSource(source: IrSource, math64: boolean): IrExpr {
         return typeConditional(source, wide);
       case 'math':
         return typeMath(source, wide);
+      case 'datePart':
+        // A Date holds 64 bits, so whole-number math in its argument is worked out in 64.
+        return typeDatePart(source.part, typeSource(source.time, true));
     }
   } catch (error) {
     locateError(error, source.location);
@@ -3458,6 +3541,23 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
           location,
         };
       }
+      // `new Date().getHours()`, `new Date(ms).getDay()` …: one part of the date, read at once.
+      const dateGetter = dateGetterOf(node, environment);
+      if (dateGetter) {
+        return {
+          kind: 'datePart',
+          part: dateGetter.part,
+          time: dateGetter.time
+            ? operand(dateGetter.time)
+            : {
+                kind: 'fixed',
+                expression: {kind: 'clock', clock: 'Date', type: TIME},
+                location,
+              },
+          location,
+        };
+      }
+
       // Date.now() / performance.now() → the engine clock, as 64-bit whole milliseconds.
       if (
         callee.type === 'MemberExpression' &&
@@ -3570,6 +3670,21 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         (callee.object as t.Identifier).name === 'Math'
       ) {
         const mathFunction = (callee.property as t.Identifier).name;
+        if (mathFunction === 'random' && !node.arguments.length) {
+          if (!environment.outsideRender || environment.workedInRender) {
+            throw aotError(
+              'AOT: Math.random() is called in render',
+              'draw the number in a handler, an effect or a timer, and keep it in state: Flow A would draw ' +
+                'a new one on every render, and Flow B only when what is beside it changes.',
+            );
+          }
+          return {
+            kind: 'fixed',
+            expression: {kind: 'random', type: FLOAT},
+            location,
+          };
+        }
+
         const division = node.arguments[0];
         const exactDivision =
           INT_ROUND_DIVISION.has(mathFunction) &&
@@ -3743,6 +3858,7 @@ export function sourceShape(source: IrSource): Shape {
         : 'number';
     }
     case 'math':
+    case 'datePart':
       return 'number';
   }
 }

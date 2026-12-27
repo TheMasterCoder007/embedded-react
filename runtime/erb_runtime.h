@@ -298,6 +298,24 @@ bool erb_native_post(int native, const int32_t* arguments);
 /** @brief Sets the wall clock DATENOW reads, in ms since the epoch, and runs the update. */
 void erb_set_wall_clock(int64_t epoch_ms);
 
+/**
+ * @brief Sets the time zone the Date getters (`getHours()` …) read in, and runs the update. UTC until it is called.
+ *
+ * Call it from the frame loop, as erb_set_wall_clock() is called, not from inside a native function.
+ *
+ * @param[in] offset_minutes  Local time minus UTC, in minutes: 60 for UTC+1, -420 for UTC-7. Set it again when
+ *                            daylight saving starts or ends.
+ */
+void erb_set_time_zone(int32_t offset_minutes);
+
+/**
+ * @brief Seeds `Math.random()`. Without it every boot gives the same numbers, so seed from a hardware random
+ *        source, an ADC's noise or the time, at boot.
+ *
+ * @param[in] seed  Any value.
+ */
+void erb_seed_random(uint32_t seed);
+
 /** @brief Replaces the scene with the error screen for @p error. Draws with no app state and no allocation. */
 void erb_show_error(const ErbError* error);
 
