@@ -1309,6 +1309,29 @@ const SCENARIOS: Scenario[] = [
     taps: '50,26 30,190 50,26',
     flowA: true,
   },
+  // Style array entries a condition switches on: the second row selected.
+  {
+    name: 'style-entries',
+    file: fixture('style-entries'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The fourth row picked, and the button held down.
+  {
+    name: 'style-entries-pressed',
+    file: fixture('style-entries'),
+    screen: PORTRAIT,
+    taps: '120,160 120,208_',
+    flowA: true,
+  },
+  // One press sent, then the button disabled, where a press sends nothing.
+  {
+    name: 'style-entries-disabled',
+    file: fixture('style-entries'),
+    screen: PORTRAIT,
+    taps: '120,208 120,260 120,208',
+    flowA: true,
+  },
   // Buttons: count, add a row, and a disabled one; a picture with text over it; a section of state rows and a fixed one.
   {name: 'wrappers', file: fixture('wrappers'), screen: PORTRAIT, listCap: 6},
   // count twice, add two rows, then the disabled button, which leaves the count at 2.
