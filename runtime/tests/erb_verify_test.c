@@ -1325,6 +1325,63 @@ static void test_bytecode(void)
         base();
         set_code_types(FUNCTION_TIMER, types, 4, int_order, 2);
         EXPECT(ERB_ERROR_BYTECODE, "a string order of an int register");
+        const uint32_t searches[] = {
+            OP_ABC(SLEN, 0, 3, 0),
+            OP_ABC(SSTART, 2, 3, 3),
+            OP_ABC(SEND, 2, 3, 3),
+            OP_ABC(SFIND, 1, 3, 3),
+            OP_ABC(FMTS, 3, 0, 0),
+            OP_ABC(FMTLOWER, 0, 0, 0),
+            OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0),
+            OP_ABC(FMTLOG, 0, 0, 0),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, searches, 9);
+        EXPECT(ERB_OK, "length, startsWith, endsWith, indexOf, toLowerCase and trim on registers of their types");
+        const uint32_t bool_length[] = {OP_ABC(SLEN, 2, 3, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, bool_length, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a string's length into a bool register");
+        const uint32_t int_starts[] = {OP_ABC(SSTART, 2, 3, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, int_starts, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "startsWith of an int register");
+        const uint32_t bool_find[] = {OP_ABC(SFIND, 2, 3, 3), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, bool_find, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "indexOf into a bool register");
+        const uint32_t no_ends[] = {OP_ABC(FMTTRIM, 0, 0, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, no_ends, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a trim of no end");
+        const uint32_t more_ends[] = {OP_ABC(FMTTRIM, 4, 0, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, more_ends, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a trim of an end there isn't");
+        const uint32_t int_number[] = {OP_ABC(SNUM, 0, 3, ERB_NUMBER_WHOLE_TEXT), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, int_number, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a string's number into an int register");
+    }
+    {
+        const uint8_t types[] = {ERB_TYPE_FLOAT, ERB_TYPE_STRING};
+        const uint32_t number[] = {
+            OP_ABX(LOADS, 1, STRING_OFF),
+            OP_ABC(SNUM, 0, 1, ERB_NUMBER_START),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 2, number, 3);
+        EXPECT(ERB_OK, "a string's number into a float register");
+        const uint32_t unknown_read[] = {
+            OP_ABX(LOADS, 1, STRING_OFF),
+            OP_ABC(SNUM, 0, 1, ERB_NUMBER_COUNT_),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 2, unknown_read, 3);
+        EXPECT(ERB_ERROR_BYTECODE, "a way of reading a number there isn't");
     }
     {
         const uint8_t types[] = {ERB_TYPE_INT, ERB_TYPE_FLOAT};

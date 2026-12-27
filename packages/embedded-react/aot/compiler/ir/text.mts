@@ -50,6 +50,17 @@ export interface IrTextUpper {
   kind: 'upper';
 }
 
+/** `toLowerCase()` on the printed piece. */
+export interface IrTextLower {
+  kind: 'lower';
+}
+
+/** `trim()`, `trimStart()` or `trimEnd()` on the printed piece. */
+export interface IrTextTrim {
+  kind: 'trim';
+  ends: 'both' | 'start' | 'end';
+}
+
 /** `slice(start, end)` on the printed piece. */
 export interface IrTextSlice {
   kind: 'slice';
@@ -59,7 +70,8 @@ export interface IrTextSlice {
 }
 
 /** A string helper on the printed piece. */
-export type IrTextEdit = IrTextPad | IrTextUpper | IrTextSlice;
+export type IrTextEdit =
+  IrTextPad | IrTextUpper | IrTextLower | IrTextTrim | IrTextSlice;
 
 /** A runtime value, printed the way JS converts it to a string. */
 export interface IrTextValue {

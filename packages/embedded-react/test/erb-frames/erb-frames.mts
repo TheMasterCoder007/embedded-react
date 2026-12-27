@@ -1332,6 +1332,63 @@ const SCENARIOS: Scenario[] = [
     taps: '120,208 120,260 120,208',
     flowA: true,
   },
+  // String calls on a name: its length, trims, case, searches and the numbers it reads as.
+  {
+    name: 'string-calls',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The name with spaces around a number and a unit, then read in the handler: parseInt and parseFloat stop at it.
+  {
+    name: 'string-calls-unit',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '64,94 176,94',
+    flowA: true,
+  },
+  // A number with an exponent and spaces around it, which all three read.
+  {
+    name: 'string-calls-exponent',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '64,94 64,94 176,94',
+    flowA: true,
+  },
+  // A 0x number, which only Number reads.
+  {
+    name: 'string-calls-hex',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '64,94 64,94 64,94 176,94',
+    flowA: true,
+  },
+  // Capitals and small letters with spaces around them, none of it a number.
+  {
+    name: 'string-calls-case',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '64,94 64,94 64,94 64,94 176,94',
+    flowA: true,
+  },
+  // A space the handler trims away, then "12.x1": not a number, and a sixth character is refused.
+  {
+    name: 'string-calls-typed',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 24,275 72,275 120,275 168,275 216,275 72,275 120,275',
+    settle: 750,
+    flowA: true,
+  },
+  // "12.2" typed, read as a number.
+  {
+    name: 'string-calls-amount',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 24,275 72,275 120,275 168,275 120,275',
+    settle: 750,
+    flowA: true,
+  },
   // Buttons: count, add a row, and a disabled one; a picture with text over it; a section of state rows and a fixed one.
   {name: 'wrappers', file: fixture('wrappers'), screen: PORTRAIT, listCap: 6},
   // count twice, add two rows, then the disabled button, which leaves the count at 2.

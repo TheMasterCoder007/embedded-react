@@ -1006,6 +1006,72 @@ static const char* upper_cased(const char* first, const char* second)
     return (const char*)slot(SLOT_LABEL);
 }
 
+/** @brief The label @p edit (FMTLOWER, or FMTTRIM with its ends) leaves after printing ">", then @p text. */
+static const char* edited(const char* text, uint32_t edit)
+{
+    base();
+    const uint16_t prefix = add_string("> ");
+    const uint16_t piece = add_string(text);
+    const uint32_t code[] = {
+        OP_ABX(FMTK, 0, prefix),
+        OP_ABX(FMTK, 0, piece),
+        edit,
+        OP_ABX(FMTSET, 0, SLOT_LABEL),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    const uint8_t types[] = {ERB_TYPE_INT};
+    const uint16_t function = helper(types, 1, 0, 0, code, 5);
+    if (!load())
+    {
+        return "(no load)";
+    }
+    call(function, 0, 0);
+    return (const char*)slot(SLOT_LABEL);
+}
+
+/** @brief What @p opcode gives for @p text and @p search, into a register of @p result_type. */
+static int32_t searched(uint32_t opcode, uint8_t result_type, const char* text, const char* search)
+{
+    base();
+    const uint16_t text_string = add_string(text);
+    const uint16_t search_string = add_string(search);
+    const uint32_t code[] = {
+        OP_ABX(LOADS, 1, text_string),
+        OP_ABX(LOADS, 2, search_string),
+        ERB_ABC(opcode, 0, 1, 2),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    const uint8_t types[] = {result_type, ERB_TYPE_STRING, ERB_TYPE_STRING};
+    const uint16_t function = helper(types, 3, 0, result_type, code, 4);
+    if (!load())
+    {
+        return INT32_MIN;
+    }
+    return call(function, 0, 0);
+}
+
+/** @brief The float SNUM reads from @p text, as @p how reads it. */
+static float number_of(const char* text, uint8_t how)
+{
+    base();
+    const uint16_t text_string = add_string(text);
+    const uint32_t code[] = {
+        OP_ABX(LOADS, 1, text_string),
+        OP_ABC(SNUM, 0, 1, how),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    const uint8_t types[] = {ERB_TYPE_FLOAT, ERB_TYPE_STRING};
+    const uint16_t function = helper(types, 2, 0, ERB_TYPE_FLOAT, code, 3);
+    if (!load())
+    {
+        return -12345.0f;
+    }
+    const int32_t cell = call(function, 0, 0);
+    float value;
+    memcpy(&value, &cell, sizeof(value));
+    return value;
+}
+
 /** @brief The label slice(@p start, @p end) leaves after printing ">", then @p text as the last piece. */
 static const char* sliced(const char* text, int16_t start, int16_t end)
 {
@@ -1137,6 +1203,96 @@ static void test_string_helpers(void)
     CHECK(call(orders[5], 0, 0) == -1 && call(orders[6], 0, 0) == 1,
           "a character past the BMP sorts before U+E000, as its surrogates do in UTF-16");
     CHECK(call(orders[7], 0, 0) == 1, "and after U+D7FF");
+
+    CHECK(strcmp(edited("AbC-\xC3\x89\xC3\x9E\xC3\x97\xC3\x9F", OP_ABC(FMTLOWER, 0, 0, 0)),
+                 "> abc-\xC3\xA9\xC3\xBE\xC3\x97\xC3\x9F")
+              == 0,
+          "toLowerCase changes the last piece's ASCII and Latin-1 capitals; the multiplication sign stays");
+    CHECK(strcmp(edited("\xC5\xB8-\xC5\xB9", OP_ABC(FMTLOWER, 0, 0, 0)), "> \xC3\xBF-\xC5\xB9") == 0,
+          "toLowerCase changes U+0178 to U+00FF, and leaves the letter after it alone");
+    CHECK(strcmp(edited(" \t a b \n", OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0)), "> a b") == 0,
+          "trim drops the whitespace at both ends of the last piece only");
+    CHECK(strcmp(edited("  a  ", OP_ABC(FMTTRIM, ERB_TRIM_START, 0, 0)), "> a  ") == 0, "trimStart keeps the end");
+    CHECK(strcmp(edited("  a  ", OP_ABC(FMTTRIM, ERB_TRIM_END, 0, 0)), ">   a") == 0, "trimEnd keeps the start");
+    CHECK(strcmp(edited(" \xC2\xA0\xE2\x80\x83", OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0)), "> ") == 0,
+          "a piece of only whitespace trims to nothing");
+    CHECK(strcmp(edited("\xE3\x80\x80\xEF\xBB\xBF\xC3\xA9\xE2\x80\xA8\xC2\xA0", OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0)),
+                 "> \xC3\xA9")
+              == 0,
+          "the whitespace past ASCII is trimmed too, and a letter past ASCII is kept");
+    CHECK(strcmp(edited("a\xE2\x80\x8B", OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0)), "> a\xE2\x80\x8B") == 0,
+          "a zero-width space is not whitespace");
+
+    static const char* const cut_short[] = {
+        "\xC2", "\xE1", "\xE1\x9A", "\xE2", "\xE2\x80", "\xE2\x81", "\xE3", "\xE3\x80", "\xEF", "\xEF\xBB"};
+    for (uint32_t index = 0; index < sizeof(cut_short) / sizeof(cut_short[0]); index++)
+    {
+        CHECK(erb_space_bytes(cut_short[index]) == 0u, "a whitespace character cut short is not whitespace");
+    }
+    CHECK(searched(ERB_OP_SLEN, ERB_TYPE_INT, "", "") == 0, "an empty string has no length");
+    CHECK(searched(ERB_OP_SLEN, ERB_TYPE_INT, "a\xC3\xA9\xF0\x9F\x98\x80", "") == 4,
+          "length counts as JS does: one a character, two for one past the BMP");
+    CHECK(searched(ERB_OP_SSTART, ERB_TYPE_BOOL, "hello", "he") == 1, "startsWith finds a start");
+    CHECK(searched(ERB_OP_SSTART, ERB_TYPE_BOOL, "hello", "") == 1, "every string starts with the empty one");
+    CHECK(searched(ERB_OP_SSTART, ERB_TYPE_BOOL, "hello", "el") == 0, "and not with what is further in");
+    CHECK(searched(ERB_OP_SSTART, ERB_TYPE_BOOL, "he", "hello") == 0, "or with a longer string");
+    CHECK(searched(ERB_OP_SEND, ERB_TYPE_BOOL, "hello", "lo") == 1, "endsWith finds an end");
+    CHECK(searched(ERB_OP_SEND, ERB_TYPE_BOOL, "hello", "") == 1, "every string ends with the empty one");
+    CHECK(searched(ERB_OP_SEND, ERB_TYPE_BOOL, "hello", "ll") == 0, "and not with what is further in");
+    CHECK(searched(ERB_OP_SEND, ERB_TYPE_BOOL, "lo", "hello") == 0, "or with a longer string");
+    CHECK(searched(ERB_OP_SFIND, ERB_TYPE_INT, "hello", "l") == 2, "indexOf gives the first place");
+    CHECK(searched(ERB_OP_SFIND, ERB_TYPE_INT, "hello", "") == 0, "the empty string is at the start");
+    CHECK(searched(ERB_OP_SFIND, ERB_TYPE_INT, "hello", "z") == -1, "and -1 for a string that isn't there");
+    CHECK(searched(ERB_OP_SFIND, ERB_TYPE_INT, "\xC3\xA9\xF0\x9F\x98\x80z", "z") == 3,
+          "indexOf counts the characters before as JS does");
+
+    CHECK(number_of("42", ERB_NUMBER_WHOLE_TEXT) == 42.0f, "Number reads a whole number");
+    CHECK(number_of(" \t-3.25\n", ERB_NUMBER_WHOLE_TEXT) == -3.25f, "with a sign, a fraction and whitespace around");
+    CHECK(number_of("", ERB_NUMBER_WHOLE_TEXT) == 0.0f && number_of("  ", ERB_NUMBER_WHOLE_TEXT) == 0.0f,
+          "an empty text is 0");
+    CHECK(number_of(".5", ERB_NUMBER_WHOLE_TEXT) == 0.5f && number_of("5.", ERB_NUMBER_WHOLE_TEXT) == 5.0f,
+          "a point needs digits on one side only");
+    CHECK(number_of("1e3", ERB_NUMBER_WHOLE_TEXT) == 1000.0f && number_of("25E-1", ERB_NUMBER_WHOLE_TEXT) == 2.5f,
+          "an exponent scales it");
+    CHECK(number_of("0.1", ERB_NUMBER_WHOLE_TEXT) == 0.1f && number_of("16777217", ERB_NUMBER_WHOLE_TEXT) == 16777216.0f
+              && number_of("3.4028235e38", ERB_NUMBER_WHOLE_TEXT) == 3.4028235e38f,
+          "the nearest float is given");
+    CHECK(number_of("0x1F", ERB_NUMBER_WHOLE_TEXT) == 31.0f && number_of("0b101", ERB_NUMBER_WHOLE_TEXT) == 5.0f
+              && number_of("0o17", ERB_NUMBER_WHOLE_TEXT) == 15.0f,
+          "0x, 0b and 0o numbers are read");
+    CHECK(isinf(number_of("-Infinity", ERB_NUMBER_WHOLE_TEXT)) && number_of("-Infinity", ERB_NUMBER_WHOLE_TEXT) < 0.0f
+              && isinf(number_of("1e39", ERB_NUMBER_WHOLE_TEXT))
+              && isinf(number_of("1e99999999999", ERB_NUMBER_WHOLE_TEXT)),
+          "Infinity is read, and a number past every float is Infinity");
+    CHECK(number_of("1e-99999999999", ERB_NUMBER_WHOLE_TEXT) == 0.0f, "a number below every float is 0");
+    const char* not_numbers[] = {
+        "abc", "12px", "1 2", ".", "-", "+", "1e", "0x", "0b2", "-0x1", "1_000", "infinity", "e5"};
+    uint32_t refused = 0;
+    for (uint32_t index = 0; index < sizeof(not_numbers) / sizeof(not_numbers[0]); index++)
+    {
+        const float value = number_of(not_numbers[index], ERB_NUMBER_WHOLE_TEXT);
+        refused += value != value ? 1u : 0u;
+    }
+    CHECK(refused == sizeof(not_numbers) / sizeof(not_numbers[0]),
+          "Number gives NaN for a text that isn't all one number");
+
+    CHECK(number_of("  12px", ERB_NUMBER_INT_START) == 12.0f, "parseInt reads the whole number a text starts with");
+    CHECK(number_of("-7.9", ERB_NUMBER_INT_START) == -7.0f && number_of("1e3", ERB_NUMBER_INT_START) == 1.0f
+              && number_of("0x1F", ERB_NUMBER_INT_START) == 0.0f,
+          "and stops at a point, an exponent or an x");
+    const float no_int = number_of("px", ERB_NUMBER_INT_START);
+    const float no_sign = number_of("-", ERB_NUMBER_INT_START);
+    const float no_infinity = number_of("Infinity", ERB_NUMBER_INT_START);
+    const float no_text = number_of("", ERB_NUMBER_INT_START);
+    CHECK(no_int != no_int && no_sign != no_sign && no_infinity != no_infinity && no_text != no_text,
+          "parseInt gives NaN when no digit starts the text");
+    CHECK(number_of(" 3.5rem", ERB_NUMBER_START) == 3.5f && number_of("1e2x", ERB_NUMBER_START) == 100.0f
+              && number_of("1e", ERB_NUMBER_START) == 1.0f && number_of("-.5.5", ERB_NUMBER_START) == -0.5f,
+          "parseFloat reads the number a text starts with");
+    const float no_float = number_of("", ERB_NUMBER_START);
+    const float no_point = number_of(".", ERB_NUMBER_START);
+    CHECK(isinf(number_of("Infinityx", ERB_NUMBER_START)) && no_float != no_float && no_point != no_point,
+          "parseFloat reads Infinity, and gives NaN when no number starts the text");
 }
 
 /*----------------------------------------------------------------------------------------------------------------------

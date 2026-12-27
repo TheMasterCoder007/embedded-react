@@ -310,6 +310,17 @@ function readExpr(expression: IrExpr, found: ReadsFound): void {
       readExpr(expression.haystack, found);
       readExpr(expression.needle, found);
       return;
+    case 'stringLength':
+    case 'stringNumber':
+      readExpr(expression.text, found);
+      return;
+    case 'stringSearch':
+      readExpr(expression.text, found);
+      readExpr(expression.search, found);
+      return;
+    case 'isNaN':
+      readExpr(expression.operand, found);
+      return;
     case 'conditional':
       readExpr(expression.test, found);
       readExpr(expression.consequent, found);

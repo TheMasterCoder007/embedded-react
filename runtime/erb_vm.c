@@ -77,12 +77,15 @@
 #define UTF8_Y_DIAERESIS_LEAD 0xC5u
 #define UTF8_GREEK_MU_LEAD 0xCEu
 
-/** @brief Second bytes, after their lead, of the Latin-1 letters toUpperCase changes. */
+/** @brief Second bytes, after their lead, of the Latin-1 letters toUpperCase and toLowerCase change. */
 #define UTF8_MICRO 0xB5u       /**< µ, after 0xC2: upper case is Greek Μ, U+039C. */
 #define UTF8_SHARP_S 0x9Fu     /**< ß, after 0xC3: upper case is "SS". */
 #define UTF8_LOWER_FIRST 0xA0u /**< à, after 0xC3. */
 #define UTF8_LOWER_LAST 0xBEu  /**< þ, after 0xC3. */
 #define UTF8_DIVISION 0xB7u    /**< ÷, after 0xC3: not a letter. */
+#define UTF8_UPPER_FIRST 0x80u /**< À, after 0xC3. */
+#define UTF8_UPPER_LAST 0x9Eu  /**< Þ, after 0xC3. */
+#define UTF8_TIMES 0x97u       /**< ×, after 0xC3: not a letter. */
 #define UTF8_Y_DIAERESIS 0xBFu /**< ÿ, after 0xC3: upper case is Ÿ, U+0178. */
 #define UTF8_CAPITAL_Y_DIAERESIS 0xB8u
 #define UTF8_CAPITAL_MU 0x9Cu
@@ -473,7 +476,7 @@ static void set_double(int32_t* cell, double value)
 
 static char s_format[ER_TEXT_MAX + 1];
 static uint32_t s_format_length;
-static uint32_t s_piece; /**< Where the last piece starts, for FMTPAD, FMTUPPER and FMTSLICE. */
+static uint32_t s_piece; /**< Where the last piece starts, for FMTPAD, FMTSLICE, FMTTRIM and the case changes. */
 static bool s_format_cut;
 
 static const char* string_of(int32_t ref)
@@ -554,6 +557,79 @@ static void upper_case(char* text, uint32_t bytes)
         }
         index++;
     }
+}
+
+/**
+ * @brief toLowerCase on @p bytes of UTF-8, in place: ASCII and Latin-1 letters as JS changes them, which never
+ *        changes their length in bytes. Other characters are left as they are.
+ */
+static void lower_case(char* text, uint32_t bytes)
+{
+    for (uint32_t index = 0; index < bytes; index++)
+    {
+        const uint8_t byte = (uint8_t)text[index];
+        if (byte >= 'A' && byte <= 'Z')
+        {
+            text[index] = (char)(byte + LATIN1_CASE_OFFSET);
+            continue;
+        }
+        if (index + 1u >= bytes)
+        {
+            break;
+        }
+        const uint8_t next = (uint8_t)text[index + 1u];
+        if (byte == UTF8_Y_DIAERESIS_LEAD && next == UTF8_CAPITAL_Y_DIAERESIS)
+        {
+            text[index] = (char)UTF8_LATIN1_HIGH_LEAD;
+            text[index + 1u] = (char)UTF8_Y_DIAERESIS;
+        }
+        else if (byte == UTF8_LATIN1_HIGH_LEAD && next >= UTF8_UPPER_FIRST && next <= UTF8_UPPER_LAST
+                 && next != UTF8_TIMES)
+        {
+            text[index + 1u] = (char)(next + LATIN1_CASE_OFFSET);
+        }
+        else
+        {
+            continue;
+        }
+        index++;
+    }
+}
+
+/**
+ * @brief trim on @p bytes of UTF-8 that a NUL follows: drops the JS whitespace at the @p ends named.
+ *
+ * @return The bytes kept, moved to the front.
+ */
+static uint32_t trim_text(char* text, uint32_t bytes, uint32_t ends)
+{
+    uint32_t last = bytes;
+    while ((ends & ERB_TRIM_END) && last > 0u)
+    {
+        uint32_t character = last - 1u;
+        while (character > 0u && ((uint8_t)text[character] & UTF8_CONTINUATION_MASK) == UTF8_CONTINUATION)
+        {
+            character--;
+        }
+        if (erb_space_bytes(text + character) != last - character)
+        {
+            break;
+        }
+        last = character;
+    }
+
+    uint32_t first = 0;
+    while ((ends & ERB_TRIM_START) && first < last)
+    {
+        const uint32_t width = erb_space_bytes(text + first);
+        if (width == 0u || first + width > last)
+        {
+            break;
+        }
+        first += width;
+    }
+    memmove(text, text + first, last - first);
+    return last - first;
 }
 
 /** @brief Where slice puts @p position in a text of @p length, as JS counts a negative one from the end. */
@@ -1720,6 +1796,38 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
             case ERB_OP_SHAS:
                 registers[operand_a] = strstr(string_of(registers[operand_b]), string_of(registers[operand_c])) != NULL;
                 break;
+            case ERB_OP_SLEN:
+            {
+                const char* text = string_of(registers[operand_b]);
+                registers[operand_a] = (int32_t)js_length(text, (uint32_t)strlen(text));
+                break;
+            }
+            case ERB_OP_SSTART:
+            {
+                const char* search = string_of(registers[operand_c]);
+                registers[operand_a] = strncmp(string_of(registers[operand_b]), search, strlen(search)) == 0;
+                break;
+            }
+            case ERB_OP_SEND:
+            {
+                const char* text = string_of(registers[operand_b]);
+                const char* search = string_of(registers[operand_c]);
+                const size_t length = strlen(text);
+                const size_t search_length = strlen(search);
+                registers[operand_a] =
+                    search_length <= length && memcmp(text + length - search_length, search, search_length) == 0;
+                break;
+            }
+            case ERB_OP_SFIND:
+            {
+                const char* text = string_of(registers[operand_b]);
+                const char* found = strstr(text, string_of(registers[operand_c]));
+                registers[operand_a] = found ? (int32_t)js_length(text, (uint32_t)(found - text)) : -1;
+                break;
+            }
+            case ERB_OP_SNUM:
+                set_float(&registers[operand_a], erb_text_number(string_of(registers[operand_b]), operand_c));
+                break;
             case ERB_OP_NOT:
                 registers[operand_a] = !registers[operand_b];
                 break;
@@ -1998,6 +2106,13 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
             }
             case ERB_OP_FMTUPPER:
                 upper_case(s_format + s_piece, s_format_length - s_piece);
+                break;
+            case ERB_OP_FMTLOWER:
+                lower_case(s_format + s_piece, s_format_length - s_piece);
+                break;
+            case ERB_OP_FMTTRIM:
+                s_format_length = s_piece + trim_text(s_format + s_piece, s_format_length - s_piece, operand_a);
+                s_format[s_format_length] = '\0';
                 break;
             case ERB_OP_FMTSLICE:
                 s_format_length =

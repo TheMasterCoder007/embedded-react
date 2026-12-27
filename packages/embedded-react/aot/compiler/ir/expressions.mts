@@ -299,6 +299,33 @@ export interface IrStringIncludes extends IrTyped {
   needle: IrExpr;
 }
 
+/** A string's `length`, as JS counts it. */
+export interface IrStringLength extends IrTyped {
+  kind: 'stringLength';
+  text: IrExpr;
+}
+
+/** `text.startsWith(search)` or `text.endsWith(search)`, yielding a boolean, or `text.indexOf(search)`. */
+export interface IrStringSearch extends IrTyped {
+  kind: 'stringSearch';
+  method: 'startsWith' | 'endsWith' | 'indexOf';
+  text: IrExpr;
+  search: IrExpr;
+}
+
+/** The number a string spells, as `Number`, `parseInt(text, 10)` or `parseFloat` reads it: a float, or NaN. */
+export interface IrStringNumber extends IrTyped {
+  kind: 'stringNumber';
+  reader: 'Number' | 'parseInt' | 'parseFloat';
+  text: IrExpr;
+}
+
+/** `Number.isNaN(operand)`, yielding a boolean. */
+export interface IrIsNaN extends IrTyped {
+  kind: 'isNaN';
+  operand: IrExpr;
+}
+
 /** `&&` / `||` over truth values, yielding their truth. */
 export interface IrLogical extends IrTyped {
   kind: 'logical';
@@ -407,6 +434,10 @@ export type IrExpr =
   | IrStringEquals
   | IrStringOrder
   | IrStringIncludes
+  | IrStringLength
+  | IrStringSearch
+  | IrStringNumber
+  | IrIsNaN
   | IrLogical
   | IrPick
   | IrConditional

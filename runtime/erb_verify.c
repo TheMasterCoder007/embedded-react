@@ -2813,6 +2813,14 @@ static bool check_operands(const FunctionContext* context, uint32_t program_coun
                 || operand_b > (uint8_t)ERB_PAD_CHAR_LAST)
                 BAD("padStart width or character");
             break;
+        case ERB_OP_FMTTRIM:
+            if (operand_a == 0u || (operand_a & ~ERB_TRIM_BOTH) != 0u)
+                BAD("trim ends");
+            break;
+        case ERB_OP_SNUM:
+            if (operand_c >= ERB_NUMBER_COUNT_)
+                BAD("how a string is read as a number");
+            break;
         case ERB_OP_SPANTEXT:
             if (operand_a >= ER_TEXT_MAX_SPANS || operand_bx >= program->string_count)
                 BAD("span index or string");

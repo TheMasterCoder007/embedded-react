@@ -475,6 +475,30 @@ ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int32_t* resul
  */
 uint32_t erb_float_digits(float value, int32_t* exponent);
 
+/** @brief The first byte of a three-byte character's continuation range, as in U+3000 (E3 80 80). */
+#define UTF8_FIRST_CONTINUATION 0x80u
+
+/**
+ * @brief How many bytes the JS whitespace character at the start of @p text takes (erb_float.c): what trim() removes
+ *        and Number() skips.
+ *
+ * @param[in] text  NUL-terminated UTF-8.
+ *
+ * @return 1 to 3, or 0 when the text doesn't start with whitespace.
+ */
+uint32_t erb_space_bytes(const char* text);
+
+/**
+ * @brief The number @p text spells (erb_float.c), read as Number(), parseInt(text, 10) or parseFloat() reads it and
+ *        rounded to a float.
+ *
+ * @param[in] text  NUL-terminated UTF-8.
+ * @param[in] how   An ERB_NUMBER_ code.
+ *
+ * @return The number, or NaN when the text spells none.
+ */
+float erb_text_number(const char* text, uint32_t how);
+
 /** @brief The props scratch: PROPS starts it, PSET fills it, COMMIT hands it to a node. BUILD reuses it. */
 extern ERProps g_erb_props;
 
