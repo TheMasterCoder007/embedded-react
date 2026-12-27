@@ -128,6 +128,7 @@ RST P0.4 C7.2 B22.1 S0.9 W96k   raster split: pre-pass, composite, blit, sweep +
 PKR P1 C20 B58 S1 W384k the WORST frame's raster split
 JSS D2.1 R7.4 M3.8 C9.0 JS split: dispatch, reconcile, marshal, commit
 PKJ D40 R1400 M460 C90  the WORST frame's JS split
+LIM XFRM 12 NODE 3      pools and buffers that turned something away, and how often
 ```
 
 The `PK` lines are the point. A frame that spikes once and recovers is invisible to an FPS counter,

@@ -7,6 +7,7 @@ set(EMBEDDED_REACT_SOURCES
         core/native_renderer.c
         core/er_parallel.c
         core/er_display.c
+        core/er_diagnostics.c
         core/er_fault_record.c
 
         # scene: node pool, tree, render pass, hit-testing, disjoint damage set
@@ -167,7 +168,7 @@ set(ERUI_PUBLIC_TUNABLES
         ERUI_FAULT_STACK_WORDS ERUI_CORTEX_M_FAULT_STACK_BYTES ERUI_PERF_BLIT_TIME)
 set(ERUI_PRIVATE_TUNABLES
         ERUI_DIAGNOSTICS ERUI_MAX_GROUP_ENTRIES ERUI_MAX_LAYOUT_ANIMATIONS ERUI_VECTOR_SORT_BUCKETS
-        ERUI_VECTOR_ANALYTIC_ARC)
+        ERUI_VECTOR_ANALYTIC_ARC ERUI_MAX_FONT_FAMILIES ERUI_MAX_FONT_SIZES ERUI_MAX_CLIP_DEPTH)
 foreach (tunable IN LISTS ERUI_PUBLIC_TUNABLES ERUI_PRIVATE_TUNABLES)
     if (NOT DEFINED ${tunable})
         set(${tunable} "" CACHE STRING "Empty: the default in the source")

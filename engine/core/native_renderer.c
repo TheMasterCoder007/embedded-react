@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include "er_diagnostics.h"
 #include "er_error_screen.h"
 #include "er_host.h"
 #include "er_perf.h" /* per-blit accounting (compiled to nothing when ERUI_PERF_STATS == 0) */
@@ -30,7 +31,10 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /** @brief Maximum depth of the scissor clip rectangle stack. */
-#define ER_CLIP_STACK_DEPTH 8
+#ifndef ERUI_MAX_CLIP_DEPTH
+#define ERUI_MAX_CLIP_DEPTH 8
+#endif
+#define ER_CLIP_STACK_DEPTH ERUI_MAX_CLIP_DEPTH
 
 /** @brief Origin and size of the full-extent clip er_push_clip_reset() pushes: far past any panel. */
 #define ER_CLIP_RESET_ORIGIN (-(1 << 20))
@@ -412,11 +416,21 @@ void er_scratch_end(void)
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
+/** @brief Counts a clip the stack had no room for, and warns the first time. */
+static void note_clip_overflow(void)
+{
+    ERUI_LIMIT_HIT(ER_LIMIT_CLIP_DEPTH,
+                   "embedded-react: clips nested more than ERUI_MAX_CLIP_DEPTH (%d) deep - the inner one is not "
+                   "applied, so its content can draw outside it; raise it.",
+                   (int)ER_CLIP_STACK_DEPTH);
+}
+
 void er_push_clip_rect(int x, int y, int width, int height)
 {
     if (rc()->clip_depth >= ER_CLIP_STACK_DEPTH)
     {
         rc()->clip_overflow++;
+        note_clip_overflow();
         return;
     }
 
@@ -459,6 +473,7 @@ void er_push_clip_reset(void)
     if (rc()->clip_depth >= ER_CLIP_STACK_DEPTH)
     {
         rc()->clip_overflow++;
+        note_clip_overflow();
         return;
     }
     /* Full-extent entry pushed WITHOUT intersecting the current top: used by offscreen source

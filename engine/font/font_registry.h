@@ -25,11 +25,18 @@
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
 
+#ifndef ERUI_MAX_FONT_FAMILIES
+#define ERUI_MAX_FONT_FAMILIES 8
+#endif
+#ifndef ERUI_MAX_FONT_SIZES
+#define ERUI_MAX_FONT_SIZES 16
+#endif
+
 /** @brief Maximum number of distinct font families that can be registered. */
-#define FONT_REGISTRY_MAX 8U
+#define FONT_REGISTRY_MAX ((unsigned)(ERUI_MAX_FONT_FAMILIES))
 
 /** @brief Maximum number of pixel sizes registered per font family. */
-#define FONT_FAMILY_MAX_SIZES 16U
+#define FONT_FAMILY_MAX_SIZES ((unsigned)(ERUI_MAX_FONT_SIZES))
 
 /** @brief Maximum length of a font family name, excluding the null terminator. */
 #define FONT_NAME_MAX 31U

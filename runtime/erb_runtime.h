@@ -190,7 +190,8 @@ typedef struct
     ErAssetsStorage*
         fonts;       /**< Room for the asset pack's fonts, one per family and size; NULL if packages have none. */
     uint32_t budget; /**< Instructions per run; 0 means ERB_EVENT_BUDGET. */
-    void (*log)(const char* line, void* context);           /**< Reports and console.* lines, one each; may be NULL. */
+    /** Reports, console.* lines and engine warnings, one each; may be NULL. */
+    void (*log)(const char* line, void* context);
     void (*on_fault)(const ErbError* error, void* context); /**< NULL: erb_show_error(). */
     void* context;                                          /**< Passed to natives, log and on_fault. */
     /** The asset pack a package that left its own out uses, 4-byte aligned and kept while such an app runs; NULL if

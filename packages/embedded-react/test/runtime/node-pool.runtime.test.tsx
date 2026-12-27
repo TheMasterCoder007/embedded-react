@@ -14,20 +14,18 @@
  * limitations under the License.
  */
 
-// Runtime e2e for a render past ERUI_MAX_NODES: createNode reports the full pool on stderr, once per run
-// of failures rather than once per dropped node, and unmounting the render frees every node it took,
-// including the children of a parent that did not fit.
+// Runtime e2e for a render past ERUI_MAX_NODES: the engine reports the full pool once, not once per dropped
+// node, and unmounting the render frees every node it took, including the children of a parent that did
+// not fit.
 //
-// @runtime-stderr: createNode: node pool full, raise ERUI_MAX_NODES
-// @runtime-stderr: createNode: node pool full, raise ERUI_MAX_NODES
-// @runtime-stderr: createNode: node pool full, raise ERUI_MAX_NODES
+// @runtime-stderr: embedded-react: ERUI_MAX_NODES (1024) exhausted - this node and any further one is not created until one is removed; raise it.
 import {createRoot} from '../../src/renderer.mts';
 import {View} from 'embedded-react';
 import {check, report} from './harness.ts';
 
 const root = createRoot({width: screen.width, height: screen.height});
 
-// --- a run of failures logs once (first line) ------------------------------------------------
+// --- the first failure logs the one line -----------------------------------------------------
 const handles = [];
 for (
   let handle = NativeUI.createNode('View');
@@ -46,7 +44,7 @@ check(
   'creation keeps failing while the pool is full',
 );
 
-// --- a success ends the run, so the next failure logs again (second line) --------------------
+// --- a freed slot is reused, and a later failure stays quiet ---------------------------------
 NativeUI.destroyNode(handles.pop()!);
 const reused = NativeUI.createNode('View');
 check(reused !== 0, 'a freed slot is reused');
@@ -54,7 +52,7 @@ handles.push(reused);
 check(NativeUI.createNode('View') === 0, 'the pool is full again');
 handles.forEach(handle => NativeUI.destroyNode(handle));
 
-// --- a render far past the limit logs one line, not one per dropped node (third line) ---------
+// --- a render far past the limit logs nothing more -------------------------------------------
 root.render(
   <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>
     {Array.from({length: poolSize + 100}, (_, index) => (

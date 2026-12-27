@@ -51,6 +51,7 @@ static bool s_subphase_open[ER_PERF_RASTER_COUNT];
 #define ER_PERF_KILO 1000U
 #define ER_PERF_KILO_THRESHOLD 10000U
 #define ER_PERF_FIELD_BYTES 12 /* one pre-formatted pixel count */
+#define ER_PERF_LIMITS_SHOWN 3 /* limits the LIM line names before it counts the rest */
 static uint8_t s_js_stack[ER_PERF_JS_STACK_MAX];
 static int s_js_depth = 0;
 static int s_js_overflow = 0;
@@ -328,6 +329,10 @@ void er_perf_frame_end(void)
     s_current.image_slots_used = (uint16_t)er_image_registry_in_use();
     s_current.image_slots_total = (uint16_t)ERUI_MAX_IMAGE_REGISTRY;
     s_current.vector_slots_overflow = er_vector_slots_overflowed();
+    for (int limit = 0; limit < (int)ER_LIMIT_COUNT; limit++)
+    {
+        s_current.limit_hits[limit] = er_limit_hits((ERLimit)limit);
+    }
 
     s_last = s_current;
     s_have_last = true;
@@ -492,6 +497,45 @@ int er_perf_overlay_lines(const char** lines, int max_lines)
              ER_PERF_MS(worst->js_us[ER_PERF_JS_RECONCILE]),
              ER_PERF_MS(worst->js_us[ER_PERF_JS_MARSHAL]),
              ER_PERF_MS(worst->js_us[ER_PERF_JS_COMMIT]));
+
+    /* The limits that turned a request away, in ERLimit order. A short panel shows the first few: one is
+     * enough to send someone to the log, which names the flag. */
+    static const char* const limit_names[ER_LIMIT_COUNT] = {
+        [ER_LIMIT_NODES] = "NODE",
+        [ER_LIMIT_TRANSFORM_BUFFER] = "XFRM",
+        [ER_LIMIT_OPACITY_DEPTH] = "FADE",
+        [ER_LIMIT_SHADOW_BUFFER] = "SHDW",
+        [ER_LIMIT_CLIP_DEPTH] = "CLIP",
+        [ER_LIMIT_ANIMATIONS] = "ANIM",
+        [ER_LIMIT_ANIMATION_GROUPS] = "GRP",
+        [ER_LIMIT_ANIMATION_VALUES] = "VAL",
+        [ER_LIMIT_LAYOUT_ANIMATIONS] = "LANIM",
+        [ER_LIMIT_FONT_FAMILIES] = "FONT",
+        [ER_LIMIT_FONT_SIZES] = "FSIZE",
+    };
+    int limit_length = snprintf(s_lines[9], sizeof(s_lines[9]), "LIM");
+    int limits_shown = 0;
+    int limits_hidden = 0;
+    for (int limit = 0; limit < (int)ER_LIMIT_COUNT; limit++)
+    {
+        if (last->limit_hits[limit] == 0U)
+            continue;
+        if (limits_shown >= ER_PERF_LIMITS_SHOWN)
+        {
+            limits_hidden++;
+            continue;
+        }
+        limit_length += snprintf(s_lines[9] + limit_length,
+                                 sizeof(s_lines[9]) - (size_t)limit_length,
+                                 " %s %u",
+                                 limit_names[limit],
+                                 (unsigned)last->limit_hits[limit]);
+        limits_shown++;
+    }
+    if (limits_shown == 0)
+        snprintf(s_lines[9] + limit_length, sizeof(s_lines[9]) - (size_t)limit_length, " OK");
+    else if (limits_hidden > 0)
+        snprintf(s_lines[9] + limit_length, sizeof(s_lines[9]) - (size_t)limit_length, " +%d", limits_hidden);
 
     const int line_count = (max_lines < ER_PERF_OVERLAY_LINES) ? max_lines : ER_PERF_OVERLAY_LINES;
     for (int line_index = 0; line_index < line_count; line_index++)

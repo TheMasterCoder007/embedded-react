@@ -24,6 +24,11 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   `getMonth` and `getFullYear` in both flows. `erb_set_time_zone()` and `er_runtime_set_time_zone()` set their
   time zone.
 - The ESP32 examples log where each drawn frame's time went, built with `-DER_BOARD_FRAME_LOG=1`.
+- The engine warns the first time the transform buffer, a nested fade, a shadow, the clip stack, the node pool, an
+  animation pool or the font registry turns something away, naming the flag to raise. `er_limit_hits()` and the
+  perf overlay's `LIM` line count them.
+- `er_set_log()` sends the engine's warnings to the firmware's log. Both runtimes set it from their `log` function.
+- `ERUI_MAX_FONT_FAMILIES`, `ERUI_MAX_FONT_SIZES` and `ERUI_MAX_CLIP_DEPTH` size the font registry and the clip stack.
 - An imported font bakes the characters the app's strings use, with no `extraGlyphs` list.
 - Text breaks lines between Chinese, Japanese and Korean characters, and keeps closing punctuation off the start of a
   line and opening brackets off the end.

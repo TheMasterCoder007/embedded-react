@@ -15,6 +15,7 @@
  */
 
 #include "shadow.h"
+#include "er_diagnostics.h"
 #include "er_limits.h"
 #include "renderer_internal.h"
 #include <string.h>
@@ -208,7 +209,16 @@ void er_shadow_render(const ERViewProps* view_props, int x, int y, int width, in
 
     /* Skip gracefully when the node alone already exceeds the scratch buffer. */
     if (width > ERUI_SCRATCH_WIDTH || height > ERUI_SCRATCH_HEIGHT)
+    {
+        ERUI_LIMIT_HIT(ER_LIMIT_SHADOW_BUFFER,
+                       "embedded-react shadow: a %dx%d node is larger than the scratch buffer (%dx%d) - its shadow "
+                       "is not drawn; raise ERUI_SCRATCH_WIDTH and ERUI_SCRATCH_HEIGHT, or shrink the node.",
+                       width,
+                       height,
+                       (int)ERUI_SCRATCH_WIDTH,
+                       (int)ERUI_SCRATCH_HEIGHT);
         return;
+    }
 
     /* Clamp blur radius so the padded shadow fits inside the scratch buffer. */
     int max_radius_x = (ERUI_SCRATCH_WIDTH - width) / 2;

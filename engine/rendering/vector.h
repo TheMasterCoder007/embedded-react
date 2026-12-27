@@ -42,7 +42,7 @@
  * naming the macro to raise. One wording, one latch, one knob (ERUI_DIAGNOSTICS — see er_diagnostics.h). */
 #define ERUI_VECTOR_WARN_ONCE(macro_name, capacity)                                                                    \
     ERUI_WARN_ONCE(                                                                                                    \
-        "embedded-react vector: %s (%d) exhausted - shape truncated; raise it.\n", macro_name, (int)(capacity))
+        "embedded-react vector: %s (%d) exhausted - shape truncated; raise it.", macro_name, (int)(capacity))
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Edge cache (per-node cached rasterizer geometry; pool lives in vector_cache.c)

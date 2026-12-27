@@ -13,3 +13,7 @@ add_executable(test_child_order test_child_order.c)
 target_link_libraries(test_child_order PRIVATE embedded-react)
 target_include_directories(test_child_order PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../scene)
 add_test(NAME scene_child_order COMMAND test_child_order)
+
+add_executable(test_limits test_limits.c)
+target_link_libraries(test_limits PRIVATE embedded-react)
+add_test(NAME scene_limits COMMAND test_limits)

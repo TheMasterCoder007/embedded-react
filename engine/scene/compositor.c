@@ -18,6 +18,7 @@
 #include "arc_widget.h"
 #include "er_damage_internal.h"
 #include "er_debug.h"
+#include "er_diagnostics.h"
 #include "er_error_screen.h"
 #include "er_host.h"
 #include "er_limits.h"
@@ -2736,7 +2737,16 @@ static bool composite_with_opacity(
     ERNode* node, uint8_t alpha, int box_x, int box_y, int width, int height, int translate_x, int translate_y)
 {
     if (!er_scratch_avail())
+    {
+        ERUI_LIMIT_HIT(ER_LIMIT_OPACITY_DEPTH,
+                       "embedded-react opacity: fades nested more than %d deep - the inner one fades each child on "
+                       "its own, so overlapping children show through; raise ERUI_MAX_OPACITY_DEPTH (%d, shared by "
+                       "%d render workers).",
+                       er_scratch_depth(),
+                       (int)ERUI_MAX_OPACITY_DEPTH,
+                       (int)ERUI_RENDER_WORKERS);
         return false;
+    }
 
     /* The group's own footprint: the node box UNIONED with the subtree's cached paint bounds, so a
      * child that lays out past its parent's box is composited with the group instead of being clipped
@@ -5298,7 +5308,7 @@ ERNode* er_node_create(ERNodeType type)
         if (input_slot < 0)
         {
             ERUI_WARN_ONCE_RELEASE("embedded-react: ERUI_MAX_TEXT_INPUTS (%d) exhausted - this <TextInput> and any "
-                                   "further one is not created until one is removed; raise it.\n",
+                                   "further one is not created until one is removed; raise it.",
                                    (int)ERUI_MAX_TEXT_INPUTS);
             return NULL;
         }
@@ -5315,6 +5325,10 @@ ERNode* er_node_create(ERNodeType type)
         {
             if (input_slot >= 0)
                 s_input_buffers[input_slot].in_use = false;
+            ERUI_LIMIT_HIT_RELEASE(ER_LIMIT_NODES,
+                                   "embedded-react: ERUI_MAX_NODES (%d) exhausted - this node and any further one is "
+                                   "not created until one is removed; raise it.",
+                                   (int)ERUI_MAX_NODES);
             return NULL;
         }
         tag = s_next_tag++;
@@ -8294,6 +8308,9 @@ void er_reset(void)
     memset(s_node_flagged, 0, sizeof(s_node_flagged));
     for (int slot = 0; slot < (int)ERUI_MAX_TEXT_INPUTS; slot++)
         s_input_buffers[slot].in_use = false;
+#if ERUI_DIAGNOSTICS >= 1
+    er_diagnostic_reset();
+#endif
     s_next_tag = 0;
     s_free_count = 0;
     s_parallel_unsafe = 0; /* the old scene's vectors, arcs and shadow casters are gone with it */

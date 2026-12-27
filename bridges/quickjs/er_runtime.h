@@ -83,8 +83,8 @@ typedef struct
     float screen_scale;                        /**< `screen.scale` (DPI); <= 0 is treated as 1.0. */
     bool install_persist;                      /**< Expose `__erPersist` so usePersistentState survives a reload
                                                     (dev/simulator). Off on devices, where it falls back to useState. */
-    void (*log)(const char* line);             /**< console.log/warn/error + error sink (one line, no newline).
-                                                    NULL → stdout. On a device, point this at your UART logger. */
+    void (*log)(const char* line);             /**< console.log/warn/error, engine warnings + error sink (one
+                                                    line, no newline). NULL → stdout. On a device, point this at your UART logger. */
     const JSMallocFunctions* malloc_functions; /**< Custom JS-heap allocator, or NULL for the bridge default.
                                         On an MCU with external RAM, point the JS heap at PSRAM (JS_NewRuntime2).
                                         Must outlive the runtime.

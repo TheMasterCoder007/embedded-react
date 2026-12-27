@@ -106,7 +106,7 @@ store_entry(const char* name, const void* pixels, int width, int height, ERImage
     if (format == ER_IMAGE_RGB565 && ((uintptr_t)pixels & RGB565_ALIGN_MASK) != 0u)
     {
         ERUI_WARN_ONCE("embedded-react image: \"%s\" RGB565 pixels at odd address %p - rejected, will not draw "
-                       "(is the asset pack/container placed word-aligned?).\n",
+                       "(is the asset pack/container placed word-aligned?).",
                        name,
                        pixels);
         return false;
@@ -119,7 +119,7 @@ store_entry(const char* name, const void* pixels, int width, int height, ERImage
         if (!entry)
         {
             ERUI_WARN_ONCE("embedded-react image: registry full (%d slots) - \"%s\" and later images will not draw; "
-                           "raise ERUI_MAX_IMAGE_REGISTRY.\n",
+                           "raise ERUI_MAX_IMAGE_REGISTRY.",
                            (int)ERUI_MAX_IMAGE_REGISTRY,
                            name);
             return false;

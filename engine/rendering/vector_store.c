@@ -78,7 +78,7 @@ static void note_pool_overflow(void)
 {
     s_pool_overflowed = true;
     ERUI_WARN_ONCE_RELEASE("embedded-react vector: ERUI_MAX_VECTOR_NODES (%d) exhausted - this <Svg> node and any "
-                           "further one will draw NOTHING until a slot frees; raise it.\n",
+                           "further one will draw NOTHING until a slot frees; raise it.",
                            (int)ERUI_MAX_VECTOR_NODES);
 }
 

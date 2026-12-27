@@ -1577,7 +1577,7 @@ static bool record_pass(uint8_t kind, int paint_index)
     if (entry->pass_count >= ERUI_VECTOR_CACHE_PASSES || entry->edge_count + s_edge_count > ERUI_VECTOR_CACHE_EDGES)
     {
         ERUI_WARN_ONCE("embedded-react vector: edge cache entry full (ERUI_VECTOR_CACHE_EDGES %d / "
-                       "ERUI_VECTOR_CACHE_PASSES %d) - node repaints uncached; raise them.\n",
+                       "ERUI_VECTOR_CACHE_PASSES %d) - node repaints uncached; raise them.",
                        (int)ERUI_VECTOR_CACHE_EDGES,
                        (int)ERUI_VECTOR_CACHE_PASSES);
         return false;
@@ -2288,7 +2288,7 @@ static void dash_subpath(const VecSub* subpath, float period, float stroke_width
             if (++cuts > VEC_DASH_CUTS_MAX)
             {
                 ERUI_WARN_ONCE("embedded-react vector: more than %d dashes along one path - the rest of it is "
-                               "left undrawn.\n",
+                               "left undrawn.",
                                VEC_DASH_CUTS_MAX / 2);
                 on = false;
                 dash.count = 0;
@@ -2911,7 +2911,7 @@ static int build_subpaths(const float* ops, int op_index, int op_count, int orig
             else
             {
                 ERUI_WARN_ONCE("embedded-react vector: more than %d dashes in one stroke's pattern - the rest are "
-                               "left off.\n",
+                               "left off.",
                                ER_VECTOR_DASH_MAX);
             }
             op_index += VEC_DASH_ARGS;
@@ -3150,7 +3150,7 @@ static int mask_define(const float* ops,
 #if ERUI_VECTOR_MASK_EDGES > 0
     if (!keep && !s_mask_failed)
         ERUI_WARN_ONCE("embedded-react vector: more than %d clips and masks at once, or %d shapes in them - "
-                       "drawn unmasked.\n",
+                       "drawn unmasked.",
                        ER_VECTOR_MASK_GROUPS_MAX,
                        ER_VECTOR_MASK_SHAPES_MAX);
     const int first_layer = s_mask_layer_count;
@@ -3326,7 +3326,7 @@ static void repeat_read(const float* arguments, int piece_count, int origin_x, i
     const float copies = whole ? (float)piece_count * columns * rows : 0.0f;
     const bool fits = whole && copies <= (float)s_repeat_left;
     if (whole && !fits)
-        ERUI_WARN_ONCE("embedded-react vector: a drawing repeats more than %d shapes - the rest are drawn once.\n",
+        ERUI_WARN_ONCE("embedded-react vector: a drawing repeats more than %d shapes - the rest are drawn once.",
                        ER_VECTOR_REPEAT_MAX);
     if (fits && isfinite(repeat->x) && isfinite(repeat->y) && isfinite(repeat->column_x) && isfinite(repeat->column_y)
         && isfinite(repeat->row_x) && isfinite(repeat->row_y))
@@ -3409,7 +3409,7 @@ static bool mask_tile_add(const VecRepeat* repeat, float move_x, float move_y, i
         || s_mask_shape_count >= ER_VECTOR_MASK_SHAPES_MAX)
     {
         ERUI_WARN_ONCE("embedded-react vector: more than %d clips and masks at once with a repeated tile's own - "
-                       "its copies are drawn uncut.\n",
+                       "its copies are drawn uncut.",
                        ER_VECTOR_MASK_GROUPS_MAX);
         return false;
     }

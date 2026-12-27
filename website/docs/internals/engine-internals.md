@@ -159,6 +159,7 @@ RST P0.4 C7.2 B22.1 S0.9 W96k    last frame's raster split + backend pixels
 PKR P2 C11 B16 S1 W96k           the WORST frame's raster split
 JSS D2.1 R7.4 M3.8 C9.0          last frame's JS split
 PKJ D3 R40 M12 C31               the WORST frame's JS split
+LIM XFRM 12 NODE 3               limits that turned a request away (`LIM OK` when none)
 ```
 
 For "what did that interaction just cost?", latch the last frame with `dirty_pixels > 0` from
