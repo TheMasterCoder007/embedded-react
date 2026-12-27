@@ -574,7 +574,10 @@ export function App() {
 - The palettes must be constant objects with the same keys. `{...BASE, surface: '#000'}` at module level is a constant.
 - A style can be picked too: `style={dark ? darkStyles.card : lightStyles.card}`, or
   `const styles = dark ? darkStyles : lightStyles`. Both sides must set the same keys, except where an earlier entry of
-  a style array sets the one left out: `style={[styles.card, dark ? styles.cardDark : null]}`.
+  a style array sets the one left out.
+- A style array entry can be switched on by a condition: `style={[styles.row, selected && styles.rowSelected]}`, or
+  `selected ? styles.rowSelected : null`. Each key it sets needs a value from an entry before it, which is what the key
+  goes back to. Several such entries work in one array, and a later one wins.
 
 ## Text
 

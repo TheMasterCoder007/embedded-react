@@ -160,8 +160,9 @@ write the values out.
 
 **Flow B:** colors, opacity, sizes, margins, padding, the flex alignment enums, `position`, `display` and `textAlign`
 can follow state. Any other key takes a constant or a ternary of constants. A whole style can be picked by state too,
-`style={dark ? darkStyles.card : lightStyles.card}`, when both sides set the same keys: see
-[Themes](../guides/aot-subset.md#themes).
+`style={dark ? darkStyles.card : lightStyles.card}`, when both sides set the same keys, and an entry of a style array
+can be switched on by a condition, `style={[styles.row, selected && styles.rowSelected]}`, when an entry before it sets
+the same keys: see [Themes](../guides/aot-subset.md#themes).
 
 ## Flow B
 
