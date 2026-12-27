@@ -16,6 +16,7 @@
 
 #include "font_registry.h"
 #include "er_debug.h"
+#include "er_diagnostics.h"
 #include "er_scene.h"
 #include "font_blob.h"
 #include <stddef.h>
@@ -158,7 +159,14 @@ bool er_font_registry_add(const char* name, const ERBitmapFont* font)
     if (family_slot < 0)
     {
         if (free_slot < 0)
+        {
+            ERUI_LIMIT_HIT(ER_LIMIT_FONT_FAMILIES,
+                           "embedded-react font: ERUI_MAX_FONT_FAMILIES (%d) exhausted - \"%s\" and any further "
+                           "family is not registered, and its text draws in the default font; raise it.",
+                           (int)ERUI_MAX_FONT_FAMILIES,
+                           name);
             return false;
+        }
         family_slot = free_slot;
         RegistryEntry* entry = &s_entries[family_slot];
         strncpy(entry->name, name, FONT_NAME_MAX);
@@ -182,7 +190,15 @@ bool er_font_registry_add(const char* name, const ERBitmapFont* font)
     }
 
     if (entry->size_count >= FONT_FAMILY_MAX_SIZES)
+    {
+        ERUI_LIMIT_HIT(ER_LIMIT_FONT_SIZES,
+                       "embedded-react font: ERUI_MAX_FONT_SIZES (%d) exhausted - the %d px size of \"%s\" and "
+                       "any further one is not registered, and its text draws at the closest size; raise it.",
+                       (int)ERUI_MAX_FONT_SIZES,
+                       (int)font->pixel_size,
+                       name);
         return false;
+    }
 
     entry->sizes[entry->size_count++] = font;
     return true;

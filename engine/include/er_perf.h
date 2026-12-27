@@ -133,7 +133,7 @@
 #define ER_PERF_LINE_MAX 64U
 
 /** @brief Number of lines er_perf_overlay_lines() can produce. */
-#define ER_PERF_OVERLAY_LINES 9
+#define ER_PERF_OVERLAY_LINES 10
 
 #ifdef __cplusplus
 extern "C"
@@ -263,6 +263,8 @@ extern "C"
         bool vector_slots_overflow;       /**< A vector node was denied a slot since the last er_reset(): it
                                                holds no geometry and draws NOTHING. Sticky, not per-frame —
                                                the store fails at commit time but the blank node persists. */
+        /** er_limit_hits() for each pool and buffer, as the frame ended. */
+        uint16_t limit_hits[ER_LIMIT_COUNT];
         uint32_t index;                   /**< Monotonic frame number since the last er_perf_reset(). */
     } ERPerfFrame;
 
@@ -449,6 +451,8 @@ extern "C"
      *                            and the commit the pump drove — the line that says whether a slow
      *                            frame is React's render or the bridge shovelling props
      *     PKJ D3 R40 M12 C31     the WORST frame's JS split (pairs with PK)
+     *     LIM NODE 3 XFRM 12     pools and buffers that turned a request away, and how often (ERLimit);
+     *                            `LIM OK` when none has, `+2` when two more did not fit on the line
      *
      * The VEC field gains a `!FULL` marker (`VEC 8/8!FULL`) once a vector node has been denied a
      * storage slot, because a full pool and a pool that has already turned a node away look the same

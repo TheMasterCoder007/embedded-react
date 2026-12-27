@@ -15,6 +15,7 @@
  */
 
 #include "transform.h"
+#include "er_diagnostics.h"
 #include "er_limits.h"
 #include "renderer_internal.h"
 #include "scratch_pool.h"
@@ -992,7 +993,20 @@ bool er_transform_source_begin(int source_x, int source_y, int width, int height
     if (xc()->active)
         return false;
     if (!er_transform_source_fits(width, height))
+    {
+        if (width > 0 && height > 0)
+        {
+            ERUI_LIMIT_HIT(ER_LIMIT_TRANSFORM_BUFFER,
+                           "embedded-react transform: a %dx%d node is larger than the transform buffer (%dx%d) - it "
+                           "paints without its rotation or scale; raise ERUI_TRANSFORM_WIDTH and "
+                           "ERUI_TRANSFORM_HEIGHT, or shrink the node.",
+                           width,
+                           height,
+                           (int)ERUI_TRANSFORM_WIDTH,
+                           (int)ERUI_TRANSFORM_HEIGHT);
+        }
         return false;
+    }
 
     /* Clear only the used width × height sub-rect (node-local origin 0,0), not the whole scratch.
      * The subtree renders into rows [0,height) cols [0,width) and the inverse-map sampler only ever reads

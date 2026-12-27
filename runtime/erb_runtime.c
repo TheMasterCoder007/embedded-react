@@ -694,6 +694,16 @@ void erb_rt_report(const char* what, uint16_t function, uint32_t offset)
     debug_log(what, ERB_DEBUG_LOG_REPORT, function, offset);
 }
 
+/** @brief Passes an engine warning to the firmware's log function. */
+static void engine_log(const char* line, void* context)
+{
+    (void)context;
+    if (g_erb.config.log)
+    {
+        g_erb.config.log(line, g_erb.config.context);
+    }
+}
+
 void erb_rt_log(const char* line)
 {
     if (g_erb.config.log)
@@ -2226,6 +2236,7 @@ static ErbStatus start(const ErbConfig* config)
     teardown();
     g_erb.program = s_candidate;
     g_erb.config = *config;
+    er_set_log(config->log ? engine_log : NULL, NULL);
     g_erb.arena = (uint8_t*)config->arena;
     g_erb.budget = config->budget ? config->budget : ERB_EVENT_BUDGET;
     g_erb.faulted = false;

@@ -1267,6 +1267,58 @@ extern "C"
     void er_reset(void);
 
     /**
+     * @brief Receives one engine warning: a complete line with no newline at its end.
+     *
+     * @param[in] line     The message. Valid only for the duration of the call.
+     * @param[in] context  The pointer given to er_set_log().
+     */
+    typedef void (*ERLogFn)(const char* line, void* context);
+
+    /**
+     * @brief Sets where the engine's warnings go. Without one they are written to stderr.
+     *
+     * The engine warns when a pool or buffer first turns something away, naming the flag to raise, and
+     * again after an er_reset().
+     * ERUI_DIAGNOSTICS decides which warnings a build has. A warning can come from a render worker, so the
+     * function must be safe to call from another thread when ERUI_RENDER_WORKERS is above 1. er_reset()
+     * keeps it.
+     *
+     * @param[in] log      The function to call, or NULL to go back to stderr.
+     * @param[in] context  Passed back to @p log.
+     */
+    void er_set_log(ERLogFn log, void* context);
+
+    /**
+     * @brief A pool or buffer that can turn a request away.
+     */
+    typedef enum
+    {
+        ER_LIMIT_NODES = 0,         /**< ERUI_MAX_NODES: a node was not created. */
+        ER_LIMIT_TRANSFORM_BUFFER,  /**< ERUI_TRANSFORM_WIDTH x _HEIGHT: a node painted without its transform. */
+        ER_LIMIT_OPACITY_DEPTH,     /**< ERUI_MAX_OPACITY_DEPTH: a nested fade faded each child on its own. */
+        ER_LIMIT_SHADOW_BUFFER,     /**< ERUI_SCRATCH_WIDTH x _HEIGHT: a shadow was not drawn. */
+        ER_LIMIT_CLIP_DEPTH,        /**< ERUI_MAX_CLIP_DEPTH: a clip was not applied. */
+        ER_LIMIT_ANIMATIONS,        /**< ERUI_MAX_ANIMATIONS: an animation did not start. */
+        ER_LIMIT_ANIMATION_GROUPS,  /**< ERUI_MAX_ANIMATION_GROUPS: a sequence or parallel did not start. */
+        ER_LIMIT_ANIMATION_VALUES,  /**< ERUI_MAX_ANIMATION_VALUES: an animated value was not created. */
+        ER_LIMIT_LAYOUT_ANIMATIONS, /**< ERUI_MAX_LAYOUT_ANIMATIONS: a node jumped to its new layout. */
+        ER_LIMIT_FONT_FAMILIES,     /**< ERUI_MAX_FONT_FAMILIES: a font family was not registered. */
+        ER_LIMIT_FONT_SIZES,        /**< ERUI_MAX_FONT_SIZES: a size of a font family was not registered. */
+        ER_LIMIT_COUNT
+    } ERLimit;
+
+    /**
+     * @brief How many times a pool or buffer has turned a request away since the last er_reset().
+     *
+     * A refused paint counts each time it is refused, which can be several times a frame. Stops at 65535.
+     * Always 0 with ERUI_DIAGNOSTICS 0.
+     *
+     * @param[in] limit  Which one.
+     * @return The count.
+     */
+    uint16_t er_limit_hits(ERLimit limit);
+
+    /**
      * @brief Sets the largest the scene may be, for a host running a scene it doesn't trust to fit the panel.
      *
      * The root's size is clamped to these bounds, and a full repaint draws nothing past them, so a node's size

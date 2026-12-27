@@ -112,6 +112,13 @@ static void emit_line(const char* line)
     }
 }
 
+/** @brief Passes an engine warning to the configured sink. */
+static void engine_log(const char* line, void* context)
+{
+    (void)context;
+    emit_line(line);
+}
+
 /** @brief console.log/warn/error: joins arguments with spaces into one line for the sink. */
 static JSValue rt_console_log(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
 {
@@ -915,6 +922,7 @@ static void check_gc_threshold(void)
 bool er_runtime_init(const ErRuntimeConfig* config)
 {
     s_config = *config;
+    er_set_log(engine_log, NULL);
     if (s_config.screen_scale <= 0.0f)
     {
         s_config.screen_scale = 1.0f;

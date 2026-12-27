@@ -73,6 +73,8 @@ Flags no profile sets:
 | `ERUI_MAX_DISPLAY_BUFFERS`                                                   | 4                        | Framebuffers a page-flipping backend may cycle through, one damage record each                                          |
 | `ERUI_MAX_LAYOUT_ANIMATIONS`                                                 | 16                       | Layout animations running at once                                                                                       |
 | `ERUI_MAX_GROUP_ENTRIES`                                                     | 8                        | Animations in one parallel or sequence group                                                                            |
+| `ERUI_MAX_FONT_FAMILIES`, `ERUI_MAX_FONT_SIZES`                              | 8, 16                    | Font families registered at once, and the sizes of each                                                                 |
+| `ERUI_MAX_CLIP_DEPTH`                                                        | 8                        | Clips nested inside one another                                                                                         |
 | `ERUI_ERROR_SCREEN_LINE_BYTES`, `ERUI_ERROR_SCREEN_DETAIL_BYTES`             | 128, 512                 | The longest line and detail the error screen keeps                                                                      |
 | `ERUI_FAULT_STACK_WORDS`                                                     | 32                       | Words of the stack a fault record keeps                                                                                 |
 | `ERUI_CORTEX_M_FAULT_STACK_BYTES`                                            | 256                      | The Cortex-M fault handler's own stack                                                                                  |
@@ -113,6 +115,27 @@ side, since the app is that wide in one of its two orientations.
 
 Turn the perf overlay on and its `VEC n/8 IMG n/128` line shows the pools filling; a screen missing an
 asset reads as a full image pool.
+
+## Warnings
+
+The engine warns the first time a pool or buffer turns something away, in one line that names the flag to
+raise. It warns again after the app is reloaded:
+
+```text
+embedded-react: ERUI_MAX_NODES (128) exhausted - this node and any further one is not created until one is removed; raise it.
+```
+
+Both runtimes pass these lines to the firmware's log function, `ErbConfig::log` in Flow B and
+`ErRuntimeConfig::log` in Flow A. A firmware that drives the engine itself sets the function with
+`er_set_log()`; without one the lines go to `stderr`. A warning raised before the runtime starts, such as a
+font registered at boot, needs `er_set_log()` called first.
+
+`ERUI_DIAGNOSTICS` picks which warnings a build has. At 2, the default in a debug build, it has all of them.
+At 1, the default in a release build, it keeps the ones that leave no clue on the panel: the node pool, the
+vector node pool and the text input pool. At 0 it has none.
+
+Each refusal is also counted. `er_limit_hits()` reads a count, and the perf overlay's `LIM` line shows the
+ones above zero: `LIM NODE 3 XFRM 12`.
 
 ## The built-in font
 
@@ -235,16 +258,24 @@ The CYD logs free RAM at boot and again after start-up, the ESP32-S3 once after 
 
 ## Symptoms and causes
 
+Where a flag is the cause, the engine's [warning](#warnings) names it in the log.
+
 | Symptom                                                              | Likely cause                                                                                                                                                                 |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | An image draws as a hole; `IMG` reads full in the overlay            | The image registry is full: raise `ERUI_MAX_IMAGE_REGISTRY`                                                                                                                  |
 | A `<Svg>` stops drawing; `VEC` shows `!FULL`                         | More vector nodes than `ERUI_MAX_VECTOR_NODES`, or more shapes than `ERUI_MAX_VECTOR_PAINTS` in one                                                                          |
-| A fade or rotation is clipped, or a node will not fade at all        | The node is larger than the scratch buffer: raise `ERUI_SCRATCH_WIDTH` and `ERUI_SCRATCH_HEIGHT` or `ERUI_TRANSFORM_WIDTH` and `ERUI_TRANSFORM_HEIGHT`, or shrink the node   |
+| A rotated or scaled node draws without its transform                 | The node is larger than `ERUI_TRANSFORM_WIDTH` by `ERUI_TRANSFORM_HEIGHT`: raise them, or shrink the node                                                                    |
+| Overlapping children show through each other in a fade inside a fade | Fades nested deeper than `ERUI_MAX_OPACITY_DEPTH` allows; the inner one fades each child on its own                                                                          |
+| A large node has no shadow                                           | The node is larger than `ERUI_SCRATCH_WIDTH` by `ERUI_SCRATCH_HEIGHT`                                                                                                        |
+| Content draws outside a clipped parent, deep in the tree             | Clips nested deeper than `ERUI_MAX_CLIP_DEPTH`                                                                                                                               |
 | JS "stack overflow", or an RTOS stack-overflow panic                 | The host task's stack is too small for the reconciler's recursion                                                                                                            |
 | The RP2040 reboots and logs `rebooted by the watchdog`               | A frame or a driver hung, or the stack overflowed into its guard; a debug `stack=` heartbeat near 8192 points at the stack                                                   |
 | Free heap falls a few KB per re-render and never recovers (Flow A)   | The custom allocator's `js_malloc_usable_size` returns 0, so the collector never runs                                                                                        |
 | Text has the wrong size on the board but not in the simulator        | The firmware does not build that size of the built-in font: turn on its `ERUI_FONT_INTER_<size>` flag                                                                        |
 | An animated node stays where it was laid out                         | Its value drives more node properties than `ERUI_MAX_VALUE_BINDINGS`; a debug build warns once, naming the flag                                                              |
 | A long list stops adding rows                                        | The node pool is full (`ERUI_MAX_NODES`), or in Flow B the list is past `ER_AOT_LIST_CAP`                                                                                    |
+| An animation does not start, or a value never moves                  | An animation pool is full: `ERUI_MAX_ANIMATIONS`, `ERUI_MAX_ANIMATION_GROUPS` or `ERUI_MAX_ANIMATION_VALUES`; the log names which                                            |
+| A layout change jumps instead of animating                           | More layout animations at once than `ERUI_MAX_LAYOUT_ANIMATIONS`                                                                                                             |
+| Text draws in the default font, or at the wrong size of its own      | More font families than `ERUI_MAX_FONT_FAMILIES`, or more sizes of one than `ERUI_MAX_FONT_SIZES`                                                                            |
 | A Flow B package is refused: `needs more than the firmware reserves` | The app needs more of the arena, a pool or a buffer than the firmware gives. `erb error` through a probe names which and by how much: [Debugging on a board](./debugging.md) |
 | A no-PSRAM ESP32 fails to allocate its band buffers                  | Internal RAM is fragmented: shrink `ER_BACKEND_BANDED_ROWS`, or free DMA-capable RAM elsewhere                                                                               |

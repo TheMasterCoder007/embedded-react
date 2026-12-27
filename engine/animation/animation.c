@@ -909,6 +909,10 @@ static ERAnimation* alloc_slot(void)
         if (!s_animations[slot_index].active)
             return &s_animations[slot_index];
     }
+    ERUI_LIMIT_HIT(ER_LIMIT_ANIMATIONS,
+                   "embedded-react animation: ERUI_MAX_ANIMATIONS (%d) exhausted - this animation and any further "
+                   "one does not start until one ends; raise it.",
+                   (int)ERUI_MAX_ANIMATIONS);
     return NULL;
 }
 
@@ -924,6 +928,10 @@ static ERAnimationGroup* alloc_group(void)
         if (!s_groups[slot_index].active)
             return &s_groups[slot_index];
     }
+    ERUI_LIMIT_HIT(ER_LIMIT_ANIMATION_GROUPS,
+                   "embedded-react animation: ERUI_MAX_ANIMATION_GROUPS (%d) exhausted - this sequence or parallel "
+                   "and any further one does not start until one ends; raise it.",
+                   (int)ERUI_MAX_ANIMATION_GROUPS);
     return NULL;
 }
 
@@ -1571,6 +1579,10 @@ ERAnimationValueHandle er_animation_value_create(float initial_value)
             return anim_value->handle;
         }
     }
+    ERUI_LIMIT_HIT(ER_LIMIT_ANIMATION_VALUES,
+                   "embedded-react animation: ERUI_MAX_ANIMATION_VALUES (%d) exhausted - this animated value and "
+                   "any further one is not created until one is destroyed; raise it.",
+                   (int)ERUI_MAX_ANIMATION_VALUES);
     return ER_ANIMATION_VALUE_INVALID;
 }
 
@@ -1644,7 +1656,7 @@ static ERValueBinding* claim_binding(ERAnimationValue* anim_value, const ERNode*
         return binding;
     }
     ERUI_WARN_ONCE("embedded-react animation: ERUI_MAX_VALUE_BINDINGS (%d) exhausted - a node property one value "
-                   "drives stays still; raise it.\n",
+                   "drives stays still; raise it.",
                    (int)ERUI_MAX_VALUE_BINDINGS);
     return NULL;
 }

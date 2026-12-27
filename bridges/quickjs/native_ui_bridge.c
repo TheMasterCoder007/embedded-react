@@ -3377,11 +3377,7 @@ ER_BRIDGE_MARSHAL_FN(js_create_node)
 
     if (!node)
     {
-        if (!s_create_failure_logged)
-        {
-            fprintf(stderr, "createNode: node pool full, raise ERUI_MAX_NODES\n");
-            s_create_failure_logged = true;
-        }
+        /* The engine has said which pool is full. */
         return JS_NewInt32(ctx, ER_BRIDGE_HANDLE_INVALID);
     }
     const int32_t handle = handle_alloc(node);

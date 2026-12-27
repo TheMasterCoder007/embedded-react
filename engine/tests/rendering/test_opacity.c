@@ -640,6 +640,11 @@ int main(void)
             return fail("depth fallback: red channel should be 255");
         if (green < 245 || green > 249)
             return fail("depth fallback: 5th nesting level must still dim (multiplied-alpha fallback)");
+        /* Counted only in a build whose depth the five levels pass. */
+        ERPoolLimits pool_limits;
+        er_pool_limits(&pool_limits);
+        if (pool_limits.opacity_depth < 5U && er_limit_hits(ER_LIMIT_OPACITY_DEPTH) == 0U)
+            return fail("depth fallback: the refused fade was not counted");
 
         er_tree_remove_child(level[4], leaf);
         er_node_destroy(leaf);

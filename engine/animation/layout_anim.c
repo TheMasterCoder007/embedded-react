@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include "er_diagnostics.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
 #include "renderer_internal.h"
@@ -511,6 +512,10 @@ static void la_post_layout_node(ERNode* node, bool has_pending, const ERLayoutAn
         else
         {
             /* Pool exhausted — snap immediately. */
+            ERUI_LIMIT_HIT(ER_LIMIT_LAYOUT_ANIMATIONS,
+                           "embedded-react animation: ERUI_MAX_LAYOUT_ANIMATIONS (%d) exhausted - this node and "
+                           "any further one jumps to its new layout; raise it.",
+                           (int)ERUI_MAX_LAYOUT_ANIMATIONS);
             node->animated = current;
         }
     }

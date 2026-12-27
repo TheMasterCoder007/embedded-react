@@ -663,6 +663,10 @@ static int check_overlay_lines(void)
     if (strncmp(lines[8], "PKJ D", 5) != 0)
         return fail("the peak JS-split line is missing");
 
+    /* The limits line: nothing in this scene is turned away. */
+    if (strcmp(lines[9], "LIM OK") != 0)
+        return fail("the limits line reports a refusal that did not happen");
+
     /* A smaller request must be honoured (a host merging its own metrics has limited room). */
     const char* two[2] = {NULL, NULL};
     if (er_perf_overlay_lines(two, 2) != 2 || !two[0] || !two[1])
