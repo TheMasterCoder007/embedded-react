@@ -603,18 +603,21 @@ export function lowerEventHandler(
         ? 'scroll'
         : eventName === 'onMomentumScrollEnd'
           ? 'rest'
-          : null;
+          : PRESS_EVENTS.has(eventName)
+            ? 'press'
+            : null;
   const carried = {
     layout: carries === 'layout',
     scroll: carries === 'scroll' || carries === 'rest',
+    press: carries === 'press',
   };
   if (
     handlerExpression.type === 'Identifier' &&
     environment.callbacks?.has(handlerExpression.name)
   ) {
     // A useCallback compiles to one shared handler, namespaced by cbPrefix so each child instance gets its own.
-    // Its onLayout or onScroll use gets a handler of its own, since only that event carries the layout rect or the
-    // offset. The key's `layout:` and the name's `layout_callback_` can't come from an identifier, so they never
+    // Its onLayout, onScroll or press use gets a handler of its own, since only that event carries the layout rect,
+    // the offset or where the press is. The key's `layout:` and the name's `layout_callback_` can't come from an identifier, so they never
     // meet another callback.
     const callbackKey = `${environment.callbackPrefix ?? ''}${handlerExpression.name}`;
     const emittedKey = carries ? `${carries}:${callbackKey}` : callbackKey;

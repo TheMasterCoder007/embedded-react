@@ -80,6 +80,8 @@ export type EventField =
   | 'vy'
   | 'scrollX'
   | 'scrollY'
+  | 'locationX'
+  | 'locationY'
   | 'value'
   | 'value_start'
   | 'changed_text';

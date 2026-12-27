@@ -101,11 +101,11 @@ picture inward without moving the corners.
 </Pressable>
 ```
 
-| Prop                                                | Type          | Notes                                                                                                                                   |
-| --------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `onPress`, `onPressIn`, `onPressOut`, `onLongPress` | `(e) => void` | The press family. A press looks for the nearest ancestor carrying one of these, so wrapping a subtree in a single `Pressable` is enough |
-| `delayLongPress`                                    | `number`      | Milliseconds before `onLongPress` fires                                                                                                 |
-| `disabled`                                          | `boolean`     |                                                                                                                                         |
+| Prop                                                | Type          | Notes                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onPress`, `onPressIn`, `onPressOut`, `onLongPress` | `(e) => void` | The press family. A press looks for the nearest ancestor carrying one of these, so wrapping a subtree in a single `Pressable` is enough. `e.nativeEvent` has `locationX` and `locationY`, the point on the pressed element, and `pageX` and `pageY`, the point on the screen |
+| `delayLongPress`                                    | `number`      | Milliseconds before `onLongPress` fires                                                                                                                                                                                                                                      |
+| `disabled`                                          | `boolean`     |                                                                                                                                                                                                                                                                              |
 
 ## TouchableOpacity
 

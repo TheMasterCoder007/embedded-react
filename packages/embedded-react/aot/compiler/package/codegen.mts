@@ -244,6 +244,8 @@ const EVENT_FIELDS: Record<string, number> = {
   vy: EventField.vy,
   scrollX: EventField.scrollX,
   scrollY: EventField.scrollY,
+  locationX: EventField.locationX,
+  locationY: EventField.locationY,
   value: EventField.value,
   value_start: EventField.valueStart,
 };

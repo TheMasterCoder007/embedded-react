@@ -2482,6 +2482,30 @@ const SCENARIOS: Scenario[] = [
     settle: 1000,
     flowA: true,
   },
+  // A tap on the bar fills it to the tap, and reports the point on the bar and on the screen.
+  {
+    name: 'press-location',
+    file: fixture('press-location'),
+    screen: PORTRAIT,
+    taps: '128,50',
+    flowA: true,
+  },
+  // The pad is under a scrolled list and moved by a transform: the press goes in at one point and out at another.
+  {
+    name: 'press-location-pad',
+    file: fixture('press-location'),
+    screen: PORTRAIT,
+    taps: '20,250>20,220/60 ~600 70,215>150,215',
+    flowA: true,
+  },
+  // A press held on the pad reports where it is held.
+  {
+    name: 'press-location-held',
+    file: fixture('press-location'),
+    screen: PORTRAIT,
+    taps: '100,240_ ~700',
+    flowA: true,
+  },
   {
     name: 'scroll-paging',
     file: fixture('scroll-paging'),

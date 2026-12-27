@@ -1773,6 +1773,92 @@ static int test_pointer_events_none(void)
 }
 
 /**
+ * @brief Records where on its node each press event says the touch is.
+ */
+typedef struct
+{
+    int count;      /**< Events seen. */
+    int location_x; /**< The last event's point on the node. */
+    int location_y;
+    int x; /**< The last event's point on the screen. */
+    int y;
+} PressLocation;
+
+/**
+ * @brief Records a press event's point on its node and on the screen.
+ *
+ * @param[in] node       Node that received the event.
+ * @param[in] data       Event payload.
+ * @param[in] user_data  Pointer to a PressLocation.
+ */
+static void on_press_location(ERNode* node, const EREventData* data, void* user_data)
+{
+    PressLocation* location = user_data;
+    (void)node;
+    location->count++;
+    location->location_x = data->location_x;
+    location->location_y = data->location_y;
+    location->x = data->x;
+    location->y = data->y;
+}
+
+/**
+ * @brief Checks each press event says where on the pressed node the touch is, under a parent and a translate.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on failure.
+ */
+static int test_press_location(void)
+{
+    ERNode* root = create_root();
+    ERNode* parent = er_node_create(ER_NODE_VIEW);
+    ERNode* pressable = er_node_create(ER_NODE_PRESSABLE);
+    PressLocation press_in = {0}, press_out = {0}, press = {0}, held = {0};
+
+    ERProps parent_props = props_default();
+    parent_props.position = ER_POSITION_ABSOLUTE;
+    parent_props.left = 20;
+    parent_props.top = 10;
+    parent_props.width = 200;
+    parent_props.height = 200;
+    er_node_set_props(parent, &parent_props);
+
+    ERProps props = props_default();
+    props.position = ER_POSITION_ABSOLUTE;
+    props.left = 30;
+    props.top = 40;
+    props.width = 80;
+    props.height = 60;
+    props.background_color = 0xFF101010U;
+    props.transform_translate_x = 5.0f;
+    er_node_set_props(pressable, &props);
+    er_event_set(pressable, ER_EVENT_PRESS_IN, on_press_location, &press_in);
+    er_event_set(pressable, ER_EVENT_PRESS_OUT, on_press_location, &press_out);
+    er_event_set(pressable, ER_EVENT_PRESS, on_press_location, &press);
+    er_event_set(pressable, ER_EVENT_LONG_PRESS, on_press_location, &held);
+
+    er_tree_append_child(root, parent);
+    er_tree_append_child(parent, pressable);
+    er_commit();
+
+    /* The node is drawn from 55,50: its parent's corner, its own offset and its translate. */
+    er_touch(0, ER_TOUCH_DOWN, 75, 80);
+    if (press_in.count != 1 || press_in.location_x != 20 || press_in.location_y != 30)
+        return fail("a press-in did not say where on its node it landed");
+    if (press_in.x != 75 || press_in.y != 80)
+        return fail("a press-in lost its screen point");
+
+    er_touch(0, ER_TOUCH_UP, 78, 82);
+    if (press_out.count != 1 || press_out.location_x != 23 || press_out.location_y != 32)
+        return fail("a press-out did not say where on its node it ended");
+    if (press.count != 1 || press.location_x != 23 || press.location_y != 32)
+        return fail("a press did not say where on its node it landed");
+    if (held.count != 0)
+        return fail("a tap fired a long press");
+
+    return EXIT_SUCCESS;
+}
+
+/**
  * @brief Checks that pointer_events:box-none passes touches to children but not to the node itself.
  *
  * @return EXIT_SUCCESS on pass, EXIT_FAILURE on failure.
@@ -4275,6 +4361,8 @@ int main(void)
     if (test_auto_sized_absolute_is_hittable() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (test_pointer_events_none() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (test_press_location() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (test_pointer_events_box_none() != EXIT_SUCCESS)
         return EXIT_FAILURE;

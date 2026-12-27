@@ -1498,6 +1498,16 @@ static void test_bytecode(void)
     }
     {
         const uint8_t types[] = {ERB_TYPE_INT};
+        const uint32_t code[] = {OP_ABC(EVT, 0, ERB_EVENT_FIELD_LOCATION_X, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_PRESS, types, 1, code, 2);
+        EXPECT(ERB_OK, "EVT location in a press handler");
+        base();
+        set_code_types(FUNCTION_TIMER, types, 1, code, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "EVT location in a timer");
+    }
+    {
+        const uint8_t types[] = {ERB_TYPE_INT};
         const uint32_t code[] = {OP_ABX(PSETI, 0, 73), OP_ABC(RET, 0, 0, 0)};
         base();
         set_code_types(FUNCTION_TIMER, types, 1, code, 2);

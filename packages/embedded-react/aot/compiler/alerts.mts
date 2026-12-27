@@ -728,6 +728,7 @@ export function raiseAlert(
       event: null,
       layout: false,
       scroll: false,
+      press: false,
     },
     state: reaching(state),
   });

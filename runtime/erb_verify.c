@@ -2426,6 +2426,12 @@ static uint8_t event_field_type(uint8_t kind, uint8_t field)
     {
         return ERB_TYPE_FLOAT;
     }
+    const bool press = kind == ER_EVENT_PRESS || kind == ER_EVENT_LONG_PRESS || kind == ER_EVENT_PRESS_IN
+                       || kind == ER_EVENT_PRESS_OUT;
+    if (press && (field == ERB_EVENT_FIELD_LOCATION_X || field == ERB_EVENT_FIELD_LOCATION_Y))
+    {
+        return ERB_TYPE_INT;
+    }
     if ((kind == ER_EVENT_SCROLL || kind == ER_EVENT_MOMENTUM_SCROLL_END)
         && (field == ERB_EVENT_FIELD_SCROLL_X || field == ERB_EVENT_FIELD_SCROLL_Y))
     {
