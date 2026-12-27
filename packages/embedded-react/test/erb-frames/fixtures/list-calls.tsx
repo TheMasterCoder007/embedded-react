@@ -64,7 +64,7 @@ export function App() {
 
   useEffect(() => {
     setLater(items.some(item => item.id > id));
-  }, [id]);
+  }, [id, items.length]);
 
   const check = () => {
     const found = items.find(item => item.id === id);

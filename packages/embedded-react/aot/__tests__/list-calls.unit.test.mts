@@ -577,6 +577,39 @@ describe("a name a list call's function hides", () => {
   });
 });
 
+describe("a reduce's value named as something in its list's expression", () => {
+  const reduced = (list: string, name: string) =>
+    appOf(
+      `const [boxes] = useState([{sum: 1, price: 2, done: true}]);\n  const v = ${list}.reduce((${name}, item) => ${name} + item.price, 0);`,
+      '<Text>{v}</Text>',
+    );
+
+  it("can share a name with a parameter of the list's own function", () => {
+    for (const list of [
+      'items.filter(sum => sum.done)',
+      'items.toSorted((sum, other) => sum.price - other.price)',
+      'items.filter((item, sum) => sum > 0)',
+    ]) {
+      expect([list, outcomeOf(reduced(list, 'sum'))]).toEqual([
+        list,
+        programOf(reduced(list, 'fresh')),
+      ]);
+    }
+  });
+
+  it('can share a name with a field the list reads', () => {
+    expect(outcomeOf(reduced('boxes.filter(box => box.sum > 0)', 'sum'))).toBe(
+      programOf(reduced('boxes.filter(box => box.sum > 0)', 'fresh')),
+    );
+  });
+
+  it('is refused when the list reads that name from around it', () => {
+    expect(
+      outcomeOf(reduced('items.filter(item => item.price > n)', 'n')),
+    ).toMatch(/names its value so far "n", as the list it goes over/);
+  });
+});
+
 /** Each call that is refused, and what its refusal says. */
 const REFUSALS: [what: string, app: string, message: RegExp][] = [
   [

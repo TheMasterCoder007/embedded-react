@@ -28,6 +28,7 @@
 import {isFn} from './collect.mts';
 import {aotError} from './diagnostics.mts';
 import {calledFunctionOf, exits} from './helper-values.mts';
+import {namesReadIn} from './list-order.mts';
 import type * as t from '@babel/types';
 import type {Env, FunctionNode} from './types.mts';
 
@@ -151,29 +152,6 @@ function errorAt(node: t.Node, message: string, hint?: string): Error {
   const error = aotError(message, hint);
   if (node.loc) error.aotLoc = node.loc.start;
   return error;
-}
-
-/**
- * Whether an expression reads a name.
- *
- * @param node  The expression.
- * @param name  The name.
- *
- * @returns Whether it does.
- */
-function readsName(node: unknown, name: string): boolean {
-  if (!node || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some(entry => readsName(entry, name));
-  const {type} = node as t.Node;
-  if (typeof type !== 'string') return false;
-  if (type === 'Identifier') return (node as t.Identifier).name === name;
-  return Object.entries(node).some(
-    ([key, value]) =>
-      key !== 'loc' &&
-      key !== 'leadingComments' &&
-      key !== 'trailingComments' &&
-      readsName(value, name),
-  );
 }
 
 const identifier = (name: string, at?: t.Node): t.Identifier => ({
@@ -485,7 +463,7 @@ export function listCallLoopOf(
       }
       if (named) {
         result = named;
-        if (readsName(list, named.name)) {
+        if (namesReadIn(list).has(named.name)) {
           throw errorAt(
             named,
             `AOT: a reduce's function names its value so far "${named.name}", as the list it goes over`,
