@@ -22,7 +22,12 @@ import {withAlertBase} from './alerts.mts';
 import {aotError} from './diagnostics.mts';
 import {methodOf} from './classes.mts';
 import {isFn, moduleFunctions} from './collect.mts';
-import {listValueOf, lowerLocal, lowerSource} from './expressions.mts';
+import {
+  listValueOf,
+  lowerLocal,
+  lowerSource,
+  wholeItemOf,
+} from './expressions.mts';
 import {isObjectTree, objectTreeOf} from './records.mts';
 import {evalStatic, foldScope, hasBinding} from './static-eval.mts';
 import {functionValueOf} from './stored-callbacks.mts';
@@ -420,6 +425,12 @@ export function helperEnvironment(
     const list = listValueOf(argument, environment);
     if (list) {
       state.set(parameter.name, list);
+      return;
+    }
+    // A list's item is passed on as the item, for the helper to read its fields.
+    const item = wholeItemOf(argument, environment);
+    if (item) {
+      locals.set(parameter.name, {...item, name: parameter.name});
       return;
     }
 

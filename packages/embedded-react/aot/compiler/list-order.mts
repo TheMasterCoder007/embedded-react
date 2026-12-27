@@ -826,7 +826,7 @@ function bindingOf(name: string, environment: Env): unknown[] {
  *
  * @returns The names.
  */
-function namesReadIn(root: t.Node): Set<string> {
+export function namesReadIn(root: t.Node): Set<string> {
   const names = new Set<string>();
   const skipped = new Set([
     'loc',

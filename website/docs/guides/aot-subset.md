@@ -194,6 +194,20 @@ while the code that breaks it is still one line.
 - A sort keeps equal items in order, as JS's does. It compares each item with those before it, so a list of n items
   takes up to n²/2 compares: fine for a list in the tens. It needs a compare function, except on a list of strings.
   `a.n - b.n || a.m - b.m` breaks a tie on another field.
+- `items.some(…)`, `every`, `findIndex` and `reduce` give one value from a list state, a constant array or a filtered
+  or sorted list: `items.reduce((sum, item) => sum + item.price, 0)`, `items.filter(item => item.done).some(isDear)`.
+  Each is the loop it stands for, at most the list's cap long, and works wherever a
+  [value worked out with a loop](#handlers) does: in render, a `useMemo`, a handler, an effect or a function of the
+  app, but not inside a list row. Their function is written in the call or is a function of the app by name; it
+  takes the item, which can be taken apart, `({done}) => done`, and the index, but not the list. It can have a
+  block body, as long as it doesn't `return` from inside a loop of its own.
+- `reduce` works out a number, a boolean or a string, and needs its starting value: without one JS throws on an
+  empty list. A reduce to an array or an object is refused, as are `flatMap` and `flat`.
+- `items.find(…)` gives the item at its `findIndex`, which may be missing. Read it in place or keep it in a `const`
+  or a `useMemo`: `found?.title` reads as `undefined` while there is none, `found ? … : …`, `found && …` and
+  `if (found) { … }` test it, and it can be passed to a component or a function. `found.title` with no item stops
+  the app with the error screen, as JS throws there. The const names the item's row, not a copy of it: in a handler,
+  read what you need from it before a setter changes the list.
 - Strings compare with `<`, `>`, `<=`, `>=` and `a.localeCompare(b)`, by UTF-16 code unit as JS's `<` orders them:
   capitals before small letters, and no locale rules.
 - `text.split(separator, limit)` makes a list of strings. A setter takes it on a list of strings,
@@ -264,7 +278,7 @@ do anything a handler does, and its `return` leaves only the helper. One whose r
 render, works out a value: it may declare locals, branch with `if` and `switch`, loop, and must return a value on
 every path. It can't set state, call a helper as a statement, or write a local from outside it. Only a helper that
 returns on one path can build text with `+` or a template literal. A helper can be passed a list, which it reads or
-loops over as the list.
+loops over as the list, and a list's item, `isDone(item)` or `isDone(items[i])`, whose fields it reads.
 
 A function written in a handler, `const twice = (v) => v * 2`, and a function prop or context value compile the same
 way where they are called. Each reads the names around it where it was written, and its parameters are worked out
