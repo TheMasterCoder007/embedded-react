@@ -887,22 +887,26 @@ function oneSidedStyle(
   isSwitchedOn = false,
 ): AotError {
   const key = styleKeyOf(field);
+  const isOtherUnit = [...other.keys()].some(
+    otherField =>
+      otherField === `${field}_percent` || `${otherField}_percent` === field,
+  );
+  if (isOtherUnit) {
+    return isSwitchedOn
+      ? aotError(
+          `AOT: a style switched on by a condition sets "${key}" in pixels where the styles before it use a percentage, or the other way round`,
+          'use the same unit in both.',
+        )
+      : aotError(
+          `AOT: a style picked by state has "${key}" in pixels on one side and as a percentage on the other`,
+          'use the same unit on both sides.',
+        );
+  }
   if (isSwitchedOn) {
     return aotError(
-      `AOT: a style switched on by a condition sets "${key}", which has no value while the condition is false`,
+      `AOT: a style switched on by a condition sets "${key}", which has no value while the style is off`,
       `set "${key}" in a style before this one: ` +
         'style={[styles.row, selected && styles.rowSelected]}.',
-    );
-  }
-  if (
-    [...other.keys()].some(
-      otherField =>
-        otherField === `${field}_percent` || `${otherField}_percent` === field,
-    )
-  ) {
-    return aotError(
-      `AOT: a style picked by state has "${key}" in pixels on one side and as a percentage on the other`,
-      'use the same unit on both sides.',
     );
   }
   return aotError(

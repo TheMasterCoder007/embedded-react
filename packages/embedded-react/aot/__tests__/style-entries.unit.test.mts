@@ -149,13 +149,23 @@ describe('a conditional entry in a style array', () => {
     ['null ? : style', '[styles.row, on ? undefined : styles.wide]'],
     ['with no array', 'on && styles.wide'],
   ])(
-    'refuses a key with no value while the condition is false: %s',
+    'refuses a key with no value while the style is off: %s',
     (_name, style) => {
       expect(() => programOf(style)).toThrow(
-        'AOT: a style switched on by a condition sets "borderWidth", which has no value while the condition is false',
+        'AOT: a style switched on by a condition sets "borderWidth", which has no value while the style is off',
       );
     },
   );
+
+  it.each([
+    ['a percentage over pixels', "[{width: 100}, on && {width: '50%'}]"],
+    ['pixels over a percentage', "[{width: '50%'}, on && {width: 100}]"],
+    ['the inverse form', "[{width: 100}, on ? null : {width: '50%'}]"],
+  ])('refuses a key in another unit than before: %s', (_name, style) => {
+    expect(() => programOf(style)).toThrow(
+      'AOT: a style switched on by a condition sets "width" in pixels where the styles before it use a percentage, or the other way round',
+    );
+  });
 
   it('names the style to set the key in', () => {
     expect(() => programOf('[styles.row, on && styles.wide]')).toThrow(
