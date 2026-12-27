@@ -594,6 +594,8 @@ export interface Env {
   layout?: boolean;
   /** The handler is an onScroll or onMomentumScrollEnd handler, so its event carries the scroll offset and no touch. */
   scroll?: boolean;
+  /** The handler is a press handler, so its event carries where on the node the press is. */
+  press?: boolean;
   /** A PanResponder callback's gestureState parameter, and the responder it belongs to. */
   gesture?: string | null;
   pan?: PanResponderRecord | null;

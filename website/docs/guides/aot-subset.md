@@ -240,6 +240,8 @@ built with `+`, a template literal or the string helpers above; `if` and
 on any `Animated` animation or composition. `while` and `try` are not lowered, and a
 `break` in a `switch` must end its case.
 
+- A press handler reads where the press is from `event.nativeEvent`: `locationX` and `locationY` on the pressed
+  element, `pageX` and `pageY` on the screen.
 - A `let` can be set with `=`, `+=` and the like, `++` and `--`. It keeps the kind of value it starts with: a
   boolean holds booleans and a string strings. A whole number given a fraction or a timestamp anywhere holds one
   from the start.

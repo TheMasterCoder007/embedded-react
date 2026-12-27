@@ -124,6 +124,7 @@ import type {
   WrittenValue,
 } from './types.mts';
 import type {
+  EventField,
   FloatMath,
   IrArithmetic,
   IrBoolean,
@@ -258,6 +259,14 @@ const assumedTypes = new WeakMap<object, () => IrType>();
 
 /** The fields of an onLayout rect. */
 const LAYOUT_FIELDS = new Set(['x', 'y', 'width', 'height']);
+
+/** The event field each field of a press event's `nativeEvent` reads. */
+const PRESS_FIELDS: ReadonlyMap<string, EventField> = new Map([
+  ['locationX', 'locationX'],
+  ['locationY', 'locationY'],
+  ['pageX', 'x'],
+  ['pageY', 'y'],
+]);
 
 /** The largest 32-bit int. */
 const INT32_MAX = 0x7fffffff;
@@ -3343,6 +3352,27 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         return fixed({kind: 'layout', field: prop as LayoutField, type: INT});
       }
 
+      // `<event>.nativeEvent.locationX / .locationY / .pageX / .pageY` — where a press is, on its node and on the
+      // screen, as in React Native.
+      const pressField = prop ? PRESS_FIELDS.get(prop) : undefined;
+      if (
+        pressField &&
+        object.type === 'MemberExpression' &&
+        !object.computed &&
+        (object.property as t.Identifier).name === 'nativeEvent' &&
+        object.object.type === 'Identifier' &&
+        object.object.name === environment.event
+      ) {
+        if (!environment.press) {
+          throw aotError(
+            'AOT: only a press event carries where the press landed',
+            `read e.nativeEvent.${prop} inside an onPress, onPressIn, onPressOut or onLongPress handler; a touch ` +
+              'handler reads e.x / e.y.',
+          );
+        }
+        return fixed({kind: 'event', field: pressField, type: INT});
+      }
+
       // `Math.PI` — the only Math constant.
       if (
         object.type === 'Identifier' &&
@@ -3360,7 +3390,7 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       throw aotError(
         'AOT: unsupported member expression in a dynamic context',
         "in a handler or dynamic expression you can read state, `ref.current`, a list item's " +
-          "field (`item.title`, `items[i].title`), a string's `length`, event fields (e.x / e.y / e.dx / e.dy / e.vx / e.vy / e.scrollX / e.scrollY / e.layout.*), and " +
+          "field (`item.title`, `items[i].title`), a string's `length`, event fields (e.x / e.y / e.dx / e.dy / e.vx / e.vy / e.scrollX / e.scrollY / e.layout.* / e.nativeEvent.locationX / locationY / pageX / pageY), and " +
           'Math.PI — other member access must be a compile-time constant.',
       );
     }

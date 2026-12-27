@@ -555,8 +555,10 @@ enum
     ERB_EVENT_FIELD_VALUE_START = 13,
     ERB_EVENT_FIELD_FINISHED =
         14, /**< bool: an animation ran to its end (in an ERB_FUNCTION_KIND_ANIMATION_DONE function). */
-    ERB_EVENT_FIELD_TOUCHES = 15, /**< int: fingers down when the touch arrived. */
-    ERB_EVENT_FIELD_COUNT_ = 16,
+    ERB_EVENT_FIELD_TOUCHES = 15,    /**< int: fingers down when the touch arrived. */
+    ERB_EVENT_FIELD_LOCATION_X = 16, /**< int: a press's x from the pressed node's left edge. */
+    ERB_EVENT_FIELD_LOCATION_Y = 17, /**< int: a press's y from the pressed node's top edge. */
+    ERB_EVENT_FIELD_COUNT_ = 18,
 };
 
 /*----------------------------------------------------------------------------------------------------------------------

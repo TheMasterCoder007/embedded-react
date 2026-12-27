@@ -2435,6 +2435,12 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                     case ERB_EVENT_FIELD_TOUCHES:
                         registers[operand_a] = event->touches;
                         break;
+                    case ERB_EVENT_FIELD_LOCATION_X:
+                        registers[operand_a] = (int32_t)event->value;
+                        break;
+                    case ERB_EVENT_FIELD_LOCATION_Y:
+                        registers[operand_a] = (int32_t)event->value_start;
+                        break;
                     default:
                         registers[operand_a] = event->finished;
                         break;

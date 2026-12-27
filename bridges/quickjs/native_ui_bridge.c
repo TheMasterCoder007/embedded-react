@@ -2741,6 +2741,17 @@ static JSValue build_event_object(JSContext* ctx, EREventType type, const EREven
         JS_SetPropertyStr(ctx, event, "nativeEvent", native_event);
         JS_SetPropertyStr(ctx, event, "layout", layout);
     }
+    else if (type == ER_EVENT_PRESS || type == ER_EVENT_LONG_PRESS || type == ER_EVENT_PRESS_IN
+             || type == ER_EVENT_PRESS_OUT)
+    {
+        // Where the press is, as React Native reads it: on the pressed node, and on the screen.
+        JSValue native_event = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, native_event, "locationX", JS_NewInt32(ctx, data->location_x));
+        JS_SetPropertyStr(ctx, native_event, "locationY", JS_NewInt32(ctx, data->location_y));
+        JS_SetPropertyStr(ctx, native_event, "pageX", JS_NewInt32(ctx, data->x));
+        JS_SetPropertyStr(ctx, native_event, "pageY", JS_NewInt32(ctx, data->y));
+        JS_SetPropertyStr(ctx, event, "nativeEvent", native_event);
+    }
     else if (type == ER_EVENT_CHANGE_TEXT && data->changed_text)
     {
         JS_SetPropertyStr(ctx, event, "text", JS_NewString(ctx, data->changed_text));

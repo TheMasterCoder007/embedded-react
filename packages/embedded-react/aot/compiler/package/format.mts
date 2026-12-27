@@ -276,6 +276,8 @@ export const EventField = {
   valueStart: 13,
   finished: 14,
   touches: 15,
+  locationX: 16,
+  locationY: 17,
 } as const;
 
 /** FMATH and DMATH functions. */

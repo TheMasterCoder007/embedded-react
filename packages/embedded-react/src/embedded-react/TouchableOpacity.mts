@@ -42,7 +42,7 @@ import {timing, useAnimatedValue} from './Animated.mts';
 import {Easing} from './Easing.mts';
 import {flattenStyleObj} from '../props.mts';
 import type {AnimatedValue} from './Animated.mts';
-import type {NativeEvent, TouchableOpacityProps} from './index.d.ts';
+import type {PressEvent, TouchableOpacityProps} from './index.d.ts';
 
 // RN's own numbers (Libraries/Components/Touchable/TouchableOpacity.js): the dim lands on touch-down
 // with no ramp at all and fades back over a quarter second once the finger lifts.
@@ -117,7 +117,7 @@ export const TouchableOpacity = forwardRef<number, TouchableOpacityProps>(
     const pressed = useRef(false);
 
     const handlePressIn = useCallback(
-      (event: NativeEvent<'pressIn'>) => {
+      (event: PressEvent<'pressIn'>) => {
         pressed.current = true;
         fadeTo(opacity, activeOpacity, DIM_MS);
         if (onPressIn) onPressIn(event);
@@ -126,7 +126,7 @@ export const TouchableOpacity = forwardRef<number, TouchableOpacityProps>(
     );
 
     const handlePressOut = useCallback(
-      (event: NativeEvent<'pressOut'>) => {
+      (event: PressEvent<'pressOut'>) => {
         pressed.current = false;
         fadeTo(opacity, resting, RESTORE_MS);
         if (onPressOut) onPressOut(event);

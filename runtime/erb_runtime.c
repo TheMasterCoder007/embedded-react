@@ -1151,8 +1151,10 @@ static void on_event(ERNode* node, const EREventData* data, void* user_data)
     const bool scrolled = kind == ER_EVENT_SCROLL || kind == ER_EVENT_MOMENTUM_SCROLL_END;
     event.motion_x = scrolled ? data->scroll_x : data->vx;
     event.motion_y = scrolled ? data->scroll_y : data->vy;
-    event.value = data->value;
-    event.value_start = data->value_start;
+    const bool pressed = kind == ER_EVENT_PRESS || kind == ER_EVENT_LONG_PRESS || kind == ER_EVENT_PRESS_IN
+                         || kind == ER_EVENT_PRESS_OUT;
+    event.value = pressed ? (float)data->location_x : data->value;
+    event.value_start = pressed ? (float)data->location_y : data->value_start;
     event.touches = (uint16_t)er_touch_active_count();
     dispatch(&event);
 }

@@ -372,8 +372,8 @@ typedef struct
     int16_t delta_y;   /**< Touch dy, or layout height. */
     float motion_x;    /**< vx, or scroll x. */
     float motion_y;    /**< vy, or scroll y. */
-    float value;       /**< value. */
-    float value_start; /**< value_start. */
+    float value;       /**< value, or a press's x on its node. */
+    float value_start; /**< value_start, or a press's y on its node. */
 } ErbEvent;
 
 /** @brief What a queued event runs. */

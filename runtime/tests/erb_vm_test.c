@@ -2151,6 +2151,35 @@ static void test_optional_modules(void)
           "a call to a missing module stops the app, naming it");
 }
 
+/** @brief A press handler reads where on its node the press is, which may be past its edge. */
+static void test_press_location(void)
+{
+    base();
+    const uint8_t types[] = {ERB_TYPE_INT, ERB_TYPE_INT, ERB_TYPE_INT};
+    const uint32_t code[] = {
+        OP_ABC(EVT, 0, ERB_EVENT_FIELD_LOCATION_X, 0),
+        OP_ABC(EVT, 1, ERB_EVENT_FIELD_LOCATION_Y, 0),
+        OP_ABX(LOADI, 2, 100),
+        OP_ABC(MUL, 0, 0, 2),
+        OP_ABC(ADD, 0, 0, 1),
+        OP_ABX(SET32, 0, SLOT_COUNT),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    tpkg_set_code(&s_package_spec, FUNCTION_PRESS, types, 3, code, 7);
+    CHECK(load(), "loads");
+    ERNode* root = slot_node(SLOT_ROOT, 0);
+    EREventData data;
+    memset(&data, 0, sizeof(data));
+    data.location_x = 37;
+    data.location_y = 9;
+    root->events[ER_EVENT_PRESS].callback(root, &data, root->events[ER_EVENT_PRESS].user_data);
+    CHECK(slot_int(SLOT_COUNT) == 3709, "a press handler reads where on its node the press landed");
+    data.location_x = -3;
+    data.location_y = 4;
+    root->events[ER_EVENT_PRESS].callback(root, &data, root->events[ER_EVENT_PRESS].user_data);
+    CHECK(slot_int(SLOT_COUNT) == -296, "and a point past the node's edge, in its hit slop");
+}
+
 static void test_queries(void)
 {
     base();
@@ -2807,6 +2836,7 @@ int main(void)
     test_stale_animation_target();
     test_vectors();
     test_events_and_inputs();
+    test_press_location();
     test_queries();
     test_timers_and_effects();
 #if ERB_DEBUG_TRACE_ENTRIES

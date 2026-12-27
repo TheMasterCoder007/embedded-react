@@ -283,6 +283,22 @@ export interface NativeEvent<T extends string = string> extends TouchPoint {
   type: T;
 }
 
+/** Where a press is, as React Native reports it: on the pressed node, from its top-left corner, and on the screen. */
+export interface PressLocation {
+  locationX: number;
+  locationY: number;
+  pageX: number;
+  pageY: number;
+}
+
+/** What a press handler receives. `nativeEvent` says where the press is. */
+export interface PressEvent<
+  T extends 'press' | 'longPress' | 'pressIn' | 'pressOut' =
+    'press' | 'longPress' | 'pressIn' | 'pressOut',
+> extends NativeEvent<T> {
+  nativeEvent: PressLocation;
+}
+
 /** The `type` string on each of the engine's responder lifecycle events. */
 export type ResponderEvent = NativeEvent<
   | 'responderGrant'
@@ -375,10 +391,10 @@ export interface TouchEventProps extends GestureResponderHandlers {
  * a single <Pressable> is enough — no handler per child.
  */
 export interface PressEventProps {
-  onPress?: (event: NativeEvent<'press'>) => void;
-  onLongPress?: (event: NativeEvent<'longPress'>) => void;
-  onPressIn?: (event: NativeEvent<'pressIn'>) => void;
-  onPressOut?: (event: NativeEvent<'pressOut'>) => void;
+  onPress?: (event: PressEvent<'press'>) => void;
+  onLongPress?: (event: PressEvent<'longPress'>) => void;
+  onPressIn?: (event: PressEvent<'pressIn'>) => void;
+  onPressOut?: (event: PressEvent<'pressOut'>) => void;
   delayLongPress?: number;
 }
 
@@ -524,7 +540,7 @@ export interface SectionListRenderItemInfo<ItemT, SectionT = DefaultSectionT> {
  */
 export interface ButtonProps {
   title?: string;
-  onPress?: (event: NativeEvent<'press'>) => void;
+  onPress?: (event: PressEvent<'press'>) => void;
   /** Fill colour, replacing the default blue. */
   color?: string;
   /** Greys the button out and detaches `onPress`. */

@@ -692,7 +692,9 @@ static ERNode* find_scroll_view_ancestor(ERNode* node)
 }
 
 /**
- * @brief Invokes a node event handler if one is registered.
+ * @brief Invokes a node's press event handler if one is registered.
+ *
+ * The payload also says where on the node the touch is, measured from its top-left corner.
  *
  * @param[in] node   Target node.
  * @param[in] event  Event type.
@@ -707,6 +709,12 @@ static void dispatch_to_node(ERNode* node, EREventType event, int x, int y)
     EREventData data = {0};
     data.x = x;
     data.y = y;
+    int local_x = 0, local_y = 0;
+    if (map_point_through_ancestors(node, x, y, &local_x, &local_y))
+    {
+        data.location_x = local_x - (int)node->computed.x;
+        data.location_y = local_y - (int)node->computed.y;
+    }
     node->events[event].callback(node, &data, node->events[event].user_data);
 }
 

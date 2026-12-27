@@ -1043,6 +1043,8 @@ extern "C"
         const char* changed_text; /**< Points into node's text buffer (ER_EVENT_CHANGE_TEXT). */
         float value;              /**< New widget value (ER_EVENT_VALUE_CHANGE). */
         float value_start;        /**< New low end of a RANGE Arc (ER_EVENT_VALUE_CHANGE; = value otherwise). */
+        int location_x;           /**< Touch X from the node's left edge (press events). */
+        int location_y;           /**< Touch Y from the node's top edge (press events). */
     } EREventData;
 
     /**
