@@ -135,7 +135,7 @@ At 1, the default in a release build, it keeps the ones that leave no clue on th
 vector node pool and the text input pool. At 0 it has none.
 
 Each refusal is also counted. `er_limit_hits()` reads a count, and the perf overlay's `LIM` line shows the
-ones above zero: `LIM XFRM 12 NODE 3`.
+ones above zero: `LIM NODE 3 XFRM 12`.
 
 ## The built-in font
 

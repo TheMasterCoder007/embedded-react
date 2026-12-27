@@ -451,7 +451,7 @@ extern "C"
      *                            and the commit the pump drove — the line that says whether a slow
      *                            frame is React's render or the bridge shovelling props
      *     PKJ D3 R40 M12 C31     the WORST frame's JS split (pairs with PK)
-     *     LIM XFRM 12 NODE 3     pools and buffers that turned a request away, and how often (ERLimit);
+     *     LIM NODE 3 XFRM 12     pools and buffers that turned a request away, and how often (ERLimit);
      *                            `LIM OK` when none has, `+2` when two more did not fit on the line
      *
      * The VEC field gains a `!FULL` marker (`VEC 8/8!FULL`) once a vector node has been denied a
