@@ -1208,6 +1208,8 @@ static void test_string_helpers(void)
                  "> abc-\xC3\xA9\xC3\xBE\xC3\x97\xC3\x9F")
               == 0,
           "toLowerCase changes the last piece's ASCII and Latin-1 capitals; the multiplication sign stays");
+    CHECK(strcmp(edited("\xC5\xB8-\xC5\xB9", OP_ABC(FMTLOWER, 0, 0, 0)), "> \xC3\xBF-\xC5\xB9") == 0,
+          "toLowerCase changes U+0178 to U+00FF, and leaves the letter after it alone");
     CHECK(strcmp(edited(" \t a b \n", OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0)), "> a b") == 0,
           "trim drops the whitespace at both ends of the last piece only");
     CHECK(strcmp(edited("  a  ", OP_ABC(FMTTRIM, ERB_TRIM_START, 0, 0)), "> a  ") == 0, "trimStart keeps the end");
@@ -1221,6 +1223,12 @@ static void test_string_helpers(void)
     CHECK(strcmp(edited("a\xE2\x80\x8B", OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0)), "> a\xE2\x80\x8B") == 0,
           "a zero-width space is not whitespace");
 
+    static const char* const cut_short[] = {
+        "\xC2", "\xE1", "\xE1\x9A", "\xE2", "\xE2\x80", "\xE2\x81", "\xE3", "\xE3\x80", "\xEF", "\xEF\xBB"};
+    for (uint32_t index = 0; index < sizeof(cut_short) / sizeof(cut_short[0]); index++)
+    {
+        CHECK(erb_space_bytes(cut_short[index]) == 0u, "a whitespace character cut short is not whitespace");
+    }
     CHECK(searched(ERB_OP_SLEN, ERB_TYPE_INT, "", "") == 0, "an empty string has no length");
     CHECK(searched(ERB_OP_SLEN, ERB_TYPE_INT, "a\xC3\xA9\xF0\x9F\x98\x80", "") == 4,
           "length counts as JS does: one a character, two for one past the BMP");

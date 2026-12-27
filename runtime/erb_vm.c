@@ -573,15 +573,26 @@ static void lower_case(char* text, uint32_t bytes)
             text[index] = (char)(byte + LATIN1_CASE_OFFSET);
             continue;
         }
-        if (byte != UTF8_LATIN1_HIGH_LEAD || index + 1u >= bytes)
+        if (index + 1u >= bytes)
+        {
+            break;
+        }
+        const uint8_t next = (uint8_t)text[index + 1u];
+        if (byte == UTF8_Y_DIAERESIS_LEAD && next == UTF8_CAPITAL_Y_DIAERESIS)
+        {
+            text[index] = (char)UTF8_LATIN1_HIGH_LEAD;
+            text[index + 1u] = (char)UTF8_Y_DIAERESIS;
+        }
+        else if (byte == UTF8_LATIN1_HIGH_LEAD && next >= UTF8_UPPER_FIRST && next <= UTF8_UPPER_LAST
+                 && next != UTF8_TIMES)
+        {
+            text[index + 1u] = (char)(next + LATIN1_CASE_OFFSET);
+        }
+        else
         {
             continue;
         }
-        const uint8_t next = (uint8_t)text[++index];
-        if (next >= UTF8_UPPER_FIRST && next <= UTF8_UPPER_LAST && next != UTF8_TIMES)
-        {
-            text[index] = (char)(next + LATIN1_CASE_OFFSET);
-        }
+        index++;
     }
 }
 
