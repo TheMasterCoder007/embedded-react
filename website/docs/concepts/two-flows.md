@@ -70,7 +70,8 @@ version it was built for, so a mismatched build shows an error panel rather than
 
 The runtime is deliberately small. It creates its JavaScript context with only what React needs:
 base objects, `RegExp`, `JSON`, `Map`/`Set`, `Promise`, and `Date.now()`/`performance.now()` on
-the engine's clock. There are no `Date` objects, no `Proxy`, no typed arrays unless the firmware
+the engine's clock, with a `Date` that only reads the parts of a time. There is no full `Date`, no `Proxy`, no
+typed arrays unless the firmware
 opts in. The same profile runs on the device, the desktop, and the simulator, so nothing works in
 one place and not another.
 

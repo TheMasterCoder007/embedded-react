@@ -2506,6 +2506,37 @@ const SCENARIOS: Scenario[] = [
     taps: '100,240_ ~700',
     flowA: true,
   },
+  // A Date's parts in the host's time zone, five and a half hours ahead: a fixed time, and the year at boot.
+  {
+    name: 'date-parts',
+    file: fixture('date-parts'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The clock read in a handler, and its minute shown.
+  {
+    name: 'date-parts-now',
+    file: fixture('date-parts'),
+    screen: PORTRAIT,
+    taps: '42,28',
+    flowA: true,
+  },
+  // 25 hours added twice: the weekday and the date move on.
+  {
+    name: 'date-parts-later',
+    file: fixture('date-parts'),
+    screen: PORTRAIT,
+    taps: '118,28 118,28',
+    flowA: true,
+  },
+  // A dice rolled five times, each roll from 1 to 6.
+  {
+    name: 'date-parts-rolls',
+    file: fixture('date-parts'),
+    screen: PORTRAIT,
+    taps: '194,28 194,28 194,28 194,28 194,28',
+    flowA: true,
+  },
   {
     name: 'scroll-paging',
     file: fixture('scroll-paging'),

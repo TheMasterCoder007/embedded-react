@@ -81,6 +81,7 @@ for (;;) {
 | `er_runtime_clear_persist()`                                                           | Forgets the persisted-state store                                                                                                                                                              |
 | `er_runtime_set_screen_size(width, height)`                                            | Gives the running app a new `screen` size with its state kept, for a live rotation; 0 takes `er_get_display_size()`                                                                            |
 | `er_runtime_set_wall_clock(ms)`                                                        | Sets what `Date.now()` returns, from an RTC or NTP                                                                                                                                             |
+| `er_runtime_set_time_zone(minutes)`                                                    | Sets the time zone the `Date` getters read in, as the minutes local time is ahead of UTC                                                                                                       |
 | `er_runtime_show_error()`, `er_runtime_last_error()`                                   | Show the error screen for the last JavaScript error; return its message and stack                                                                                                              |
 | `er_runtime_show_message(title, body, hint)`                                           | The same error screen with your own text, e.g. for a config that failed to load                                                                                                                |
 | `er_runtime_run_gc()`, `er_runtime_gc_threshold()`, `er_runtime_gc_accounting_ok()`    | Collect on demand, read the live threshold, and check that the allocator's size accounting works                                                                                               |
@@ -109,7 +110,9 @@ The runtime creates its context with only the intrinsics React needs: base objec
 `JSON`, `Map`/`Set`, `Promise`, plus `performance.now()` and `Date.now()` on the engine clock. The
 same set runs on the device, the desktop, the simulator, and the test harnesses, so development and
 hardware expose one JavaScript surface. `Date.now()` counts from boot until the host passes the real
-time to `er_runtime_set_wall_clock()`, from an RTC or an SNTP sync. Extras (full `Date` objects,
+time to `er_runtime_set_wall_clock()`, from an RTC or an SNTP sync. `new Date()` and `new Date(ms)` give an
+object with `getHours`, `getMinutes`, `getSeconds`, `getDay`, `getDate`, `getMonth` and `getFullYear`, read in
+the time zone passed to `er_runtime_set_time_zone()`. Extras (full `Date` objects,
 `Proxy`, typed arrays, `WeakRef`, `BigInt`, and `eval`/`Function` in a build with the parser) are
 opt-in per host through `ErRuntimeConfig.extra_intrinsics` (`ER_JS_INTRINSIC_DATE`, `_PROXY`,
 `_TYPED_ARRAYS`, `_WEAK_REF`, `_BIGINT`, `_EVAL`).

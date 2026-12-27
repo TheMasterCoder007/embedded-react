@@ -436,6 +436,8 @@ typedef struct
     ErbEvent event;          /**< The current event's data. */
     int64_t wall_clock_base; /**< Epoch ms at wall_clock_set_ms. */
     uint64_t wall_clock_set_ms;
+    int32_t time_zone_minutes; /**< Local time minus UTC, which DATEPART adds. */
+    uint32_t random_state;     /**< RANDOM's generator; 0 until first used or seeded. */
     ErbError error;
 } ErbRuntime;
 

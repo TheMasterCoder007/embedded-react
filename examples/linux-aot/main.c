@@ -57,6 +57,8 @@
 #define PACKAGE_ALIGNMENT 4u
 
 #define MS_PER_SECOND 1000
+#define MINUTES_PER_HOUR 60
+#define HOURS_PER_DAY 24
 
 /** @brief A simulated frame, for the headless runs. */
 #define FRAME_MS 16
@@ -112,6 +114,26 @@ static void log_line(const char* line, void* context)
 {
     (void)context;
     SDL_Log("ERB: %s", line);
+}
+
+/**
+ * @brief This machine's time zone at a time: local time minus UTC, in minutes, daylight saving included.
+ *
+ * @param[in] now  The time.
+ *
+ * @return The offset, e.g. -420 for UTC-7.
+ */
+static int32_t local_offset_minutes(time_t now)
+{
+    const struct tm local = *localtime(&now);
+    const struct tm utc = *gmtime(&now);
+    /* They are under a day apart, so a different year means one day either way. */
+    int days = local.tm_yday - utc.tm_yday;
+    if (local.tm_year != utc.tm_year)
+    {
+        days = local.tm_year > utc.tm_year ? 1 : -1;
+    }
+    return (days * HOURS_PER_DAY + (local.tm_hour - utc.tm_hour)) * MINUTES_PER_HOUR + (local.tm_min - utc.tm_min);
 }
 
 /** @brief Reads an integer env var, returning @p fallback when unset/empty/non-positive. */
@@ -280,7 +302,11 @@ int main(int argc, char** argv)
 
     /* Anchor Date.now() to the real time before the load, so a mount effect already reads it. A board with
        no RTC would call this once it learns the time (SNTP, GPS). */
-    erb_set_wall_clock((int64_t)time(NULL) * MS_PER_SECOND);
+    const time_t now = time(NULL);
+    erb_set_wall_clock((int64_t)now * MS_PER_SECOND);
+    /* The Date getters read in this machine's time zone, and Math.random() differs from run to run. */
+    erb_set_time_zone(local_offset_minutes(now));
+    erb_seed_random((uint32_t)now ^ (uint32_t)SDL_GetPerformanceCounter());
 
     /* Verify the package and build its scene graph at the display's size, which the runtime takes from the
        engine. One that fails shows the error screen, as a board does, and a headless run fails. */

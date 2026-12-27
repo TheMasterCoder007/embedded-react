@@ -185,6 +185,29 @@ export interface IrClock extends IrTyped {
   clock: 'Date' | 'performance';
 }
 
+/** `Math.random()`: a float from 0 up to 1, new each time it is read. */
+export interface IrRandom extends IrTyped {
+  kind: 'random';
+}
+
+/** The Date getters that read one part of a date. */
+export type DatePartName =
+  | 'getHours'
+  | 'getMinutes'
+  | 'getSeconds'
+  | 'getDay'
+  | 'getDate'
+  | 'getMonth'
+  | 'getFullYear';
+
+/** A getter of a Date: one part of the local date at a time. */
+export interface IrDatePart extends IrTyped {
+  kind: 'datePart';
+  part: DatePartName;
+  /** The time in 64-bit whole milliseconds, or an int to widen. */
+  time: IrExpr;
+}
+
 /** `Math.PI`. */
 export interface IrPi extends IrTyped {
   kind: 'pi';
@@ -436,6 +459,8 @@ export type IrExpr =
   | IrStringEquals
   | IrStringOrder
   | IrStringIncludes
+  | IrRandom
+  | IrDatePart
   | IrStringLength
   | IrStringSearch
   | IrStringNumber

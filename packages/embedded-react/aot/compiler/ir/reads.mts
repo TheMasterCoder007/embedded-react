@@ -268,8 +268,12 @@ function readExpr(expression: IrExpr, found: ReadsFound): void {
     case 'itemPresent':
       readLocal(expression.item, found);
       return;
+    case 'datePart':
+      readExpr(expression.time, found);
+      return;
     case 'ref':
     case 'clock':
+    case 'random':
     case 'event':
     case 'layout':
     case 'gesture':

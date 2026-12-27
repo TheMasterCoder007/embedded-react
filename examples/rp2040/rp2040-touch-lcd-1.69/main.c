@@ -46,6 +46,7 @@
 #include "hardware/structs/mpu.h"
 #include "hardware/sync.h"
 #include "hardware/watchdog.h"
+#include "pico/rand.h"
 #include "pico/stdlib.h"
 
 #include <stdarg.h>
@@ -459,6 +460,8 @@ static void load_package(bool touch)
         .native_count = native_module_count,
         .log = host_log,
     };
+    /* Math.random() gives the same numbers every boot unless it is seeded. */
+    erb_seed_random(get_rand_32());
     ErbPackageSlotBoot boot;
     const bool running = erb_package_slots_boot(&slots, &config, &boot);
     if (boot.error.status != ERB_OK)

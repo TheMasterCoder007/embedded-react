@@ -44,6 +44,7 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -228,6 +229,8 @@ static void load_package(bool touch)
         .native_count = native_module_count,
         .log = host_log,
     };
+    /* Math.random() gives the same numbers every boot unless it is seeded. */
+    erb_seed_random(esp_random());
     ErbPackageSlotBoot boot;
     const bool running = erb_package_slots_boot(&slots, &config, &boot);
     if (boot.error.status != ERB_OK)

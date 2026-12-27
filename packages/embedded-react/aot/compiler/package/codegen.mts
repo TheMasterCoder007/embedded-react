@@ -29,6 +29,7 @@
 import {aotError, constantText} from '../diagnostics.mts';
 import {animationStatement} from './animations.mts';
 import {
+  DatePart,
   EventField,
   MathFn,
   NO_FUNCTION,
@@ -398,6 +399,10 @@ export class Codegen {
           : 'int';
       case 'clock':
         return 'int64';
+      case 'random':
+        return 'float';
+      case 'datePart':
+        return 'int';
       case 'native':
         return expression.call.import.result as ExprType;
       case 'itemField':
@@ -521,6 +526,21 @@ export class Codegen {
         builder.abc(
           expression.clock === 'Date' ? 'DATENOW' : 'NOW',
           register.index,
+        );
+        return register;
+      }
+      case 'random': {
+        const register = builder.register('float');
+        builder.abc('RANDOM', register.index);
+        return register;
+      }
+      case 'datePart': {
+        const register = builder.register('int');
+        builder.abc(
+          'DATEPART',
+          register.index,
+          this.valueAs(expression.time, 'int64').index,
+          DatePart[expression.part],
         );
         return register;
       }

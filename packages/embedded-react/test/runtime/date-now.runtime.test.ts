@@ -15,7 +15,8 @@
  */
 
 // Date.now() in the lite profile (no Date intrinsic): it runs on the engine clock, a host can anchor it
-// to real time, and it and performance.now() keep counting past the engine clock's 32-bit wrap.
+// to real time, and it and performance.now() keep counting past the engine clock's 32-bit wrap. A Date made
+// from now or from milliseconds reads its parts in the host's time zone.
 import {check, report} from './harness.ts';
 
 // --- Date.now exists and advances with the engine clock ----------------------------------------
@@ -48,7 +49,7 @@ setTimeout(() => {
 NativeUI.tick(10);
 check(stamped === Date.now(), 'Date.now works inside a timer callback');
 
-// --- Date objects still need the intrinsic, and the error says so ------------------------------
+// --- the rest of Date still needs the intrinsic, and the error says so --------------------------
 // The result is used so the bundler cannot drop the call: esbuild treats `new Date()` as pure.
 const thrownBy = (make: () => unknown) => {
   try {
@@ -57,14 +58,49 @@ const thrownBy = (make: () => unknown) => {
     return String(error && error.message);
   }
 };
-const viaNew = thrownBy(() => new Date());
+const viaText = thrownBy(() => new Date('2026-01-01'));
 check(
-  viaNew.includes('ER_JS_INTRINSIC_DATE'),
-  `new Date() names the intrinsic it needs (${viaNew})`,
+  viaText.includes('ER_JS_INTRINSIC_DATE'),
+  `new Date(text) names the intrinsic it needs (${viaText})`,
 );
 const viaCall = thrownBy(() => Date());
 check(viaCall.includes('ER_JS_INTRINSIC_DATE'), `Date() does too (${viaCall})`);
 check(!({} instanceof Date), 'instanceof Date is false, not a throw');
+check(new Date() instanceof Date, 'and true of a Date');
+
+// --- a Date made from milliseconds reads its parts ----------------------------------------------
+const partsOf = (date: Date) =>
+  [
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    date.getDay(),
+    date.getHours(),
+    date.getMinutes(),
+    date.getSeconds(),
+  ].join(' ');
+// 2023-11-14 22:13:20 UTC, a Tuesday.
+check(
+  partsOf(new Date(1700000000000)) === '2023 10 14 2 22 13 20',
+  `new Date(ms) reads its parts in UTC (${partsOf(new Date(1700000000000))})`,
+);
+check(
+  partsOf(new Date(-1)) === '1969 11 31 3 23 59 59',
+  `a time before the epoch (${partsOf(new Date(-1))})`,
+);
+check(partsOf(new Date(1709208000000)) === '2024 1 29 4 12 0 0', 'a leap day');
+check(Number.isNaN(new Date(NaN).getHours()), 'a time that is none reads NaN');
+__setTimeZone(120);
+check(
+  partsOf(new Date(1700000000000)) === '2023 10 15 3 0 13 20',
+  `the host's time zone moves the parts (${partsOf(new Date(1700000000000))})`,
+);
+__setTimeZone(-450);
+check(
+  partsOf(new Date(1700000000000)) === '2023 10 14 2 14 43 20',
+  'one behind UTC by a half hour moves the minutes too',
+);
+__setTimeZone(0);
 
 // --- the host anchors it to wall-clock time ----------------------------------------------------
 const perfBefore = performance.now();
@@ -75,6 +111,10 @@ check(
 );
 NativeUI.tick(1000);
 check(Date.now() === 1700000001000, 'and counts on from it');
+check(
+  new Date().getFullYear() === 2023 && new Date().getSeconds() === 21,
+  'new Date() reads the same clock',
+);
 check(
   performance.now() - perfBefore === 1000,
   'setting the wall clock does not move performance.now',

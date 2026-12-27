@@ -175,6 +175,7 @@ target_link_libraries(embedded-react-watch
     er_engine
     er_runtime
     pico_stdlib
+    pico_rand
     hardware_adc
     hardware_flash
     hardware_spi

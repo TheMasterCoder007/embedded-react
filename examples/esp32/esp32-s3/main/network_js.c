@@ -20,11 +20,13 @@
 
 #include "network_js.h"
 
+#include "er_runtime.h"
 #include "network.h"
 
 #include <stdbool.h>
 
 #define MS_PER_SECOND 1000
+#define SECONDS_PER_MINUTE 60
 
 static const char* const k_states[] = {"idle", "connecting", "connected", "failed"};
 static const char* const k_fails[] = {NULL, "auth", "notFound", "other"};
@@ -150,6 +152,8 @@ static JSValue js_set_time_zone(JSContext* ctx, JSValueConst this_val, int argc,
     }
     const bool ok = network_set_time_zone(time_zone);
     JS_FreeCString(ctx, time_zone);
+    /* The Date getters read in the zone the app just set. */
+    er_runtime_set_time_zone(network_utc_offset_s() / SECONDS_PER_MINUTE);
     return JS_NewBool(ctx, ok);
 }
 

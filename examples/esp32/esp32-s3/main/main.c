@@ -95,6 +95,7 @@ static const char* TAG = "embedded-react";
 
 #define US_PER_MS 1000U
 #define US_PER_SECOND 1000000ULL
+#define SECONDS_PER_MINUTE 60
 #define BYTES_PER_KB 1024U
 #define PERCENT 100U
 
@@ -552,6 +553,8 @@ static void run_app(void)
         if (network_poll(&epoch_ms))
         {
             er_runtime_set_wall_clock(epoch_ms);
+            /* Each sync, so a daylight saving change is picked up too. */
+            er_runtime_set_time_zone(network_utc_offset_s() / SECONDS_PER_MINUTE);
         }
 #endif
 

@@ -27,6 +27,8 @@
 #include "erb_internal.h"
 #include "erb_props.h"
 
+#include "er_date.h"
+
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -468,6 +470,23 @@ static void set_double(int32_t* cell, double value)
     uint64_t bits;
     memcpy(&bits, &value, sizeof(bits));
     set_int64(cell, (int64_t)bits);
+}
+
+/** @brief RANDOM's generator when the firmware gave no seed: any value but 0. */
+#define RANDOM_DEFAULT_SEED 0x9E3779B9u
+
+/** @brief The bits of a float's fraction, so a random float is one of 2^24 evenly spaced values below 1. */
+#define RANDOM_FLOAT_BITS 24u
+
+/** @brief The next Math.random(): 0 up to, never reaching, 1. A xorshift generator, which never leaves 0. */
+static float next_random(void)
+{
+    uint32_t state = g_erb.random_state ? g_erb.random_state : RANDOM_DEFAULT_SEED;
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    g_erb.random_state = state;
+    return (float)(state >> (32u - RANDOM_FLOAT_BITS)) / (float)(1u << RANDOM_FLOAT_BITS);
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -2453,6 +2472,13 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
             case ERB_OP_DATENOW:
                 set_int64(&registers[operand_a],
                           g_erb.wall_clock_base + (int64_t)(er_now_ms64() - g_erb.wall_clock_set_ms));
+                break;
+            case ERB_OP_RANDOM:
+                set_float(&registers[operand_a], next_random());
+                break;
+            case ERB_OP_DATEPART:
+                registers[operand_a] =
+                    er_date_part(get_int64(&registers[operand_b]), g_erb.time_zone_minutes, (ERDatePart)operand_c);
                 break;
 
             /* Faults and effects */

@@ -252,8 +252,8 @@ In the thermostat demo the settings sheet gains a **WI-FI** page (scan, pick a n
 password on the on-screen keyboard) and a **TIME ZONE** page, and the header clock sets itself.
 
 **How it reaches the app.** `examples/esp32/common/network.c`, shared with the ESP32-P4 example, runs the
-station and SNTP on their own tasks, and the frame loop calls `er_runtime_set_wall_clock()` on each sync, so
-`Date.now()` is UTC. `main/network_js.c` installs two objects into the JavaScript context through
+station and SNTP on their own tasks, and the frame loop calls `er_runtime_set_wall_clock()` and
+`er_runtime_set_time_zone()` on each sync, so `Date.now()` is UTC and the `Date` getters read in the saved zone. `main/network_js.c` installs two objects into the JavaScript context through
 `ErRuntimeConfig.install_host_globals`: `__erWifi` (`scan`, `networks`, `connect`, `forget`, `status`) and
 `__erClock` (`utcOffsetMs`, `timeZone`, `setTimeZone`). Where they are absent (the simulator, other boards) the
 app leaves the pages out. For host data of your own, write a [native module](../native-modules.md) instead: it

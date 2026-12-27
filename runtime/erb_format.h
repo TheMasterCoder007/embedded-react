@@ -888,7 +888,10 @@ enum
     X(SFIND,    ERB_F_ABC, 1, 1, ERBO_I, ERBO_S, ERBO_S)  /* A = B.indexOf(C) */                                      \
     X(SNUM,     ERB_F_ABC, 1, 1, ERBO_F, ERBO_S, ERBO_K)  /* A = the number B spells, read as ERB_NUMBER_ C */        \
     X(FMTLOWER, ERB_F_ABC, 1, 0, ERBO_X, ERBO_X, ERBO_X)  /* toLowerCase() on the last piece */                       \
-    X(FMTTRIM,  ERB_F_ABC, 1, 0, ERBO_K, ERBO_X, ERBO_X)  /* trim the ERB_TRIM_ ends A of the last piece */
+    X(FMTTRIM,  ERB_F_ABC, 1, 0, ERBO_K, ERBO_X, ERBO_X)  /* trim the ERB_TRIM_ ends A of the last piece */           \
+    /* Random numbers and dates */                                                                     \
+    X(RANDOM,   ERB_F_ABC, 1, 1, ERBO_F, ERBO_X, ERBO_X)  /* A = Math.random() */                                     \
+    X(DATEPART, ERB_F_ABC, 1, 1, ERBO_I, ERBO_L, ERBO_K)  /* A = ERDatePart C of the local date at B ms */
 /* clang-format on */
 
 /** @brief Opcodes. 0 is never an instruction. */

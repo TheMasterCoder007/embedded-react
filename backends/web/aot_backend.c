@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -59,6 +60,10 @@
 
 /** @brief Room for an error's message. */
 #define ERROR_MESSAGE_BYTES 512
+
+#define MS_PER_SECOND 1000
+#define MINUTES_PER_HOUR 60
+#define HOURS_PER_DAY 24
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
@@ -119,6 +124,26 @@ static void log_line(const char* line, void* context)
 {
     (void)context;
     host_log(line);
+}
+
+/**
+ * @brief This machine's time zone at a time: local time minus UTC, in minutes, daylight saving included.
+ *
+ * @param[in] now  The time.
+ *
+ * @return The offset, e.g. -420 for UTC-7.
+ */
+static int32_t local_offset_minutes(time_t now)
+{
+    const struct tm local = *localtime(&now);
+    const struct tm utc = *gmtime(&now);
+    /* They are under a day apart, so a different year means one day either way. */
+    int days = local.tm_yday - utc.tm_yday;
+    if (local.tm_year != utc.tm_year)
+    {
+        days = local.tm_year > utc.tm_year ? 1 : -1;
+    }
+    return (days * HOURS_PER_DAY + (local.tm_hour - utc.tm_hour)) * MINUTES_PER_HOUR + (local.tm_min - utc.tm_min);
 }
 
 /** @brief Brings the panel up to date, converts it to RGBA and notes the rows that changed. */
@@ -262,6 +287,10 @@ int er_web_aot_load(const uint8_t* package, int length, double wall_clock_ms)
     }
     memcpy(copy, package, package_bytes);
     erb_set_wall_clock((int64_t)wall_clock_ms);
+    /* The Date getters read in the browser's time zone, and Math.random() differs from load to load. */
+    const time_t now = (time_t)(wall_clock_ms / MS_PER_SECOND);
+    erb_set_time_zone(local_offset_minutes(now));
+    erb_seed_random((uint32_t)(int64_t)wall_clock_ms);
     const bool loaded = load(copy, package_bytes);
     if (!loaded && erb_running())
     {

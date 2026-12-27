@@ -465,6 +465,7 @@ const HANDLER_READS: Record<string, string> = {
   layout: 'its layout',
   ref: 'a ref',
   clock: 'the clock',
+  random: 'a random number',
 };
 
 /**
