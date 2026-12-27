@@ -3390,7 +3390,7 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       throw aotError(
         'AOT: unsupported member expression in a dynamic context',
         "in a handler or dynamic expression you can read state, `ref.current`, a list item's " +
-          "field (`item.title`, `items[i].title`), a string's `length`, event fields (e.x / e.y / e.dx / e.dy / e.vx / e.vy / e.scrollX / e.scrollY / e.layout.* / e.nativeEvent.locationX), and " +
+          "field (`item.title`, `items[i].title`), a string's `length`, event fields (e.x / e.y / e.dx / e.dy / e.vx / e.vy / e.scrollX / e.scrollY / e.layout.* / e.nativeEvent.locationX / locationY / pageX / pageY), and " +
           'Math.PI — other member access must be a compile-time constant.',
       );
     }
