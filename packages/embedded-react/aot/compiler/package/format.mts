@@ -295,6 +295,20 @@ export const MathFn = {
   mod: 12,
 } as const;
 
+/** How SNUM reads a string, by the JS function that reads it so. */
+export const NumberReader = {
+  Number: 0,
+  parseInt: 1,
+  parseFloat: 2,
+} as const;
+
+/** The ends FMTTRIM trims. */
+export const TrimEnds = {
+  start: 1,
+  end: 2,
+  both: 3,
+} as const;
+
 /** Template kinds. */
 export const TemplateKind = {
   root: 1,
@@ -526,6 +540,13 @@ export const OPCODES: readonly OpcodeInfo[] = [
   ['LOADFN', 'abx', 2],
   ['CALLI', 'abc', 2],
   ['TSTOP', 'abx', 1],
+  ['SLEN', 'abc', 1],
+  ['SSTART', 'abc', 1],
+  ['SEND', 'abc', 1],
+  ['SFIND', 'abc', 1],
+  ['SNUM', 'abc', 1],
+  ['FMTLOWER', 'abc', 1],
+  ['FMTTRIM', 'abc', 1],
 ];
 
 /*----------------------------------------------------------------------------------------------------------------------

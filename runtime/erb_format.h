@@ -878,7 +878,15 @@ enum
     X(LOADFN,   ERB_F_ABX, 2, 1, ERBO_R, ERBO_K, ERBO_X)  /* A = member Bx of the set, or no function */               \
     X(CALLI,    ERB_F_ABC, 2, 0, ERBO_R, ERBO_R, ERBO_X)  /* the set's member B holds, arguments from A */              \
     /* Timers */                                                                                       \
-    X(TSTOP,    ERB_F_ABX, 1, 0, ERBO_X, ERBO_K, ERBO_X)  /* stop every timer that runs function Bx */
+    X(TSTOP,    ERB_F_ABX, 1, 0, ERBO_X, ERBO_K, ERBO_X)  /* stop every timer that runs function Bx */            \
+    /* Strings */                                                                                      \
+    X(SLEN,     ERB_F_ABC, 1, 1, ERBO_I, ERBO_S, ERBO_X)  /* A = B.length, as JS counts it */                         \
+    X(SSTART,   ERB_F_ABC, 1, 1, ERBO_B, ERBO_S, ERBO_S)  /* A = B.startsWith(C) */                                   \
+    X(SEND,     ERB_F_ABC, 1, 1, ERBO_B, ERBO_S, ERBO_S)  /* A = B.endsWith(C) */                                     \
+    X(SFIND,    ERB_F_ABC, 1, 1, ERBO_I, ERBO_S, ERBO_S)  /* A = B.indexOf(C) */                                      \
+    X(SNUM,     ERB_F_ABC, 1, 1, ERBO_F, ERBO_S, ERBO_K)  /* A = the number B spells, read as ERB_NUMBER_ C */        \
+    X(FMTLOWER, ERB_F_ABC, 1, 0, ERBO_X, ERBO_X, ERBO_X)  /* toLowerCase() on the last piece */                       \
+    X(FMTTRIM,  ERB_F_ABC, 1, 0, ERBO_K, ERBO_X, ERBO_X)  /* trim the ERB_TRIM_ ends A of the last piece */
 /* clang-format on */
 
 /** @brief Opcodes. 0 is never an instruction. */
@@ -900,6 +908,20 @@ enum
 /** @brief FMTPAD's pad character: printable ASCII. */
 #define ERB_PAD_CHAR_FIRST ' '
 #define ERB_PAD_CHAR_LAST '~'
+
+/** @brief How SNUM reads a string: as Number(), parseInt(text, 10) or parseFloat() does. */
+enum
+{
+    ERB_NUMBER_WHOLE_TEXT = 0, /**< Number(text): the whole text is the number, or the result is NaN. */
+    ERB_NUMBER_INT_START = 1,  /**< parseInt(text, 10): the whole number the text starts with. */
+    ERB_NUMBER_START = 2,      /**< parseFloat(text): the number the text starts with. */
+    ERB_NUMBER_COUNT_ = 3,
+};
+
+/** @brief The ends FMTTRIM trims: trimStart, trimEnd, or both for trim. */
+#define ERB_TRIM_START 1u
+#define ERB_TRIM_END 2u
+#define ERB_TRIM_BOTH (ERB_TRIM_START | ERB_TRIM_END)
 
 /** @brief A register operand that names no register (BUILD's instance index, ASTART's to values). */
 #define ERB_NO_REGISTER 0xFFu

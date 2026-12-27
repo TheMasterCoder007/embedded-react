@@ -14,6 +14,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 - Flow B: the `textAlign` style on `Text`.
 - Flow B: a style array entry a condition switches on: `style={[styles.row, selected && styles.rowSelected]}`.
+- Flow B: `length`, `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `startsWith`, `endsWith` and `indexOf` on a
+  string, `toString()` on a number, and `Number`, `parseInt` and `parseFloat` on text, tested with `Number.isNaN`.
 - The ESP32 examples log where each drawn frame's time went, built with `-DER_BOARD_FRAME_LOG=1`.
 - An imported font bakes the characters the app's strings use, with no `extraGlyphs` list.
 - Text breaks lines between Chinese, Japanese and Korean characters, and keeps closing punctuation off the start of a

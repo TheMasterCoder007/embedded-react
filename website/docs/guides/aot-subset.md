@@ -588,9 +588,11 @@ one, or a boolean branch with a non-boolean one; split those into two `{cond && 
 Comparing a string with a number is refused rather than coerced. A nested `<Text>` holds at most 4
 spans by default; `ER_AOT_MAX_TEXT_SPANS` raises it, and must match the engine's `ER_TEXT_MAX_SPANS`.
 
-Template literals, `String(x)`, `x.toFixed(n)`, `s.padStart(n, fill)`, `s.slice(start, end)` and `s.toUpperCase()`
-work in text and wherever else a string is built: a string state's setter, a list's string field, and a handler's
-`const`. `s.includes(search)` gives a boolean anywhere one is allowed.
+Template literals, `String(x)`, `x.toString()`, `x.toFixed(n)`, `s.padStart(n, fill)`, `s.slice(start, end)`,
+`s.trim()`, `s.trimStart()`, `s.trimEnd()`, `s.toUpperCase()` and `s.toLowerCase()` work in text and wherever else a
+string is built: a string state's setter, a list's string field, and a handler's `const`. `s.length`,
+`s.indexOf(search)`, `s.includes(search)`, `s.startsWith(search)` and `s.endsWith(search)` give a number or a boolean
+anywhere one is allowed, and `Number(s)`, `parseInt(s, 10)` and `parseFloat(s)` read a number from a string.
 
 - `toFixed` takes 0 to 20 decimals and rounds as JS does. A fraction is a 32-bit float, though, so a long one can
   differ from Flow A in its last digits.
@@ -599,7 +601,15 @@ work in text and wherever else a string is built: a string state's setter, a lis
 - The numbers `toFixed` and `padStart` take must be constants; `slice`'s start and end can be any whole numbers.
   The limits here hold even when the whole call is a constant, so turning a constant into state never stops an app
   compiling.
-- `toUpperCase` changes ASCII and Latin-1 letters (`é` to `É`, `ß` to `SS`) and leaves other characters as they are.
+- `toUpperCase` and `toLowerCase` change ASCII and Latin-1 letters (`é` to `É`, `ß` to `SS`) and leave other
+  characters as they are.
+- A trim works on one value, as `padStart` does, and removes the whitespace JS does.
+- `length` and `indexOf` count as JS does. They, the searches and the number readers need a string kept somewhere: a
+  state, a prop, a list item's field or a local, not one built in place. Keep a built one in a `const` first:
+  `const kept = next.trim(); if (kept.length > 8) return;`. The searches take no position.
+- A number read from a string is a 32-bit float, and NaN when the string spells none: test it with `Number.isNaN`.
+  Keep it in a float state, `useState(0.0)`; a whole-number state cuts it to a whole number and holds 0 for NaN.
+  `parseInt` takes the radix 10, written out.
 - `includes` searches for a string, with no start position, in a string that's kept somewhere (a state, a prop, a
   local). Put one built in place into a `const` first.
 - A ternary in text still can't build a string in a branch, so `{ready ? t.toFixed(1) : '--'}` is refused.

@@ -19,10 +19,14 @@
  * Conversion", PLDI 2018) for 32-bit floats. It follows the structure of Ryu's reference implementation, Copyright
  * 2018 Ulf Adams, Apache License 2.0. Whole-number arithmetic only, so no printf, no strtof and no heap; every board
  * gets the same digits.
+ *
+ * The other way, the number a text spells, is read by hand too: its digits as a whole number, scaled by a power of
+ * ten in a double.
  */
 
 #include "erb_internal.h"
 
+#include <math.h>
 #include <string.h>
 
 /** @brief A float's stored fields. */
@@ -270,4 +274,259 @@ uint32_t erb_float_digits(float value, int32_t* exponent)
 
     *exponent = decimal_exponent + removed;
     return digits;
+}
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Text to number
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** @brief The digits a uint64 holds whatever they are. Digits past them only move the decimal point. */
+#define KEPT_DIGITS 19u
+
+/** @brief The largest power of ten a double holds exactly. */
+#define EXACT_POWER 22
+
+/** @brief An exponent past this is past every float, so a longer one is not counted. */
+#define EXPONENT_LIMIT 10000
+
+/** @brief Halfway from the largest float to the next power of 2: from here a number rounds to Infinity. */
+#define FLOAT_OVERFLOW 3.4028235677973366e38
+
+/** @brief The bytes of the JS whitespace past ASCII, in UTF-8. */
+#define SPACE_NO_BREAK_LEAD 0xC2u
+#define SPACE_NO_BREAK 0xA0u
+#define SPACE_OGHAM_LEAD 0xE1u /**< U+1680 is E1 9A 80. */
+#define SPACE_OGHAM_SECOND 0x9Au
+#define SPACE_GENERAL_LEAD 0xE2u    /**< U+2000 to U+205F start with E2. */
+#define SPACE_GENERAL_SECOND 0x80u  /**< U+2000 to U+203F. */
+#define SPACE_EN_QUAD 0x80u         /**< U+2000, the first of eleven fixed-width spaces. */
+#define SPACE_HAIR 0x8Au            /**< U+200A, the last of them. */
+#define SPACE_LINE_SEPARATOR 0xA8u  /**< U+2028. */
+#define SPACE_PARAGRAPH 0xA9u       /**< U+2029. */
+#define SPACE_NARROW_NO_BREAK 0xAFu /**< U+202F. */
+#define SPACE_MATH_SECOND 0x81u     /**< U+205F is E2 81 9F. */
+#define SPACE_MATH 0x9Fu
+#define SPACE_IDEOGRAPHIC_LEAD 0xE3u /**< U+3000 is E3 80 80. */
+#define SPACE_BYTE_ORDER_LEAD 0xEFu  /**< U+FEFF is EF BB BF. */
+#define SPACE_BYTE_ORDER_SECOND 0xBBu
+#define SPACE_BYTE_ORDER 0xBFu
+
+/** @brief 10^index, each exact. */
+static const double POW10[EXACT_POWER + 1] = {
+    1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+    1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+};
+
+uint32_t erb_space_bytes(const char* text)
+{
+    const uint8_t* bytes = (const uint8_t*)text;
+    const uint8_t first = bytes[0];
+    if ((first >= '\t' && first <= '\r') || first == ' ')
+    {
+        return 1u;
+    }
+    if (first == SPACE_NO_BREAK_LEAD)
+    {
+        return bytes[1] == SPACE_NO_BREAK ? 2u : 0u;
+    }
+    if (first == SPACE_OGHAM_LEAD)
+    {
+        return bytes[1] == SPACE_OGHAM_SECOND && bytes[2] == UTF8_FIRST_CONTINUATION ? 3u : 0u;
+    }
+    if (first == SPACE_GENERAL_LEAD && bytes[1] == SPACE_GENERAL_SECOND)
+    {
+        const uint8_t last = bytes[2];
+        return (last >= SPACE_EN_QUAD && last <= SPACE_HAIR) || last == SPACE_LINE_SEPARATOR || last == SPACE_PARAGRAPH
+                       || last == SPACE_NARROW_NO_BREAK
+                   ? 3u
+                   : 0u;
+    }
+    if (first == SPACE_GENERAL_LEAD)
+    {
+        return bytes[1] == SPACE_MATH_SECOND && bytes[2] == SPACE_MATH ? 3u : 0u;
+    }
+    if (first == SPACE_IDEOGRAPHIC_LEAD)
+    {
+        return bytes[1] == UTF8_FIRST_CONTINUATION && bytes[2] == UTF8_FIRST_CONTINUATION ? 3u : 0u;
+    }
+    if (first == SPACE_BYTE_ORDER_LEAD)
+    {
+        return bytes[1] == SPACE_BYTE_ORDER_SECOND && bytes[2] == SPACE_BYTE_ORDER ? 3u : 0u;
+    }
+    return 0u;
+}
+
+/** @brief The first byte of @p text past its leading whitespace. */
+static const char* past_spaces(const char* text)
+{
+    for (uint32_t width = erb_space_bytes(text); width != 0u; width = erb_space_bytes(text))
+    {
+        text += width;
+    }
+    return text;
+}
+
+/** @brief What @p character counts for as a digit in @p radix, or @p radix when it isn't one. */
+static uint32_t digit_of(char character, uint32_t radix)
+{
+    uint32_t digit = radix;
+    if (character >= '0' && character <= '9')
+    {
+        digit = (uint32_t)(character - '0');
+    }
+    else if (character >= 'a' && character <= 'f')
+    {
+        digit = (uint32_t)(character - 'a') + 10u;
+    }
+    else if (character >= 'A' && character <= 'F')
+    {
+        digit = (uint32_t)(character - 'A') + 10u;
+    }
+    return digit < radix ? digit : radix;
+}
+
+/** @brief @p digits times 10 to @p power, rounded to a float. */
+static float scaled(uint64_t digits, int32_t power)
+{
+    double value = (double)digits;
+    while (power > 0 && value != 0.0 && value < FLOAT_OVERFLOW)
+    {
+        const int32_t step = power > EXACT_POWER ? EXACT_POWER : power;
+        value *= POW10[step];
+        power -= step;
+    }
+    while (power < 0 && value != 0.0)
+    {
+        const int32_t step = -power > EXACT_POWER ? EXACT_POWER : -power;
+        value /= POW10[step];
+        power += step;
+    }
+    return value >= FLOAT_OVERFLOW ? INFINITY : (float)value;
+}
+
+/**
+ * @brief Reads the decimal number @p text starts with: digits, a point and an exponent, as JS writes one.
+ *
+ * @param[in]  text        The text, at the number's first digit or point.
+ * @param[in]  whole_only  Stop at the point or exponent, as parseInt does.
+ * @param[out] value       Receives the number.
+ *
+ * @return The first byte past the number, or @p text when it starts with none.
+ */
+static const char* decimal_of(const char* text, bool whole_only, float* value)
+{
+    const char* at = text;
+    uint64_t digits = 0;
+    uint32_t kept = 0;
+    int32_t power = 0;
+    bool any = false;
+    for (; *at >= '0' && *at <= '9'; at++)
+    {
+        any = true;
+        if (kept < KEPT_DIGITS)
+        {
+            digits = digits * 10u + (uint64_t)(*at - '0');
+            kept += digits != 0u ? 1u : 0u;
+        }
+        else
+        {
+            power++;
+        }
+    }
+    if (!whole_only && *at == '.')
+    {
+        const char* fraction = at + 1;
+        for (; *fraction >= '0' && *fraction <= '9'; fraction++)
+        {
+            any = true;
+            if (kept < KEPT_DIGITS)
+            {
+                digits = digits * 10u + (uint64_t)(*fraction - '0');
+                kept += digits != 0u ? 1u : 0u;
+                power--;
+            }
+        }
+        if (any)
+        {
+            at = fraction;
+        }
+    }
+    if (!any)
+    {
+        return text;
+    }
+    if (!whole_only && (*at == 'e' || *at == 'E'))
+    {
+        const char* exponent = at + 1;
+        const bool negative = *exponent == '-';
+        if (*exponent == '+' || *exponent == '-')
+        {
+            exponent++;
+        }
+        if (*exponent >= '0' && *exponent <= '9')
+        {
+            int32_t written = 0;
+            for (; *exponent >= '0' && *exponent <= '9'; exponent++)
+            {
+                if (written < EXPONENT_LIMIT)
+                {
+                    written = written * 10 + (*exponent - '0');
+                }
+            }
+            power += negative ? -written : written;
+            at = exponent;
+        }
+    }
+    *value = scaled(digits, power);
+    return at;
+}
+
+float erb_text_number(const char* text, uint32_t how)
+{
+    const char* at = past_spaces(text);
+    if (how == ERB_NUMBER_WHOLE_TEXT)
+    {
+        if (*at == '\0')
+        {
+            return 0.0f;
+        }
+        /* 0x, 0o and 0b numbers take no sign. */
+        const char prefix = at[0] == '0' ? (char)(at[1] | ('a' - 'A')) : '\0';
+        const uint32_t radix = prefix == 'x' ? 16u : prefix == 'o' ? 8u : prefix == 'b' ? 2u : 0u;
+        if (radix != 0u)
+        {
+            const char* digit = at + 2;
+            double value = 0.0;
+            for (; digit_of(*digit, radix) < radix; digit++)
+            {
+                value = value * (double)radix + (double)digit_of(*digit, radix);
+            }
+            if (digit == at + 2 || *past_spaces(digit) != '\0')
+            {
+                return NAN;
+            }
+            return value >= FLOAT_OVERFLOW ? INFINITY : (float)value;
+        }
+    }
+
+    const bool negative = *at == '-';
+    if (*at == '+' || *at == '-')
+    {
+        at++;
+    }
+    float value = INFINITY;
+    const char* end = at;
+    if (how != ERB_NUMBER_INT_START && strncmp(at, "Infinity", sizeof("Infinity") - 1u) == 0)
+    {
+        end = at + sizeof("Infinity") - 1u;
+    }
+    else
+    {
+        end = decimal_of(at, how == ERB_NUMBER_INT_START, &value);
+    }
+    if (end == at || (how == ERB_NUMBER_WHOLE_TEXT && *past_spaces(end) != '\0'))
+    {
+        return NAN;
+    }
+    return negative ? -value : value;
 }
