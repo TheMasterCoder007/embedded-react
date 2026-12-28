@@ -26,6 +26,7 @@
  */
 
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "erb_debug.h"
 #include "erb_internal.h"
 #include "erb_props.h"
@@ -2434,6 +2435,72 @@ void erb_tick(uint32_t elapsed_ms)
     {
         handle_fault();
     }
+}
+
+uint32_t erb_next_frame_ms(void)
+{
+    if (s_fault_pending)
+    {
+        return 0u;
+    }
+    uint32_t wait_ms = er_next_frame_ms();
+    if (!g_erb.loaded || g_erb.faulted)
+    {
+        return wait_ms;
+    }
+    if (s_debug_update)
+    {
+        return 0u;
+    }
+
+    const uint32_t timer_count = g_erb.program.regions[ERB_REGION_TIMERS].count;
+    const ErbTimer* timer_table = timers();
+    for (uint32_t index = 0; index < timer_count; index++)
+    {
+        const ErbTimer* timer = &timer_table[index];
+        if (!timer->active)
+        {
+            continue;
+        }
+        if (timer->remaining_ms <= 0)
+        {
+            return 0u;
+        }
+        if ((uint32_t)timer->remaining_ms < wait_ms)
+        {
+            wait_ms = (uint32_t)timer->remaining_ms;
+        }
+    }
+
+    const uint32_t entry_count = g_erb.program.regions[ERB_REGION_ANIMATIONS].count;
+    const ErbAnimEntry* entries = anim_entries();
+    for (uint32_t index = 0; index < entry_count; index++)
+    {
+        const ErbAnimEntry* entry = &entries[index];
+        if (entry->state == ANIM_DELAY_DUE || entry->state == ANIM_WAIT_DUE)
+        {
+            return 0u;
+        }
+        if (entry->state != ANIM_DELAY && entry->state != ANIM_WAIT)
+        {
+            continue;
+        }
+        if (entry->value <= 0.0f)
+        {
+            return 0u;
+        }
+        /* Rounded up: a tick a fraction of a millisecond short would leave the wait unfinished. */
+        uint32_t entry_wait_ms = (uint32_t)entry->value;
+        if ((float)entry_wait_ms < entry->value)
+        {
+            entry_wait_ms++;
+        }
+        if (entry_wait_ms < wait_ms)
+        {
+            wait_ms = entry_wait_ms;
+        }
+    }
+    return wait_ms;
 }
 
 bool erb_set_screen_size(int width, int height)

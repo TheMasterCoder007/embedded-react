@@ -5423,6 +5423,38 @@ uint64_t er_bridge_now_ms(void)
     return er_now_ms64();
 }
 
+uint32_t er_bridge_next_frame_ms(JSContext* ctx)
+{
+    uint32_t wait_ms = er_next_frame_ms();
+    if (!ctx)
+    {
+        return wait_ms;
+    }
+    if (JS_IsJobPending(JS_GetRuntime(ctx)))
+    {
+        return 0U;
+    }
+    const uint32_t now_ms = er_now_ms();
+    for (int slot = 0; slot < ER_BRIDGE_MAX_TIMERS; slot++)
+    {
+        if (!s_timers[slot].active)
+        {
+            continue;
+        }
+        /* Wrap-safe, as in bridge_fire_due_timers. */
+        const int32_t timer_wait_ms = (int32_t)(s_timers[slot].due_ms - now_ms);
+        if (timer_wait_ms <= 0)
+        {
+            return 0U;
+        }
+        if ((uint32_t)timer_wait_ms < wait_ms)
+        {
+            wait_ms = (uint32_t)timer_wait_ms;
+        }
+    }
+    return wait_ms;
+}
+
 /**
  * @brief Runs one host pump: dispatches pending touch-moves, drains microtasks, fires due timers, then drains again.
  *

@@ -122,6 +122,14 @@ handles to `er_esp32_spi_lcd_backend_init(panel, io, width, height)`; in banded 
 to call per frame. A full-framebuffer mode exists (`ER_BACKEND_BANDED` unset) for a board with a big
 enough block, with `er_esp32_spi_lcd_present()` called after each `er_commit()`.
 
+## Power
+
+The frame loop skips `er_commit()` on a frame with nothing to draw (`erb_next_frame_ms()`). It still wakes every
+frame to poll the touch controller and tick the app's timers. To sleep for longer, wake on the touch controller's
+interrupt line and wait for the time the call returns:
+[Sleeping between frames](../../api/c-engine.md#sleeping-between-frames). The backlight draws far more than an idle loop,
+so dim it first.
+
 ## Tuning for your board
 
 These generic boards vary unit to unit. Every setting is a `#define` at the top of `main/board.c` or

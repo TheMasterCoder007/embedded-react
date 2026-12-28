@@ -1452,6 +1452,32 @@ void er_input_forget_node(uint16_t tag)
     }
 }
 
+uint32_t er_input_next_frame_ms(void)
+{
+    if (s_momentum_watch || er_input_has_pending_moves())
+        return 0U;
+    for (uint8_t settle_index = 0U; settle_index < (uint8_t)ER_SCROLL_MAX_SETTLES; settle_index++)
+    {
+        if (s_settles[settle_index].active)
+            return 0U;
+    }
+
+    uint32_t wait_ms = ER_NEXT_FRAME_NEVER;
+    for (int finger_index = 0; finger_index < ER_MAX_TOUCHES; finger_index++)
+    {
+        const ERTouchState* touch = &s_touches[finger_index];
+        if (!touch->active || touch->long_press_fired || touch->long_press_cancelled || !touch->inside)
+            continue;
+        const ERNode* press_target = er_node_deref(touch->press_target);
+        const uint32_t threshold =
+            (press_target && press_target->long_press_ms) ? press_target->long_press_ms : ER_LONG_PRESS_MS;
+        const uint32_t hold_left_ms = touch->elapsed_ms >= threshold ? 0U : threshold - touch->elapsed_ms;
+        if (hold_left_ms < wait_ms)
+            wait_ms = hold_left_ms;
+    }
+    return wait_ms;
+}
+
 void er_input_tick(uint32_t delta_ms)
 {
     for (int finger_index = 0; finger_index < ER_MAX_TOUCHES; finger_index++)

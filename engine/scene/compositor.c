@@ -7972,6 +7972,47 @@ void er_keyboard_tick(uint32_t delta_ms)
     }
 }
 
+/** @brief Time until the keyboard needs a frame: 0 while it has something to paint or slides, else a held key's repeat.
+ */
+static uint32_t keyboard_next_frame_ms(const ERNode* root)
+{
+    if (s_keyboard_dirty || s_keyboard_press_rect_count > 0U)
+        return 0U;
+    const uint32_t slide_duration_ms = er_kbd_slide_duration();
+    const uint32_t slide_target_ms = er_keyboard_active() ? slide_duration_ms : 0U;
+    const uint32_t slide_ms = s_keyboard_slide_ms > slide_duration_ms ? slide_duration_ms : s_keyboard_slide_ms;
+    if (slide_ms != slide_target_ms)
+        return 0U;
+
+    /* What the next commit would compare against the keyboard it last painted. */
+    uint8_t layer_count = 0U;
+    ERRect strip;
+    er_kbd_visible_rect((int)root->computed.width, (int)root->computed.height, &strip);
+    const ERKeyboardLayer* layers = strip.height > 0 ? er_kbd_layers(&layer_count) : NULL;
+    if (layers != s_keyboard_painted_layers || memcmp(&strip, &s_keyboard_painted_strip, sizeof(strip)) != 0)
+        return 0U;
+    if (layers
+        && (s_keyboard_layer != s_keyboard_painted_layer || s_keyboard_return_key != s_keyboard_painted_return_key))
+        return 0U;
+
+    uint32_t wait_ms = ER_NEXT_FRAME_NEVER;
+    const ERKeyboardConfig* config = er_kbd_cfg();
+    const uint32_t delay_ms = config->key_repeat_delay_ms ? config->key_repeat_delay_ms : ER_KEYBOARD_REPEAT_DELAY_MS;
+    const uint32_t interval_ms =
+        config->key_repeat_interval_ms ? config->key_repeat_interval_ms : ER_KEYBOARD_REPEAT_INTERVAL_MS;
+    for (uint8_t finger_id = 0U; finger_id < ER_MAX_TOUCHES; finger_id++)
+    {
+        const ERKeyboardPress* press = &s_keyboard_presses[finger_id];
+        if (!press->key || !press->repeats)
+            continue;
+        const uint32_t repeat_ms = press->repeating ? interval_ms : delay_ms;
+        const uint32_t repeat_left_ms = press->repeat_wait_ms >= repeat_ms ? 0U : repeat_ms - press->repeat_wait_ms;
+        if (repeat_left_ms < wait_ms)
+            wait_ms = repeat_left_ms;
+    }
+    return wait_ms;
+}
+
 bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 {
     if (finger_id >= ER_MAX_TOUCHES || !er_keyboard_active())
@@ -8087,6 +8128,11 @@ void er_keyboard_draw(int screen_width, int screen_height)
 void er_keyboard_tick(uint32_t delta_ms)
 {
     (void)delta_ms;
+}
+static uint32_t keyboard_next_frame_ms(const ERNode* root)
+{
+    (void)root;
+    return ER_NEXT_FRAME_NEVER;
 }
 bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 {
@@ -10688,6 +10734,48 @@ int er_get_dirty_rects(ERRect* out, int max_rects)
 void er_clock_tick(uint32_t delta_ms)
 {
     s_now_ms += delta_ms;
+}
+
+uint32_t er_scene_next_frame_ms(void)
+{
+    if (er_error_screen_active())
+    {
+        /* The error screen is still: it is due only while a display buffer has yet to be given it. */
+        const bool unpainted =
+            s_force_full_repaint || s_buffer_debt[s_display_buffer_count > 1 ? s_current_buffer : 0].full;
+        return unpainted ? 0U : ER_NEXT_FRAME_NEVER;
+    }
+    const ERNode* root = er_get_node(s_root_tag);
+    if (!root)
+        return ER_NEXT_FRAME_NEVER; /* nothing to commit */
+
+    /* A change waiting for the next commit: to the tree, its layout, or what a removed node left behind. */
+    if (s_force_full_repaint || root->dirty || s_orphan_dirty || s_removed_set.count > 0U || s_layout_all
+        || s_layout_root_count > 0U || s_subtree_bounds_dirty || s_input_follow)
+        return 0U;
+    /* A display buffer that has not been given the last changes yet. */
+    if (s_display_buffer_count > 1)
+    {
+        const ERDamageSlot* debt = &s_buffer_debt[s_current_buffer];
+        if (debt->full || debt->set.count > 0U)
+            return 0U;
+    }
+    /* Drawings are made ready over the commits that follow a paint, once no finger is down. */
+    if (s_prepare_cursor < (uint16_t)ERUI_MAX_NODES && er_touch_active_count() == 0)
+        return 0U;
+
+    uint32_t wait_ms = keyboard_next_frame_ms(root);
+    const ERNode* focus = er_get_node(s_focused_input_tag);
+    if (focus && focus->type == ER_NODE_TEXT_INPUT && focus->is_focused)
+    {
+        if ((cursor_blink_on(s_now_ms) ? 1U : 0U) != s_last_cursor_phase)
+            return 0U;
+        const uint32_t half_blink_ms = ER_CURSOR_BLINK_MS / 2U;
+        const uint32_t blink_left_ms = half_blink_ms - ((uint32_t)s_now_ms % half_blink_ms);
+        if (blink_left_ms < wait_ms)
+            wait_ms = blink_left_ms;
+    }
+    return wait_ms;
 }
 
 /**

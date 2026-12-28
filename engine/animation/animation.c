@@ -1906,6 +1906,23 @@ float er_animation_value_get(ERAnimationValueHandle handle)
     return anim_value ? anim_value->current : 0.0f;
 }
 
+uint32_t er_animation_next_frame_ms(void)
+{
+    uint32_t wait_ms = ER_NEXT_FRAME_NEVER;
+    for (int slot_index = 0; slot_index < ERUI_MAX_ANIMATIONS; slot_index++)
+    {
+        const ERAnimation* anim = &s_animations[slot_index];
+        if (!anim->active)
+            continue;
+        if (!anim->in_delay || anim->delay_elapsed_ms >= anim->delay_ms)
+            return 0U;
+        const uint32_t delay_left_ms = anim->delay_ms - anim->delay_elapsed_ms;
+        if (delay_left_ms < wait_ms)
+            wait_ms = delay_left_ms;
+    }
+    return wait_ms;
+}
+
 void er_animation_tick(uint32_t delta_ms)
 {
     for (int slot_index = 0; slot_index < ERUI_MAX_ANIMATIONS; slot_index++)

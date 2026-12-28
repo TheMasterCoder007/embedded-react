@@ -566,7 +566,11 @@ static void run_app(void)
         er_runtime_pump(); /* drain JS promises + fire due timers */
         er_perf_phase_end(ER_PERF_PHASE_JS);
         const int64_t pump_end_us = esp_timer_get_time();
-        er_commit(); /* lay out (if needed) + paint the changed region into the backend; times itself */
+        /* Nothing to draw: the commit is skipped. The overlay's numbers need every frame. */
+        if (ERUI_PERF_OVERLAY || er_runtime_next_frame_ms() == 0U)
+        {
+            er_commit(); /* lay out (if needed) + paint the changed region into the backend; times itself */
+        }
         const int64_t commit_end_us = esp_timer_get_time();
 #if ERUI_PERF_OVERLAY
         /* Refresh the overlay when the metrics change (~twice a second): only its changed lines are drawn,

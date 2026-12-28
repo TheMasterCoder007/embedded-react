@@ -57,6 +57,12 @@ Three things to get right:
 [Hosts with external RAM](../../api/native-ui-bridge.md#hosts-with-external-ram) has the full
 discussion, including why the runtime deliberately has no size-tiered allocator.
 
+## Power
+
+`er_runtime_next_frame_ms()` (`erb_next_frame_ms()` in Flow B) tells the main loop how long it may wait before the
+next frame. Between frames the loop can enter sleep or stop mode until the touch controller's interrupt or a timer
+set for that time: [Sleeping between frames](../../api/c-engine.md#sleeping-between-frames).
+
 ## Hard faults
 
 `er_fault_cortex_m.h` is a fault handler that records a hard fault for the next boot: the program counter, the

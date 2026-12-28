@@ -358,7 +358,11 @@ static void run_app(void)
             }
         }
 
-        er_commit();
+        /* Nothing to draw: the commit is skipped. The ticks below still run, so the app's timers keep time. */
+        if (erb_next_frame_ms() == 0U)
+        {
+            er_commit();
+        }
         frame_log_present_begin();
         er_esp32_spi_lcd_present();
         frame_log_present_end();

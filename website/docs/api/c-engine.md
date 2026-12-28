@@ -191,6 +191,48 @@ The engine has one clock, advanced by the host: `er_tick(dt_ms)` moves it and ru
 due animations. `er_now_ms()` and `er_now_ms64()` read it; JavaScript's `performance.now()` and
 `Date.now()` are the 64-bit one.
 
+### Sleeping between frames
+
+`er_next_frame_ms()` reports how long the host may wait before its next frame, counted from the last
+`er_tick()`:
+
+| Returns               | Meaning                                                                                                  |
+| --------------------- | -------------------------------------------------------------------------------------------------------- |
+| `0`                   | A frame is due now: a change is waiting to be painted, or something is moving                            |
+| a time in ms          | Only a delay is counting down: an animation's delay, a held press, a key repeat, the text cursor's blink |
+| `ER_NEXT_FRAME_NEVER` | The scene is at rest until the host hands it something new                                               |
+
+A firmware with a runtime asks the runtime instead, which adds the app's timers (`setTimeout`,
+`setInterval`) and asks the engine: `erb_next_frame_ms()` in Flow B, `er_runtime_next_frame_ms()` in Flow A.
+
+```c
+for (;;) {
+    const uint32_t wait_ms = erb_next_frame_ms();
+    if (wait_ms > 0) {
+        sleep_until_woken_or(wait_ms);   /* light sleep, stop mode or a blocked task */
+    }
+
+    const uint32_t now = now_ms();
+    er_tick(now - previous_ms);          /* the time slept, before the touch is handed over */
+    erb_tick(now - previous_ms);
+    previous_ms = now;
+
+    read_touch();                        /* er_touch() */
+    if (erb_next_frame_ms() == 0) {
+        er_commit();
+        my_backend_present();            /* paces the frames that are drawn */
+    }
+}
+```
+
+- What wakes the firmware early is the firmware's: a touch interrupt, a sensor a native module posts from, package
+  bytes arriving for a hot reload.
+- Tick before handing a touch over. An animation or timer the touch starts would otherwise be given the time the
+  firmware slept.
+- Ask again after a touch or a native event: either can make a frame due.
+- A firmware that polls its touch controller cannot sleep past the poll. It can still skip `er_commit()` on a
+  frame that is not due, which is what the board examples do.
+
 ## The backend struct
 
 `er_host.h` declares `ERBackend`: `fill_rect`, `copy_rect`, `blend_rect`,

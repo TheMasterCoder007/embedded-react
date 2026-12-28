@@ -2413,6 +2413,15 @@ static void test_debug_trace(void)
 }
 #endif
 
+/** @brief Commits as a firmware's frames do, until none is due now. */
+static void paint_until_waiting(void)
+{
+    for (int frame = 0; frame < 16 && erb_next_frame_ms() == 0u; frame++)
+    {
+        er_commit();
+    }
+}
+
 static void test_timers_and_effects(void)
 {
     base();
@@ -2438,7 +2447,14 @@ static void test_timers_and_effects(void)
         tpkg_set_code(&s_package_spec, FUNCTION_TIMER, timer_types, 2, timer, 5);
     }
     CHECK(load(), "loads");
-    erb_tick(100);
+    CHECK(erb_next_frame_ms() == 0u, "a frame is due while the first paint waits");
+    paint_until_waiting();
+    CHECK(erb_next_frame_ms() == 100u, "then when the timer is");
+    erb_tick(40);
+    CHECK(erb_next_frame_ms() == 60u, "which counts down");
+    erb_tick(60);
+    paint_until_waiting();
+    CHECK(erb_next_frame_ms() == 100u, "and starts again once it has fired");
     erb_tick(50);
     erb_tick(50);
     erb_tick(100);

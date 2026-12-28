@@ -405,6 +405,21 @@ bool er_runtime_load_source(const char* source, size_t length, const char* name)
 void er_runtime_pump(void);
 
 /**
+ * @brief Reports how long the firmware may wait before its next frame, for a main loop that sleeps between them.
+ *
+ * It is er_next_frame_ms() with the app's JavaScript added: its timers (`setTimeout`, `setInterval`) and any
+ * queued job. Call it after the frame's er_runtime_pump(), er_commit() and er_tick(). The time is counted from
+ * the last er_tick(), and the tick that follows the wait is given the whole time that passed.
+ *
+ * A touch, a native event or new package bytes can bring the next frame forward, so ask again after handing one
+ * to the app.
+ *
+ * @return 0 when a frame is due now, ER_NEXT_FRAME_NEVER when nothing is waiting, otherwise the milliseconds
+ *         until the next frame is due.
+ */
+uint32_t er_runtime_next_frame_ms(void);
+
+/**
  * @brief Posts a native event: calls the handlers the app subscribes to it with (useNativeEvent), as one batch.
  *
  * Call it from the frame loop, as Flow B's erb_native_post() is called, with the same index. An event the app
