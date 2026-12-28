@@ -107,10 +107,28 @@ function failed(text: string): void {
   console.error(tinted(process.stderr, RED, text));
 }
 
-/** Prints a line from the board, in red when it refuses a load. */
-function showDeviceLine(line: string): void {
+/**
+ * Whether a line from the board refuses a load for good. A code save the board answers by asking for the
+ * whole app is sent again as one, so only a package has nothing left to try.
+ *
+ * @param line  The line.
+ * @param sendingPackage  Whether a package is being sent, not a code save.
+ */
+export function refusesLoad(line: string, sendingPackage: boolean): boolean {
+  const outcome = parsePushReply(line, -1);
+  if (outcome === 'rejected') return true;
+  return (
+    sendingPackage &&
+    (outcome === 'otherassets' ||
+      outcome === 'novendor' ||
+      outcome === 'failedapp')
+  );
+}
+
+/** Prints a line from the board, in red when it refuses a load for good. */
+function showDeviceLine(line: string, sendingPackage: boolean): void {
   const text = `  ▸ ${line}`;
-  const refused = parsePushReply(line, -1) === 'rejected';
+  const refused = refusesLoad(line, sendingPackage);
   console.log(refused ? tinted(process.stdout, RED, text) : text);
 }
 
@@ -210,10 +228,10 @@ export async function runDeviceDevServer({
     if (/dropped frame/i.test(line) || /(hot|erb) reload:/i.test(line))
       sawReceiverAck = true;
     if (sendingPackage) {
-      if (!transfer.onLine(line)) showDeviceLine(line);
+      if (!transfer.onLine(line)) showDeviceLine(line, true);
       return;
     }
-    showDeviceLine(line);
+    showDeviceLine(line, false);
     if (!settleOutcome) return;
     const outcome = parsePushReply(line, frameBytes);
     if (outcome) settleOutcome(outcome);
