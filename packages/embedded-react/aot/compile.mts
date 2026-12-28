@@ -80,7 +80,12 @@ import {resolve, dirname} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {readApp} from './app-files.mts';
 import {bakePackageAssets} from './package-assets.mts';
-import {appNeeds, fitFlagsReport, needsReport} from './size-report.mts';
+import {
+  appNeeds,
+  budgetWarning,
+  fitFlagsReport,
+  needsReport,
+} from './size-report.mts';
 import {formatAotError} from './compiler/diagnostics.mts';
 import {resolveOptions} from './compiler/options.mts';
 import {bakeSvgArtifacts} from './compiler/collect.mts';
@@ -395,4 +400,6 @@ if (
   const needs = appNeeds(result, assets.fontJobs, assets.builtinSizes);
   console.log(needsReport(needs).join('\n'));
   console.log(fitFlagsReport(needs).join('\n'));
+  const warning = budgetWarning(result);
+  if (warning.length) console.warn(warning.join('\n'));
 }

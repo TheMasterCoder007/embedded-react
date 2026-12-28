@@ -661,6 +661,7 @@ async function buildAot(
   const {bakePackage, resourceReport} = await import('./aot/compile.mts');
   const {
     appNeeds,
+    budgetWarning,
     compareNeeds,
     comparisonReport,
     fitFlagsReport,
@@ -736,6 +737,8 @@ async function buildAot(
   if (limits) {
     console.log(`\n${comparisonReport(compared, limitsName).join('\n')}`);
   }
+  const warning = budgetWarning(result, limits);
+  if (warning.length) console.warn(`\n${warning.join('\n')}`);
 }
 
 /**

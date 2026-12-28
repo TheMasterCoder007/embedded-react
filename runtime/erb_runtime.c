@@ -2191,7 +2191,7 @@ static void teardown(void)
 }
 
 /** @brief Stops the app after a fault: tears it down and shows the error (or hands it to the firmware). */
-static void handle_fault(void)
+static void stop_faulted(void)
 {
     s_fault_pending = false;
     teardown();
@@ -2203,6 +2203,19 @@ static void handle_fault(void)
     {
         erb_show_error(&g_erb.error);
     }
+}
+
+/** @brief stop_faulted() for a fault in the running app, which no caller is handed: it is logged first. */
+static void handle_fault(void)
+{
+    if (g_erb.config.log)
+    {
+        char line[REPORT_LINE_SIZE];
+        const int prefix = snprintf(line, sizeof(line), "ERB: fault: ");
+        erb_error_message(&g_erb.error, line + prefix, sizeof(line) - (size_t)prefix);
+        g_erb.config.log(line, g_erb.config.context);
+    }
+    stop_faulted();
 }
 
 /** @brief Step 8: the arena zeroed, each slot's initial value written, animated values created. */
@@ -2412,7 +2425,7 @@ bool erb_load(const void* package, size_t package_bytes, const ErbConfig* config
     if (start(config) != ERB_OK)
     {
         *out = g_erb.error;
-        handle_fault();
+        stop_faulted();
         return false;
     }
     return true;

@@ -2834,6 +2834,7 @@ static void test_faults(void)
     CHECK(error->status == ERB_ERROR_TRAP && error->name && strcmp(error->name, "boom") == 0, "with the trap's reason");
     CHECK(error->file && strcmp(error->file, "App.jsx") == 0 && error->line == 41, "and the source line");
     CHECK(er_error_screen_active(), "the next tick shows the error screen");
+    CHECK(strcmp(s_log, "ERB: fault: app stopped: boom at App.jsx:41\n") == 0, "and logs the fault, once");
     CHECK(load() && !er_error_screen_active(), "and a good load takes it down");
 
     /* A timer that can run past the budget is counted, and stopped when it does. */
@@ -2862,6 +2863,10 @@ static void test_faults(void)
     CHECK(load(), "loads");
     erb_tick(10);
     CHECK(!erb_running() && erb_last_error()->status == ERB_ERROR_BUDGET, "running out of budget stops the app");
+    CHECK(strncmp(s_log, "ERB: fault: instruction budget exceeded ", 40) == 0 && strchr(s_log, '\n') != NULL
+              && strchr(s_log, '\n')[1] == '\0',
+          "and the timer's fault is logged with where it stopped");
+    CHECK(er_error_screen_active(), "with the error screen up");
 }
 
 static void test_reload(void)

@@ -2780,6 +2780,14 @@ const SCENARIOS: Scenario[] = [
     taps: '32,20',
     fault: 'update loop at update-loop.tsx:18',
   },
+  // The interval's handler runs past the instruction budget: the error screen names the loop.
+  {
+    name: 'timer-budget',
+    file: fixture('timer-budget'),
+    screen: PORTRAIT,
+    settle: 600,
+    fault: 'instruction budget exceeded at timer-budget.tsx:13',
+  },
 ];
 
 /** Runs a command, throwing with its output when it fails. */
@@ -3044,7 +3052,8 @@ function compareScenario(
     }
   } else {
     const stopped = spawnSync(host(), hostArgs, {encoding: 'utf8'});
-    const expected = `the app stopped: ${scenario.fault}\n`;
+    // The runtime's own log line, as a board prints it, then the host's.
+    const expected = `ERB: ERB: fault: ${scenario.fault}\nthe app stopped: ${scenario.fault}\n`;
     if (stopped.status !== 1 || stopped.stderr !== expected) {
       return `expected "${expected.trim()}", got exit ${stopped.status}: ${stopped.stderr.trim()}`;
     }
