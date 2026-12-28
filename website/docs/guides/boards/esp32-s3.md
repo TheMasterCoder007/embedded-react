@@ -235,7 +235,7 @@ the board. See [The board examples](../debugging.md#the-board-examples) for what
 
 ## Power
 
-The frame loop skips `er_commit()` on a frame with nothing to draw (`erb_next_frame_ms()` in Flow B, `er_runtime_next_frame_ms()` in Flow A`). It still wakes every
+The frame loop skips `er_commit()` on a frame with nothing to draw (`erb_next_frame_ms()` in Flow B, `er_runtime_next_frame_ms()` in Flow A). It still wakes every
 frame to poll the touch controller and tick the app's timers. To sleep for longer, wake on the touch controller's
 interrupt line and wait for the time the call returns:
 [Sleeping between frames](../../api/c-engine.md#sleeping-between-frames). The backlight draws far more than an idle loop,

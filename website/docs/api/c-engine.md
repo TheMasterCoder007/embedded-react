@@ -208,7 +208,9 @@ A firmware with a runtime asks the runtime instead, which adds the app's timers 
 ```c
 for (;;) {
     const uint32_t wait_ms = erb_next_frame_ms();
-    if (wait_ms > 0) {
+    if (wait_ms == ER_NEXT_FRAME_NEVER) {
+        sleep_until_woken();             /* no timeout: only the firmware's own wake sources */
+    } else if (wait_ms > 0) {
         sleep_until_woken_or(wait_ms);   /* light sleep, stop mode or a blocked task */
     }
 
