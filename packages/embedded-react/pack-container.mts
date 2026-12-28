@@ -48,15 +48,12 @@ import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes, warnFontSizes} from './assets/font-sizes.mts';
 import {textCodepoints, warnMissingGlyphs} from './assets/glyph-coverage.mts';
 import {emitAssetPack} from './assets/emit-pack.mts';
-import {emitContainer} from './assets/emit-container.mts';
+import {emitContainer, QUICKJS_TAG} from './assets/emit-container.mts';
 import {imageAssetName, registerSvgVectorLoader} from './assets/svg-loader.mts';
 import {findCompileBin, compileBinHelp} from './compile-bin.mts';
 import {loadAppFile, loadDependencyFile} from './aot/app-file-loader.mts';
 import {demoFile} from './aot/demo-file.mts';
 
-// QuickJS release the bytecode targets — MUST match the FetchContent pin in
-// bridges/quickjs/CMakeLists.txt and ER_QUICKJS_TAG in er_runtime.c. The loader rejects a mismatch.
-const QUICKJS_TAG = 'v0.15.0';
 const BYTES_PER_KILOBYTE = 1024;
 
 const here = dirname(fileURLToPath(import.meta.url)); // packages/embedded-react

@@ -48,6 +48,7 @@
     "hotreload/",
     "aot-sim/",
     "build.mts",
+    "tint.mts",
     "pack-container.mts",
     "flash.mts",
     "fault-decode.mts",

@@ -329,8 +329,8 @@ are 22 KB, which sit in PSRAM at no measurable cost. Flow B has none of this.
 | Shadows, gradients | shadows off                        | shadows off                                           | shadows, gradients and keyboard off |
 | Free after boot    | logged at boot                     | ~165 KB internal                                      | fits with the framebuffer           |
 
-The CYD logs free RAM at boot and again after start-up, the ESP32-S3 once after boot and in every
-`alive:` line; watch the later number as you add features. The three `CMakeLists.txt` files are the worked examples of a profile plus a board's own overrides.
+The CYD logs free RAM at boot and again after start-up, the ESP32-S3 once after boot, and in every
+`alive:` line of a build with `-DER_BOARD_PERF_DETAIL=1`; watch the later number as you add features. The three `CMakeLists.txt` files are the worked examples of a profile plus a board's own overrides.
 
 ## Symptoms and causes
 

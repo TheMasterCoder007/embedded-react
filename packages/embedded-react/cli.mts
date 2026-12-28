@@ -42,7 +42,9 @@ import {
   packApp,
   emitBootContainer,
 } from './hotreload/pack-split.mts';
+import {QUICKJS_TAG} from './assets/emit-container.mts';
 import {runDeviceDevServer} from './hotreload/dev-device.mts';
+import {GREEN, RED, tinted} from './tint.mts';
 import {detectDevicePorts, preferCalloutPath} from './hotreload/uploader.mts';
 import {
   boardByName,
@@ -74,34 +76,7 @@ interface FlagValue<Value> {
 
 const PACKAGE_ROOT = dirname(fileURLToPath(import.meta.url));
 
-// QuickJS release the bytecode container targets — MUST match bridges/quickjs/CMakeLists.txt and
-// ER_QUICKJS_TAG in er_runtime.c (the device loader rejects a mismatch). The wasm that compiles the
-// bytecode embeds this same QuickJS.
-const QUICKJS_TAG = 'v0.15.0';
-
 const DEFAULT_PORT = 3333;
-const GREEN = 32;
-const RED = 31;
-
-/**
- * Text in a colour, on a terminal that shows colour.
- *
- * @param stream  Where the text goes.
- * @param colour  The colour's SGR code.
- * @param text  The text.
- *
- * @returns The text, coloured unless the stream is a file or a pipe, or NO_COLOR is set.
- */
-function tinted(
-  stream: NodeJS.WriteStream,
-  colour: number,
-  text: string,
-): string {
-  return stream.isTTY && !process.env.NO_COLOR
-    ? `\x1b[${colour}m${text}\x1b[0m`
-    : text;
-}
-
 function usage() {
   console.log(`embedded-react — React Native for embedded MCUs
 
@@ -115,6 +90,8 @@ Usage:
                                                  the app and stream it on every save. Omit <port> (or
                                                  pass 'auto') to auto-detect the ESP32 USB-Serial-JTAG.
                                                  --aot  → Flow B: compile a package and send it instead.
+                                                 --verbose  → also prints what is sent and the
+                                                           firmware the board needs.
   embedded-react export [entry] [--out <dir>]  Build a self-contained static playground (no server)
   embedded-react build [entry] [--out <dir>]   Build the device artifact:
                                                  default → app.erpkg (Flow A: QuickJS bytecode + assets,
@@ -361,6 +338,7 @@ async function dev(args: string[]): Promise<void> {
   const cwd = process.cwd();
   const deviceOption = optFlagMaybeValue(args, '--device');
   const aot = args.includes('--aot');
+  const verbose = args.includes('--verbose');
   if (aot && !deviceOption) {
     await devAot(cwd, args);
     return;
@@ -399,6 +377,7 @@ async function dev(args: string[]): Promise<void> {
         projectRoot: cwd,
         device,
         label: appPath,
+        verbose,
         compilePackage: async () => {
           const {result, file, withoutAssets} = await compileAppPackage(
             cwd,
@@ -431,6 +410,7 @@ async function dev(args: string[]): Promise<void> {
       simDir,
       device,
       label: entry,
+      verbose,
     });
     return;
   }

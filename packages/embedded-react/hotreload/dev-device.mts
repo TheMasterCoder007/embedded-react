@@ -42,6 +42,7 @@ import {
 } from './pack-split.mts';
 import {SerialUploader, listSerialPorts} from './uploader.mts';
 import {watchTree} from './watch-tree.mts';
+import {GREEN, RED, tinted} from '../tint.mts';
 
 const BYTES_PER_KB = 1024;
 const WATCH_DEBOUNCE_MS = 120;
@@ -96,6 +97,23 @@ export function parsePushReply(
   return null;
 }
 
+/** Prints a load that worked, in green. */
+function loaded(text: string): void {
+  console.log(tinted(process.stdout, GREEN, text));
+}
+
+/** Prints a load that failed, in red. */
+function failed(text: string): void {
+  console.error(tinted(process.stderr, RED, text));
+}
+
+/** Prints a line from the board, in red when it refuses a load. */
+function showDeviceLine(line: string): void {
+  const text = `  ▸ ${line}`;
+  const refused = parsePushReply(line, -1) === 'rejected';
+  console.log(refused ? tinted(process.stdout, RED, text) : text);
+}
+
 /**
  * Waits for the board's reply to a push. The board refuses an oversize frame from its header, while the frame's bytes
  * may still be going out, so a reply that sends the whole app also waits for those: its frames can't land between them.
@@ -125,6 +143,8 @@ export type DeviceDevOptions = {
   /** The serial port's path. */
   device: string;
   label: string;
+  /** Also print what is sent and the firmware the board needs. */
+  verbose?: boolean;
 } & (
   | {
       libSrc: string;
@@ -164,6 +184,7 @@ export async function runDeviceDevServer({
   simDir,
   device,
   label,
+  verbose = false,
   compilePackage,
 }: DeviceDevOptions): Promise<void> {
   // Each push ends with exactly one terminal line in the device's log stream:
@@ -189,10 +210,10 @@ export async function runDeviceDevServer({
     if (/dropped frame/i.test(line) || /(hot|erb) reload:/i.test(line))
       sawReceiverAck = true;
     if (sendingPackage) {
-      if (!transfer.onLine(line)) console.log(`  ▸ ${line}`);
+      if (!transfer.onLine(line)) showDeviceLine(line);
       return;
     }
-    console.log(`  ▸ ${line}`);
+    showDeviceLine(line);
     if (!settleOutcome) return;
     const outcome = parsePushReply(line, frameBytes);
     if (outcome) settleOutcome(outcome);
@@ -206,7 +227,7 @@ export async function runDeviceDevServer({
   try {
     await uploader.open();
   } catch (error: any) {
-    console.error(`✗ ${error.message}`);
+    failed(`✗ ${error.message}`);
     const ports = await listSerialPorts();
     if (ports.length) {
       console.error('\nAvailable ports:');
@@ -222,11 +243,12 @@ export async function runDeviceDevServer({
   console.log(
     `watching ${relative(projectRoot, entry) || label} — edit & save to push. Ctrl-C to quit.`,
   );
-  console.log(
-    compilePackage
-      ? '  sending Flow B packages; the device must be running a Flow B firmware built with ER_BOARD_HOTRELOAD=1.'
-      : '  sending each save as code alone, or as the whole app when its assets changed; the device must be running a Flow A firmware built with ER_BOARD_HOTRELOAD=1.',
-  );
+  if (verbose)
+    console.log(
+      compilePackage
+        ? '  sending Flow B packages; the device must be running a Flow B firmware built with ER_BOARD_HOTRELOAD=1.'
+        : '  sending each save as code alone, or as the whole app when its assets changed; the device must be running a Flow A firmware built with ER_BOARD_HOTRELOAD=1.',
+    );
 
   const APPLY_TIMEOUT_MS = 15000; // a normal reload settles in ~3-4 s; this only catches a stuck device
   const PROBE_TIMEOUT_MS = 8000; // initial push: shorter, so a hot-reload-disabled board is flagged fast
@@ -265,7 +287,7 @@ export async function runDeviceDevServer({
       const sending = uploader.send(container).catch(error => {
         if (closing) return;
         if (settleOutcome) settleOutcome('senderr');
-        else console.error(`✗ send failed: ${error.message}`);
+        else failed(`✗ send failed: ${error.message}`);
       });
       const result = await awaitPushReply(sending, outcome);
       if (
@@ -278,7 +300,7 @@ export async function runDeviceDevServer({
       if (probe && (result === 'timeout' || result === 'senderr'))
         return result;
       if (attempt >= maxResends) {
-        console.error(
+        failed(
           `✗ reload ${result} after ${attempt + 1} attempts — save again to retry`,
         );
         return result;
@@ -296,7 +318,7 @@ export async function runDeviceDevServer({
       return await transfer
         .send(wholeApp, {beginTimeoutMs: WHOLE_APP_BEGIN_TIMEOUT_MS})
         .catch((error): PushOutcome => {
-          if (!closing) console.error(`✗ send failed: ${error.message}`);
+          if (!closing) failed(`✗ send failed: ${error.message}`);
           return 'senderr';
         });
     } finally {
@@ -322,7 +344,7 @@ export async function runDeviceDevServer({
         assetsReference: app.assetPack && assetsReferenceOf(app.assetPack),
       });
     } catch (error: any) {
-      console.error(`✗ build failed: ${error.message}`);
+      failed(`✗ build failed: ${error.message}`);
       return;
     }
     triedToSend = true;
@@ -331,7 +353,7 @@ export async function runDeviceDevServer({
       probe ? {timeoutMs: PROBE_TIMEOUT_MS, probe: true} : {},
     );
     if (result === 'ok') {
-      console.log(
+      loaded(
         `↻ reloaded app ${kb(codeOnly.length)}${app.assetPack ? ' (assets unchanged, not sent)' : ''} in ${Date.now() - started} ms`,
       );
       return;
@@ -347,7 +369,7 @@ export async function runDeviceDevServer({
         assetPack: app.assetPack,
       });
     } catch (error: any) {
-      console.error(`✗ build failed: ${error.message}`);
+      failed(`✗ build failed: ${error.message}`);
       return;
     }
     const why =
@@ -361,13 +383,13 @@ export async function runDeviceDevServer({
     console.log(`  sending the whole app (${kb(wholeApp.length)}): ${why}`);
     result = await sendWholeApp(wholeApp);
     if (result === 'ok') {
-      console.log(
+      loaded(
         `↻ reloaded app ${kb(wholeApp.length)} (bytecode ${kb(app.bytecodeLen)}` +
           (app.assetsLen ? `, assets ${kb(app.assetsLen)}` : '') +
           `) in ${Date.now() - started} ms`,
       );
     } else if (result !== 'rejected' && result !== 'senderr') {
-      console.error(`✗ reload ${result} — save again to retry`);
+      failed(`✗ reload ${result} — save again to retry`);
     }
   };
 
@@ -381,7 +403,7 @@ export async function runDeviceDevServer({
     try {
       built = await compilePackage();
     } catch (error: any) {
-      console.error(`✗ build failed: ${error.message}`);
+      failed(`✗ build failed: ${error.message}`);
       return;
     }
     triedToSend = true;
@@ -391,15 +413,15 @@ export async function runDeviceDevServer({
         ...(probe ? {beginTimeoutMs: PROBE_TIMEOUT_MS} : {}),
       })
       .catch((error): PushOutcome => {
-        if (!closing) console.error(`✗ send failed: ${error.message}`);
+        if (!closing) failed(`✗ send failed: ${error.message}`);
         return 'senderr';
       });
     if (result === 'ok') {
-      console.log(
+      loaded(
         `↻ reloaded package ${kb(transfer.sentBytes)}${transfer.sentWithoutAssets ? ' (assets unchanged, not sent)' : ''} in ${Date.now() - started} ms`,
       );
     } else if (result !== 'rejected' && result !== 'senderr') {
-      console.error(`✗ reload ${result} — save again to retry`);
+      failed(`✗ reload ${result} — save again to retry`);
     }
   };
 
