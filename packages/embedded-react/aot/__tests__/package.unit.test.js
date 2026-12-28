@@ -2116,7 +2116,7 @@ export function App() {
   const slide = useAnimatedValue(0);
   return (
     <View>
-      <Pressable onPress={() => Animated.timing(fade, {toValue: 1, duration: 300, delay: 20, easing: Easing.out(Easing.quad)}).start(({finished}) => setStatus(finished ? 'done' : 'cut'))}>
+      <Pressable onPress={() => Animated.timing(fade, {toValue: 1, duration: 300, delay: 20, easing: Easing.quadOut}).start(({finished}) => setStatus(finished ? 'done' : 'cut'))}>
         <Text>{status}</Text>
       </Pressable>
       <Pressable onPress={() => Animated.spring(slide, {toValue: to, stiffness: 90}).start()}><Text>go</Text></Pressable>

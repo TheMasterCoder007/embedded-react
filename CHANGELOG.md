@@ -114,6 +114,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 ### Fixed
 
 - Flow B: a fault that stops the running app is logged, with its source line.
+- Flow B: every `Easing` token runs its own curve, and an easing the engine does not have fails the build.
 - ESP32-S3: the panel gets its full 10-line bounce buffer in Flow B. The Flow B arena moved to PSRAM, which frees
   32 KB of internal RAM.
 - A change of `opacity` repaints the children a view draws outside its own box.
