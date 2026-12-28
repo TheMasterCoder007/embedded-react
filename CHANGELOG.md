@@ -25,8 +25,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   time zone.
 - The ESP32 examples log where each drawn frame's time went, built with `-DER_BOARD_FRAME_LOG=1`.
 - `er_next_frame_ms()` tells a firmware how long it may sleep before the next frame. `erb_next_frame_ms()` and
-  `er_runtime_next_frame_ms()` add the app's timers. The S3, CYD and RP2040 examples skip commits with nothing to
-  draw.
+  `er_runtime_next_frame_ms()` add the app's timers. The S3, P4, CYD and RP2040 examples skip commits with
+  nothing to draw.
 - The engine warns the first time the transform buffer, a nested fade, a shadow, the clip stack, the node pool, an
   animation pool or the font registry turns something away, naming the flag to raise. `er_limit_hits()` and the
   perf overlay's `LIM` line count them.

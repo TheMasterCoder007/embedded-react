@@ -153,6 +153,14 @@ In the thermostat demo the settings sheet gains a **WI-FI** page (scan, pick a n
 on-screen keyboard) and a **TIME ZONE** page. The header shows the local time and date once the clock has
 synced.
 
+## Power
+
+The frame loop skips `er_commit()` on a frame with nothing to draw (`erb_next_frame_ms()`). It still wakes every
+frame to poll the touch controller and tick the app's timers. The GT911's interrupt line is not wired on this
+board, so the loop cannot sleep for longer:
+[Sleeping between frames](../../api/c-engine.md#sleeping-between-frames). The backlight draws far more than an
+idle loop, so dim it first.
+
 ## Things to know
 
 - **The DSI PHY's power** comes from the P4's LDO channel 3 at 2.5 V; `display.c` turns it on before the panel.
