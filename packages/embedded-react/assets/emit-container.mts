@@ -59,6 +59,10 @@ export interface PlacedSection {
   bytes: number;
 }
 
+// QuickJS release the bytecode targets. Must match the pin in bridges/quickjs/CMakeLists.txt and
+// ER_QUICKJS_TAG in er_runtime.c: the device loader rejects a mismatch.
+export const QUICKJS_TAG = 'v0.15.0';
+
 const FORMAT_VERSION = 1;
 
 const HEADER_BYTES = 12; // magic + format_version + crc32

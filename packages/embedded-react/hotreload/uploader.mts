@@ -134,7 +134,7 @@ export class SerialUploader {
    *
    * Fast path (paced=false): stream the whole frame in one write, relying on the link's own back-pressure.
    *
-   * @param erpkg  Container bytes (from packAppContainer).
+   * @param erpkg  Container bytes (from pack-split).
    * @returns The number of framed bytes written.
    */
   async send(erpkg: Uint8Array): Promise<number> {

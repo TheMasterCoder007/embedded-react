@@ -99,7 +99,7 @@ static const char* TAG = "embedded-react";
 #define BYTES_PER_KB 1024U
 #define PERCENT 100U
 
-/* The alive line, and the JS split under ER_BOARD_PERF_DETAIL, are logged and averaged over this many frames. */
+/* Under ER_BOARD_PERF_DETAIL, the alive line and the JS split are logged and averaged over this many frames. */
 #define LOG_WINDOW_FRAMES 30U
 
 /* The display verdict, kept to be logged once the console is back. */
@@ -565,13 +565,17 @@ static void run_app(void)
         native_modules_frame(now_ms(), er_runtime_native_post);
         er_runtime_pump(); /* drain JS promises + fire due timers */
         er_perf_phase_end(ER_PERF_PHASE_JS);
+#if ER_BOARD_PERF_DETAIL
         const int64_t pump_end_us = esp_timer_get_time();
+#endif
         /* Nothing to draw: the commit is skipped. The overlay's numbers need every frame. */
         if (ERUI_PERF_OVERLAY || er_runtime_next_frame_ms() == 0U)
         {
             er_commit(); /* lay out (if needed) + paint the changed region into the backend; times itself */
         }
+#if ER_BOARD_PERF_DETAIL
         const int64_t commit_end_us = esp_timer_get_time();
+#endif
 #if ERUI_PERF_OVERLAY
         /* Refresh the overlay when the metrics change (~twice a second): only its changed lines are drawn,
            then snapshotted. The engine leaves the overlay's rect unpainted and the backend sends what
@@ -596,7 +600,9 @@ static void run_app(void)
             er_esp32_lcd_present(); /* flush the app region + re-composite the overlay */
             er_perf_phase_end(ER_PERF_PHASE_PRESENT);
         }
+#if ER_BOARD_PERF_DETAIL
         const int64_t present_end_us = esp_timer_get_time();
+#endif
 
         const uint32_t now = now_ms();
         frame_log_tick_begin();
@@ -609,6 +615,7 @@ static void run_app(void)
         er_perf_frame_end();
         frame_log_report();
 
+#if ER_BOARD_PERF_DETAIL
         /* Frame-phase trace: where the frame time goes, averaged over the log window. */
         static uint32_t s_trace_pump_us = 0, s_trace_commit_us = 0, s_trace_present_us = 0, s_trace_frames = 0;
         s_trace_pump_us += (uint32_t)(pump_end_us - frame_start_us);
@@ -616,7 +623,6 @@ static void run_app(void)
         s_trace_present_us += (uint32_t)(present_end_us - commit_end_us);
         s_trace_frames++;
 
-#if ER_BOARD_PERF_DETAIL
         /* The JS split over the wire, so a drag can be read without a camera on the panel. Averaged
            over the frames React actually re-rendered on — every frame runs the pump, so folding the
            idle ones in would divide an interaction's cost by however long the window was quiet. */
@@ -658,6 +664,7 @@ static void run_app(void)
                 s_pie_diag_logged = 1;
             }
 #endif
+#if ER_BOARD_PERF_DETAIL
             ESP_LOGI(TAG,
                      "alive: %u frames, %u ms uptime | avg us/frame: pump=%u commit=%u present=%u | display=%d "
                      "pie=%d int_free=%u",
@@ -670,7 +677,6 @@ static void run_app(void)
                      (int)er_esp32_lcd_pie_enabled(),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
             s_trace_pump_us = s_trace_commit_us = s_trace_present_us = s_trace_frames = 0;
-#if ER_BOARD_PERF_DETAIL
             if (s_js_frames)
             {
                 ERPerfFrame peak;

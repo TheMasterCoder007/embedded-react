@@ -54,7 +54,7 @@ npx embedded-react flash --board esp32-s3 --port PORT
 ```
 
 Optional builds: `idf.py -DER_BOARD_HOTRELOAD=1 build flash` for hot reload over the native USB port
-(`npx embedded-react dev --device`), `-DER_BOARD_PERF_DETAIL=1` to add the engine's frame timings to the on-panel metrics, and
+(`npx embedded-react dev --device`), `-DER_BOARD_PERF_DETAIL=1` to add the engine's frame timings to the on-panel metrics and an `alive:` line to the log, and
 `idf.py --preset wifi build flash` for the Wi-Fi build, in `build-wifi/`.
 
 ## Flow B

@@ -16,8 +16,8 @@
 
 // pack-split — build the vendor/app SPLIT of a Flow A app, for incremental hot reload.
 //
-// The monolithic packer (pack-app.mts) inlines react + react-reconciler + the embedded-react library
-// together with the user's source into one ~1 MB bytecode blob. But the framework half never changes
+// Built as one piece, an app inlines react + react-reconciler + the embedded-react library together
+// with the user's source into one ~1 MB bytecode blob. But the framework half never changes
 // when you edit your app, so re-shipping and re-parsing it on every save is pure waste. pack-split cuts
 // the bundle along the one seam that matters:
 //
@@ -67,10 +67,6 @@ export interface PackAppOptions extends PackVendorOptions {
   /** Apply the useState→persist transform (dev hot reload preserves state). */
   persist?: boolean;
 }
-
-// QuickJS release the bytecode container targets — MUST match cli.mts's QJS_TAG, pack-app.mts, and the
-// device loader.
-const QJS_TAG = 'v0.15.0';
 
 // The shared deps the app chunk resolve through the vendor registry instead of inlining.
 export const VENDOR_EXTERNALS = [
@@ -138,7 +134,7 @@ export async function bundleVendorSource({
 }
 
 /**
- * Build an asset-discovering esbuild plugin shared with the monolithic packer's behavior: image/font/svg
+ * Build an asset-discovering esbuild plugin: image/font/svg
  * imports become bare string names (the bytes live in the ERPK pack). The app's own source gives its native modules
  * their signatures and, when persist is on, gets the useState→persist transform so state survives a live reload.
  */
@@ -406,8 +402,7 @@ async function emit(options: {
   assetPack?: Uint8Array | null;
   assetsReference?: AssetsReference | null;
 }): Promise<Buffer> {
-  const {emitContainer} = await import('../assets/emit-container.mts');
-  return emitContainer({...options, qjsTag: QJS_TAG});
+  const {emitContainer, QUICKJS_TAG} =
+    await import('../assets/emit-container.mts');
+  return emitContainer({...options, qjsTag: QUICKJS_TAG});
 }
-
-export {QJS_TAG};

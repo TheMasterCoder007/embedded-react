@@ -158,7 +158,8 @@ build adds `js=`. Both flags are off by default and cost nothing then.
 
 Two other ways to see cost:
 
-- The ESP32-S3 log prints `alive:` lines with frame counts and free internal RAM; the CYD logs free
+- Built with `-DER_BOARD_PERF_DETAIL=1`, the ESP32-S3 log prints `alive:` lines with frame counts and free
+  internal RAM; the CYD logs free
   RAM at boot and after start-up.
 - The simulator is exact about layout and pixels but not about speed: a laptop is orders of
   magnitude faster than the target. Measure on the board.

@@ -79,7 +79,6 @@ I (xxx) embedded-react: display backend active
 I (xxx) board: GT911 up: product id '911 '
 I (xxx) embedded-react: app running from slot a; slot b is staging
 I (xxx) js: React mounted at 800x480
-I (xxx) embedded-react: alive: 120 frames, …
 ```
 
 `React mounted` plus a lit panel is the win. If the app is missing or rejected, the panel says
