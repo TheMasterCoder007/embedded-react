@@ -138,6 +138,7 @@ static int fail(const char* message)
  *   - Timing linear: animated rect interpolates from old to new over the duration.
  *   - Timing ease: same correctness with a non-linear easing curve.
  *   - Spring: settles at the new computed rect within a bounded tick budget.
+ *   - Timing (elastic): overshoots, swings back and ends on the new computed rect.
  *   - Configure-next is single-use: the second commit without a new configure call
  *     does not animate.
  *   - Mid-animation retarget: changing the target while an animation is in progress
@@ -254,6 +255,41 @@ int main(void)
         er_tick(10U);
     if (child->animated.width != child->computed.width)
         return fail("spring: did not settle at computed rect within 3 seconds");
+
+    /* -----------------------------------------------------------------------
+     * TIMING ELASTIC: shrink child from 120→60 over 200 ms. The curve overshoots
+     * the target, swings back past it and ends on it.
+     * ---------------------------------------------------------------------- */
+    config.type = ER_ANIMATION_TIMING;
+    config.duration_ms = 200U;
+    config.easing = ER_EASE_ELASTIC_OUT;
+    er_layout_animation_configure_next(&config);
+
+    props = props_default();
+    props.width = 60;
+    props.height = 60;
+    props.background_color = 0xFF2A9D8F;
+    er_node_set_props(child, &props);
+    er_commit();
+
+    /* Eased progress is 1.3536 at t=0.15 and 0.875 at t=0.30: widths 38.8 and 67.5. */
+    er_tick(30U);
+    if (child->animated.width < 37 || child->animated.width > 40)
+        return fail("timing elastic: animated.width should overshoot to ~39 at t=0.15");
+    er_tick(30U);
+    if (child->animated.width < 66 || child->animated.width > 69)
+        return fail("timing elastic: animated.width should swing back to ~67.5 at t=0.30");
+    er_tick(140U);
+    if (child->animated.width != child->computed.width)
+        return fail("timing elastic: animated.width should equal computed.width after full duration");
+
+    /* Back to 120 with no config, which snaps, for the cases below. */
+    props.width = 120;
+    props.height = 120;
+    er_node_set_props(child, &props);
+    er_commit();
+    if (child->animated.width != 120)
+        return fail("timing elastic: child should snap back to 120");
 
     /* -----------------------------------------------------------------------
      * NEW-NODE SKIP: a freshly created node must snap without animation even

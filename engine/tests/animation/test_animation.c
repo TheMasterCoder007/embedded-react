@@ -301,6 +301,39 @@ int main(void)
     }
 
     /* -----------------------------------------------------------------------
+     * EASING: elastic-out overshoots, swings back under and settles on the target
+     * ---------------------------------------------------------------------- */
+    {
+        ERNode* elastic_node = er_node_create(ER_NODE_VIEW);
+        ERProps elastic_props = props_default();
+        elastic_props.width = 10;
+        elastic_props.height = 10;
+        er_node_set_props(elastic_node, &elastic_props);
+
+        ERAnimationConfig elastic_config = {0};
+        elastic_config.type = ER_ANIMATION_TIMING;
+        elastic_config.duration_ms = 1000U;
+        elastic_config.easing = ER_EASE_ELASTIC_OUT;
+        er_animation_start(elastic_node, ER_PROP_TRANSLATE_X, 100.0f, &elastic_config);
+
+        /* The curve is 2^(-10t) * sin((t - 0.075) * 2pi / 0.3) + 1: its sine is 1, -1 and 1 at these times. */
+        er_tick(150U);
+        if (elastic_node->transform_translate_x < 135.1f || elastic_node->transform_translate_x > 135.6f)
+            return fail("easing elastic-out: t=0.15 should be the first overshoot, 135.36");
+        er_tick(150U);
+        if (elastic_node->transform_translate_x < 87.25f || elastic_node->transform_translate_x > 87.75f)
+            return fail("easing elastic-out: t=0.30 should swing back under, 87.5");
+        er_tick(150U);
+        if (elastic_node->transform_translate_x < 104.2f || elastic_node->transform_translate_x > 104.65f)
+            return fail("easing elastic-out: t=0.45 should be the second overshoot, 104.42");
+        er_tick(550U);
+        if (elastic_node->transform_translate_x != 100.0f)
+            return fail("easing elastic-out: should end on the target");
+
+        er_node_destroy(elastic_node);
+    }
+
+    /* -----------------------------------------------------------------------
      * SPRING: settles at the target within 3 seconds
      * ---------------------------------------------------------------------- */
     {
