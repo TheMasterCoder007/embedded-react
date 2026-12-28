@@ -383,8 +383,11 @@ void app_main()
         erb_tick(delta_ms);
         frame_log_tick_end();
 
-        // commit and present
-        er_commit();
+        // commit and present; with nothing to draw the commit is skipped
+        if (erb_next_frame_ms() == 0U)
+        {
+            er_commit();
+        }
         frame_log_present_begin();
         er_esp32_dsi_present();
         frame_log_present_end();

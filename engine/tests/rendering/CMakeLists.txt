@@ -60,6 +60,10 @@ target_link_libraries(test_clean_subtrees PRIVATE embedded-react)
 target_include_directories(test_clean_subtrees PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../scene)
 add_test(NAME rendering_clean_subtrees COMMAND test_clean_subtrees)
 
+add_executable(test_next_frame test_next_frame.c)
+target_link_libraries(test_next_frame PRIVATE embedded-react)
+add_test(NAME rendering_next_frame COMMAND test_next_frame)
+
 add_executable(test_occlusion test_occlusion.c)
 target_link_libraries(test_occlusion PRIVATE embedded-react)
 # test_occlusion needs engine/core for renderer_internal.h (er_force_full_repaint).

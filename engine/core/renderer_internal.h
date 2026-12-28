@@ -483,6 +483,12 @@ void er_clock_tick(uint32_t delta_ms);
 void er_animation_tick(uint32_t delta_ms);
 
 /**
+ * @brief Time until a native animation next moves: 0 while one runs, the shortest delay left while all of them
+ *        wait, ER_NEXT_FRAME_NEVER with none.
+ */
+uint32_t er_animation_next_frame_ms(void);
+
+/**
  * @brief Clears all native animations, animation groups, and Animated.Values back to empty.
  *
  * Part of er_reset(); drops every running animation and frees every value/binding slot.
@@ -579,6 +585,18 @@ void er_input_forget_node(uint16_t tag);
  * @param[in] delta_ms  Milliseconds elapsed since the last tick.
  */
 void er_input_tick(uint32_t delta_ms);
+
+/**
+ * @brief Time until the input needs a tick: 0 with a move parked or a ScrollView coasting or easing, the time
+ *        left before a held press becomes a long press, ER_NEXT_FRAME_NEVER otherwise.
+ */
+uint32_t er_input_next_frame_ms(void);
+
+/**
+ * @brief Time until the scene needs a commit: 0 with a change waiting to be painted or the keyboard sliding, the
+ *        time left before the text cursor blinks or a held key repeats, ER_NEXT_FRAME_NEVER otherwise.
+ */
+uint32_t er_scene_next_frame_ms(void);
 
 /**
  * @brief Dispatches a touch event into the scene event subsystem.

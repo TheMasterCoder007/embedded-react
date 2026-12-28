@@ -242,6 +242,21 @@ bool erb_package_assets(
 void erb_tick(uint32_t elapsed_ms);
 
 /**
+ * @brief Reports how long the firmware may wait before its next frame, for a main loop that sleeps between them.
+ *
+ * It is er_next_frame_ms() with the app's own waits added: its timers (`setTimeout`, `setInterval`) and the
+ * delays of its animations. Call it after the frame's er_commit(), er_tick() and erb_tick(). The time is counted
+ * from the last erb_tick(), and the tick that follows the wait is given the whole time that passed.
+ *
+ * A touch, a native event or new package bytes can bring the next frame forward, so ask again after handing one
+ * to the app.
+ *
+ * @return 0 when a frame is due now, ER_NEXT_FRAME_NEVER when nothing is waiting, otherwise the milliseconds
+ *         until the next frame is due.
+ */
+uint32_t erb_next_frame_ms(void);
+
+/**
  * @brief Gives the running app a new screen size with its state kept, after a live rotation
  *        (er_set_display_rotation()) or a window resize.
  *

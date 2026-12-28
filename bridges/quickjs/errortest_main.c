@@ -93,6 +93,23 @@ static void test_uncaught_timer(void)
     CHECK(!er_error_screen_active(), "and takes it down");
 }
 
+static void test_next_frame(void)
+{
+    CHECK(load("globalThis.fired = 0; setTimeout(() => { globalThis.fired++; }, 100);"), "a timer app loads");
+    er_runtime_pump();
+    CHECK(er_runtime_next_frame_ms() == TIMER_MS, "the next frame is due when its timer is");
+    er_tick(TIMER_MS - 1u);
+    CHECK(er_runtime_next_frame_ms() == 1u, "which counts down with the engine's clock");
+    er_tick(1u);
+    CHECK(er_runtime_next_frame_ms() == 0u, "and is due now once the timer is");
+    er_runtime_pump();
+    CHECK(er_runtime_next_frame_ms() == ER_NEXT_FRAME_NEVER, "with the timer fired, nothing is waiting");
+
+    CHECK(load("Promise.resolve().then(() => {});"), "an app with a queued job loads");
+    er_runtime_pump();
+    CHECK(er_runtime_next_frame_ms() == ER_NEXT_FRAME_NEVER, "and rests once the job has run");
+}
+
 static void test_message(void)
 {
     er_runtime_show_message("No config loaded", "flash a config", NULL);
@@ -121,6 +138,7 @@ int main(void)
 
     test_failed_load();
     test_uncaught_timer();
+    test_next_frame();
     test_message();
 
     er_runtime_shutdown();

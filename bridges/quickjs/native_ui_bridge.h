@@ -139,6 +139,17 @@ extern "C"
     uint64_t er_bridge_now_ms(void);
 
     /**
+     * @brief er_next_frame_ms() with the app's JavaScript added: 0 with a job queued or a timer due, otherwise
+     *        no later than the next timer.
+     *
+     * @param[in] ctx  Context the bridge was installed into (NULL asks the engine alone).
+     *
+     * @return 0 when a frame is due now, ER_NEXT_FRAME_NEVER when nothing is waiting, otherwise the
+     *         milliseconds until the next frame is due.
+     */
+    uint32_t er_bridge_next_frame_ms(JSContext* ctx);
+
+    /**
      * @brief Loads and runs a precompiled QuickJS bytecode blob.
      *
      * Reads the blob (produced by er-bridge-quickjs-compile) with JS_ReadObject and runs it with

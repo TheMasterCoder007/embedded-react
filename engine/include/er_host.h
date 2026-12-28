@@ -251,6 +251,27 @@ extern "C"
      */
     void er_tick(uint32_t delta_ms);
 
+/** @brief er_next_frame_ms(): nothing is waiting, so no frame is needed until the host has something new. */
+#define ER_NEXT_FRAME_NEVER UINT32_MAX
+
+    /**
+     * @brief Reports how long the host may wait before its next er_tick() and er_commit().
+     *
+     * For a host that sleeps between frames. Call it after the frame's er_commit() and er_tick(). It covers what
+     * the engine runs by itself: a change waiting to be painted, animations, layout animations, scroll momentum,
+     * a held press, the on-screen keyboard and the text cursor's blink. The time is counted from the last
+     * er_tick(), and the tick that follows the wait is given the whole time that passed.
+     *
+     * Anything the host does to the scene or the input (er_touch(), a prop set) can bring the next frame
+     * forward, so ask again after it. A host woken early by a touch calls er_tick() with the time it slept
+     * before it hands the touch over, so what the touch starts is not given time it did not run for. A runtime's timers
+     * are its own: ask it instead (erb_next_frame_ms(), er_runtime_next_frame_ms()), and it asks the engine.
+     *
+     * @return 0 when a frame is due now, ER_NEXT_FRAME_NEVER when nothing is waiting, otherwise the
+     *         milliseconds until the next frame is due.
+     */
+    uint32_t er_next_frame_ms(void);
+
     /**
      * @brief Delivers a touch event to the renderer's input subsystem.
      *

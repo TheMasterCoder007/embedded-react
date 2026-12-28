@@ -1342,6 +1342,11 @@ void er_runtime_pump(void)
     apply_gc_floor();
 }
 
+uint32_t er_runtime_next_frame_ms(void)
+{
+    return er_bridge_next_frame_ms(s_ctx);
+}
+
 /** @brief Posts an event, once the caller has checked the runtime can take it. */
 static bool post_native(int native, const int32_t* arguments)
 {

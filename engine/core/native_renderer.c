@@ -22,6 +22,7 @@
 #include "font_blob.h"
 #include "font_registry.h"
 #include "image_registry.h"
+#include "layout_anim.h"
 #include "renderer_internal.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -816,6 +817,20 @@ void er_tick(uint32_t delta_ms)
     er_input_tick(delta_ms);
     er_keyboard_tick(delta_ms);
     er_clock_tick(delta_ms);
+}
+
+uint32_t er_next_frame_ms(void)
+{
+    if (er_layout_animation_has_pending() || er_layout_animation_is_active())
+        return 0U;
+    uint32_t wait_ms = er_scene_next_frame_ms();
+    const uint32_t animation_wait_ms = er_animation_next_frame_ms();
+    if (animation_wait_ms < wait_ms)
+        wait_ms = animation_wait_ms;
+    const uint32_t input_wait_ms = er_input_next_frame_ms();
+    if (input_wait_ms < wait_ms)
+        wait_ms = input_wait_ms;
+    return wait_ms;
 }
 
 void er_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)

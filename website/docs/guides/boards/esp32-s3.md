@@ -233,6 +233,14 @@ VS Code, open `examples/esp32/esp32-s3` and press F5: it builds that firmware an
 what changed, and attaches over the chip's built-in JTAG. A breakpoint in `demos/thermostat/App.jsx` then stops
 the board. See [The board examples](../debugging.md#the-board-examples) for what it needs.
 
+## Power
+
+The frame loop skips `er_commit()` on a frame with nothing to draw (`erb_next_frame_ms()` in Flow B, `er_runtime_next_frame_ms()` in Flow A). It still wakes every
+frame to poll the touch controller and tick the app's timers. To sleep for longer, wake on the touch controller's
+interrupt line and wait for the time the call returns:
+[Sleeping between frames](../../api/c-engine.md#sleeping-between-frames). The backlight draws far more than an idle loop,
+so dim it first.
+
 ## WiFi
 
 The example has an optional WiFi build: a station the app can scan with and join, the network and

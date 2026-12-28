@@ -674,7 +674,11 @@ int main(void)
             }
         }
 
-        er_commit();
+        /* Nothing to draw: the commit is skipped. The ticks below still run, so the app's timers keep time. */
+        if (erb_next_frame_ms() == 0U)
+        {
+            er_commit();
+        }
         er_pico_spi_lcd_present();
 
 #if ER_BOARD_DEBUG
