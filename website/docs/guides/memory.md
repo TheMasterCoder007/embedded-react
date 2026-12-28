@@ -191,6 +191,22 @@ keeps must fit, so name the board's panels with `--screen`.
 The file is one JSON object of numbers by flag name, plus `ARENA_BYTES`, `FONT_COUNT`, `SCREEN_WIDTH` and
 `SCREEN_HEIGHT`. A build with no CMake can write it by hand, and a limit it leaves out is not checked.
 
+### The instruction budget
+
+The firmware stops a handler, effect, timer or update that runs more than `ERB_EVENT_BUDGET` instructions, with
+the error screen and a line in the log. The build works out the most each one can run, and warns when that is
+past the budget:
+
+```text
+Warning: a run can pass the firmware's instruction budget (ERB_EVENT_BUDGET, 100000 by default), which stops the app:
+  timer timer_0 at App.tsx:10 can run 112017 instructions
+The count takes every loop at its full length. Do less in one run, or raise ERB_EVENT_BUDGET in the firmware.
+```
+
+The package is still written, and the firmware loads it. The count is a worst case: every loop at its full
+length and both sides of every `if`, so a run may stay well under it. With `--limits` the build reads the
+budget from the firmware's file.
+
 ## Warnings
 
 The engine warns the first time a pool or buffer turns something away, in one line that names the flag to

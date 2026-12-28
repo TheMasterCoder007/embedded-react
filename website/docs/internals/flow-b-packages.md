@@ -680,12 +680,13 @@ worst case, and a `BUILD` the nodes its template creates.
 When an entry point's worst case fits the budget, it runs with no counting at all. Otherwise the VM
 counts exactly: at every branch, `LOOP`, `CALL` and `RET` it charges the instructions run since the
 last one, and `BUILD` charges its nodes. Between those, code runs straight through, so the count costs a
-subtraction per branch rather than per instruction. Running out is a fault.
+subtraction per branch rather than per instruction. Running out is a fault: the app stops with the
+error screen, and the log names the line it ran out at.
 
 The unit is an instruction, not time. A native import counts as one; its own time is the firmware's.
 
-The worst case for every entry point also goes into the build's resource report, so an app that comes
-near the budget finds out on the host.
+The build works out the same worst cases, and warns of an entry point past the budget: the default one, or
+the firmware's with `--limits`. See [the instruction budget](../guides/memory.md#the-instruction-budget).
 
 ### Running an event
 
@@ -974,7 +975,8 @@ makes), or a record of them that names its fields in order, `{x:i,y:i}`; `v` as 
 firmware posts with `erb_native_post(index, values)`, from the frame loop. Firmware with fonts in its packages gives the runtime room
 for them (`ErbConfig::fonts`): an array of `ERBitmapFont`, one per family and size its apps
 need. `on_fault` replaces the error screen when the firmware wants to handle a fault itself, and `log`
-receives the reported limits. The error screen is the engine's (`er_error_screen.h`): it shows the
+receives the reported limits and the fault that stops a running app
+(`ERB: fault: instruction budget exceeded at App.tsx:13`). The error screen is the engine's (`er_error_screen.h`): it shows the
 reason, the amounts (`arena: needs 41,210 B, firmware reserves 32,768 B`) and the source line. A refusal over an
 engine limit names its build flag:
 `values in one drawing (ERUI_MAX_VECTOR_TAPE): needs 1,412, firmware reserves 1,024 at App.tsx:41`.

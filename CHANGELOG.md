@@ -33,6 +33,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `er_set_log()` sends the engine's warnings to the firmware's log. Both runtimes set it from their `log` function.
 - `embedded-react build --aot` prints what the app needs of each firmware limit and writes it to
   `app.needs.json`. `--flags` prints the flags that fit.
+- `build --aot` warns when a handler, effect, timer or update can run past the firmware's instruction budget.
 - `build --aot --limits <file>` fails when the app needs more than the firmware has. `erb_write_limits()` in
   `runtime/erb_limits.cmake` writes the firmware's limits to that file.
 - `embedded-react build` ends with a green "Build succeeded" or a red "Build failed".
@@ -112,6 +113,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Fixed
 
+- Flow B: a fault that stops the running app is logged, with its source line.
 - ESP32-S3: the panel gets its full 10-line bounce buffer in Flow B. The Flow B arena moved to PSRAM, which frees
   32 KB of internal RAM.
 - A change of `opacity` repaints the children a view draws outside its own box.

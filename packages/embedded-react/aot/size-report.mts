@@ -25,6 +25,7 @@
 
 import {BUILTIN_DEFAULT_SIZES, BUILTIN_SIZES} from '../assets/bake-font.mts';
 import {runCheck} from './compiler/package/checks.mts';
+import {DEFAULT_EVENT_BUDGET} from './compiler/package/worst-case.mts';
 import type {PackageResult} from './compiler/package/assemble.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -124,6 +125,8 @@ const LIMITS: readonly {name: string; counts: string}[] = [
 /** What a limits file may hold besides the limits above. */
 const SCREEN_WIDTH = 'SCREEN_WIDTH';
 const SCREEN_HEIGHT = 'SCREEN_HEIGHT';
+/** The instructions one run may execute. Nothing is refused over it: the firmware stops a run that passes it. */
+const EVENT_BUDGET = 'ERB_EVENT_BUDGET';
 const TRANSFORMS_FULL = 'ERUI_TRANSFORMS_FULL';
 const RENDER_WORKERS = 'ERUI_RENDER_WORKERS';
 const builtinFlag = (size: number | string): string =>
@@ -135,6 +138,7 @@ export const LIMIT_NAMES: ReadonlySet<string> = new Set([
   SCREEN_HEIGHT,
   TRANSFORMS_FULL,
   RENDER_WORKERS,
+  EVENT_BUDGET,
   ...BUILTIN_SIZES.map(builtinFlag),
 ]);
 
@@ -559,4 +563,46 @@ export function limitFailures(
   return [...over].map(
     ([name, [has, ...layouts]]) => `${name}: ${has}; ${layouts.join(', ')}`,
   );
+}
+
+/**
+ * The warning for entry points whose worst case passes the firmware's instruction budget. The firmware loads such an
+ * app, and stops it when a run does pass the budget.
+ *
+ * @param result  The compiled app.
+ * @param limits  The firmware's limits, when the build has them. With its screen, only the layout it picks is read.
+ *
+ * @returns The warning's lines; none when every run fits.
+ */
+export function budgetWarning(
+  result: PackageResult,
+  limits: Limits | null = null,
+): string[] {
+  const budget = limits?.[EVENT_BUDGET] ?? DEFAULT_EVENT_BUDGET;
+  const width = limits?.[SCREEN_WIDTH];
+  const height = limits?.[SCREEN_HEIGHT];
+  const picked =
+    width === undefined || height === undefined
+      ? result.runs
+      : result.runs.filter((_, index) =>
+          runCheck(result.panels[index].check, width, height),
+        );
+  // A function is in every layout, so each place is named once, at its most.
+  const over = new Map<string, number>();
+  for (const run of picked.flat()) {
+    if (run.instructions <= budget) continue;
+    const place = `${run.name} at ${run.file}:${run.line}`;
+    over.set(place, Math.max(over.get(place) ?? 0, run.instructions));
+  }
+  if (!over.size) return [];
+  const source =
+    limits?.[EVENT_BUDGET] === undefined ? `${budget} by default` : budget;
+  return [
+    `Warning: a run can pass the firmware's instruction budget (${EVENT_BUDGET}, ${source}), which stops the app:`,
+    ...[...over].map(
+      ([place, instructions]) =>
+        `  ${place} can run ${instructions} instructions`,
+    ),
+    `The count takes every loop at its full length. Do less in one run, or raise ${EVENT_BUDGET} in the firmware.`,
+  ];
 }
