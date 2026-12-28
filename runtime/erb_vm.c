@@ -113,13 +113,23 @@ static int32_t div_zero32(int32_t dividend)
     return dividend > 0 ? INT32_MAX : dividend < 0 ? INT32_MIN : 0;
 }
 
+/** @brief A quotient by -1: the negation, which only overflows for INT32_MIN. */
+static int32_t negate32(int32_t value)
+{
+    return value == INT32_MIN ? INT32_MAX : -value;
+}
+
 static int32_t div32(int32_t dividend, int32_t divisor)
 {
     if (divisor == 0)
     {
         return div_zero32(dividend);
     }
-    return saturate32((int64_t)dividend / divisor);
+    if (divisor == -1)
+    {
+        return negate32(dividend);
+    }
+    return dividend / divisor;
 }
 
 static int32_t floordiv32(int32_t dividend, int32_t divisor)
@@ -128,8 +138,12 @@ static int32_t floordiv32(int32_t dividend, int32_t divisor)
     {
         return div_zero32(dividend);
     }
-    const int64_t quotient = (int64_t)dividend / divisor;
-    return saturate32(((int64_t)dividend % divisor != 0 && (dividend < 0) != (divisor < 0)) ? quotient - 1 : quotient);
+    if (divisor == -1)
+    {
+        return negate32(dividend);
+    }
+    const int32_t quotient = dividend / divisor;
+    return (dividend % divisor != 0 && (dividend < 0) != (divisor < 0)) ? quotient - 1 : quotient;
 }
 
 static int32_t ceildiv32(int32_t dividend, int32_t divisor)
@@ -138,23 +152,34 @@ static int32_t ceildiv32(int32_t dividend, int32_t divisor)
     {
         return div_zero32(dividend);
     }
-    const int64_t quotient = (int64_t)dividend / divisor;
-    return saturate32(((int64_t)dividend % divisor != 0 && (dividend < 0) == (divisor < 0)) ? quotient + 1 : quotient);
+    if (divisor == -1)
+    {
+        return negate32(dividend);
+    }
+    const int32_t quotient = dividend / divisor;
+    return (dividend % divisor != 0 && (dividend < 0) == (divisor < 0)) ? quotient + 1 : quotient;
 }
 
-/** @brief Math.round(dividend / divisor): floor((2 * dividend + divisor) / (2 * divisor)) once divisor is made
- * positive. */
+/** @brief Math.round(dividend / divisor), halves up: divides the magnitudes, then rounds by the rest. */
 static int32_t rounddiv32(int32_t dividend, int32_t divisor)
 {
     if (divisor == 0)
     {
         return div_zero32(dividend);
     }
-    const int64_t flipped_dividend = divisor < 0 ? -(int64_t)dividend : dividend;
-    const int64_t divisor_magnitude = divisor < 0 ? -(int64_t)divisor : divisor;
-    const int64_t doubled = 2 * flipped_dividend + divisor_magnitude;
-    const int64_t quotient = doubled / (2 * divisor_magnitude);
-    return saturate32((doubled % (2 * divisor_magnitude) != 0 && doubled < 0) ? quotient - 1 : quotient);
+    const uint32_t dividend_magnitude = dividend < 0 ? 0u - (uint32_t)dividend : (uint32_t)dividend;
+    const uint32_t divisor_magnitude = divisor < 0 ? 0u - (uint32_t)divisor : (uint32_t)divisor;
+    const uint32_t quotient = dividend_magnitude / divisor_magnitude;
+    const uint32_t rest = dividend_magnitude % divisor_magnitude;
+    const uint32_t rest_to_divisor = divisor_magnitude - rest;
+    if ((dividend < 0) != (divisor < 0))
+    {
+        /* A negative quotient: a half rounds up, toward zero. */
+        const uint32_t magnitude = quotient + (rest > rest_to_divisor ? 1u : 0u);
+        return magnitude > (uint32_t)INT32_MAX ? INT32_MIN : -(int32_t)magnitude;
+    }
+    const uint32_t magnitude = quotient + (rest >= rest_to_divisor ? 1u : 0u);
+    return magnitude > (uint32_t)INT32_MAX ? INT32_MAX : (int32_t)magnitude;
 }
 
 static int32_t mod32(int32_t dividend, int32_t divisor)

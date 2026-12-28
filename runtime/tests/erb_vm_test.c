@@ -460,6 +460,16 @@ static void test_int_arithmetic(void)
     CHECK(call(rounddiv, 5, 2) == 3 && call(rounddiv, -5, 2) == -2 && call(rounddiv, 7, -2) == -3,
           "round of a quotient, halves up");
     CHECK(call(floordiv, INT_MIN, -1) == INT_MAX, "floor of INT_MIN / -1 saturates");
+    CHECK(call(ceildiv, INT_MIN, -1) == INT_MAX && call(rounddiv, INT_MIN, -1) == INT_MAX
+              && call(rounddiv, INT_MIN, 1) == INT_MIN,
+          "ceil and round of INT_MIN by a one");
+    CHECK(call(rounddiv, INT_MAX, 2) == 1073741824 && call(rounddiv, INT_MIN, 2) == -1073741824
+              && call(rounddiv, INT_MAX, INT_MIN) == -1 && call(rounddiv, INT_MIN, INT_MIN) == 1
+              && call(rounddiv, 1073741824, INT_MIN) == 0 && call(rounddiv, -1073741824, INT_MIN) == 1,
+          "round of a quotient at the ends of the range");
+    CHECK(call(floordiv, INT_MIN, 3) == -715827883 && call(ceildiv, INT_MAX, 2) == 1073741824
+              && call(floordiv, INT_MAX, INT_MIN) == -1 && call(ceildiv, INT_MIN, INT_MAX) == -1,
+          "floor and ceil at the ends of the range");
     CHECK(call(modulo_function, -7, 2) == -1 && call(modulo_function, 7, 0) == 0
               && call(modulo_function, INT_MIN, -1) == 0,
           "% as JS keeps it");
@@ -1482,6 +1492,42 @@ static void test_props(void)
     CHECK(g_erb_props.width == 0, "a NaN dimension is 0");
     erb_rt_pset_float(PROP_WIDTH, 1e9f);
     CHECK(g_erb_props.width == INT16_MAX, "a dimension clamps to int16");
+    erb_rt_pset_float(PROP_WIDTH, 32767.0f);
+    CHECK(g_erb_props.width == INT16_MAX, "the largest dimension stays");
+    erb_rt_pset_float(PROP_WIDTH, 32767.5f);
+    CHECK(g_erb_props.width == INT16_MAX, "just past the largest clamps");
+    erb_rt_pset_float(PROP_WIDTH, 32768.0f);
+    CHECK(g_erb_props.width == INT16_MAX, "and so does 32768");
+    erb_rt_pset_float(PROP_WIDTH, 32766.5f);
+    CHECK(g_erb_props.width == INT16_MAX, "a half under the largest rounds up to it");
+    erb_rt_pset_float(PROP_WIDTH, -32767.5f);
+    CHECK(g_erb_props.width == -32767, "a negative half by the smallest rounds up");
+    erb_rt_pset_float(PROP_WIDTH, -32768.0f);
+    CHECK(g_erb_props.width == INT16_MIN, "the smallest dimension stays");
+    erb_rt_pset_float(PROP_WIDTH, -32769.0f);
+    CHECK(g_erb_props.width == INT16_MIN, "past the smallest clamps");
+    erb_rt_pset_float(PROP_WIDTH, -1e9f);
+    CHECK(g_erb_props.width == INT16_MIN, "and so does a far negative");
+    erb_rt_pset_float(PROP_WIDTH, INFINITY);
+    CHECK(g_erb_props.width == INT16_MAX, "infinity clamps to the largest");
+    erb_rt_pset_float(PROP_WIDTH, -INFINITY);
+    CHECK(g_erb_props.width == INT16_MIN, "negative infinity clamps to the smallest");
+    erb_rt_pset_float(PROP_WIDTH, 1e-40f);
+    CHECK(g_erb_props.width == 0, "a subnormal is 0");
+    erb_rt_pset_float(PROP_WIDTH, -1e-40f);
+    CHECK(g_erb_props.width == 0, "a negative subnormal is 0");
+    erb_rt_pset_float(PROP_WIDTH, -0.0f);
+    CHECK(g_erb_props.width == 0, "negative zero is 0");
+    erb_rt_pset_float(PROP_WIDTH, 0.49999997f);
+    CHECK(g_erb_props.width == 0, "the float just under a half rounds down");
+    erb_rt_pset_float(PROP_WIDTH, 0.5f);
+    CHECK(g_erb_props.width == 1, "a half rounds up");
+    erb_rt_pset_float(PROP_WIDTH, -0.5f);
+    CHECK(g_erb_props.width == 0, "a negative half rounds up to 0");
+    erb_rt_pset_float(PROP_WIDTH, -0.50000006f);
+    CHECK(g_erb_props.width == -1, "the float just under a negative half rounds down");
+    erb_rt_pset_float(PROP_WIDTH, -1.5f);
+    CHECK(g_erb_props.width == -1, "a negative one and a half rounds up");
     erb_rt_pset_float(154u, 80.6f);
     CHECK(g_erb_props.snap_to_interval == 81u, "a snap interval rounds");
     erb_rt_pset_float(154u, 1e9f);
