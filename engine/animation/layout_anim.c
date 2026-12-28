@@ -329,7 +329,7 @@ static float la_apply_easing(
                 return 1.0f;
             const float period = 0.3f;
             const float phase_shift = period / 4.0f;
-            return (float)pow(2.0, -10.0 * progress) * (float)sin((progress - phase_shift) * LA_ELASTIC_TWO_PI / period)
+            return powf(2.0f, -10.0f * progress) * sinf((progress - phase_shift) * LA_ELASTIC_TWO_PI / period)
                    + 1.0f;
         }
         case ER_EASE_BEZIER:

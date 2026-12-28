@@ -61,6 +61,14 @@
 /** @brief An amount's digits are grouped in threes. */
 #define AMOUNT_GROUP_DIGITS 3u
 
+/* The parts of a float's bits, and the bits in the magnitude of an int16. */
+#define FLOAT_SIGN_SHIFT 31u
+#define FLOAT_FRACTION_BITS 23
+#define FLOAT_FRACTION_MASK 0x7FFFFFu
+#define FLOAT_EXPONENT_MASK 0xFFu
+#define FLOAT_EXPONENT_BIAS 127
+#define INT16_MAGNITUDE_BITS 15
+
 /*----------------------------------------------------------------------------------------------------------------------
  - State
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -842,24 +850,42 @@ void erb_rt_pset_int(uint16_t prop, int32_t value)
     }
 }
 
-/** @brief A dimension as app_round_dim snaps it: halves up, clamped to int16, NaN as 0. */
+/** @brief A dimension as app_round_dim snaps it: halves up, clamped to int16, NaN as 0. Works on the float's bits,
+ * so it costs no float routine on a chip without an FPU. */
 static int32_t round_dim(float value)
 {
-    if (value != value)
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    const bool negative = (bits >> FLOAT_SIGN_SHIFT) != 0u;
+    const int32_t exponent = (int32_t)((bits >> FLOAT_FRACTION_BITS) & FLOAT_EXPONENT_MASK) - FLOAT_EXPONENT_BIAS;
+    const uint32_t fraction = bits & FLOAT_FRACTION_MASK;
+    if (exponent > FLOAT_EXPONENT_BIAS)
     {
-        return 0;
+        if (fraction != 0u)
+        {
+            return 0; /* NaN */
+        }
+        return negative ? INT16_MIN : INT16_MAX;
     }
-    if (value < (float)INT16_MIN)
+    if (exponent >= INT16_MAGNITUDE_BITS)
     {
-        return INT16_MIN;
+        return negative ? INT16_MIN : INT16_MAX;
     }
-    if (value > (float)INT16_MAX)
+    if (exponent < -1)
     {
-        return INT16_MAX;
+        return 0; /* under a half either way */
     }
-    const double rounded = (double)value + 0.5;
-    const int32_t truncated = (int32_t)rounded;
-    return ((double)truncated > rounded) ? truncated - 1 : truncated;
+    /* The magnitude in fixed point: `shift` bits after the point, 9 to 24 of them. */
+    const uint32_t magnitude = fraction | (1u << FLOAT_FRACTION_BITS);
+    const uint32_t shift = (uint32_t)(FLOAT_FRACTION_BITS - exponent);
+    const uint32_t half = 1u << (shift - 1u);
+    if (negative)
+    {
+        /* floor(half - magnitude): the magnitude is at least a half here. */
+        return -(int32_t)((magnitude - half + ((1u << shift) - 1u)) >> shift);
+    }
+    const int32_t rounded = (int32_t)((magnitude + half) >> shift);
+    return rounded > INT16_MAX ? INT16_MAX : rounded;
 }
 
 void erb_rt_pset_float(uint16_t prop, float value)

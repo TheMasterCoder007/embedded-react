@@ -460,6 +460,16 @@ static void test_int_arithmetic(void)
     CHECK(call(rounddiv, 5, 2) == 3 && call(rounddiv, -5, 2) == -2 && call(rounddiv, 7, -2) == -3,
           "round of a quotient, halves up");
     CHECK(call(floordiv, INT_MIN, -1) == INT_MAX, "floor of INT_MIN / -1 saturates");
+    CHECK(call(ceildiv, INT_MIN, -1) == INT_MAX && call(rounddiv, INT_MIN, -1) == INT_MAX
+              && call(rounddiv, INT_MIN, 1) == INT_MIN,
+          "ceil and round of INT_MIN by a one");
+    CHECK(call(rounddiv, INT_MAX, 2) == 1073741824 && call(rounddiv, INT_MIN, 2) == -1073741824
+              && call(rounddiv, INT_MAX, INT_MIN) == -1 && call(rounddiv, INT_MIN, INT_MIN) == 1
+              && call(rounddiv, 1073741824, INT_MIN) == 0 && call(rounddiv, -1073741824, INT_MIN) == 1,
+          "round of a quotient at the ends of the range");
+    CHECK(call(floordiv, INT_MIN, 3) == -715827883 && call(ceildiv, INT_MAX, 2) == 1073741824
+              && call(floordiv, INT_MAX, INT_MIN) == -1 && call(ceildiv, INT_MIN, INT_MAX) == -1,
+          "floor and ceil at the ends of the range");
     CHECK(call(modulo_function, -7, 2) == -1 && call(modulo_function, 7, 0) == 0
               && call(modulo_function, INT_MIN, -1) == 0,
           "% as JS keeps it");
