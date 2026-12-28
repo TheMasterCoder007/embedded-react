@@ -28,6 +28,11 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   animation pool or the font registry turns something away, naming the flag to raise. `er_limit_hits()` and the
   perf overlay's `LIM` line count them.
 - `er_set_log()` sends the engine's warnings to the firmware's log. Both runtimes set it from their `log` function.
+- `embedded-react build --aot` prints what the app needs of each firmware limit and writes it to
+  `app.needs.json`. `--flags` prints the flags that fit.
+- `build --aot --limits <file>` fails when the app needs more than the firmware has. `erb_write_limits()` in
+  `runtime/erb_limits.cmake` writes the firmware's limits to that file.
+- `embedded-react build` ends with a green "Build succeeded" or a red "Build failed".
 - `ERUI_MAX_FONT_FAMILIES`, `ERUI_MAX_FONT_SIZES` and `ERUI_MAX_CLIP_DEPTH` size the font registry and the clip stack.
 - An imported font bakes the characters the app's strings use, with no `extraGlyphs` list.
 - Text breaks lines between Chinese, Japanese and Korean characters, and keeps closing punctuation off the start of a

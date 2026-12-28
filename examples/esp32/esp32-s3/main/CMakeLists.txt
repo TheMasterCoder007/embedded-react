@@ -77,8 +77,15 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${
 # a portrait UI on the landscape panel; the thermostat demo stacks its layout for the narrower width.
 er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_ROTATION=0)
 
-# The Flow B arena and font table, and the largest hot-reload upload: the defaults are in main_flow_b.c and main.c.
-er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_ARENA_BYTES ER_BOARD_FONT_COUNT ER_BOARD_HOTRELOAD_MAX_BYTES)
+# The largest hot-reload upload: the default is in main.c.
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD_MAX_BYTES)
+
+# The Flow B arena and font table, and the build's limits in er_limits.json.
+if(CONFIG_ER_FLOW_B)
+    idf_component_get_property(engine_lib engine COMPONENT_LIB)
+    idf_component_get_property(runtime_lib erb-runtime COMPONENT_LIB)
+    er_board_limits(${COMPONENT_LIB} ${engine_lib} ${runtime_lib} ARENA_BYTES 32768 FONT_COUNT 16)
+endif()
 
 # A forced failure, to check the error screen on hardware (see main_flow_b.c): 1 = a panic, 2 = a hang, and
 # 3 = a panic when an app calls Chip.freeMemory() (see native_modules.c).

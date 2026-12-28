@@ -51,6 +51,8 @@ export interface PackageAssets {
   assetPack: Uint8Array | undefined;
   imageJobs: ImageJob[];
   fontJobs: FontJob[];
+  /** The sizes the app's text is drawn at in the built-in font. */
+  builtinSizes: number[];
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -163,5 +165,6 @@ export function bakePackageAssets(
         : undefined,
     imageJobs,
     fontJobs,
+    builtinSizes: usedBy.get(BUILTIN_FAMILY) ?? [],
   };
 }

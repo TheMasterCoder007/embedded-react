@@ -47,11 +47,17 @@
 #define SCREEN_WIDTH_DEFAULT 800
 #define SCREEN_HEIGHT_DEFAULT 480
 
-/** @brief Bytes of the firmware's arena. */
-#define ARENA_BYTES (64u * 1024u)
+/** @brief Bytes of the firmware's arena. CMakeLists.txt sets it, and writes it to the build's limits file. */
+#ifndef ER_BOARD_ARENA_BYTES
+#define ER_BOARD_ARENA_BYTES (64u * 1024u)
+#endif
+#define ARENA_BYTES ER_BOARD_ARENA_BYTES
 
 /** @brief Fonts a package may bring, one per family and size: as many as the engine's font registry holds. */
-#define FONT_COUNT 128u
+#ifndef ER_BOARD_FONT_COUNT
+#define ER_BOARD_FONT_COUNT 128u
+#endif
+#define FONT_COUNT ER_BOARD_FONT_COUNT
 
 /** @brief A package is read into memory aligned to this many bytes. */
 #define PACKAGE_ALIGNMENT 4u

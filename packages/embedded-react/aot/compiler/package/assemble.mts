@@ -35,12 +35,14 @@ import {lowerApp} from '../lower.mts';
 import {forgetLayout, linkedLayout, relocateError} from '../link.mts';
 import {FLAG_DEBUG, Resource, Table} from './format.mts';
 import {lowerPackage} from './lower.mts';
+import {panelNeeds} from './needs.mts';
 import {writeDebugFile} from './debug-file.mts';
 import {writeDebug, writeProgram} from './writer.mts';
 import type {SourceLayout} from '../link.mts';
 import type {ResolvedOptions} from '../options.mts';
 import type {IrBootAssumption} from '../ir/boot.mts';
 import type {AssetImport, FontUse} from '../types.mts';
+import type {PanelNeeds} from './needs.mts';
 import type {Program, ProgramPanel, TableSize} from './writer.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -70,6 +72,8 @@ export interface PackageResult {
   /** A release build: the debug flag clear, and no debug section in the package. */
   release: boolean;
   panels: ProgramPanel[];
+  /** What each panel's layout needs of the firmware, in the panels' order. */
+  needs: PanelNeeds[];
   /** Each table's size in the program section. */
   tables: TableSize[];
   /** The image imports the package's asset pack has to hold. */
@@ -184,6 +188,7 @@ export function assemblePackage(
     debugFile: writeDebugFile(programs, written.buildId, panels[0].files),
     release,
     panels: programs.map(program => program.panels[0]),
+    needs: programs.map(panelNeeds),
     tables: written.tables,
     images,
     fonts: [...fonts.values()],

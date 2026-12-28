@@ -224,8 +224,8 @@ target_compile_definitions(embedded-react-watch PRIVATE ER_BOARD_HOTRELOAD=$<BOO
 # A forced failure, to check the error screen on hardware (see main.c): 1 = a hard fault, 2 = a hang.
 er_flags(embedded-react-watch PRIVATE ER_BOARD_CRASH_TEST)
 
-# The Flow B arena and font table: the defaults are in main.c.
-er_flags(embedded-react-watch PRIVATE ER_BOARD_ARENA_BYTES ER_BOARD_FONT_COUNT)
+# The Flow B arena and font table, and the build's limits in er_limits.json.
+er_board_limits(embedded-react-watch er_engine er_runtime ARENA_BYTES 4096 FONT_COUNT 16 SCREEN 240x280)
 
 # Log over USB CDC (the board's only exposed port); UART pins aren't broken out usefully here.
 pico_enable_stdio_usb(embedded-react-watch 1)

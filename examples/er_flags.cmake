@@ -109,6 +109,35 @@ function(er_engine_flags target)
     _er_known_flags(${target} PRIVATE "${ER_ENGINE_PRIVATE_FLAGS}" "${ARGN}")
 endfunction()
 
+# er_board_limits(<firmware target> <engine target> <runtime target>
+#     ARENA_BYTES <bytes> FONT_COUNT <fonts> [SCREEN <width>x<height>])
+# Gives the firmware its Flow B arena and font table sizes, as ER_BOARD_ARENA_BYTES and ER_BOARD_FONT_COUNT, and
+# writes the build's limits to er_limits.json in the build folder, for
+# `embedded-react build --aot --limits <file>` to check an app against. SCREEN is for a panel that never turns.
+set_property(GLOBAL PROPERTY ER_FLAGS_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/..")
+function(er_board_limits target engine runtime)
+    cmake_parse_arguments(PARSE_ARGV 3 board "" "ARENA_BYTES;FONT_COUNT;SCREEN" "")
+    if(DEFINED ER_BOARD_ARENA_BYTES)
+        set(board_ARENA_BYTES "${ER_BOARD_ARENA_BYTES}")
+    endif()
+    if(DEFINED ER_BOARD_FONT_COUNT)
+        set(board_FONT_COUNT "${ER_BOARD_FONT_COUNT}")
+    endif()
+    target_compile_definitions(${target} PRIVATE
+        ER_BOARD_ARENA_BYTES=${board_ARENA_BYTES} ER_BOARD_FONT_COUNT=${board_FONT_COUNT})
+    set(screen "")
+    if(board_SCREEN)
+        set(screen SCREEN ${board_SCREEN})
+    endif()
+    get_property(source_dir GLOBAL PROPERTY ER_FLAGS_SOURCE_DIR)
+    include("${source_dir}/runtime/erb_limits.cmake")
+    erb_write_limits("${CMAKE_BINARY_DIR}/er_limits.json"
+        TARGETS ${engine} ${runtime}
+        ARENA_BYTES ${board_ARENA_BYTES}
+        FONT_COUNT ${board_FONT_COUNT}
+        ${screen})
+endfunction()
+
 # er_runtime_flags(<target> [<FLAG>=<the board's value>]...)
 # Every Flow B runtime flag. PUBLIC: erb_internal.h sizes structs by them.
 function(er_runtime_flags target)
