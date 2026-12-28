@@ -659,6 +659,9 @@ character the font file has no glyph for. See
   callback waits on a delay that outlasts them. A sequence of several steps inside one counts
   towards that, with each of its steps and delays, and starting such a `parallel` or `stagger`
   again stops the run before it.
+- A timing's `easing` is an `Easing` token or `Easing.bezier(x1, y1, x2, y2)`, written in the
+  config. Anything else fails the build, React Native's `Easing.quad` and `Easing.out(...)` forms
+  included: use `Easing.quadIn` and `Easing.cubicOut`.
 - `interpolate` takes an object literal with `inputRange` and `outputRange` of equal length, up to
   8 breakpoints.
 - The engine drives every animation natively once started, in both flows.

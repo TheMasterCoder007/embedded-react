@@ -34,8 +34,7 @@ export function App() {
             Animated.timing(fade, {
               toValue: 1 - runs * 0.3,
               duration: 400,
-              // @ts-expect-error The public types lack Easing.out and Easing.cubic.
-              easing: Easing.out(Easing.cubic),
+              easing: Easing.cubicOut,
             }).start(({finished}) => {
               setStatus(finished ? 'faded' : 'cut');
               setRuns(runs + 1);
@@ -63,8 +62,7 @@ export function App() {
               Animated.timing(step, {
                 toValue: 0,
                 duration: 200,
-                // @ts-expect-error The public types lack Easing.bounce.
-                easing: Easing.bounce,
+                easing: Easing.bounceOut,
               }),
             ]).start(() => setStatus('seq done'))
           }>
