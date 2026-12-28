@@ -403,6 +403,11 @@ function easingText(node: t.Node | null | undefined): string {
   if (member !== null) return `Easing.${member}`;
   if (node.type === 'Identifier') return node.name;
   if (node.type === 'StringLiteral') return `'${node.value}'`;
+  if (node.type === 'MemberExpression') {
+    const object = easingText(node.object) || '…';
+    const property = easingText(node.property) || '…';
+    return node.computed ? `${object}[${property}]` : `${object}.${property}`;
+  }
   if (node.type === 'CallExpression') {
     const callee = easingText(node.callee) || '…';
     return `${callee}(${node.arguments.map(argument => easingText(argument) || '…').join(', ')})`;
@@ -422,7 +427,9 @@ function unknownEasing(node: t.Node): Error {
   const text = easingText(node);
   const error = aotError(
     `AOT: Animated.timing's "easing" ${text ? `${text} ` : ''}is not an easing the engine has`,
-    `use one of Easing.${Object.keys(EASING_TOKENS).join(', ')}, or Easing.bezier(x1, y1, x2, y2).`,
+    `use one of ${Object.keys(EASING_TOKENS)
+      .map(token => `Easing.${token}`)
+      .join(', ')}, or Easing.bezier(x1, y1, x2, y2).`,
   );
   locateError(error, node.loc?.start);
   return error;

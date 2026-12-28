@@ -58,6 +58,9 @@ const UNKNOWN_EASINGS: [string, string][] = [
   ['Easing.back(1.5)', 'Easing.back(…)'],
   ['Easing.bezier(0.2, 0, 0)', 'Easing.bezier(…, …, …)'],
   ['curve', 'curve'],
+  ['Easing[key]', 'Easing[key]'],
+  ['Curves.ease', 'Curves.ease'],
+  ['theme.curves[0]', 'theme.curves[…]'],
   ['progress => progress * progress', '"easing" is not'],
 ];
 
@@ -118,6 +121,18 @@ describe('animation IR: easing', () => {
   it.each(UNKNOWN_EASINGS)('refuses %s by name', (easing, name) => {
     expect(() => curveOf(easing)).toThrow(name);
     expect(() => curveOf(easing)).toThrow('is not an easing the engine has');
+  });
+
+  it('hints at every token by its full name', () => {
+    let hint = '';
+    try {
+      curveOf('Easing.elasticIn');
+    } catch (error) {
+      hint = (error as {aotHint?: string}).aotHint ?? '';
+    }
+    for (const token of Object.keys(TOKEN_CURVES)) {
+      expect(hint).toMatch(new RegExp(`Easing\\.${token}\\b`));
+    }
   });
 
   it('fails the build at the easing', () => {
