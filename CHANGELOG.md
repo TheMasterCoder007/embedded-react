@@ -118,6 +118,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - ESP32-S3: the panel gets its full 10-line bounce buffer in Flow B. The Flow B arena moved to PSRAM, which frees
   32 KB of internal RAM.
 - A change of `opacity` repaints the children a view draws outside its own box.
+- A `ScrollView` or an `overflow: 'hidden'` view cuts its children at the inside of its border.
 - A translated or rotated box inside a parent with `opacity` is no longer cut off at the parent's edge.
 - A translated box no longer leaves pixels behind when its parent moves and starts clipping in the same update.
 - `embedded-react flash` no longer leaves the ESP32-P4 hung after writing a package.
