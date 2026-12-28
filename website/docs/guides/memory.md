@@ -116,6 +116,81 @@ side, since the app is that wide in one of its two orientations.
 Turn the perf overlay on and its `VEC n/8 IMG n/128` line shows the pools filling; a screen missing an
 asset reads as a full image pool.
 
+## Sizing from the build
+
+For a Flow B app the compiler knows most of the list. `embedded-react build --aot` prints what each layout
+needs of every limit it can count:
+
+```text
+What the app needs of the firmware, by layout:
+                           240x320  800x480
+  arena                        988    19016  bytes of ErbConfig::arena
+  ERUI_MAX_NODES                48      433  nodes
+  ERUI_MAX_IMAGE_REGISTRY        5        5  images
+  ERB_MAX_FUNCTIONS             16       58  functions
+  ERB_MAX_FUNCTION_WORDS      1758    12256  words in the longest function
+  built-in font at 12, 24 px: ERUI_FONT_INTER_<size>=1 for each
+
+✓ Build succeeded
+```
+
+`--flags` adds the flags that fit each layout with nothing spare, ready to paste into a CMake configure:
+
+```text
+Flags that fit 240x320 with nothing spare (ErbConfig::arena_bytes 988):
+  -DERUI_MAX_NODES=48 -DERUI_MAX_IMAGE_REGISTRY=5 -DERB_MAX_FUNCTIONS=16
+  -DERB_MAX_FUNCTION_WORDS=1758 -DERUI_FONT_INTER_12=1 -DERUI_FONT_INTER_24=1
+```
+
+A flag the app asks nothing of is left out, and its pool keeps the profile's size. The numbers are what the
+runtime checks at load: a firmware built with them loads the app, and one lower refuses it. Leave room above
+them for the app to grow. The same numbers are written to `app.needs.json` beside the package.
+
+The compiler can't count what depends on how the app draws: the scratch and row buffers, vector points and
+edges, and damage rectangles. Those are found on the board, from the [warnings](#warnings) below.
+
+`--verbose` adds the build id and the size of each table in the program.
+
+A Flow A build prints no needs. What a Flow A app uses depends on what it renders, so measure it with the
+[perf overlay](./performance.md#measuring-on-the-device).
+
+### Checking an app against a firmware
+
+The compiler can't see a firmware's flags, so the firmware's build writes them to a file, and the app's build
+checks against it:
+
+```cmake
+include(<embedded-react>/runtime/erb_limits.cmake)
+erb_write_limits(${CMAKE_BINARY_DIR}/er_limits.json
+    TARGETS er_engine er_runtime   # the targets the engine and the runtime are compiled in
+    ARENA_BYTES 4096               # ErbConfig::arena_bytes
+    FONT_COUNT 16                  # ErbConfig::fonts' font_count
+    SCREEN 240x320)                # the panel, when it never turns
+```
+
+It runs the compiler's preprocessor over the engine's and the runtime's headers with those targets' flags, so
+the file holds what the firmware is built with, the profile's values and the headers' defaults included. The
+example firmwares write theirs to `er_limits.json` in the build folder. When the engine's folder isn't beside the
+runtime's, as with the ESP-IDF components, name it with `ENGINE_DIR <folder>`.
+
+```bash
+npx embedded-react build --aot --limits ../firmware/build/er_limits.json
+```
+
+The build fails when a limit is too small, naming it, what the app needs and what the firmware has, and writes
+no package:
+
+```text
+The app doesn't fit the firmware's limits in ../firmware/build/er_limits.json:
+  ERUI_MAX_NODES: the firmware has 32; 240x320 needs 48
+```
+
+With `SCREEN` in the file, only the layout that panel picks is checked. Without it every layout the package
+keeps must fit, so name the board's panels with `--screen`.
+
+The file is one JSON object of numbers by flag name, plus `ARENA_BYTES`, `FONT_COUNT`, `SCREEN_WIDTH` and
+`SCREEN_HEIGHT`. A build with no CMake can write it by hand, and a limit it leaves out is not checked.
+
 ## Warnings
 
 The engine warns the first time a pool or buffer turns something away, in one line that names the flag to
@@ -200,7 +275,8 @@ scratch, and a package past one is refused with the reason.
 | `ERB_DEBUG_HOST`          | off                        | For a host that serves a debugger itself, as the simulator does                |
 
 The compiler's `ER_AOT_` options size the package's arena, and are listed with
-[the Flow B limits](./aot-subset.md).
+[the Flow B limits](./aot-subset.md). [Sizing from the build](#sizing-from-the-build) prints what an
+app needs of the limits above.
 
 ## Flow A: the JavaScript heap
 
@@ -260,22 +336,22 @@ The CYD logs free RAM at boot and again after start-up, the ESP32-S3 once after 
 
 Where a flag is the cause, the engine's [warning](#warnings) names it in the log.
 
-| Symptom                                                              | Likely cause                                                                                                                                                                 |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An image draws as a hole; `IMG` reads full in the overlay            | The image registry is full: raise `ERUI_MAX_IMAGE_REGISTRY`                                                                                                                  |
-| A `<Svg>` stops drawing; `VEC` shows `!FULL`                         | More vector nodes than `ERUI_MAX_VECTOR_NODES`, or more shapes than `ERUI_MAX_VECTOR_PAINTS` in one                                                                          |
-| A rotated or scaled node draws without its transform                 | The node is larger than `ERUI_TRANSFORM_WIDTH` by `ERUI_TRANSFORM_HEIGHT`: raise them, or shrink the node                                                                    |
-| Overlapping children show through each other in a fade inside a fade | Fades nested deeper than `ERUI_MAX_OPACITY_DEPTH` allows; the inner one fades each child on its own                                                                          |
-| A large node has no shadow                                           | The node is larger than `ERUI_SCRATCH_WIDTH` by `ERUI_SCRATCH_HEIGHT`                                                                                                        |
-| Content draws outside a clipped parent, deep in the tree             | Clips nested deeper than `ERUI_MAX_CLIP_DEPTH`                                                                                                                               |
-| JS "stack overflow", or an RTOS stack-overflow panic                 | The host task's stack is too small for the reconciler's recursion                                                                                                            |
-| The RP2040 reboots and logs `rebooted by the watchdog`               | A frame or a driver hung, or the stack overflowed into its guard; a debug `stack=` heartbeat near 8192 points at the stack                                                   |
-| Free heap falls a few KB per re-render and never recovers (Flow A)   | The custom allocator's `js_malloc_usable_size` returns 0, so the collector never runs                                                                                        |
-| Text has the wrong size on the board but not in the simulator        | The firmware does not build that size of the built-in font: turn on its `ERUI_FONT_INTER_<size>` flag                                                                        |
-| An animated node stays where it was laid out                         | Its value drives more node properties than `ERUI_MAX_VALUE_BINDINGS`; a debug build warns once, naming the flag                                                              |
-| A long list stops adding rows                                        | The node pool is full (`ERUI_MAX_NODES`), or in Flow B the list is past `ER_AOT_LIST_CAP`                                                                                    |
-| An animation does not start, or a value never moves                  | An animation pool is full: `ERUI_MAX_ANIMATIONS`, `ERUI_MAX_ANIMATION_GROUPS` or `ERUI_MAX_ANIMATION_VALUES`; the log names which                                            |
-| A layout change jumps instead of animating                           | More layout animations at once than `ERUI_MAX_LAYOUT_ANIMATIONS`                                                                                                             |
-| Text draws in the default font, or at the wrong size of its own      | More font families than `ERUI_MAX_FONT_FAMILIES`, or more sizes of one than `ERUI_MAX_FONT_SIZES`                                                                            |
-| A Flow B package is refused: `needs more than the firmware reserves` | The app needs more of the arena, a pool or a buffer than the firmware gives. `erb error` through a probe names which and by how much: [Debugging on a board](./debugging.md) |
-| A no-PSRAM ESP32 fails to allocate its band buffers                  | Internal RAM is fragmented: shrink `ER_BACKEND_BANDED_ROWS`, or free DMA-capable RAM elsewhere                                                                               |
+| Symptom                                                              | Likely cause                                                                                                                                                                                                               |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An image draws as a hole; `IMG` reads full in the overlay            | The image registry is full: raise `ERUI_MAX_IMAGE_REGISTRY`                                                                                                                                                                |
+| A `<Svg>` stops drawing; `VEC` shows `!FULL`                         | More vector nodes than `ERUI_MAX_VECTOR_NODES`, or more shapes than `ERUI_MAX_VECTOR_PAINTS` in one                                                                                                                        |
+| A rotated or scaled node draws without its transform                 | The node is larger than `ERUI_TRANSFORM_WIDTH` by `ERUI_TRANSFORM_HEIGHT`: raise them, or shrink the node                                                                                                                  |
+| Overlapping children show through each other in a fade inside a fade | Fades nested deeper than `ERUI_MAX_OPACITY_DEPTH` allows; the inner one fades each child on its own                                                                                                                        |
+| A large node has no shadow                                           | The node is larger than `ERUI_SCRATCH_WIDTH` by `ERUI_SCRATCH_HEIGHT`                                                                                                                                                      |
+| Content draws outside a clipped parent, deep in the tree             | Clips nested deeper than `ERUI_MAX_CLIP_DEPTH`                                                                                                                                                                             |
+| JS "stack overflow", or an RTOS stack-overflow panic                 | The host task's stack is too small for the reconciler's recursion                                                                                                                                                          |
+| The RP2040 reboots and logs `rebooted by the watchdog`               | A frame or a driver hung, or the stack overflowed into its guard; a debug `stack=` heartbeat near 8192 points at the stack                                                                                                 |
+| Free heap falls a few KB per re-render and never recovers (Flow A)   | The custom allocator's `js_malloc_usable_size` returns 0, so the collector never runs                                                                                                                                      |
+| Text has the wrong size on the board but not in the simulator        | The firmware does not build that size of the built-in font: turn on its `ERUI_FONT_INTER_<size>` flag                                                                                                                      |
+| An animated node stays where it was laid out                         | Its value drives more node properties than `ERUI_MAX_VALUE_BINDINGS`; a debug build warns once, naming the flag                                                                                                            |
+| A long list stops adding rows                                        | The node pool is full (`ERUI_MAX_NODES`), or in Flow B the list is past `ER_AOT_LIST_CAP`                                                                                                                                  |
+| An animation does not start, or a value never moves                  | An animation pool is full: `ERUI_MAX_ANIMATIONS`, `ERUI_MAX_ANIMATION_GROUPS` or `ERUI_MAX_ANIMATION_VALUES`; the log names which                                                                                          |
+| A layout change jumps instead of animating                           | More layout animations at once than `ERUI_MAX_LAYOUT_ANIMATIONS`                                                                                                                                                           |
+| Text draws in the default font, or at the wrong size of its own      | More font families than `ERUI_MAX_FONT_FAMILIES`, or more sizes of one than `ERUI_MAX_FONT_SIZES`                                                                                                                          |
+| A Flow B package is refused: `needs more than the firmware reserves` | The app needs more of the arena, a pool or a buffer than the firmware gives. `build --aot --limits` names which before it reaches the board, and `erb error` through a probe on it: [Debugging on a board](./debugging.md) |
+| A no-PSRAM ESP32 fails to allocate its band buffers                  | Internal RAM is fragmented: shrink `ER_BACKEND_BANDED_ROWS`, or free DMA-capable RAM elsewhere                                                                                                                             |
