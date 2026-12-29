@@ -60,8 +60,8 @@ typedef struct
     int width;  /**< Width in pixels. */
     int height; /**< Height in pixels. */
     /* The rounded clips in effect under this entry: rounded_clips[rounded_first .. rounded_count). */
-    uint8_t rounded_first;
-    uint8_t rounded_count;
+    int rounded_first;
+    int rounded_count;
 } ClipEntry;
 
 /**
@@ -517,7 +517,7 @@ void er_push_clip_rect(int x, int y, int width, int height)
         return;
     }
 
-    ClipEntry entry = {x, y, width, height, 0U, 0U};
+    ClipEntry entry = {x, y, width, height, 0, 0};
 
     if (rc()->clip_depth > 0)
     {
@@ -589,7 +589,7 @@ void er_push_clip_reset(void)
     /* Full-extent entry pushed WITHOUT intersecting the current top: used by offscreen source
      * captures (transform subtree render) that must see the whole subtree regardless of outer
      * scissors — the captured OUTPUT is clipped by the restored stack when it is blended out. */
-    ClipEntry entry = {ER_CLIP_RESET_ORIGIN, ER_CLIP_RESET_ORIGIN, ER_CLIP_RESET_SIZE, ER_CLIP_RESET_SIZE, 0U, 0U};
+    ClipEntry entry = {ER_CLIP_RESET_ORIGIN, ER_CLIP_RESET_ORIGIN, ER_CLIP_RESET_SIZE, ER_CLIP_RESET_SIZE, 0, 0};
     /* Rounded clips outside the capture are left out with the rects, and kept for when it is popped. */
     if (rc()->clip_depth > 0)
         entry.rounded_first = entry.rounded_count = rc()->clip_stack[rc()->clip_depth - 1].rounded_count;
