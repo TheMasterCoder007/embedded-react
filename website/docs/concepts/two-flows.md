@@ -158,7 +158,7 @@ one place and not another.
 **On a microcontroller, use Flow B.** It fits in internal RAM, it does less work per frame, and
 its behaviour is [bounded ahead of time](#what-flow-b-is-designed-for). That holds on a chip with
 external RAM too, such as an ESP32-S3, an ESP32-P4 or an STM32H7 with SDRAM: Flow B uses that RAM
-for the framebuffer and the engine's larger pools.
+for the framebuffer, the engine's larger pools and, on the ESP32-S3, the runtime's arena.
 
 **On a Linux-class device such as a Raspberry Pi, Flow A is the one to use.** There is RAM for a
 JavaScript heap, and full React is worth having: a component tree shaped by data that arrives at

@@ -15,7 +15,7 @@ Shipping an app has two halves that meet at one generated artifact:
 
 **On a microcontroller, use Flow B.** The app is compiled to a package on your computer, and a
 small fixed runtime in the firmware checks it and runs it. There is no JavaScript engine and no heap
-on the board, it runs in internal RAM, and every example board below supports it.
+on the board, internal RAM is enough for it, and every example board below supports it.
 
 **Flow A is full React for Linux-class devices** such as a Raspberry Pi. It runs a React reconciler
 on a JavaScript engine, so it needs megabytes of RAM for the heap. A Raspberry Pi example is planned.

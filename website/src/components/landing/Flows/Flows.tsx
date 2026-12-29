@@ -20,7 +20,7 @@ const flows = [
       'Flow B runtime on the chip',
       'C engine',
     ],
-    body: 'State, handlers and animations are compiled into a package that a small fixed runtime checks and runs. No JavaScript engine and no heap, an instruction budget for every event, and a defined outcome for every fault. Runs in internal RAM.',
+    body: 'State, handlers and animations are compiled into a package that a small fixed runtime checks and runs. No JavaScript engine and no heap, an instruction budget for every event, and a defined outcome for every fault. Internal RAM is enough. Not certified to any safety standard.',
   },
   {
     tag: 'Flow A · runtime',

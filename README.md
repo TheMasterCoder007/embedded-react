@@ -59,7 +59,7 @@ such as a Raspberry Pi.
 |                  | Flow B — ahead of time                                                      | Flow A — runtime                                                                  |
 | ---------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | How it runs      | JSX compiled to a package, which a fixed runtime checks and runs from flash | A real React reconciler on [QuickJS](https://bellard.org/quickjs/), on the device |
-| Needs            | Internal RAM only; no JS engine and no heap on the device                   | Megabytes of RAM for the JS heap                                                  |
+| Needs            | Internal RAM is enough; no JS engine or heap on a device                    | Megabytes of RAM for the JS heap                                                  |
 | Update the UI by | Replacing `app.erpkg`, no firmware rebuild                                  | Replacing `app.erpkg`, no firmware rebuild                                        |
 | Trade-off        | A [subset of the API](https://embedded-react.dev/guides/aot-subset)         | RAM, a garbage collector, and more time per frame                                 |
 
