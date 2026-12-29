@@ -72,7 +72,7 @@ you to weigh against your own requirements.
 ```
 npm create embedded-react@latest my-app          # add -- --ts for TypeScript
 cd my-app && npm install && npm run dev          # the browser simulator, with hot reload
-npm run dev:aot                                  # the same app as a Flow B package, as a board runs it
+npm run dev:aot                                  # or, in place of dev: the app as a Flow B package, as a board runs it
 ```
 
 Or try it with nothing installed in the [playground](https://embedded-react.dev/playground).

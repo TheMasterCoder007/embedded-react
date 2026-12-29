@@ -93,7 +93,7 @@ The project depends on two packages: `embedded-react` and `react`. Its scripts w
 | `npm run dev:device` | `embedded-react dev --device` | Hot reload on a connected board over USB (Flow A)               |
 | `npm run export`     | `embedded-react export`       | A self-contained static copy of the simulator, to share or host |
 
-`npx embedded-react flash` writes `dist/app.erpkg` to a board in either flow, and
+`npx embedded-react flash --board <name>` writes `dist/app.erpkg` to a board in either flow, and
 `npx embedded-react dev --device PORT --aot` is hot reload on a board in Flow B.
 
 `npx embedded-react --help` lists every command and flag.

@@ -21,14 +21,14 @@ on the board, internal RAM is enough for it, and every example board below suppo
 on a JavaScript engine, so it needs megabytes of RAM for the heap. A Raspberry Pi example is planned.
 Until then the [desktop host](../guides/boards/linux.md) and the ESP32-S3's Flow A project show it running.
 
-|                     | Flow B: ahead of time                                                   | Flow A: runtime                                               |
-| ------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Choose it when      | The target is a microcontroller                                         | The target is a Linux-class device such as a Raspberry Pi     |
-| Build command       | `npx embedded-react build --aot`                                        | `npx embedded-react build`                                    |
-| Produces            | `dist/app.erpkg`: a compiled program, assets and a checksum in one file | `dist/app.erpkg`: bytecode, assets and a checksum in one file |
-| Firmware uses it by | Verifying it and running it from a flash slot                           | Loading it at runtime from a flash slot                       |
-| To update the UI    | `npx embedded-react flash`. **No firmware rebuild**                     | `npx embedded-react flash`. **No firmware rebuild**           |
-| API                 | [A subset](../guides/aot-subset.md)                                     | Everything                                                    |
+|                     | Flow B: ahead of time                                                   | Flow A: runtime                                                    |
+| ------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Choose it when      | The target is a microcontroller                                         | The target is a Linux-class device such as a Raspberry Pi          |
+| Build command       | `npx embedded-react build --aot`                                        | `npx embedded-react build`                                         |
+| Produces            | `dist/app.erpkg`: a compiled program, assets and a checksum in one file | `dist/app.erpkg`: bytecode, assets and a checksum in one file      |
+| Firmware uses it by | Verifying it and running it from a flash slot                           | Loading it at runtime from a flash slot                            |
+| To update the UI    | `npx embedded-react flash --board <name>`. **No firmware rebuild**      | `npx embedded-react flash --board <name>`. **No firmware rebuild** |
+| API                 | [A subset](../guides/aot-subset.md)                                     | Everything                                                         |
 
 [The two flows](../concepts/two-flows.md) explains what happens on the device in each case.
 

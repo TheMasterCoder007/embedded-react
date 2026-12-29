@@ -36,7 +36,7 @@ npm run build        # → dist/app.erpkg  (QuickJS bytecode + baked assets)
 That is the Flow A artifact: full React on QuickJS, for a Linux-class device such as a Raspberry Pi.
 On a microcontroller, use Flow B instead: `npm run build:aot` compiles the app ahead of time
 to a package for your firmware's Flow B runtime, with no JavaScript engine and no heap on the board —
-note it supports a subset of the API. `npx embedded-react flash` writes either to the board. See
+note it supports a subset of the API. `npx embedded-react flash --board <name>` writes either to the board. See
 [Your first board](https://embedded-react.dev/getting-started/first-board) for the flows and the
 board guides.
 
