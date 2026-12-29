@@ -1,0 +1,10 @@
+# The firmware doesn't hold the app: it is a package in one of two slots, erb_a and erb_b, and the firmware boots
+# the newer. Each slot holds a whole app, assets included, plus a 4 KB header. Install one with:
+#   npx embedded-react flash --board esp32-s3
+#
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+phy_init, data, phy,     0xf000,   0x1000
+factory,  app,  factory, 0x10000,  0x300000
+erb_a,    data, 0x41,    0x310000, 0x678000
+erb_b,    data, 0x41,    0x988000, 0x678000

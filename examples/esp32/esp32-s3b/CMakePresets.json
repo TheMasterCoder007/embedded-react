@@ -1,0 +1,24 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "default",
+      "displayName": "Flow B",
+      "generator": "Ninja",
+      "binaryDir": "build",
+      "cacheVariables": {
+        "IDF_TARGET": "esp32s3"
+      }
+    },
+    {
+      "name": "debug",
+      "displayName": "Flow B, with the debugger's hook",
+      "generator": "Ninja",
+      "binaryDir": "build-debug",
+      "cacheVariables": {
+        "IDF_TARGET": "esp32s3",
+        "ERB_DEBUG_HOOK": "1"
+      }
+    }
+  ]
+}

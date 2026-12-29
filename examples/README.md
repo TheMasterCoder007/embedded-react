@@ -12,7 +12,8 @@ for choosing a flow.
 |---|---|---|---|---|
 | `linux/` | Linux / macOS / Windows desktop | `sdl/` | A | Working |
 | `linux-aot/` | Linux / macOS / Windows desktop | `sdl/` | B | Working |
-| `esp32/esp32-s3/` | Waveshare ESP32-S3-Touch-LCD-7, 800×480 RGB, PSRAM | `esp32-lcd/` | A | Verified on hardware |
+| `esp32/esp32-s3b/` | Waveshare ESP32-S3-Touch-LCD-7, 800×480 RGB, PSRAM, Wi-Fi | `esp32-lcd/` | B | Verified on hardware |
+| `esp32/esp32-s3a/` | The same board | `esp32-lcd/` | A | Verified on hardware |
 | `esp32/esp32-p4/` | Waveshare ESP32-P4-WIFI6-Touch-LCD-7B, 1024×600 MIPI-DSI, PSRAM, Wi-Fi | `esp32-lcd/` | B | Verified on hardware |
 | `esp32/esp32-2432s028r/` | ESP32 "Cheap Yellow Display", 240×320 SPI, no PSRAM | `esp32-spi-lcd/` | B | Verified on hardware |
 | `rp2040/rp2040-touch-lcd-1.69/` | Waveshare RP2040-Touch-LCD-1.69, 240×280 SPI | `pico-spi-lcd/` | B | Verified on hardware |

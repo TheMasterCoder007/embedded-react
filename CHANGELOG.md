@@ -115,6 +115,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `dev --device` starts with a shorter banner. `--verbose` prints the rest.
 - `dev --device` prints a load that worked in green and one that failed in red.
 - The ESP32-S3 example logs its `alive:` line only when built with `ER_BOARD_PERF_DETAIL=1`.
+- **Breaking:** the ESP32-S3 example is two projects, `examples/esp32/esp32-s3b` for Flow B and
+  `examples/esp32/esp32-s3a` for Flow A. Both start Wi-Fi by default, and their package slots grew to about 6.5 MB,
+  so flash the firmware and the app again.
 
 ### Removed
 

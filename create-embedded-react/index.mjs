@@ -97,7 +97,7 @@ const BOARDS = {
         '-c',
         'init; reset halt',
       ],
-      elf: 'build-flow-b-debug/embedded-react-esp32.elf',
+      elf: 'build-debug/embedded-react-esp32.elf',
     },
   },
   'esp32-2432s028r': {

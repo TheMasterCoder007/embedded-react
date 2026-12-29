@@ -1,0 +1,7 @@
+menu "embedded-react: Wi-Fi"
+
+    config ER_SNTP_SERVER
+        string "NTP server"
+        default "pool.ntp.org"
+
+endmenu

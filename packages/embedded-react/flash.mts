@@ -181,8 +181,8 @@ export const BOARDS: Record<string, Board> = {
     tool: 'esptool',
     chip: 'esp32s3',
     slots: [
-      {address: 0x310000, bytes: 0x500000},
-      {address: 0x810000, bytes: 0x500000},
+      {address: 0x310000, bytes: 0x678000},
+      {address: 0x988000, bytes: 0x678000},
     ],
     flowA: true,
   },

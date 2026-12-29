@@ -1,0 +1,9 @@
+# Place the package verifier's tables (.bss) in external PSRAM instead of internal DRAM.
+#
+# About 5 KB, read only while a package loads, and internal RAM they held is what Wi-Fi needs on this board.
+# The rest of the runtime stays internal: the VM reads its state on every instruction.
+# Requires CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y (sdkconfig.defaults).
+[mapping:erb_runtime_psram_bss]
+archive: liberb-runtime.a
+entries:
+    erb_verify (extram_bss)

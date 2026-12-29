@@ -124,7 +124,7 @@ npm run build    # bundle + bake assets -> packages/embedded-react/dist/app.bund
   \`Image\`, \`Animated\`, …); **hooks** come from \`react\`.
 - **Assets:** \`import logo from './assets/logo.png'\` / \`import Inter from './assets/Inter.ttf'\`, then
   \`<Image source={logo}/>\` / \`fontFamily={Inter}\`. \`npm run build\`/\`sim\` bakes them automatically.
-- After \`npm run build\`, run a host (\`examples/linux\` desktop, or \`examples/esp32/esp32-s3\` device).
+- After \`npm run build\`, run a host (\`examples/linux\` desktop, or \`examples/esp32/esp32-s3a\` device).
 
 See the [thermostat demo](../thermostat/) for a fuller example and \`tools/simulator/README.md\` for the dev loop.
 `,
