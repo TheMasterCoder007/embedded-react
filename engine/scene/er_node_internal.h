@@ -629,6 +629,28 @@ ERNode* er_child_first(ERChildCursor* cursor, const ERNode* parent);
 ERNode* er_child_next(ERChildCursor* cursor);
 
 /**
+ * @brief True when @p node confines its descendants' paint to its own box.
+ *
+ * Either an explicit clipping overflow, or a node type that always scrolls its content behind a
+ * viewport. The scissor render_tree pushes, the subtree paint bounds, how far a descendant's damage may
+ * reach and which touches the children can take must agree exactly, so they all ask here rather than
+ * each spelling the predicate out.
+ */
+bool er_node_clips_children(const ERNode* node);
+
+/**
+ * @brief Narrows a clipping node's box to the rect its children are cut to: the inside of its border.
+ *
+ * Each edge moves in by that edge's border width. The scissor render_tree pushes, the occlusion tests,
+ * the damage clip and the hit test all take the rect from here, for the reason given on
+ * er_node_clips_children().
+ *
+ * @param[in]     node                                  Node that clips its children.
+ * @param[in,out] rect_x,rect_y,rect_width,rect_height  Its box on the way in, the children's clip on the way out.
+ */
+void er_node_inset_child_clip(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height);
+
+/**
  * @brief Marks a node and all ancestors dirty, recording a content change.
  *
  * Also advances the global content generation, which invalidates the compositor's fade cache

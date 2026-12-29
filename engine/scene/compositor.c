@@ -1429,30 +1429,15 @@ static bool parent_hidden(const ERNode* node)
     return parent && parent->subtree_hidden;
 }
 
-/**
- * @brief True when @p node confines its descendants' paint to its own box.
- *
- * Either an explicit clipping overflow, or a node type that always scrolls its content behind a
- * viewport. The distinction drives three separate things — the scissor render_tree pushes, the
- * subtree paint bounds, and how far a descendant's damage may reach — which must agree exactly, so
- * they all ask here rather than each spelling the predicate out.
- */
-static bool node_clips_children(const ERNode* node)
+/* Documented in er_node_internal.h. */
+bool er_node_clips_children(const ERNode* node)
 {
     return node->layout.overflow == ER_OVERFLOW_HIDDEN || node->layout.overflow == ER_OVERFLOW_SCROLL
            || node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_FLAT_LIST;
 }
 
-/**
- * @brief Narrows a clipping node's box to the rect its children are cut to: the inside of its border.
- *
- * Each edge moves in by that edge's border width. The scissor render_tree pushes, the occlusion tests
- * and the damage clip all take the rect from here, for the reason given on node_clips_children().
- *
- * @param[in]     node                                  Node that clips its children.
- * @param[in,out] rect_x,rect_y,rect_width,rect_height  Its box on the way in, the children's clip on the way out.
- */
-static void inset_child_clip(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
+/* Documented in er_node_internal.h. */
+void er_node_inset_child_clip(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
 {
     if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
         && node->type != ER_NODE_FLAT_LIST && node->type != ER_NODE_MODAL)
@@ -1482,7 +1467,7 @@ static bool node_paints_nothing(const ERNode* node)
 {
     if (node->type != ER_NODE_VIEW && node->type != ER_NODE_PRESSABLE)
         return false;
-    if (node_clips_children(node))
+    if (er_node_clips_children(node))
         return false;
     const ERViewProps* view_props = &node->props.view;
     const bool has_border = view_props->border_width > 0 || view_props->border_left_width > 0
@@ -2043,11 +2028,11 @@ static void clip_rect_to_clippers_as(
     const ERNode* ancestor = er_get_node(node->parent_tag);
     while (ancestor)
     {
-        const bool clips = node_clips_children(ancestor) && !(as_painted && ancestor->overflow_toggled);
+        const bool clips = er_node_clips_children(ancestor) && !(as_painted && ancestor->overflow_toggled);
         int ancestor_x, ancestor_y, ancestor_width, ancestor_height;
         if (clips && node_screen_rect(ancestor, &ancestor_x, &ancestor_y, &ancestor_width, &ancestor_height))
         {
-            inset_child_clip(ancestor, &ancestor_x, &ancestor_y, &ancestor_width, &ancestor_height);
+            er_node_inset_child_clip(ancestor, &ancestor_x, &ancestor_y, &ancestor_width, &ancestor_height);
             if (ancestor_x > left)
                 left = ancestor_x;
             if (ancestor_y > top)
@@ -2314,7 +2299,7 @@ static void update_subtree_bounds(ERNode* node, bool descend)
     right = left + width;
     bottom = top + height;
 
-    const bool clips = node_clips_children(node);
+    const bool clips = er_node_clips_children(node);
 
     uint16_t child_tag = node->first_child_tag;
     while (child_tag != ER_INVALID_TAG)
@@ -2541,7 +2526,7 @@ static void render_node_content(ERNode* node,
  */
 static bool subtree_holds_transform(const ERNode* node)
 {
-    if (node_clips_children(node))
+    if (er_node_clips_children(node))
         return false;
     ERChildCursor cursor;
     for (const ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor))
@@ -2736,7 +2721,7 @@ static bool region_add_transformed(
             }
         }
         /* A clipping node keeps its children inside the box just added. */
-        if (!node_clips_children(child)
+        if (!er_node_clips_children(child)
             && !region_add_transformed(child, child_moved, offset_x, offset_y, left, top, right, bottom))
             return false;
     }
@@ -3115,7 +3100,7 @@ static bool child_clip_radii(const ERNode* node, int box_width, int box_height, 
     er_rrect_clamp_radii(
         box_width, box_height, &radii->top_left, &radii->top_right, &radii->bottom_right, &radii->bottom_left);
 
-    /* The border edges, as inset_child_clip() reads them. */
+    /* The border edges, as er_node_inset_child_clip() reads them. */
     const int uniform_width = view_props->border_width > 0 ? (int)view_props->border_width : 0;
     const int edge_left = view_props->border_left_width > 0 ? (int)view_props->border_left_width : uniform_width;
     const int edge_top = view_props->border_top_width > 0 ? (int)view_props->border_top_width : uniform_width;
@@ -3143,7 +3128,7 @@ static bool child_clip_radii(const ERNode* node, int box_width, int box_height, 
  * @param[in]     node        Node that clips its children.
  * @param[in]     box_width   Its box width.
  * @param[in]     box_height  Its box height.
- * @param[in,out] child_clip  The rect from inset_child_clip() on the way in.
+ * @param[in,out] child_clip  The rect from er_node_inset_child_clip() on the way in.
  *
  * @return false when every corner is square: the rect is left as it was.
  */
@@ -3166,7 +3151,7 @@ child_clip_between_corners(const ERNode* node, int box_width, int box_height, ER
  * @param[in] node         Node that clips its children.
  * @param[in] box_width    Its box width.
  * @param[in] box_height   Its box height.
- * @param[in] clip_x       The rect from inset_child_clip().
+ * @param[in] clip_x       The rect from er_node_inset_child_clip().
  * @param[in] clip_y       Its top.
  * @param[in] clip_width   Its width.
  * @param[in] clip_height  Its height.
@@ -3320,7 +3305,7 @@ static bool rect_clip_to(ERRect* rect, const ERRect* bounds)
  * @param[in]     clips              Whether it clips its children.
  * @param[in]     box_width          Its box width.
  * @param[in]     box_height         Its box height.
- * @param[in]     child_clip_y       Top of the rect from inset_child_clip().
+ * @param[in]     child_clip_y       Top of the rect from er_node_inset_child_clip().
  * @param[in]     child_clip_height  Height of that rect.
  * @param[in,out] child_region       The region its children paint in, already inside its child clip.
  *
@@ -3417,13 +3402,13 @@ static bool subtree_covered_rect(
         return false;
 
     ERRect child_region = *region;
-    if (node_clips_children(node))
+    if (er_node_clips_children(node))
     {
         ERRect box = {node->animated.x - translate_x,
                       node->animated.y - translate_y,
                       node->animated.width,
                       node->animated.height};
-        inset_child_clip(node, &box.x, &box.y, &box.width, &box.height);
+        er_node_inset_child_clip(node, &box.x, &box.y, &box.width, &box.height);
         child_clip_between_corners(node, node->animated.width, node->animated.height, &box);
         if (!rect_clip_to(&child_region, &box))
             return false;
@@ -3525,10 +3510,10 @@ static void subtree_opaque_boxes(const ERNode* node,
         return;
 
     ERRect child_region = *region;
-    if (node_clips_children(node))
+    if (er_node_clips_children(node))
     {
         ERRect child_clip = node_box;
-        inset_child_clip(node, &child_clip.x, &child_clip.y, &child_clip.width, &child_clip.height);
+        er_node_inset_child_clip(node, &child_clip.x, &child_clip.y, &child_clip.width, &child_clip.height);
         child_clip_between_corners(node, node->animated.width, node->animated.height, &child_clip);
         if (!rect_clip_to(&child_region, &child_clip))
             return;
@@ -5015,7 +5000,7 @@ static void render_node_content(ERNode* node,
     /* Overflow clipping: children cannot draw outside this node. A scroller (ScrollView / FlatList)
      * ALWAYS clips to its viewport — that is its defining behaviour — regardless of an explicit
      * overflow style, so scrolled children can't escape past the top or bottom edge. */
-    const bool clips = node_clips_children(node);
+    const bool clips = er_node_clips_children(node);
 
     /* Scroll offset translation: ScrollView and FlatList children are shifted by the current offset. */
     const bool is_scroller = (node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_FLAT_LIST);
@@ -5063,7 +5048,7 @@ static void render_node_content(ERNode* node,
     /* Children are cut at the inside of the border, which this node painted and they must not draw over. */
     int child_clip_x = box_x, child_clip_y = box_y, child_clip_width = width, child_clip_height = height;
     if (clips)
-        inset_child_clip(node, &child_clip_x, &child_clip_y, &child_clip_width, &child_clip_height);
+        er_node_inset_child_clip(node, &child_clip_x, &child_clip_y, &child_clip_width, &child_clip_height);
 #if ERUI_OCCLUSION_CULLING
     if (!occluded && er_child_first(&cursor, node) && er_get_draw_alpha() == ER_ALPHA_OPAQUE)
     {
@@ -6012,7 +5997,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
 
     /* Same idea for overflow, and read HERE because the cached subtree paint bounds it is compared
      * against are still the pre-change ones (see the settle below). */
-    const bool previous_clips = node_clips_children(node);
+    const bool previous_clips = er_node_clips_children(node);
 
     /* A Text whose lines are as tall and as many as before can keep its box through new strings. */
     const bool line_changed = (node->type == ER_NODE_TEXT) && (first_update || line_hash != node->props.text.line_hash);
@@ -6453,7 +6438,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
      * does). The post-change bounds do not exist until the layout pass recomputes them, so the flag
      * hands that half to the pre-pass. A node whose own transform the damage tracker cannot bound has
      * no usable bounds on either side; that rare case repaints everything instead. */
-    if (node_clips_children(node) != previous_clips)
+    if (er_node_clips_children(node) != previous_clips)
     {
         int bounds_x, bounds_y, bounds_width, bounds_height;
         if (node_subtree_screen_rect(node, &bounds_x, &bounds_y, &bounds_width, &bounds_height))
@@ -8661,11 +8646,11 @@ static bool subtree_fills_rect(const ERNode* node, const ERRect* rect, int depth
         || rect->x + rect->width > node->animated.x + node->animated.width
         || rect->y + rect->height > node->animated.y + node->animated.height)
         return false;
-    if (node_clips_children(node))
+    if (er_node_clips_children(node))
     {
         /* Its children fill nothing past its border, nor in its rounded corners. */
         ERRect child_clip = {node->animated.x, node->animated.y, node->animated.width, node->animated.height};
-        inset_child_clip(node, &child_clip.x, &child_clip.y, &child_clip.width, &child_clip.height);
+        er_node_inset_child_clip(node, &child_clip.x, &child_clip.y, &child_clip.width, &child_clip.height);
         child_clip_between_corners(node, node->animated.width, node->animated.height, &child_clip);
         if (rect->x < child_clip.x || rect->y < child_clip.y || rect->x + rect->width > child_clip.x + child_clip.width
             || rect->y + rect->height > child_clip.y + child_clip.height)
@@ -8962,7 +8947,7 @@ static void scroll_fixed_painted(const ERNode* node, int left, int top, int righ
                          painted_top > top ? painted_top : top,
                          painted_right < right ? painted_right : right,
                          painted_bottom < bottom ? painted_bottom : bottom);
-        if (node_clips_children(node))
+        if (er_node_clips_children(node))
         {
             if (painted_left > left)
                 left = painted_left;
@@ -8974,7 +8959,7 @@ static void scroll_fixed_painted(const ERNode* node, int left, int top, int righ
                 bottom = painted_bottom;
         }
     }
-    else if (node_clips_children(node))
+    else if (er_node_clips_children(node))
     {
         return; /* not painted, so nothing under it was let through */
     }
@@ -9013,11 +8998,11 @@ static bool scroll_shift_area_is_plain(const ERNode* scroller, const ERRect* are
         int box_x, box_y, box_width, box_height;
         if (!node_screen_rect(node, &box_x, &box_y, &box_width, &box_height))
             return false;
-        if (node != scroller && node_clips_children(node))
+        if (node != scroller && er_node_clips_children(node))
         {
             /* A rounded clip cuts the content at its corners, and those pixels must not move with it. */
             ERRect between_corners = {box_x, box_y, box_width, box_height};
-            inset_child_clip(
+            er_node_inset_child_clip(
                 node, &between_corners.x, &between_corners.y, &between_corners.width, &between_corners.height);
             if (child_clip_between_corners(node, box_width, box_height, &between_corners)
                 && (area->y < between_corners.y || area_bottom > between_corners.y + between_corners.height))
@@ -9727,7 +9712,7 @@ void er_commit(void)
                                        render_right,
                                        render_bottom);
             }
-            if (node->subtree_restyled && node->source_dirty && !node_clips_children(node)
+            if (node->subtree_restyled && node->source_dirty && !er_node_clips_children(node)
                 && !capturing_transform_ancestor(node))
             {
                 /* The node's own box is damaged below like any visual change. Its descendants are drawn
