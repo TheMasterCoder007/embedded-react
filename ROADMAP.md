@@ -81,9 +81,6 @@ ESP32-P4, ESP32-2432S028R, RP2040 and desktop examples run end-to-end (see the
 - **OpenGL ES backend and example** (Raspberry Pi) ([#30](https://github.com/TheMasterCoder007/embedded-react/issues/30)).
 - **STM32F746G-DISCO example**: the `dma2d` backend is done; this is a public board
   project that wires it to a panel end to end ([#602](https://github.com/TheMasterCoder007/embedded-react/issues/602)).
-- **Ship or remove the README-only examples** (`examples/stm32h7`,
-  `examples/raspberry-pi`, `examples/dashboard-demo`, `examples/marine-display`)
-  ([#600](https://github.com/TheMasterCoder007/embedded-react/issues/600)).
 - **ESP32-S3 example: Flow B by default** ([#626](https://github.com/TheMasterCoder007/embedded-react/issues/626)).
 
 ### Docs

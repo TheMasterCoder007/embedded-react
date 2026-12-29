@@ -19,7 +19,6 @@ from a fresh checkout to the app on the panel.
 | Waveshare RP2040-Touch-LCD-1.69        | B      | 1.69" 240×280 SPI, capacitive touch, IMU      | [RP2040](./boards/rp2040.md)                                 |
 | Linux desktop                          | A or B | SDL window                                    | [Linux](./boards/linux.md)                                   |
 | STM32H7 with SDRAM                     | A      | LTDC panel via Chrom-ART                      | [STM32H7](./boards/stm32h7.md) (example project in progress) |
-| Raspberry Pi                           |        |                                               | [Raspberry Pi](./boards/raspberry-pi.md) (planned)           |
 
 Not sure which flow your board wants? [Two flows](../concepts/two-flows.md) has the decision table.
 

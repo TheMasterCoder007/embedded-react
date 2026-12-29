@@ -42,7 +42,6 @@ const sidebars: SidebarsConfig = {
             'guides/boards/rp2040',
             'guides/boards/stm32h7',
             'guides/boards/linux',
-            'guides/boards/raspberry-pi',
           ],
         },
         'guides/hot-reload',
