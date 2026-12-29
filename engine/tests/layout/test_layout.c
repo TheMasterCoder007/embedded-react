@@ -1375,5 +1375,161 @@ int main(void)
         er_reset();
     }
 
+    /* -----------------------------------------------------------------------
+     * Test: a border takes room. Flow children sit inside the border and the
+     * padding, a percentage is taken from the box inside both, an absolute
+     * child's insets start at the inside of the border, and a box sized by
+     * its children grows by its border.
+     * -----------------------------------------------------------------------*/
+    {
+        er_reset();
+        ERNode* border_root = er_node_create(ER_NODE_VIEW);
+        ERProps border_root_props = props_default();
+        border_root_props.width = (int16_t)FRAMEBUFFER_WIDTH;
+        border_root_props.height = (int16_t)FRAMEBUFFER_HEIGHT;
+        border_root_props.align_items = ER_ALIGN_FLEX_START;
+        er_node_set_props(border_root, &border_root_props);
+
+        /* 200x100 box: border 2, 4, 6, 10 (left, top, right, bottom) and 5 px of padding. */
+        ERNode* bordered = er_node_create(ER_NODE_VIEW);
+        ERProps bordered_props = props_default();
+        bordered_props.width = 200;
+        bordered_props.height = 100;
+        bordered_props.padding = 5;
+        bordered_props.border_left_width = 2;
+        bordered_props.border_top_width = 4;
+        bordered_props.border_right_width = 6;
+        bordered_props.border_bottom_width = 10;
+        er_node_set_props(bordered, &bordered_props);
+
+        ERNode* stretched = er_node_create(ER_NODE_VIEW);
+        ERProps stretched_props = props_default();
+        stretched_props.height = 20;
+        er_node_set_props(stretched, &stretched_props);
+        ERRect stretched_rect = {-1, -1, -1, -1};
+        er_event_set(stretched, ER_EVENT_LAYOUT, on_layout_rect, &stretched_rect);
+
+        ERNode* half = er_node_create(ER_NODE_VIEW);
+        ERProps half_props = props_default();
+        half_props.width_percent = 50.0f;
+        half_props.height_percent = 50.0f;
+        er_node_set_props(half, &half_props);
+        ERRect half_rect = {-1, -1, -1, -1};
+        er_event_set(half, ER_EVENT_LAYOUT, on_layout_rect, &half_rect);
+
+        ERNode* pinned_start = er_node_create(ER_NODE_VIEW);
+        ERProps pinned_start_props = props_default();
+        pinned_start_props.position = ER_POSITION_ABSOLUTE;
+        pinned_start_props.left = 0;
+        pinned_start_props.top = 0;
+        pinned_start_props.width_percent = 100.0f;
+        pinned_start_props.height = 10;
+        er_node_set_props(pinned_start, &pinned_start_props);
+        ERRect pinned_start_rect = {-1, -1, -1, -1};
+        er_event_set(pinned_start, ER_EVENT_LAYOUT, on_layout_rect, &pinned_start_rect);
+
+        ERNode* pinned_end = er_node_create(ER_NODE_VIEW);
+        ERProps pinned_end_props = props_default();
+        pinned_end_props.position = ER_POSITION_ABSOLUTE;
+        pinned_end_props.right = 0;
+        pinned_end_props.bottom = 0;
+        pinned_end_props.width = 10;
+        pinned_end_props.height = 10;
+        er_node_set_props(pinned_end, &pinned_end_props);
+        ERRect pinned_end_rect = {-1, -1, -1, -1};
+        er_event_set(pinned_end, ER_EVENT_LAYOUT, on_layout_rect, &pinned_end_rect);
+
+        er_tree_append_child(bordered, stretched);
+        er_tree_append_child(bordered, half);
+        er_tree_append_child(bordered, pinned_start);
+        er_tree_append_child(bordered, pinned_end);
+        er_tree_append_child(border_root, bordered);
+
+        /* No size of its own: an 8 px border around a 50x20 child. */
+        ERNode* hugging = er_node_create(ER_NODE_VIEW);
+        ERProps hugging_props = props_default();
+        hugging_props.border_width = 8;
+        er_node_set_props(hugging, &hugging_props);
+        ERRect hugging_rect = {-1, -1, -1, -1};
+        er_event_set(hugging, ER_EVENT_LAYOUT, on_layout_rect, &hugging_rect);
+        ERNode* hugged = er_node_create(ER_NODE_VIEW);
+        ERProps hugged_props = props_default();
+        hugged_props.width = 50;
+        hugged_props.height = 20;
+        er_node_set_props(hugged, &hugged_props);
+        ERRect hugged_rect = {-1, -1, -1, -1};
+        er_event_set(hugged, ER_EVENT_LAYOUT, on_layout_rect, &hugged_rect);
+        er_tree_append_child(hugging, hugged);
+        er_tree_append_child(border_root, hugging);
+
+        er_tree_set_root(border_root);
+        er_commit();
+
+        if (stretched_rect.x != 7 || stretched_rect.y != 9 || stretched_rect.width != 182)
+            return fail("border: a flow child must sit inside the border and the padding");
+        if (half_rect.width != 91 || half_rect.height != 38)
+            return fail("border: a percentage size must be taken from the box inside the border and the padding");
+        if (pinned_start_rect.x != 2 || pinned_start_rect.y != 4 || pinned_start_rect.width != 192)
+            return fail("border: an absolute child's left: 0, top: 0 and 100% must start at the inside of the border");
+        if (pinned_end_rect.x != 184 || pinned_end_rect.y != 80)
+            return fail("border: an absolute child's right: 0, bottom: 0 must end at the inside of the border");
+        if (hugging_rect.y != 100 || hugging_rect.width != 66 || hugging_rect.height != 36)
+            return fail("border: a box sized by its children must grow by its border");
+        if (hugged_rect.x != 8 || hugged_rect.y != 8)
+            return fail("border: the child of a box sized by its children must sit inside its border");
+
+        /* A new border width moves the children. */
+        hugging_props.border_width = 2;
+        er_node_set_props(hugging, &hugging_props);
+        er_commit();
+        if (hugging_rect.width != 54 || hugging_rect.height != 24 || hugged_rect.x != 2 || hugged_rect.y != 2)
+            return fail("border: a new border width must lay the box and its children out again");
+
+        er_reset();
+    }
+
+    /* -----------------------------------------------------------------------
+     * Test: a ScrollView's scroll range leaves its border out. A 100 px tall
+     * list with an 8 px border shows 84 px of its three 70 px rows.
+     * -----------------------------------------------------------------------*/
+    {
+        er_reset();
+        ERNode* list_root = er_node_create(ER_NODE_VIEW);
+        ERProps list_root_props = props_default();
+        list_root_props.width = (int16_t)FRAMEBUFFER_WIDTH;
+        list_root_props.height = (int16_t)FRAMEBUFFER_HEIGHT;
+        er_node_set_props(list_root, &list_root_props);
+
+        ERNode* list = er_node_create(ER_NODE_SCROLL_VIEW);
+        ERProps list_props = props_default();
+        list_props.height = 100;
+        list_props.border_width = 8;
+        er_node_set_props(list, &list_props);
+        ERRect row_rects[3];
+        for (int row_index = 0; row_index < 3; row_index++)
+        {
+            ERNode* row = er_node_create(ER_NODE_VIEW);
+            ERProps row_props = props_default();
+            row_props.height = 70;
+            er_node_set_props(row, &row_props);
+            row_rects[row_index] = (ERRect){-1, -1, -1, -1};
+            er_event_set(row, ER_EVENT_LAYOUT, on_layout_rect, &row_rects[row_index]);
+            er_tree_append_child(list, row);
+        }
+        er_tree_append_child(list_root, list);
+        er_tree_set_root(list_root);
+        er_commit();
+
+        if (row_rects[0].x != 8 || row_rects[0].y != 8 || row_rects[0].width != FRAMEBUFFER_WIDTH - 16)
+            return fail("scroll border: the first row must start inside the border and be narrower by it");
+        ERScrollOffset list_offset;
+        if (!er_scroll_view_get_offset(list, &list_offset))
+            return fail("scroll border: the list must report its offset");
+        if (list_offset.max_x != 0.0f || list_offset.max_y != 126.0f)
+            return fail("scroll border: the scroll range must be the rows less the box inside the border");
+
+        er_reset();
+    }
+
     return EXIT_SUCCESS;
 }

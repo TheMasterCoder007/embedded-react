@@ -33,6 +33,9 @@ padding box for an absolutely positioned child. So do the four
 insets: a percentage on `left` or `right` is of the containing block's width, on `top` or `bottom`
 of its height. Margins, padding, min/max sizes and borders take pixels only.
 
+A border takes room like padding does: children sit inside it, and an absolutely positioned child's
+`left: 0` is at its inside edge. A box with no size of its own grows by its border.
+
 **Absolute positioning** follows Yoga's rules. An axis is pinned by an explicit length, a
 percentage, or a pair of opposing insets (`left` and `right` together). `aspectRatio` derives the
 other axis from a pinned one and does nothing when both or neither are pinned. An axis left

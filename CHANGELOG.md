@@ -59,6 +59,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Changed
 
+- **Breaking:** a border takes room in layout, as in React Native. The children of a `View`, `Pressable`, `ScrollView`
+  or `FlatList` sit inside its border, and a `ScrollView` scrolls by the box inside it.
 - A background is painted around the opaque boxes on top of it, not under them.
 - Upright text reaches the backend a block of glyph rows at a time, not a row at a time.
 - Opaque rounded rects send each corner to the backend as a block, and skip the corners a repaint leaves out.

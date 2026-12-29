@@ -1437,25 +1437,42 @@ bool er_node_clips_children(const ERNode* node)
 }
 
 /* Documented in er_node_internal.h. */
-void er_node_inset_child_clip(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
+ERPadding er_node_border_insets(const ERNode* node)
 {
+    ERPadding insets = {0, 0, 0, 0};
     if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
         && node->type != ER_NODE_FLAT_LIST && node->type != ER_NODE_MODAL)
-        return;
+        return insets;
     const ERViewProps* view_props = &node->props.view;
-    const int uniform = view_props->border_width > 0 ? (int)view_props->border_width : 0;
-    const int inset_left = view_props->border_left_width > 0 ? (int)view_props->border_left_width : uniform;
-    const int inset_top = view_props->border_top_width > 0 ? (int)view_props->border_top_width : uniform;
-    const int inset_right = view_props->border_right_width > 0 ? (int)view_props->border_right_width : uniform;
-    const int inset_bottom = view_props->border_bottom_width > 0 ? (int)view_props->border_bottom_width : uniform;
-    *rect_x += inset_left;
-    *rect_y += inset_top;
-    *rect_width -= inset_left + inset_right;
-    *rect_height -= inset_top + inset_bottom;
+    const int16_t uniform = view_props->border_width > 0 ? view_props->border_width : 0;
+    insets.left = view_props->border_left_width > 0 ? view_props->border_left_width : uniform;
+    insets.top = view_props->border_top_width > 0 ? view_props->border_top_width : uniform;
+    insets.right = view_props->border_right_width > 0 ? view_props->border_right_width : uniform;
+    insets.bottom = view_props->border_bottom_width > 0 ? view_props->border_bottom_width : uniform;
+    return insets;
+}
+
+/* Documented in er_node_internal.h. */
+void er_node_inset_child_clip(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
+{
+    const ERPadding insets = er_node_border_insets(node);
+    *rect_x += insets.left;
+    *rect_y += insets.top;
+    *rect_width -= (int)insets.left + (int)insets.right;
+    *rect_height -= (int)insets.top + (int)insets.bottom;
     if (*rect_width < 0)
         *rect_width = 0;
     if (*rect_height < 0)
         *rect_height = 0;
+}
+
+/* Documented in er_node_internal.h. */
+void er_scroll_viewport_size(const ERNode* node, int* out_width, int* out_height)
+{
+    int viewport_x = 0, viewport_y = 0;
+    *out_width = node->computed.width;
+    *out_height = node->computed.height;
+    er_node_inset_child_clip(node, &viewport_x, &viewport_y, out_width, out_height);
 }
 
 /**
@@ -5227,7 +5244,7 @@ static void render_node_content(ERNode* node,
  * @brief Recomputes the bounding content size of a ScrollView's children after layout.
  *
  * scroll_content_w and scroll_content_h store the rightmost and bottommost extents of
- * all direct children relative to the ScrollView's own computed origin.  These values
+ * all direct children relative to the inside of the ScrollView's border.  These values
  * are used to clamp scroll offsets in er_scroll_view_set_offset().
  *
  * @param[in,out] node  ScrollView node to update.
@@ -5236,6 +5253,10 @@ static void update_scroll_content_size(ERNode* node)
 {
     int16_t max_right = 0;
     int16_t max_bottom = 0;
+    /* Measured from the inside of the border, where the viewport starts. */
+    const ERPadding border = er_node_border_insets(node);
+    const int16_t origin_x = (int16_t)(node->computed.x + border.left);
+    const int16_t origin_y = (int16_t)(node->computed.y + border.top);
 
     uint16_t child_tag = node->first_child_tag;
     while (child_tag != ER_INVALID_TAG)
@@ -5243,8 +5264,8 @@ static void update_scroll_content_size(ERNode* node)
         const ERNode* child = er_get_node(child_tag);
         if (child)
         {
-            const int16_t right = (int16_t)(child->computed.x - node->computed.x + child->computed.width);
-            const int16_t bottom = (int16_t)(child->computed.y - node->computed.y + child->computed.height);
+            const int16_t right = (int16_t)(child->computed.x - origin_x + child->computed.width);
+            const int16_t bottom = (int16_t)(child->computed.y - origin_y + child->computed.height);
             if (right > max_right)
                 max_right = right;
             if (bottom > max_bottom)
@@ -6051,6 +6072,8 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     /* Compared after the copy: only a spec that changed can move this node among its siblings. */
     ERLayoutSpec previous_spec;
     memcpy(&previous_spec, &node->layout, sizeof(previous_spec));
+    /* A border's width is room layout keeps for it, so a new width moves the children. */
+    const ERPadding previous_border = er_node_border_insets(node);
 
     /* Copy all layout fields. */
     ERLayoutSpec* spec = &node->layout;
@@ -6450,7 +6473,9 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
      *
      * A node that has never painted is always treated as a visual change: nothing can be "moved"
      * relative to a paint that never happened, so its box is the only thing that can put it on screen. */
-    if (first_update || memcmp(&previous_spec, &node->layout, sizeof(previous_spec)) != 0)
+    const ERPadding border = er_node_border_insets(node);
+    if (first_update || memcmp(&previous_spec, &node->layout, sizeof(previous_spec)) != 0
+        || memcmp(&previous_border, &border, sizeof(border)) != 0)
     {
         ERNode* parent = er_get_node(node->parent_tag);
         mark_layout_from(parent ? parent : node);
@@ -11069,8 +11094,10 @@ uint32_t er_scene_next_frame_ms(void)
  */
 static void scroll_max_offset(const ERNode* node, float* max_x, float* max_y)
 {
-    *max_x = (float)(node->scroll_content_width - node->computed.width);
-    *max_y = (float)(node->scroll_content_height - node->computed.height);
+    int viewport_width, viewport_height;
+    er_scroll_viewport_size(node, &viewport_width, &viewport_height);
+    *max_x = (float)(node->scroll_content_width - viewport_width);
+    *max_y = (float)(node->scroll_content_height - viewport_height);
     if (*max_x < 0.0f)
         *max_x = 0.0f;
     if (*max_y < 0.0f)

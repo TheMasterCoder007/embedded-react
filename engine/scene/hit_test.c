@@ -915,8 +915,9 @@ static ERNode* negotiate_responder(uint16_t* chain,
 /** @brief Whether a ScrollView's content is larger than its viewport, so a drag can move it. */
 static bool scroll_view_can_scroll(const ERNode* scroll_view)
 {
-    return scroll_view->scroll_content_height > scroll_view->computed.height
-           || scroll_view->scroll_content_width > scroll_view->computed.width;
+    int viewport_width, viewport_height;
+    er_scroll_viewport_size(scroll_view, &viewport_width, &viewport_height);
+    return scroll_view->scroll_content_height > viewport_height || scroll_view->scroll_content_width > viewport_width;
 }
 
 /** @brief Whether a node is a ScrollView or a FlatList. */
@@ -1131,8 +1132,10 @@ static void scroll_view_release(ERNode* scroll_view, const ERTouchState* touch, 
     ERScrollOffset offset;
     er_scroll_view_get_offset(scroll_view, &offset);
     const bool has_interval = scroll_view->scroll_snap_interval > 0U;
-    const float interval_x = (float)(has_interval ? scroll_view->scroll_snap_interval : scroll_view->computed.width);
-    const float interval_y = (float)(has_interval ? scroll_view->scroll_snap_interval : scroll_view->computed.height);
+    int viewport_width, viewport_height;
+    er_scroll_viewport_size(scroll_view, &viewport_width, &viewport_height);
+    const float interval_x = (float)(has_interval ? scroll_view->scroll_snap_interval : viewport_width);
+    const float interval_y = (float)(has_interval ? scroll_view->scroll_snap_interval : viewport_height);
     scroll_settle_start(scroll_view,
                         scroll_snap_point(touch->initial_scroll_x, offset.x, velocity_x, interval_x, offset.max_x),
                         scroll_snap_point(touch->initial_scroll_y, offset.y, velocity_y, interval_y, offset.max_y));

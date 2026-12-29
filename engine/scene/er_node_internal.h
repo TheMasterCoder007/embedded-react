@@ -169,7 +169,7 @@ static inline ERPadding er_layout_padding(const ERLayoutSpec* spec)
  * The layout pass already reserved this space (measure_content() grows an auto-sized node by it, and
  * compute_layout() places children inside it); this is what makes a leaf that paints its own pixels
  * SPEND it, so `<Image style={{width: 64, height: 64, padding: 8}} />` draws 48x48 centred rather
- * than edge to edge. Border width is deliberately NOT subtracted — see issue #180.
+ * than edge to edge. These leaves draw no view border, so there is no border width to subtract.
  *
  * Degenerate padding (wider than the box) collapses to a zero-sized content box rather than going
  * negative, which every renderer downstream already treats as "nothing to draw".
@@ -637,6 +637,24 @@ ERNode* er_child_next(ERChildCursor* cursor);
  * each spelling the predicate out.
  */
 bool er_node_clips_children(const ERNode* node);
+
+/**
+ * @brief The width of each edge of a node's border, which layout keeps its children inside.
+ *
+ * @param[in] node  Any node.
+ *
+ * @return The four widths, each >= 0; all zero for a node type that draws no view border.
+ */
+ERPadding er_node_border_insets(const ERNode* node);
+
+/**
+ * @brief The size of a scroller's viewport: its box inside its border.
+ *
+ * @param[in]  node          ScrollView or FlatList node.
+ * @param[out] out_width     Viewport width in pixels.
+ * @param[out] out_height    Viewport height in pixels.
+ */
+void er_scroll_viewport_size(const ERNode* node, int* out_width, int* out_height);
 
 /**
  * @brief Narrows a clipping node's box to the rect its children are cut to: the inside of its border.
