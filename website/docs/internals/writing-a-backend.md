@@ -40,7 +40,7 @@ er_set_backend(&backend);
 
 `er_set_backend()` refuses a backend that leaves `fill_rect` or `copy_rect` NULL. It logs which one
 is missing through the function `er_set_log()` set, and the engine draws nothing until a complete
-backend is set.
+backend is set. A build with `ERUI_DIAGNOSTICS=0` has no logging, so there the refusal is silent.
 
 Coordinates are in framebuffer pixels, already clipped to the screen. The backend converts to the
 panel's format (RGB565, RGB888, BGR) inside the callbacks; the engine never knows.

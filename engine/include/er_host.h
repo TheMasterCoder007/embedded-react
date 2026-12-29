@@ -46,7 +46,8 @@ extern "C"
      *
      * The host application fills this struct and passes it to er_set_backend().
      * fill_rect and copy_rect are required: er_set_backend() refuses a backend that leaves either
-     * NULL, logs which one, and nothing is drawn. Every other function pointer is optional.
+     * NULL, logs which one (not with ERUI_DIAGNOSTICS at 0, which builds no logging), and nothing
+     * is drawn. Every other function pointer is optional.
      * A backend without blend_rect cannot anti-alias shapes: every soft edge the engine draws
      * (vector and arc coverage rows, gradients, shadows, transformed and translucent content) is
      * emitted as a premultiplied row through it, and is silently dropped when it is NULL.
@@ -186,7 +187,8 @@ extern "C"
      * Must be called once before any rendering or font loading.
      *
      * A backend with no fill_rect or no copy_rect is refused: the log function er_set_log() set is told
-     * which one is missing, and the engine draws nothing until a complete backend is set.
+     * which one is missing, and the engine draws nothing until a complete backend is set. With
+     * ERUI_DIAGNOSTICS at 0 the backend is refused the same way, with no log line.
      *
      * @param[in] backend  Pointer to the backend descriptor to activate.
      */

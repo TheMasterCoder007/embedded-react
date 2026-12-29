@@ -100,7 +100,8 @@ void my_backend_init(void) {
 - `frame_ready` says a frame is complete and can be presented.
 
 `fill_rect` and `copy_rect` are required: `er_set_backend()` refuses a backend without them and logs
-which one is missing. The other three may be NULL.
+which one is missing (a build with `ERUI_DIAGNOSTICS=0` refuses it without the log line). The other
+three may be NULL.
 
 Three optional extensions cover hardware that the basic contract would waste:
 
