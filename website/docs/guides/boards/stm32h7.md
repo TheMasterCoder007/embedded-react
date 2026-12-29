@@ -37,7 +37,7 @@ const ErbConfig config = {
 };
 ErbError error;
 if (!erb_load(package, package_bytes, &config, &error)) {
-    /* the error screen is already up, with the reason */
+    erb_show_error(&error); /* the error screen, with the reason */
 }
 ```
 
