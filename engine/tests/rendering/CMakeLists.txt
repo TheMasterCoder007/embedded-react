@@ -248,6 +248,13 @@ target_link_libraries(test_clip_stack_overflow PRIVATE embedded-react)
 target_include_directories(test_clip_stack_overflow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
 add_test(NAME rendering_clip_stack_overflow COMMAND test_clip_stack_overflow)
 
+add_executable(test_rounded_clip test_rounded_clip.c)
+target_link_libraries(test_rounded_clip PRIVATE embedded-react)
+# test_rounded_clip needs engine/core for renderer_internal.h (the clip-stack API) and engine/rendering for rrect.h.
+target_include_directories(test_rounded_clip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core
+                                                     ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering)
+add_test(NAME rendering_rounded_clip COMMAND test_rounded_clip)
+
 add_executable(test_transform_ancestor_flip test_transform_ancestor_flip.c)
 target_link_libraries(test_transform_ancestor_flip PRIVATE embedded-react)
 # test_transform_ancestor_flip needs engine/core for renderer_internal.h (er_force_full_repaint, the

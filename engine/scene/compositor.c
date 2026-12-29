@@ -3071,6 +3071,123 @@ static inline int inset_max(int first, int second)
     return first > second ? first : second;
 }
 
+/** @brief The corner radii of the rect a clipping node cuts its children to. */
+typedef struct
+{
+    int top_left;     /**< Top-left corner radius. */
+    int top_right;    /**< Top-right corner radius. */
+    int bottom_right; /**< Bottom-right corner radius. */
+    int bottom_left;  /**< Bottom-left corner radius. */
+} ERChildClipRadii;
+
+/**
+ * @brief Finds the corners of a clipping node's child clip: the inner edge of its border.
+ *
+ * Each of the node's corner radii shrinks by the thicker of the two border edges that meet there, as the
+ * border's own inner edge does, so children stop where the border starts.
+ *
+ * @param[in]  node        Node that clips its children.
+ * @param[in]  box_width   Its box width.
+ * @param[in]  box_height  Its box height.
+ * @param[out] radii       The child clip's corner radii.
+ *
+ * @return false when every corner is square.
+ */
+static bool child_clip_radii(const ERNode* node, int box_width, int box_height, ERChildClipRadii* radii)
+{
+    if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
+        && node->type != ER_NODE_FLAT_LIST && node->type != ER_NODE_MODAL)
+        return false;
+    const ERViewProps* view_props = &node->props.view;
+    if (view_props->border_radius <= 0 && view_props->border_top_left_radius <= 0
+        && view_props->border_top_right_radius <= 0 && view_props->border_bottom_right_radius <= 0
+        && view_props->border_bottom_left_radius <= 0)
+        return false;
+
+    const int uniform_radius = (int)view_props->border_radius;
+    radii->top_left = view_props->border_top_left_radius > 0 ? (int)view_props->border_top_left_radius : uniform_radius;
+    radii->top_right =
+        view_props->border_top_right_radius > 0 ? (int)view_props->border_top_right_radius : uniform_radius;
+    radii->bottom_right =
+        view_props->border_bottom_right_radius > 0 ? (int)view_props->border_bottom_right_radius : uniform_radius;
+    radii->bottom_left =
+        view_props->border_bottom_left_radius > 0 ? (int)view_props->border_bottom_left_radius : uniform_radius;
+    er_rrect_clamp_radii(
+        box_width, box_height, &radii->top_left, &radii->top_right, &radii->bottom_right, &radii->bottom_left);
+
+    /* The border edges, as inset_child_clip() reads them. */
+    const int uniform_width = view_props->border_width > 0 ? (int)view_props->border_width : 0;
+    const int edge_left = view_props->border_left_width > 0 ? (int)view_props->border_left_width : uniform_width;
+    const int edge_top = view_props->border_top_width > 0 ? (int)view_props->border_top_width : uniform_width;
+    const int edge_right = view_props->border_right_width > 0 ? (int)view_props->border_right_width : uniform_width;
+    const int edge_bottom = view_props->border_bottom_width > 0 ? (int)view_props->border_bottom_width : uniform_width;
+    radii->top_left = inset_max(radii->top_left - inset_max(edge_left, edge_top), 0);
+    radii->top_right = inset_max(radii->top_right - inset_max(edge_right, edge_top), 0);
+    radii->bottom_right = inset_max(radii->bottom_right - inset_max(edge_right, edge_bottom), 0);
+    radii->bottom_left = inset_max(radii->bottom_left - inset_max(edge_left, edge_bottom), 0);
+    er_rrect_clamp_radii(box_width - edge_left - edge_right,
+                         box_height - edge_top - edge_bottom,
+                         &radii->top_left,
+                         &radii->top_right,
+                         &radii->bottom_right,
+                         &radii->bottom_left);
+    return radii->top_left > 0 || radii->top_right > 0 || radii->bottom_right > 0 || radii->bottom_left > 0;
+}
+
+/**
+ * @brief Narrows a child clip to the rows between its rounded corners.
+ *
+ * Children are cut away inside the corners, so only on these rows can they cover the clip from edge to edge.
+ * Kept out of render_node_content() so the radii are not on the stack at every level of the tree.
+ *
+ * @param[in]     node        Node that clips its children.
+ * @param[in]     box_width   Its box width.
+ * @param[in]     box_height  Its box height.
+ * @param[in,out] child_clip  The rect from inset_child_clip() on the way in.
+ *
+ * @return false when every corner is square: the rect is left as it was.
+ */
+static ER_NOINLINE bool
+child_clip_between_corners(const ERNode* node, int box_width, int box_height, ERRect* child_clip)
+{
+    ERChildClipRadii radii;
+    if (!child_clip_radii(node, box_width, box_height, &radii))
+        return false;
+    const int top = inset_max(radii.top_left, radii.top_right);
+    const int bottom = inset_max(radii.bottom_left, radii.bottom_right);
+    child_clip->y += top;
+    child_clip->height = inset_max(child_clip->height - top - bottom, 0);
+    return true;
+}
+
+/**
+ * @brief Pushes the clip a clipping node cuts its children to, rounded where its corners are.
+ *
+ * @param[in] node         Node that clips its children.
+ * @param[in] box_width    Its box width.
+ * @param[in] box_height   Its box height.
+ * @param[in] clip_x       The rect from inset_child_clip().
+ * @param[in] clip_y       Its top.
+ * @param[in] clip_width   Its width.
+ * @param[in] clip_height  Its height.
+ */
+static ER_NOINLINE void push_child_clip(
+    const ERNode* node, int box_width, int box_height, int clip_x, int clip_y, int clip_width, int clip_height)
+{
+    ERChildClipRadii radii;
+    if (child_clip_radii(node, box_width, box_height, &radii))
+        er_push_clip_rounded(clip_x,
+                             clip_y,
+                             clip_width,
+                             clip_height,
+                             radii.top_left,
+                             radii.top_right,
+                             radii.bottom_right,
+                             radii.bottom_left);
+    else
+        er_push_clip_rect(clip_x, clip_y, clip_width, clip_height);
+}
+
 /**
  * @brief The part of a View-family node's box that its own background fills at full alpha.
  *
@@ -3193,6 +3310,46 @@ static bool rect_clip_to(ERRect* rect, const ERRect* bounds)
 }
 
 /**
+ * @brief Narrows the region a node's children paint in to the rows where every clip on them is square.
+ *
+ * A rounded clip blends the pixels along its corners, so what is painted under them shows through. The
+ * occlusion cull only works where a pixel is either covered or not: on the rows a corner cuts, of this
+ * node's own clip or of one already in effect, every paint is drawn.
+ *
+ * @param[in]     node               Node being painted.
+ * @param[in]     clips              Whether it clips its children.
+ * @param[in]     box_width          Its box width.
+ * @param[in]     box_height         Its box height.
+ * @param[in]     child_clip_y       Top of the rect from inset_child_clip().
+ * @param[in]     child_clip_height  Height of that rect.
+ * @param[in,out] child_region       The region its children paint in, already inside its child clip.
+ *
+ * @return false when no corner reaches the region, which is left as it was.
+ */
+static ER_NOINLINE bool square_clip_rows(const ERNode* node,
+                                         bool clips,
+                                         int box_width,
+                                         int box_height,
+                                         int child_clip_y,
+                                         int child_clip_height,
+                                         ERRect* child_region)
+{
+    ERRect rows = *child_region;
+    er_clip_square_rows(rows.x, &rows.y, rows.width, &rows.height);
+    if (clips && rows.height > 0)
+    {
+        ERRect between_corners = {rows.x, child_clip_y, rows.width, child_clip_height};
+        if (child_clip_between_corners(node, box_width, box_height, &between_corners)
+            && !rect_clip_to(&rows, &between_corners))
+            rows.height = 0;
+    }
+    if (rows.y == child_region->y && rows.height == child_region->height)
+        return false;
+    *child_region = rows;
+    return true;
+}
+
+/**
  * @brief Adds a covered piece to the rect covered so far, keeping one rect.
  *
  * Two pieces that share a pair of edges and touch or overlap join into one, as two pages side by side
@@ -3267,6 +3424,7 @@ static bool subtree_covered_rect(
                       node->animated.width,
                       node->animated.height};
         inset_child_clip(node, &box.x, &box.y, &box.width, &box.height);
+        child_clip_between_corners(node, node->animated.width, node->animated.height, &box);
         if (!rect_clip_to(&child_region, &box))
             return false;
     }
@@ -3371,6 +3529,7 @@ static void subtree_opaque_boxes(const ERNode* node,
     {
         ERRect child_clip = node_box;
         inset_child_clip(node, &child_clip.x, &child_clip.y, &child_clip.width, &child_clip.height);
+        child_clip_between_corners(node, node->animated.width, node->animated.height, &child_clip);
         if (!rect_clip_to(&child_region, &child_clip))
             return;
     }
@@ -4978,7 +5137,10 @@ static void render_node_content(ERNode* node,
         if (region_width > 0 && region_height > 0)
         {
             cull_region = region;
-            if (child_region_left)
+            if (child_region_left
+                && square_clip_rows(node, clips, width, height, child_clip_y, child_clip_height, &child_region))
+                occluder_index = -1; /* no child hides another whole on the rows a corner cuts */
+            if (child_region_left && child_region.height > 0)
                 cull_child_region = child_region;
         }
     }
@@ -5014,7 +5176,7 @@ static void render_node_content(ERNode* node,
         node->vector_has_dirty = false;
 
     if (clips)
-        er_push_clip_rect(child_clip_x, child_clip_y, child_clip_width, child_clip_height);
+        push_child_clip(node, width, height, child_clip_x, child_clip_y, child_clip_width, child_clip_height);
 
     int child_index = 0;
     for (ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor), child_index++)
@@ -8499,6 +8661,16 @@ static bool subtree_fills_rect(const ERNode* node, const ERRect* rect, int depth
         || rect->x + rect->width > node->animated.x + node->animated.width
         || rect->y + rect->height > node->animated.y + node->animated.height)
         return false;
+    if (node_clips_children(node))
+    {
+        /* Its children fill nothing past its border, nor in its rounded corners. */
+        ERRect child_clip = {node->animated.x, node->animated.y, node->animated.width, node->animated.height};
+        inset_child_clip(node, &child_clip.x, &child_clip.y, &child_clip.width, &child_clip.height);
+        child_clip_between_corners(node, node->animated.width, node->animated.height, &child_clip);
+        if (rect->x < child_clip.x || rect->y < child_clip.y || rect->x + rect->width > child_clip.x + child_clip.width
+            || rect->y + rect->height > child_clip.y + child_clip.height)
+            return false;
+    }
     for (const ERNode* child = er_node_first_child(node); child; child = er_node_next_sibling(child))
         if (subtree_fills_rect(child, rect, depth - 1))
             return true;
@@ -8841,6 +9013,16 @@ static bool scroll_shift_area_is_plain(const ERNode* scroller, const ERRect* are
         int box_x, box_y, box_width, box_height;
         if (!node_screen_rect(node, &box_x, &box_y, &box_width, &box_height))
             return false;
+        if (node != scroller && node_clips_children(node))
+        {
+            /* A rounded clip cuts the content at its corners, and those pixels must not move with it. */
+            ERRect between_corners = {box_x, box_y, box_width, box_height};
+            inset_child_clip(
+                node, &between_corners.x, &between_corners.y, &between_corners.width, &between_corners.height);
+            if (child_clip_between_corners(node, box_width, box_height, &between_corners)
+                && (area->y < between_corners.y || area_bottom > between_corners.y + between_corners.height))
+                return false;
+        }
         if (!backed)
         {
             if (view->gradient_type != ER_GRADIENT_NONE)
