@@ -25,7 +25,10 @@ main/main.c            host: rotation, panel, backend, touch, the package from i
 main/display.c         the MIPI-DSI panel (EK79007) and its backlight
 main/touch.c           the GT911 touch controller
 main/render_worker.c   the second core's render worker
-main/native_modules.c  the wifi native module, over ../common/network.c
+main/fault_screen.c    the error screen's hold
+main/hot_reload.c      the USB receiver (built only with -DER_BOARD_HOTRELOAD=1)
+main/native_modules.c  the native module table
+main/native_wifi.c     the wifi native module, over ../common/network.c
 CMakeLists.txt         top-level IDF project; fetches embedded-react when copied out
 partitions.csv         nvs, factory (4 MB) and two 13.9 MB package slots
 sdkconfig.defaults     ESP32-P4, PSRAM, 32 MB quad I/O flash readable past 16 MB, a 60 KB main task stack
@@ -135,8 +138,8 @@ at boot. Once SNTP syncs, the frame loop calls `erb_set_wall_clock()`, so `Date.
 ## Native modules
 
 `main/native_modules.c` registers the `wifi` [native module](../native-modules.md) of the boards' device package
-(`examples/device`), from its generated header. It is optional in the package, so an app checks `Wifi.available`
-and runs on boards without it.
+(`examples/device`), from its generated header, and `main/native_wifi.c` implements it. It is optional in the
+package, so an app checks `Wifi.available` and runs on boards without it.
 
 | Member                                | What it does                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------- |
@@ -146,7 +149,7 @@ and runs on boards without it.
 | `setTimeZone(zone)`, `timeZone()`     | The saved time zone, as a POSIX TZ string                                 |
 | `timeKnown()`, `utcOffsetSeconds()`   | Whether the clock has synced, and the zone's offset from UTC              |
 
-The frame loop calls `native_modules_frame()`, which posts a status change and the scan's results as events. A post
+The frame loop calls `native_modules_frame()`, which has the module post a status change and the scan's results as events. A post
 the runtime can't take yet is tried again next frame.
 
 In the thermostat demo the settings sheet gains a **WI-FI** page (scan, pick a network, type its password on the

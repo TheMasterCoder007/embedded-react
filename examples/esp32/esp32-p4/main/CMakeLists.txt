@@ -2,9 +2,16 @@
 # `npx embedded-react dev --device --aot`. Off by default, so a release firmware carries no receiver.
 option(ER_BOARD_HOTRELOAD "Enable hot reload over USB (dev only)" OFF)
 
-idf_component_register(SRCS "main.c" "touch.c" "display.c" "render_worker.c" "native_modules.c"
-        "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common/network.c"
-        INCLUDE_DIRS "." "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common" "${EMBEDDED_REACT_SRC_DIR}/examples/device/include"
+set(common_dir "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common")
+
+set(host_srcs "main.c" "display.c" "touch.c" "render_worker.c" "fault_screen.c" "native_modules.c" "native_wifi.c"
+        "${common_dir}/network.c")
+if (ER_BOARD_HOTRELOAD)
+    list(APPEND host_srcs "hot_reload.c")
+endif ()
+
+idf_component_register(SRCS ${host_srcs}
+        INCLUDE_DIRS "." "${common_dir}" "${EMBEDDED_REACT_SRC_DIR}/examples/device/include"
         PRIV_REQUIRES engine erb-runtime esp32-dsi-backend
         esp_lcd esp_timer esp_driver_gpio esp_driver_i2c esp_driver_ledc esp_driver_usb_serial_jtag
         esp_wifi esp_netif esp_event nvs_flash)
