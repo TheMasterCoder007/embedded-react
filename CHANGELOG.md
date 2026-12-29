@@ -120,8 +120,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A change of `opacity` repaints the children a view draws outside its own box.
 - A `ScrollView` or an `overflow: 'hidden'` view cuts its children at the inside of its border.
 - A `ScrollView` or an `overflow: 'hidden'` view with `borderRadius` no longer shows its children in its corners.
-- A touch on the border or in the `hitSlop` of a `ScrollView` or an `overflow: 'hidden'` view no longer reaches a child
-  hidden under it.
+- A touch on the border, in a rounded corner or in the `hitSlop` of a `ScrollView` or an `overflow: 'hidden'` view
+  no longer reaches a child hidden under it.
 - A translated or rotated box inside a parent with `opacity` is no longer cut off at the parent's edge.
 - A translated box no longer leaves pixels behind when its parent moves and starts clipping in the same update.
 - `embedded-react flash` no longer leaves the ESP32-P4 hung after writing a package.

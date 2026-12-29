@@ -248,7 +248,8 @@ static bool node_is_invisible(const ERNode* node)
 /**
  * @brief Returns whether a point lies where a node's children can be painted.
  *
- * A node that clips its children cuts them at the inside of its border; any other node leaves them whole.
+ * A node that clips its children cuts them at the inside of its border and at its rounded corners; any
+ * other node leaves them whole.
  *
  * @param[in] node  Node whose children are about to be tested.
  * @param[in] x     X coordinate in the space of the node's computed rectangle.
@@ -261,13 +262,13 @@ static bool point_inside_child_clip(const ERNode* node, int x, int y)
     if (!er_node_clips_children(node))
         return true;
 
-    int clip_x = (int)node->computed.x;
-    int clip_y = (int)node->computed.y;
-    int clip_width = (int)node->computed.width;
-    int clip_height = (int)node->computed.height;
-    er_node_inset_child_clip(node, &clip_x, &clip_y, &clip_width, &clip_height);
-
-    return x >= clip_x && y >= clip_y && x < clip_x + clip_width && y < clip_y + clip_height;
+    return er_node_child_clip_contains(node,
+                                       (int)node->computed.x,
+                                       (int)node->computed.y,
+                                       (int)node->computed.width,
+                                       (int)node->computed.height,
+                                       x,
+                                       y);
 }
 
 /**

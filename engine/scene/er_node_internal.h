@@ -651,6 +651,21 @@ bool er_node_clips_children(const ERNode* node);
 void er_node_inset_child_clip(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height);
 
 /**
+ * @brief Whether a point lies where a clipping node's children are painted.
+ *
+ * That is the rect from er_node_inset_child_clip(), less what its rounded corners cut away.
+ *
+ * @param[in] node                             Node that clips its children.
+ * @param[in] box_x,box_y                      Its box origin, in the space the point is in.
+ * @param[in] box_width,box_height             Its box size.
+ * @param[in] point_x,point_y                  Point to test.
+ *
+ * @return true when a child can be showing at the point.
+ */
+bool er_node_child_clip_contains(
+    const ERNode* node, int box_x, int box_y, int box_width, int box_height, int point_x, int point_y);
+
+/**
  * @brief Marks a node and all ancestors dirty, recording a content change.
  *
  * Also advances the global content generation, which invalidates the compositor's fade cache

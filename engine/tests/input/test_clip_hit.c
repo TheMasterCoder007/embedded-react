@@ -20,7 +20,8 @@
  * A bordered ScrollView is scrolled so a row lies under its border, a ScrollView with a hitSlop is
  * scrolled so a row lies in the slop band, and a bordered View with overflow hidden holds a child that
  * hangs past every edge. A press on the border or in the band must reach the clipping node and not the
- * child under it, and a press just inside the border must still reach the child.
+ * child under it, and a press just inside the border must still reach the child. A second such View has
+ * rounded corners, and a press in a corner the child is cut out of must not reach the child either.
  */
 
 #include "er_host.h"
@@ -35,7 +36,7 @@
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#define PANEL_WIDTH 320
+#define PANEL_WIDTH 420
 #define PANEL_HEIGHT 160
 #define ROW_COUNT 6
 #define ROW_HEIGHT 30
@@ -44,10 +45,12 @@
 #define BORDER_WIDTH 6
 #define SLOP 20
 #define SCROLL_OFFSET 15
+#define CORNER_RADIUS 30
 
 #define BORDERED_LIST_LEFT 10
 #define SLOP_LIST_LEFT 110
 #define CLIP_VIEW_LEFT 210
+#define ROUND_VIEW_LEFT 310
 
 /** @brief Who a press reached. */
 typedef enum
@@ -114,7 +117,8 @@ static void on_press(ERNode* node, const EREventData* data, void* user_data)
 }
 
 /** @brief Adds a pressable container of the given type at a place on the panel. */
-static ERNode* add_container(ERNode* root, ERNodeType type, int left, int border_width, int hit_slop, uint8_t overflow)
+static ERNode* add_container(
+    ERNode* root, ERNodeType type, int left, int border_width, int border_radius, int hit_slop, uint8_t overflow)
 {
     static const Pressed CONTAINER = PRESSED_CONTAINER;
     ERNode* container = er_node_create(type);
@@ -128,6 +132,7 @@ static ERNode* add_container(ERNode* root, ERNodeType type, int left, int border
     props.background_color = 0xFF203040U;
     props.border_color = 0xFFFFFFFFU;
     props.border_width = (int16_t)border_width;
+    props.border_radius = (int16_t)border_radius;
     props.hit_slop_top = (int16_t)hit_slop;
     props.overflow = overflow;
     er_node_set_props(container, &props);
@@ -154,9 +159,26 @@ static void add_rows(ERNode* list)
     }
 }
 
-static void build_scene(void)
+/** @brief Gives a container a pressable child that hangs past every one of its edges. */
+static void add_overhanging_child(ERNode* container)
 {
     static const Pressed CHILD = PRESSED_CHILD;
+    ERNode* child = er_node_create(ER_NODE_PRESSABLE);
+    ERProps props;
+    er_props_default(&props);
+    props.position = ER_POSITION_ABSOLUTE;
+    props.left = -20;
+    props.top = -20;
+    props.width = BOX_SIZE + 40;
+    props.height = BOX_SIZE + 40;
+    props.background_color = 0xFF8800CCU;
+    er_node_set_props(child, &props);
+    er_event_set(child, ER_EVENT_PRESS, on_press, (void*)&CHILD);
+    er_tree_append_child(container, child);
+}
+
+static void build_scene(void)
+{
     er_reset();
 
     ERNode* root = er_node_create(ER_NODE_VIEW);
@@ -169,23 +191,15 @@ static void build_scene(void)
     er_tree_set_root(root);
 
     ERNode* bordered_list =
-        add_container(root, ER_NODE_SCROLL_VIEW, BORDERED_LIST_LEFT, BORDER_WIDTH, 0, ER_OVERFLOW_VISIBLE);
+        add_container(root, ER_NODE_SCROLL_VIEW, BORDERED_LIST_LEFT, BORDER_WIDTH, 0, 0, ER_OVERFLOW_VISIBLE);
     add_rows(bordered_list);
-    ERNode* slop_list = add_container(root, ER_NODE_SCROLL_VIEW, SLOP_LIST_LEFT, 0, SLOP, ER_OVERFLOW_VISIBLE);
+    ERNode* slop_list = add_container(root, ER_NODE_SCROLL_VIEW, SLOP_LIST_LEFT, 0, 0, SLOP, ER_OVERFLOW_VISIBLE);
     add_rows(slop_list);
 
-    ERNode* clip_view = add_container(root, ER_NODE_PRESSABLE, CLIP_VIEW_LEFT, BORDER_WIDTH, 0, ER_OVERFLOW_HIDDEN);
-    ERNode* child = er_node_create(ER_NODE_PRESSABLE);
-    er_props_default(&props);
-    props.position = ER_POSITION_ABSOLUTE;
-    props.left = -20;
-    props.top = -20;
-    props.width = BOX_SIZE + 40;
-    props.height = BOX_SIZE + 40;
-    props.background_color = 0xFF8800CCU;
-    er_node_set_props(child, &props);
-    er_event_set(child, ER_EVENT_PRESS, on_press, (void*)&CHILD);
-    er_tree_append_child(clip_view, child);
+    add_overhanging_child(
+        add_container(root, ER_NODE_PRESSABLE, CLIP_VIEW_LEFT, BORDER_WIDTH, 0, 0, ER_OVERFLOW_HIDDEN));
+    add_overhanging_child(
+        add_container(root, ER_NODE_PRESSABLE, ROUND_VIEW_LEFT, BORDER_WIDTH, CORNER_RADIUS, 0, ER_OVERFLOW_HIDDEN));
 
     er_commit();
     er_scroll_view_set_offset(bordered_list, 0.0f, (float)SCROLL_OFFSET);
@@ -233,6 +247,24 @@ static bool borders_stop_touches(int left, const char* name)
            && tap_reaches(right - BORDER_WIDTH - 1, middle_y, PRESSED_CHILD, where);
 }
 
+/** @brief Taps each rounded corner where the child is cut away, and a point the corner arc still holds. */
+static bool corners_stop_touches(void)
+{
+    /* Inside the border on both axes: outside the arc at 10 px from the box's edges, inside it at 15. */
+    static const int CUT_AWAY = 10;
+    static const int KEPT = 15;
+    const int last_x = ROUND_VIEW_LEFT + BOX_SIZE - 1;
+    const int last_y = BOX_TOP + BOX_SIZE - 1;
+    return tap_reaches(ROUND_VIEW_LEFT + CUT_AWAY, BOX_TOP + CUT_AWAY, PRESSED_CONTAINER, "in the top-left corner")
+           && tap_reaches(last_x - CUT_AWAY, BOX_TOP + CUT_AWAY, PRESSED_CONTAINER, "in the top-right corner")
+           && tap_reaches(last_x - CUT_AWAY, last_y - CUT_AWAY, PRESSED_CONTAINER, "in the bottom-right corner")
+           && tap_reaches(ROUND_VIEW_LEFT + CUT_AWAY, last_y - CUT_AWAY, PRESSED_CONTAINER, "in the bottom-left corner")
+           && tap_reaches(ROUND_VIEW_LEFT + KEPT, BOX_TOP + KEPT, PRESSED_CHILD, "inside the top-left arc")
+           && tap_reaches(last_x - KEPT, BOX_TOP + KEPT, PRESSED_CHILD, "inside the top-right arc")
+           && tap_reaches(last_x - KEPT, last_y - KEPT, PRESSED_CHILD, "inside the bottom-right arc")
+           && tap_reaches(ROUND_VIEW_LEFT + KEPT, last_y - KEPT, PRESSED_CHILD, "inside the bottom-left arc");
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -247,7 +279,8 @@ int main(void)
 
     build_scene();
 
-    if (!borders_stop_touches(BORDERED_LIST_LEFT, "ScrollView") || !borders_stop_touches(CLIP_VIEW_LEFT, "View"))
+    if (!borders_stop_touches(BORDERED_LIST_LEFT, "ScrollView") || !borders_stop_touches(CLIP_VIEW_LEFT, "View")
+        || !borders_stop_touches(ROUND_VIEW_LEFT, "rounded View") || !corners_stop_touches())
         return EXIT_FAILURE;
 
     /* The first row is scrolled up into the slop band, where it is not painted. */

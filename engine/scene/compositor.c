@@ -3119,6 +3119,44 @@ static bool child_clip_radii(const ERNode* node, int box_width, int box_height, 
     return radii->top_left > 0 || radii->top_right > 0 || radii->bottom_right > 0 || radii->bottom_left > 0;
 }
 
+/** @brief Whether a pixel lies inside a corner arc, given the arc's radius and its centre's distance from the pixel's
+ * edge. */
+static bool corner_arc_holds(int radius, int centre_distance_x, int centre_distance_y)
+{
+    /* Measured from the middle of the pixel, in half pixels. */
+    const int32_t half_x = 2 * (int32_t)centre_distance_x - 1;
+    const int32_t half_y = 2 * (int32_t)centre_distance_y - 1;
+    const int32_t half_radius = 2 * (int32_t)radius;
+    return half_x * half_x + half_y * half_y <= half_radius * half_radius;
+}
+
+/* Documented in er_node_internal.h. */
+bool er_node_child_clip_contains(
+    const ERNode* node, int box_x, int box_y, int box_width, int box_height, int point_x, int point_y)
+{
+    int clip_x = box_x, clip_y = box_y, clip_width = box_width, clip_height = box_height;
+    er_node_inset_child_clip(node, &clip_x, &clip_y, &clip_width, &clip_height);
+    const int from_left = point_x - clip_x;
+    const int from_top = point_y - clip_y;
+    const int from_right = clip_x + clip_width - 1 - point_x;
+    const int from_bottom = clip_y + clip_height - 1 - point_y;
+    if (from_left < 0 || from_top < 0 || from_right < 0 || from_bottom < 0)
+        return false;
+
+    ERChildClipRadii radii;
+    if (!child_clip_radii(node, box_width, box_height, &radii))
+        return true;
+    if (from_left < radii.top_left && from_top < radii.top_left)
+        return corner_arc_holds(radii.top_left, radii.top_left - from_left, radii.top_left - from_top);
+    if (from_right < radii.top_right && from_top < radii.top_right)
+        return corner_arc_holds(radii.top_right, radii.top_right - from_right, radii.top_right - from_top);
+    if (from_right < radii.bottom_right && from_bottom < radii.bottom_right)
+        return corner_arc_holds(radii.bottom_right, radii.bottom_right - from_right, radii.bottom_right - from_bottom);
+    if (from_left < radii.bottom_left && from_bottom < radii.bottom_left)
+        return corner_arc_holds(radii.bottom_left, radii.bottom_left - from_left, radii.bottom_left - from_bottom);
+    return true;
+}
+
 /**
  * @brief Narrows a child clip to the rows between its rounded corners.
  *
