@@ -69,6 +69,9 @@ export default {
 };
 ```
 
+In a project whose `package.json` sets `"type": "commonjs"`, write `module.exports = {...}` in place of
+`export default`.
+
 ```bash
 npx embedded-react flash --board my-panel --port PORT
 npx embedded-react pack --board my-watch
@@ -82,7 +85,7 @@ npx embedded-react pack --board my-watch
 | `flowA`      | `true` when the firmware runs Flow A                                                      |
 | `resetAfter` | How `esptool` resets the board after a command (its `--after`), when its default won't do |
 
-An ESP32 needs `partitions` or `slots` only for `pack`. A name can't be one a built-in board has.
+An ESP32 needs `partitions` or `slots` only for `pack`: `flash` never opens the partitions file. A name can't be one a built-in board has.
 
 The VS Code tasks that `create-embedded-react --board` writes pass a built-in board's name to `flash`. To flash
 your own board from them, change that name in `.vscode/tasks.json` to the one in `boards.config.js`.

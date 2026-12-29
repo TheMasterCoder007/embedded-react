@@ -994,6 +994,7 @@ async function flash(args: string[]): Promise<void> {
     const {board, name: boardName} = await resolveBoard(
       boardOptions(args),
       cwd,
+      false,
     );
     const [explicit] = bareArgs(args, [...BOARD_FLAGS, '--port']);
     const packageBytes = readPackageOrExit(cwd, explicit);

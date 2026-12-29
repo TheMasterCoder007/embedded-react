@@ -25,7 +25,8 @@ import {
   emitPackageContainer,
 } from '../assets/emit-container.mts';
 import {
-  projectBoards,
+  projectBoard,
+  projectBoardConfigs,
   resolveBoard,
   slotsFromPartitionsCsv,
 } from '../boards.mts';
@@ -1453,8 +1454,43 @@ describe('a board the project declares', () => {
     [{mine: {chip: 'rp2040'}}, /mine: an RP2040 has no partition table/],
     [{mine: {chip: 'avr'}}, /mine: no tool here flashes the chip "avr"/],
   ])('refuses %j', (config, message) => {
-    expect(() => projectBoards(config, tmpdir())).toThrow(message);
+    expect(() => {
+      const declared = projectBoardConfigs(config);
+      projectBoard('mine', declared.mine, tmpdir());
+    }).toThrow(message);
   });
+
+  it('leaves a partitions file alone until a pack of its board needs it', () =>
+    inProject(
+      {
+        'boards.config.js': `export default {
+  'no-file': {chip: 'esp32s3', partitions: 'missing.csv'},
+  'other': {chip: 'esp32c3'},
+};
+`,
+      },
+      async project => {
+        const flashed = await resolveBoard({board: 'no-file'}, project, false);
+        expect(flashed.board).toEqual({tool: 'esptool', chip: 'esp32s3'});
+        const other = await resolveBoard({board: 'other'}, project);
+        expect(other.board).toEqual({tool: 'esptool', chip: 'esp32c3'});
+        await expect(resolveBoard({board: 'no-file'}, project)).rejects.toThrow(
+          /no-file: no partitions file at/,
+        );
+      },
+    ));
+
+  it('loads a CommonJS config', () =>
+    inProject(
+      {
+        'package.json': '{"type": "commonjs"}',
+        'boards.config.js': `module.exports = {mine: {chip: 'esp32c3'}};\n`,
+      },
+      async project => {
+        const {board} = await resolveBoard({board: 'mine'}, project);
+        expect(board).toEqual({tool: 'esptool', chip: 'esp32c3'});
+      },
+    ));
 });
 
 describe('the stamp of a flash', () => {

@@ -143,57 +143,66 @@ function boardFromChip(
 }
 
 /**
- * The boards a project's boards.config.js declares.
+ * The boards a project's boards.config.js declares, as it wrote them.
  *
  * @param config  The file's default export.
- * @param cwd     The project's folder, which a `partitions` path starts from.
  */
-export function projectBoards(
-  config: unknown,
-  cwd: string,
-): Record<string, Board> {
+export function projectBoardConfigs(config: unknown): Record<string, unknown> {
   if (config === null || typeof config !== 'object' || Array.isArray(config)) {
     throw new Error(
       `${BOARDS_CONFIG}: export the boards by name: export default {'my-board': {chip: 'esp32s3'}}`,
     );
   }
-  const boards: Record<string, Board> = {};
-  for (const [name, entry] of Object.entries(config)) {
-    const where = `${BOARDS_CONFIG} → ${name}`;
-    if (BOARDS[name]) {
-      throw new Error(
-        `${where}: a built-in board has this name. Give yours another.`,
-      );
-    }
-    if (entry === null || typeof entry !== 'object') {
-      throw new Error(`${where}: a board is an object with its chip.`);
-    }
-    const unknownKey = Object.keys(entry).find(
-      key => !CONFIG_KEYS.includes(key),
-    );
-    if (unknownKey) {
-      throw new Error(
-        `${where}: no "${unknownKey}" in a board. It takes ${CONFIG_KEYS.join(', ')}.`,
-      );
-    }
-    const {chip, slots, partitions, flowA, resetAfter} = entry as BoardConfig;
-    if (typeof chip !== 'string' || !chip) {
-      throw new Error(`${where}: name its chip, such as chip: 'esp32s3'.`);
-    }
-    if (slots && partitions) {
-      throw new Error(`${where}: give slots or partitions, not both.`);
-    }
-    boards[name] = boardFromChip(
-      {
-        chip,
-        slots: partitions ? readPartitionsCsv(cwd, partitions, where) : slots,
-        flowA,
-        resetAfter,
-      },
-      where,
+  const builtIn = Object.keys(config).find(name => BOARDS[name]);
+  if (builtIn) {
+    throw new Error(
+      `${BOARDS_CONFIG} → ${builtIn}: a built-in board has this name. Give yours another.`,
     );
   }
-  return boards;
+  return config as Record<string, unknown>;
+}
+
+/**
+ * One board of a project's boards.config.js.
+ *
+ * @param entry      The board as the file declares it.
+ * @param cwd        The project's folder, which a `partitions` path starts from.
+ * @param needSlots  Whether an ESP32's slots are wanted. `flash` reads them from the board, so it leaves the
+ *   partitions file alone.
+ */
+export function projectBoard(
+  name: string,
+  entry: unknown,
+  cwd: string,
+  needSlots = true,
+): Board {
+  const where = `${BOARDS_CONFIG} → ${name}`;
+  if (entry === null || typeof entry !== 'object') {
+    throw new Error(`${where}: a board is an object with its chip.`);
+  }
+  const unknownKey = Object.keys(entry).find(key => !CONFIG_KEYS.includes(key));
+  if (unknownKey) {
+    throw new Error(
+      `${where}: no "${unknownKey}" in a board. It takes ${CONFIG_KEYS.join(', ')}.`,
+    );
+  }
+  const {chip, slots, partitions, flowA, resetAfter} = entry as BoardConfig;
+  if (typeof chip !== 'string' || !chip) {
+    throw new Error(`${where}: name its chip, such as chip: 'esp32s3'.`);
+  }
+  if (slots && partitions) {
+    throw new Error(`${where}: give slots or partitions, not both.`);
+  }
+  const readPartitions = partitions && (needSlots || chip === PICO_CHIP);
+  return boardFromChip(
+    {
+      chip,
+      slots: readPartitions ? readPartitionsCsv(cwd, partitions, where) : slots,
+      flowA,
+      resetAfter,
+    },
+    where,
+  );
 }
 
 /** The slots in a partitions.csv a board names. */
@@ -205,26 +214,43 @@ function readPartitionsCsv(cwd: string, file: string, where: string): Slot[] {
   return slotsFromPartitionsCsv(readFileSync(path, 'utf8'), file);
 }
 
-/** The boards the project in @p cwd declares, or none when it has no boards.config.js. */
+/** The boards the project in @p cwd declares, as it wrote them, or none when it has no boards.config.js. */
 export async function loadProjectBoards(
   cwd: string,
-): Promise<Record<string, Board>> {
+): Promise<Record<string, unknown>> {
   const path = resolve(cwd, BOARDS_CONFIG);
   if (!existsSync(path)) return {};
-  const loaded = await import(
-    `${pathToFileURL(path).href}?t=${statSync(path).mtimeMs}`
-  );
-  return projectBoards(loaded.default, cwd);
+  let loaded: {default?: unknown};
+  try {
+    loaded = await import(
+      `${pathToFileURL(path).href}?t=${statSync(path).mtimeMs}`
+    );
+  } catch (error: any) {
+    const commonJs = /Unexpected token 'export'/.test(String(error.message));
+    throw new Error(
+      `${BOARDS_CONFIG} didn't load: ${error.message}` +
+        (commonJs
+          ? `\nThis project's package.json makes its .js files CommonJS, so write module.exports = {...} in place of export default.`
+          : ''),
+    );
+  }
+  return projectBoardConfigs(loaded.default);
 }
+
+/** The built-in boards with a project's own names beside them, for an error that lists them. */
+const namedBoards = (declared: Record<string, unknown>) =>
+  ({...BOARDS, ...declared}) as Record<string, Board>;
 
 /**
  * The board a `flash` or `pack` works on, and a name for it.
  *
- * @param cwd  The project's folder.
+ * @param cwd        The project's folder.
+ * @param needSlots  Whether an ESP32's slots are wanted: `pack` does, and `flash` reads them from the board.
  */
 export async function resolveBoard(
   {board, chip, partitions, slotA, slotB, slotBytes, flowA}: BoardOptions,
   cwd: string,
+  needSlots = true,
 ): Promise<{board: Board; name: string}> {
   const described = Object.entries({
     '--chip': chip,
@@ -242,8 +268,14 @@ export async function resolveBoard(
         `--board names a board, and ${described[0]} describes one that has no name. Pass one or the other.`,
       );
     }
-    const boards = {...BOARDS, ...(await loadProjectBoards(cwd))};
-    return {board: boardByName(board, boards), name: board};
+    const declared = await loadProjectBoards(cwd);
+    if (Object.hasOwn(declared, board)) {
+      return {
+        board: projectBoard(board, declared[board], cwd, needSlots),
+        name: board,
+      };
+    }
+    return {board: boardByName(board, namedBoards(declared)), name: board};
   }
   if (!chip) {
     if (described.length) {
@@ -251,7 +283,7 @@ export async function resolveBoard(
         `${described[0]} describes a board with no name, which starts with its chip: add --chip.`,
       );
     }
-    boardByName(undefined, {...BOARDS, ...(await loadProjectBoards(cwd))});
+    boardByName(undefined, namedBoards(await loadProjectBoards(cwd)));
   }
   const slotOptions = [slotA, slotB, slotBytes];
   let slots: Slot[] | undefined;
