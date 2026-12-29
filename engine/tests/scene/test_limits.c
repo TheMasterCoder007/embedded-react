@@ -21,6 +21,7 @@
 #include "er_host.h"
 #include "er_perf.h"
 #include "er_scene.h"
+#include "renderer_internal.h" /* er_backend */
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -100,11 +101,50 @@ static void test_animation_values_counted(void)
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
+static void noop_fill(uint32_t argb, int x, int y, int width, int height, void* context)
+{
+    (void)argb, (void)x, (void)y, (void)width, (void)height, (void)context;
+}
+
+static void noop_copy(const void* source, int stride, int x, int y, int width, int height, void* context)
+{
+    (void)source, (void)stride, (void)x, (void)y, (void)width, (void)height, (void)context;
+}
+
+/**
+ * @brief A backend with no fill_rect or no copy_rect is refused, and the log names the missing callback.
+ */
+static void test_backend_needs_fill_and_copy(void)
+{
+    static const ERBackend k_no_copy = {.fill_rect = noop_fill};
+    static const ERBackend k_no_fill = {.copy_rect = noop_copy};
+    static const ERBackend k_no_blend = {.fill_rect = noop_fill, .copy_rect = noop_copy};
+
+    s_log_calls = 0;
+    er_set_backend(&k_no_copy);
+    assert(er_backend() == NULL && "a backend with no copy_rect is refused");
+    assert(s_log_calls == 1 && strstr(s_log_line, "copy_rect is NULL") != NULL);
+
+    s_log_calls = 0;
+    er_set_backend(&k_no_fill);
+    assert(er_backend() == NULL && "a backend with no fill_rect is refused");
+    assert(s_log_calls == 1 && strstr(s_log_line, "fill_rect is NULL") != NULL);
+
+    s_log_calls = 0;
+    er_set_backend(&k_no_blend);
+    assert(er_backend() == &k_no_blend && "blend_rect is optional");
+    assert(s_log_calls == 0);
+
+    er_set_backend(NULL);
+    assert(s_log_calls == 0 && "no backend at all is not an error");
+}
+
 int main(void)
 {
     er_set_log(keep_line, &s_log_context_marker);
     test_node_pool_warns_once();
     test_animation_values_counted();
+    test_backend_needs_fill_and_copy();
     er_set_log(NULL, NULL);
 
     printf("All limit tests PASSED\n");

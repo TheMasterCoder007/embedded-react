@@ -45,21 +45,24 @@ extern "C"
      * @brief Platform-supplied rendering callbacks.
      *
      * The host application fills this struct and passes it to er_set_backend().
-     * All function pointers are optional; NULL pointers are silently ignored by the blit helpers —
-     * but a backend without blend_rect cannot anti-alias: every soft edge the engine draws (vector
-     * and arc coverage rows, gradients, shadows, transformed and translucent content) is emitted as
-     * a premultiplied row through it, and is silently dropped when it is NULL.
+     * fill_rect and copy_rect are required: er_set_backend() refuses a backend that leaves either
+     * NULL, logs which one (not with ERUI_DIAGNOSTICS at 0, which builds no logging), and nothing
+     * is drawn. Every other function pointer is optional.
+     * A backend without blend_rect cannot anti-alias shapes: every soft edge the engine draws
+     * (vector and arc coverage rows, gradients, shadows, transformed and translucent content) is
+     * emitted as a premultiplied row through it, and is silently dropped when it is NULL.
      */
     typedef struct ERBackend
     {
-        /** @brief Fill a solid-color rectangle. argb is straight-alpha ARGB8888. */
+        /** @brief Fill a solid-color rectangle. argb is straight-alpha ARGB8888. Required. */
         void (*fill_rect)(uint32_t argb, int x, int y, int w, int h, void* ctx);
 
-        /** @brief Copy a premultiplied ARGB8888 buffer into the framebuffer. */
+        /** @brief Copy a premultiplied ARGB8888 buffer into the framebuffer. Required: anti-aliased text,
+         *         images and rounded corners arrive here. */
         void (*copy_rect)(const void* src, int src_stride_bytes, int x, int y, int w, int h, void* ctx);
 
         /** @brief Blend a premultiplied ARGB8888 buffer into the framebuffer at the given global alpha.
-         *         Required for anti-aliased output — see the note above. */
+         *         May be NULL, at the cost of every soft edge — see the note above. */
         void (*blend_rect)(const void* src, int src_stride_bytes, uint8_t alpha, int x, int y, int w, int h, void* ctx);
 
         /** @brief Block until the hardware has finished consuming the last frame. May be NULL. */
@@ -182,6 +185,10 @@ extern "C"
      * @brief Registers a platform render backend and initialises the font subsystem.
      *
      * Must be called once before any rendering or font loading.
+     *
+     * A backend with no fill_rect or no copy_rect is refused: the log function er_set_log() set is told
+     * which one is missing, and the engine draws nothing until a complete backend is set. With
+     * ERUI_DIAGNOSTICS at 0 the backend is refused the same way, with no log line.
      *
      * @param[in] backend  Pointer to the backend descriptor to activate.
      */

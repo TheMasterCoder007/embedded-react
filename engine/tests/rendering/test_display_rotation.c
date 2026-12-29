@@ -478,13 +478,24 @@ static void fill_nothing(uint32_t argb, int x, int y, int width, int height, voi
     (void)ctx;
 }
 
+static void copy_nothing(const void* source, int stride, int x, int y, int width, int height, void* ctx)
+{
+    (void)source;
+    (void)stride;
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+    (void)ctx;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Main
  ---------------------------------------------------------------------------------------------------------------------*/
 
 int main(void)
 {
-    static const ERBackend backend = {fill_nothing, NULL, NULL, NULL, NULL, NULL};
+    static const ERBackend backend = {fill_nothing, copy_nothing, NULL, NULL, NULL, NULL};
     er_set_backend(&backend);
 
     if (check_setting() != EXIT_SUCCESS || check_rotate_copy() != EXIT_SUCCESS || check_touch() != EXIT_SUCCESS

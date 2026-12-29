@@ -115,14 +115,13 @@ static bool block_in_clip(int x, int y, int width, int height)
  * @brief Whether corner blocks reach the framebuffer as the row path's fills do.
  *
  * Under an inherited alpha a copy becomes a blend, and a scratch capture premultiplies a fill its own way:
- * neither need round as those fills do. A backend with no copy_rect would drop the blocks.
+ * neither need round as those fills do.
  *
  * @return true when the block path may be taken.
  */
 static bool corner_blocks_usable(void)
 {
-    const ERBackend* backend = er_backend();
-    return er_get_draw_alpha() == ER_ALPHA_OPAQUE && !er_scratch_active() && backend && backend->copy_rect;
+    return er_get_draw_alpha() == ER_ALPHA_OPAQUE && !er_scratch_active() && er_backend() != NULL;
 }
 
 /**

@@ -670,7 +670,7 @@ static void emit_fill(uint32_t argb, int x, int y, int width, int height)
         scratch_do_fill(argb, x - rc()->scratch_origin_x, y - rc()->scratch_origin_y, width, height);
         return;
     }
-    if (g_backend && g_backend->fill_rect)
+    if (g_backend)
     {
         if (!band_clamp(&x, &y, &width, &height, NULL, NULL))
             return;
@@ -688,7 +688,7 @@ static void emit_copy(const void* source, int stride, int x, int y, int width, i
         scratch_do_copy(source, stride, x - rc()->scratch_origin_x, y - rc()->scratch_origin_y, width, height);
         return;
     }
-    if (g_backend && g_backend->copy_rect)
+    if (g_backend)
     {
         int skipped_columns = 0;
         int skipped_rows = 0;
@@ -1131,6 +1131,15 @@ void er_blit_perf_collect(uint32_t* microseconds, uint32_t* pixels)
 
 void er_set_backend(const ERBackend* backend)
 {
+    /* A backend that cannot fill or copy would draw with holes: refuse it, so nothing is drawn at all. */
+    if (backend && (!backend->fill_rect || !backend->copy_rect))
+    {
+#if ERUI_DIAGNOSTICS >= 1
+        er_diagnostic_log("embedded-react: backend refused, %s is NULL - fill_rect and copy_rect are required",
+                          backend->fill_rect ? "copy_rect" : "fill_rect");
+#endif
+        backend = NULL;
+    }
     g_backend = backend;
     /* Reset every worker's blit-layer context to a fresh state (draw_alpha's non-zero default
      * lives here rather than in an initializer so a re-set backend also re-arms it). */

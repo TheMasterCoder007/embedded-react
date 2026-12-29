@@ -73,6 +73,17 @@ static void noop_fill(uint32_t argb, int x, int y, int width, int height, void* 
     (void)ctx;
 }
 
+static void noop_copy(const void* source, int stride, int x, int y, int width, int height, void* ctx)
+{
+    (void)source;
+    (void)stride;
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+    (void)ctx;
+}
+
 static ERProps props_default(void)
 {
     ERProps props = {0};
@@ -777,6 +788,7 @@ int main(void)
 #else
     ERBackend backend = {0};
     backend.fill_rect = noop_fill;
+    backend.copy_rect = noop_copy;
     er_set_backend(&backend);
     er_perf_set_clock(fake_now_us);
 

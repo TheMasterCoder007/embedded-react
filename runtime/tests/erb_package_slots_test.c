@@ -90,6 +90,17 @@ static void null_fill(uint32_t argb, int x, int y, int width, int height, void* 
     (void)ctx;
 }
 
+static void null_copy(const void* source, int stride, int x, int y, int width, int height, void* ctx)
+{
+    (void)source;
+    (void)stride;
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+    (void)ctx;
+}
+
 /** @brief Clears a header as a board does: programming zeros over its first page, with no erase. */
 static void invalidate(unsigned slot, void* context)
 {
@@ -498,6 +509,7 @@ int main(void)
     ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = null_fill;
+    backend.copy_rect = null_copy;
     er_set_backend(&backend);
 
     test_header_format();
