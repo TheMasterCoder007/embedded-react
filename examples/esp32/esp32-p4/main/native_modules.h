@@ -31,9 +31,8 @@ extern const uint16_t native_module_count;
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * @brief Post what changed since the last frame: the Wi-Fi status and a finished scan's networks. Call it once per
- *        frame, before erb_tick().
+ * @brief Post every module's events that are due. Call it once per frame, before erb_tick().
  */
 void native_modules_frame();
 
-#endif //ESP32_P4_NATIVE_MODULES_H
+#endif // ESP32_P4_NATIVE_MODULES_H

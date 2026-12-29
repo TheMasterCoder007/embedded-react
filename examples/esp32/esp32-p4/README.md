@@ -22,7 +22,10 @@ main/
   display.c / display.h   the MIPI-DSI panel (EK79007) and its backlight
   touch.c / touch.h       the GT911 touch controller
   render_worker.c         the second core's render worker
-  native_modules.c        the `wifi` native module, over ../common/network.c
+  fault_screen.c          the error screen's hold
+  hot_reload.c            the USB receiver (built only with -DER_BOARD_HOTRELOAD=1)
+  native_modules.c        the native module table
+  native_wifi.c           the `wifi` module, over ../common/network.c
   Kconfig.projbuild       the NTP server
 components/               CMakeLists-only wrappers that compile the engine, the Flow B runtime and the esp32-dsi backend
 ```

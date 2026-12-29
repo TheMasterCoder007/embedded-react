@@ -13,7 +13,7 @@ from a fresh checkout to the app on the panel.
 
 | Board                                  | Flow   | Display                                       | Guide                                                        |
 | -------------------------------------- | ------ | --------------------------------------------- | ------------------------------------------------------------ |
-| Waveshare ESP32-S3-Touch-LCD-7         | A      | 7" 800×480 RGB, capacitive touch              | [ESP32-S3](./boards/esp32-s3.md)                             |
+| Waveshare ESP32-S3-Touch-LCD-7         | A or B | 7" 800×480 RGB, capacitive touch              | [ESP32-S3](./boards/esp32-s3.md)                             |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-7B  | B      | 7" 1024×600 MIPI-DSI, capacitive touch, Wi-Fi | [ESP32-P4](./boards/esp32-p4.md)                             |
 | ESP32-2432S028R "Cheap Yellow Display" | B      | 2.4" 240×320 SPI, resistive touch             | [ESP32 CYD](./boards/esp32-cyd.md)                           |
 | Waveshare RP2040-Touch-LCD-1.69        | B      | 1.69" 240×280 SPI, capacitive touch, IMU      | [RP2040](./boards/rp2040.md)                                 |

@@ -31,5 +31,5 @@ framebuffer missed instead of copying it), `ER_BACKEND_BUFFER_SCROLL` (default 1
 scrolled area instead of moving its pixels), `ER_BACKEND_FB_RGB565` (default 1, 0 on the ESP32-P4; 0 for an
 ARGB8888 canonical build), `ER_BACKEND_PIE` (default 1; an init-time self-test falls back to the scalar path
 on any mismatch), `ER_BACKEND_PPA` (default 0).
-Used by `examples/esp32/esp32-s3`. An unrotated RGB888 DSI panel draws faster through
+Used by `examples/esp32/esp32-s3a` and `examples/esp32/esp32-s3b`. An unrotated RGB888 DSI panel draws faster through
 [`backends/esp32-dsi`](../esp32-dsi), which `examples/esp32/esp32-p4` uses.

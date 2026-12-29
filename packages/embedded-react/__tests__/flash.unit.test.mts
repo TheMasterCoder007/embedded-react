@@ -1035,9 +1035,9 @@ describe('packing', () => {
         sequence: 3,
         outDir: outputDirectory,
       });
-      expect(packed.address).toBe(0x810000);
+      expect(packed.address).toBe(0x988000);
       expect(packed.file.endsWith('app.slot-b.bin')).toBe(true);
-      expect(readSlotSequence(readFileSync(packed.file), 0x500000)).toBe(3);
+      expect(readSlotSequence(readFileSync(packed.file), 0x678000)).toBe(3);
     }));
 
   it('writes an RP2040 slot image as a UF2, at the slot', () =>
@@ -1113,7 +1113,8 @@ describe('boards', () => {
 
   it.each([
     ['esp32-2432s028r', 'esp32/esp32-2432s028r/partitions.csv'],
-    ['esp32-s3', 'esp32/esp32-s3/partitions.csv'],
+    ['esp32-s3', 'esp32/esp32-s3a/partitions.csv'],
+    ['esp32-s3', 'esp32/esp32-s3b/partitions.csv'],
     ['esp32-p4', 'esp32/esp32-p4/partitions.csv'],
   ])('%s matches %s', (name, csvPath) => {
     const lines = readFileSync(resolve(examples, csvPath), 'utf8').split('\n');

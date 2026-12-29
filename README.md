@@ -79,7 +79,7 @@ here the work is fixes and features, tracked in [`ROADMAP.md`](ROADMAP.md).
 
 | Board                                                     | Flow    | Status                                      | Guide                                                             |
 | --------------------------------------------------------- | ------- | ------------------------------------------- | ----------------------------------------------------------------- |
-| Waveshare ESP32-S3-Touch-LCD-7 (800×480 RGB)              | A       | Verified on hardware                        | [ESP32-S3](https://embedded-react.dev/guides/boards/esp32-s3)     |
+| Waveshare ESP32-S3-Touch-LCD-7 (800×480 RGB)              | A or B  | Verified on hardware                        | [ESP32-S3](https://embedded-react.dev/guides/boards/esp32-s3)     |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (1024×600 MIPI-DSI) | B       | Verified on hardware                        | [ESP32-P4](https://embedded-react.dev/guides/boards/esp32-p4)     |
 | ESP32-2432S028R "Cheap Yellow Display" (no PSRAM, SPI)    | B       | Verified on hardware                        | [ESP32 CYD](https://embedded-react.dev/guides/boards/esp32-cyd)   |
 | Waveshare RP2040-Touch-LCD-1.69 (240×280 SPI)             | B       | Verified on hardware                        | [RP2040](https://embedded-react.dev/guides/boards/rp2040)         |

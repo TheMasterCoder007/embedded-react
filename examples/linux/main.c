@@ -17,7 +17,7 @@
 /*
  * embedded-react-desktop — the desktop demo.
  *
- * A board-like example (peer to examples/esp32/esp32-s3): it runs an uploaded config the same way the
+ * A board-like example (peer to examples/esp32/esp32-s3a): it runs an uploaded config the same way the
  * MCU does — the firmware (this exe) ships no app and no baked assets, and at boot loads a config
  * container (app.erpkg) from the "config slot" next to the executable. No config / a corrupt one shows
  * an on-screen panel and the window stays up (no built-in fallback), just like firmware. It is a

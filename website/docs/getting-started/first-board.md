@@ -47,7 +47,7 @@ The firmware and your app are **two independent artifacts**. Flash the firmware 
 changing the UI means replacing one file.
 
 **1. Build and flash the firmware.** From a copy of
-[`examples/esp32/esp32-s3`](https://github.com/TheMasterCoder007/embedded-react/tree/master/examples/esp32/esp32-s3),
+[`examples/esp32/esp32-s3a`](https://github.com/TheMasterCoder007/embedded-react/tree/master/examples/esp32/esp32-s3a),
 with ESP-IDF exported in your shell:
 
 ```bash

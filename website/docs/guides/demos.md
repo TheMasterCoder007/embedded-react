@@ -49,7 +49,7 @@ from a 1280×800 tablet down to the 240×320 panel on a no-PSRAM ESP32:
 - `components/weather.jsx` is static, so it never re-renders during a drag.
 - `components/clock.jsx` and `components/network.jsx` (Flow A only) are the clock and the WI-FI and
   TIME ZONE pages. The latter drive the `__erWifi` and `__erClock` objects the
-  [ESP32-S3 WiFi build](./boards/esp32-s3.md#wifi) installs, and appear only where those exist.
+  [ESP32-S3 Flow A example](./boards/esp32-s3.md#wifi) installs, and appear only where those exist.
 - `components/clock-flow-b.jsx` and `components/settings-flow-b.jsx` are Flow B's header clock and settings sheet.
   They call the optional `wifi` [native module](./native-modules.md) of `example-device`, which the
   [ESP32-P4 example](./boards/esp32-p4.md#native-modules) registers, and appear only where `Wifi.available`.

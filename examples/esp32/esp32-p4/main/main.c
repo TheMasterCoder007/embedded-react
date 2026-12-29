@@ -19,6 +19,8 @@
 #include "network.h"
 #include "native_modules.h"
 #include "render_worker.h"
+#include "fault_screen.h"
+#include "hot_reload.h"
 #include "frame_log.h"
 
 #include "esp_log.h"
@@ -33,12 +35,6 @@
 #include "erb_runtime.h"
 #include "esp32_dsi_backend.h"
 #include "er_host.h"
-#include "er_error_screen.h"
-
-#if ER_BOARD_HOTRELOAD
-#include "driver/usb_serial_jtag.h"
-#include "erb_package_reload.h"
-#endif
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Constants
@@ -58,15 +54,6 @@
 #endif
 #define ERROR_MESSAGE_BYTES 160
 
-// hot reload over the USB port
-#define RELOAD_CHUNK_BYTES 4096U
-#define RELOAD_USB_RX_BYTES 8192U
-#define RELOAD_USB_TX_BYTES 4096U
-#define RELOAD_READ_BYTES 512
-
-// errors
-#define ERROR_HOLD_MS 10000U
-
 // time zone
 #define TIME_ZONE_CHECK_MS 1000U
 #define SECONDS_PER_MINUTE 60
@@ -80,12 +67,6 @@ static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 #if ER_BOARD_FONT_COUNT > 0
 static ERBitmapFont s_fonts[ER_BOARD_FONT_COUNT];
 static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
-#endif
-
-// hot reload receiver
-#if ER_BOARD_HOTRELOAD
-static ErbPackageReload s_reload;
-static uint32_t s_reload_buffer[ERB_PACKAGE_RELOAD_BUFFER_BYTES(RELOAD_CHUNK_BYTES) / sizeof(uint32_t)];
 #endif
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -102,89 +83,6 @@ static void host_log(const char* line, void* context)
 {
     (void)context;
     ESP_LOGI(LOG_TAG, "%s", line);
-}
-
-#if ER_BOARD_HOTRELOAD
-/**
- * @brief Readies the receiver and the USB port it reads, after the package has booted.
- *
- * @param slots - The board's package slots.
- * @param config - What a reloaded package loads with.
- * @param boot - What the boot found.
- */
-static void reload_start(const ErbPackageSlots* slots, const ErbConfig* config, const ErbPackageSlotBoot* boot)
-{
-    erb_package_reload_init(
-        &s_reload,
-        slots,
-        config,
-        boot,
-        s_reload_buffer,
-        RELOAD_CHUNK_BYTES,
-        host_log,
-        nullptr);
-
-    usb_serial_jtag_driver_config_t usb_config = {
-        .rx_buffer_size = RELOAD_USB_RX_BYTES,
-        .tx_buffer_size = RELOAD_USB_TX_BYTES,
-    };
-
-    // the console may have installed the driver already, which is just as good
-    const esp_err_t error = usb_serial_jtag_driver_install(&usb_config);
-    if (error != ESP_OK && error != ESP_ERR_INVALID_STATE)
-    {
-        ESP_LOGE(LOG_TAG, "hot reload disabled: %s", esp_err_to_name(error));
-    }
-}
-
-/**
- * @brief Hands the receiver everything the USB port has. It writes flash and may replace the app, so call it
- *        between frames.
- */
-static void reload_poll()
-{
-    uint8_t bytes[RELOAD_READ_BYTES];
-    while (true)
-    {
-        const int count = usb_serial_jtag_read_bytes(bytes, sizeof(bytes), 0);
-        if (count <= 0)
-        {
-            break;
-        }
-        erb_package_reload_feed(&s_reload, bytes, (size_t)count);
-    }
-}
-#endif
-
-/**
- * @brief Shows the error screen over the running app until the panel is touched or the hold time ends,
- *        then hides it.
- *
- * @param touch - The touch handle, or nullptr when touch failed to start.
- */
-static void hold_error_screen(esp_lcd_touch_handle_t touch)
-{
-    // draw the error screen and turn the backlight on, since the frame loop hasn't run yet
-    er_commit();
-    er_esp32_dsi_present();
-    display_set_backlight(100);
-
-    for (uint32_t waited_ms = 0; waited_ms < ERROR_HOLD_MS; waited_ms += FRAME_MS)
-    {
-        int touch_x = 0;
-        int touch_y = 0;
-        bool pressed = false;
-        if (touch != nullptr && touch_read(touch, &touch_x, &touch_y, &pressed) && pressed)
-        {
-            break;
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(FRAME_MS));
-        er_commit();
-        er_esp32_dsi_present();
-    }
-
-    er_error_screen_hide();
 }
 
 /**
@@ -240,7 +138,7 @@ static void load_package(esp_lcd_touch_handle_t touch)
 
         if (boot.error.status != ERB_OK)
         {
-            hold_error_screen(touch);
+            fault_screen_hold(touch);
         }
     }
     else
@@ -248,10 +146,8 @@ static void load_package(esp_lcd_touch_handle_t touch)
         ESP_LOGW(LOG_TAG, "no package running");
     }
 
-#if ER_BOARD_HOTRELOAD
     // start it even without slots, since the frame loop polls it; it refuses a package it has nowhere to write
-    reload_start(&slots, &config, &boot);
-#endif
+    hot_reload_start(&slots, &config, &boot);
 }
 
 /**
@@ -345,17 +241,13 @@ void app_main()
             {
                 er_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                 touch_down = false;
-#if ER_BOARD_HOTRELOAD
                 // a tap clears a rejected package's error screen
-                erb_package_reload_tap(&s_reload);
-#endif
+                hot_reload_tap();
             }
         }
 
-#if ER_BOARD_HOTRELOAD
         // receive a hot reload
-        reload_poll();
-#endif
+        hot_reload_poll();
 
         // once the time is synced, hand the app the wall clock
         int64_t epoch_ms = 0;

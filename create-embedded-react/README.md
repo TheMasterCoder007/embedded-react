@@ -31,7 +31,7 @@ npm create embedded-react@latest -- --list
 ## Debug on a board from VS Code
 
 ```bash
-npm create embedded-react@latest my-app -- --board esp32-s3 --firmware ../firmware/build-flow-b-debug/embedded-react-esp32.elf
+npm create embedded-react@latest my-app -- --board esp32-s3 --firmware ../firmware/build-debug/embedded-react-esp32.elf
 ```
 
 `--board` adds a `.vscode` folder: F5 builds the app, flashes it when it changed, and attaches through the

@@ -49,7 +49,7 @@ as a device that rotates live does: the app lays out at its new size and keeps i
 
 ## On the device
 
-The ESP32-S3 example accepts a fresh app over the board's native USB port while the old one keeps
+The ESP32-S3 Flow A example accepts a fresh app over the board's native USB port while the old one keeps
 running, then swaps to the new one with no reboot and no blank "reloading" moment. It is opt-in:
 
 ```bash
@@ -86,7 +86,7 @@ loaded.
 A save that changes the assets sends the whole app instead, and so does the first save to a board with no app, or
 one whose bytecode outgrows `ER_BOARD_HOTRELOAD_MAX_BYTES` (512 KB by default). It goes into the slot that isn't running,
 a chunk at a time, with the panel dark while flash is written, then starts from there with a full reset. State
-written with `usePersistentState` survives that too. The S3's slots hold 5 MB each, so the assets can be far larger
+written with `usePersistentState` survives that too. The S3's slots hold about 6.5 MB each, so the assets can be far larger
 than the RAM buffer.
 
 A corrupt upload is rejected and never disturbs the running app. A whole app that passes its checks and then throws
@@ -99,15 +99,15 @@ Release firmware should be built without `ER_BOARD_HOTRELOAD`; ship by building 
 
 ## On the device with Flow B
 
-The ESP32-S3's Flow B build, the ESP32-P4, the CYD and the RP2040 take a new package over their serial port on every save, with no
+The ESP32-S3's Flow B example, the ESP32-P4, the CYD and the RP2040 take a new package over their serial port on every save, with no
 reflash and no reboot. It is opt-in in the same way, so build the firmware with `ER_BOARD_HOTRELOAD`:
 
-| Board  | Build with                                     | Port                   |
-| ------ | ---------------------------------------------- | ---------------------- |
-| S3     | `idf.py -DER_BOARD_HOTRELOAD=1` (Flow B build) | Native USB             |
-| P4     | `idf.py -DER_BOARD_HOTRELOAD=1`                | USB-C, USB-Serial-JTAG |
-| CYD    | `idf.py -DER_BOARD_HOTRELOAD=1`                | USB-C, the UART port   |
-| RP2040 | `cmake -DER_BOARD_HOTRELOAD=1`                 | USB-C, the USB serial  |
+| Board  | Build with                                      | Port                   |
+| ------ | ----------------------------------------------- | ---------------------- |
+| S3     | `idf.py -DER_BOARD_HOTRELOAD=1`, in `esp32-s3b` | Native USB             |
+| P4     | `idf.py -DER_BOARD_HOTRELOAD=1`                 | USB-C, USB-Serial-JTAG |
+| CYD    | `idf.py -DER_BOARD_HOTRELOAD=1`                 | USB-C, the UART port   |
+| RP2040 | `cmake -DER_BOARD_HOTRELOAD=1`                  | USB-C, the USB serial  |
 
 Then, from your project:
 

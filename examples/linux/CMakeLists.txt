@@ -65,7 +65,7 @@ add_subdirectory(
 # The desktop demo — Flow A, uploaded-config model. main.c + host.c are the "firmware": they ship NO
 # app and NO baked assets, and at boot load a config container (app.erpkg) from the slot next to the
 # exe. This is the end-to-end "JSX on embedded" preview with only the backend swapped to SDL, and it
-# mirrors how the MCU loads a separately-uploaded config (peer to examples/esp32/esp32-s3).
+# mirrors how the MCU loads a separately-uploaded config (peer to examples/esp32/esp32-s3a).
 # ---------------------------------------------------------------------------
 add_executable(embedded-react-desktop main.c host.c desktop_natives.c storage_ram.c)
 # The device package's generated headers.
