@@ -46,13 +46,9 @@ import {QUICKJS_TAG} from './assets/emit-container.mts';
 import {runDeviceDevServer} from './hotreload/dev-device.mts';
 import {GREEN, RED, tinted} from './tint.mts';
 import {detectDevicePorts, preferCalloutPath} from './hotreload/uploader.mts';
-import {
-  boardByName,
-  flashSlot,
-  flashStamp,
-  flashStampPath,
-  packSlot,
-} from './flash.mts';
+import {resolveBoard} from './boards.mts';
+import type {BoardOptions} from './boards.mts';
+import {flashSlot, flashStamp, flashStampPath, packSlot} from './flash.mts';
 import {
   ELF_MACHINE_ARM,
   ELF_MACHINE_RISCV,
@@ -125,9 +121,24 @@ Usage:
                                                  keeps the last good package until then.
                                                  --changed  → write nothing when the last flash from
                                                            here wrote this package to this board
+                                                 --board takes a built-in board, or one the project
+                                                           declares in boards.config.js
+                                                 --chip <chip>  → a board with no name, in place of
+                                                           --board: rp2040, or an ESP chip as esptool
+                                                           names it. An ESP32's slots are read from
+                                                           the board; an RP2040 needs the slot options
+                                                           below.
   embedded-react pack [package] --board <name> [--slot a|b] [--sequence <n>] [--out <dir>]
                                                Write a slot's image to a file, for a factory line or a
                                                  drag-and-drop UF2, without a board attached.
+                                                 With --chip in place of --board, say where the
+                                                 slots are:
+                                                 --partitions <csv>  → the firmware's partitions.csv,
+                                                           for its erb_a and erb_b
+                                                 --slot-a <address> --slot-b <address>
+                                                   --slot-bytes <size>  → or each slot's address and
+                                                           the size of one
+                                                 --flow-a  → the board's firmware runs Flow A
   embedded-react sign [package] --payload <file>
   embedded-react sign [package] --signature <file> [--out <file>]
                                                Sign a package for a firmware that checks signatures
@@ -921,16 +932,39 @@ function bareArgs(args: string[], flagsWithValues: string[]): string[] {
   );
 }
 
+/** The options of `flash` and `pack` that name or describe the board, each with a value. */
+const BOARD_FLAGS = [
+  '--board',
+  '--chip',
+  '--partitions',
+  '--slot-a',
+  '--slot-b',
+  '--slot-bytes',
+];
+
+/** What a `flash` or `pack` was given to find its board. */
+const boardOptions = (args: string[]): BoardOptions => ({
+  board: optValue(args, '--board')?.value,
+  chip: optValue(args, '--chip')?.value,
+  partitions: optValue(args, '--partitions')?.value,
+  slotA: optValue(args, '--slot-a')?.value,
+  slotB: optValue(args, '--slot-b')?.value,
+  slotBytes: optValue(args, '--slot-bytes')?.value,
+  flowA: args.includes('--flow-a'),
+});
+
 /** `embedded-react pack [package] --board <name> [--slot a|b] [--sequence n] [--out dir]` */
-function pack(args: string[]): void {
+async function pack(args: string[]): Promise<void> {
   const cwd = process.cwd();
-  const boardName = optValue(args, '--board')?.value;
   const outDir = resolve(cwd, optValue(args, '--out')?.value ?? 'dist');
   const sequence = Number(optValue(args, '--sequence')?.value ?? 1);
   try {
-    const board = boardByName(boardName);
+    const {board, name: boardName} = await resolveBoard(
+      boardOptions(args),
+      cwd,
+    );
     const [explicit] = bareArgs(args, [
-      '--board',
+      ...BOARD_FLAGS,
       '--slot',
       '--sequence',
       '--out',
@@ -954,19 +988,21 @@ function pack(args: string[]): void {
 }
 
 /** `embedded-react flash [package] --board <name> [--port p] [--changed]` */
-function flash(args: string[]): void {
+async function flash(args: string[]): Promise<void> {
   const cwd = process.cwd();
-  const boardName = optValue(args, '--board')?.value;
   try {
-    const board = boardByName(boardName);
-    const [explicit] = bareArgs(args, ['--board', '--port']);
+    const {board, name: boardName} = await resolveBoard(
+      boardOptions(args),
+      cwd,
+    );
+    const [explicit] = bareArgs(args, [...BOARD_FLAGS, '--port']);
     const packageBytes = readPackageOrExit(cwd, explicit);
     // What the last flash from here wrote, kept beside the package.
     const stampPath = flashStampPath(
       resolve(cwd, explicit ?? 'dist/app.erpkg'),
     );
     const port = optValue(args, '--port')?.value;
-    const stamp = flashStamp(boardName!, packageBytes, port);
+    const stamp = flashStamp(boardName, packageBytes, port);
     if (
       args.includes('--changed') &&
       existsSync(stampPath) &&
@@ -1343,9 +1379,9 @@ if (command === 'dev') {
 } else if (command === 'build') {
   await build(commandArgs);
 } else if (command === 'pack') {
-  pack(commandArgs);
+  await pack(commandArgs);
 } else if (command === 'flash') {
-  flash(commandArgs);
+  await flash(commandArgs);
 } else if (command === 'sign') {
   await sign(commandArgs);
 } else if (command === 'where') {

@@ -119,7 +119,8 @@ export type Board = (
   | {
       tool: 'esptool';
       chip: string;
-      slots: Slot[];
+      /** Where its slots are, for `pack`. `flash` reads them from the board's partition table. */
+      slots?: Slot[];
       /** How esptool resets the board after a command, when its default reset won't do. */
       resetAfter?: string;
     }
@@ -207,12 +208,19 @@ export const BOARDS: Record<string, Board> = {
 
 const hex = (value: number) => `0x${value.toString(16)}`;
 
-/** The board for a --board value; throws naming the ones there are. */
-export function boardByName(name: string | undefined): Board {
-  const board = name ? BOARDS[name] : undefined;
+/**
+ * The board for a --board value; throws naming the ones there are.
+ *
+ * @param boards  The boards to look in: the built-in ones, with a project's own when it has some.
+ */
+export function boardByName(
+  name: string | undefined,
+  boards: Record<string, Board> = BOARDS,
+): Board {
+  const board = name ? boards[name] : undefined;
   if (!board) {
     throw new Error(
-      `${name ? `Unknown board "${name}"` : 'No board given'}: pass --board with one of ${Object.keys(BOARDS).join(', ')}.`,
+      `${name ? `Unknown board "${name}"` : 'No board given'}: pass --board with one of ${Object.keys(boards).join(', ')}, or describe yours with --chip.`,
     );
   }
   return board;
@@ -597,7 +605,7 @@ const espAccess = ({
       const slots = slotsFromPartitionTable(readFileSync(file));
       if (!slots) {
         throw new Error(
-          "The board's partition table has no erb_a and erb_b partitions. Flash this example's Flow B firmware first.",
+          "The board's partition table has no erb_a and erb_b partitions. Flash a firmware that has them first.",
         );
       }
       return slots;
@@ -658,7 +666,7 @@ const picoAccess = ({
         ['save', '-r', hex(address), hex(address + bytes), file, '-t', 'bin'],
         options,
       ),
-    slots: () => board.slots,
+    slots: () => board.slots!,
     write: (address, file) =>
       runTool(names, ['load', file, '-t', 'bin', '-o', hex(address)], {
         ...options,
@@ -696,6 +704,11 @@ export function packSlot({
     );
   }
   checkPackage(packageBytes, board);
+  if (!board.slots) {
+    throw new Error(
+      `pack has no board to read ${boardName}'s slots from. Give them with --partitions <partitions.csv>, or --slot-a, --slot-b and --slot-bytes, or in boards.config.js.`,
+    );
+  }
   const {address, bytes} = board.slots[slot];
   const image = slotImage(packageBytes, sequence);
   if (image.length > bytes) {

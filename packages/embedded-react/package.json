@@ -51,6 +51,7 @@
     "tint.mts",
     "pack-container.mts",
     "flash.mts",
+    "boards.mts",
     "fault-decode.mts",
     "debug-adapter.mts",
     "debug-guard.mts",

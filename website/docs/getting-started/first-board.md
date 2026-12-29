@@ -140,3 +140,4 @@ matter of pin and panel configuration.
 - [Engine and backends](../concepts/engine-and-backends.md): how the pieces fit.
 - [Writing a backend](../internals/writing-a-backend.md): when none of the existing ones fit.
 - [Memory](../guides/memory.md): sizing the engine's buffers for a small chip.
+- [Your own board](../guides/boards/your-own-board.md): flashing your app to a board that has no example.
