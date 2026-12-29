@@ -16,4 +16,6 @@ add_test(NAME scene_child_order COMMAND test_child_order)
 
 add_executable(test_limits test_limits.c)
 target_link_libraries(test_limits PRIVATE embedded-react)
+# test_limits needs engine/core for renderer_internal.h (er_backend).
+target_include_directories(test_limits PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
 add_test(NAME scene_limits COMMAND test_limits)

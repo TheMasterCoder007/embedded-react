@@ -99,6 +99,9 @@ void my_backend_init(void) {
 - `wait` blocks until the hardware has finished with the previous frame, for DMA-driven panels.
 - `frame_ready` says a frame is complete and can be presented.
 
+`fill_rect` and `copy_rect` are required: `er_set_backend()` refuses a backend without them and logs
+which one is missing. The other three may be NULL.
+
 Three optional extensions cover hardware that the basic contract would waste:
 
 - **Banded rendering.** A backend with no RAM for a full framebuffer sets `band_height` and

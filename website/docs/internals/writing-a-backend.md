@@ -23,13 +23,13 @@ static const ERBackend backend = {fill, copy, blend, wait_fn, on_frame, &my_stat
 er_set_backend(&backend);
 ```
 
-- **`fill_rect`** paints a solid rectangle. The colour is straight-alpha `0xAARRGGBB`, and an alpha
+- **`fill_rect`** (required) paints a solid rectangle. The colour is straight-alpha `0xAARRGGBB`, and an alpha
   below 255 means blend, not replace (anti-aliased rounded corners arrive this way). 1-bit glyphs
   arrive as runs of fills.
-- **`copy_rect`** composites a premultiplied ARGB8888 buffer source-over: a pixel with alpha 255
+- **`copy_rect`** (required) composites a premultiplied ARGB8888 buffer source-over: a pixel with alpha 255
   replaces, a lower alpha blends, 0 leaves the destination alone. `stride` is the source row stride
-  in bytes. Images and anti-aliased glyph rows arrive here, so a backend that copies the bytes
-  verbatim draws text in black boxes.
+  in bytes. Images, anti-aliased glyphs and rounded corners arrive here, so a backend that copies
+  the bytes verbatim draws text in black boxes.
 - **`blend_rect`** composites a premultiplied ARGB8888 buffer at a global `alpha`: scale every source
   channel, alpha included, by `alpha / 255`, then source-over, `out = src + dst * (1 - srcA / 255)`.
   Vector and arc anti-aliasing, gradients, shadows, transformed content and translucent groups
@@ -37,6 +37,10 @@ er_set_backend(&backend);
 - **`wait`** blocks until the hardware has finished consuming the previous frame's pixels, for
   DMA-driven panels. NULL for a synchronous backend.
 - **`frame_ready`** says a frame is complete. NULL if you present from your own loop.
+
+`er_set_backend()` refuses a backend that leaves `fill_rect` or `copy_rect` NULL. It logs which one
+is missing through the function `er_set_log()` set, and the engine draws nothing until a complete
+backend is set.
 
 Coordinates are in framebuffer pixels, already clipped to the screen. The backend converts to the
 panel's format (RGB565, RGB888, BGR) inside the callbacks; the engine never knows.

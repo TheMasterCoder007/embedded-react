@@ -240,7 +240,8 @@ for (;;) {
 `er_host.h` declares `ERBackend`: `fill_rect`, `copy_rect`, `blend_rect`,
 `wait`, `frame_ready` and a `context` pointer, plus the optional banded rendering (`band_height` or
 `band_pixels`, `band_begin`, `band_flush`), format-aware copy (`copy_rect_format`), page-flip copy
-(`buffer_sync`) and scroll move (`buffer_scroll`) extensions.
+(`buffer_sync`) and scroll move (`buffer_scroll`) extensions. `fill_rect` and `copy_rect` are required:
+`er_set_backend()` refuses a backend without them and logs which one is missing.
 [Engine and backends](../concepts/engine-and-backends.md) explains the contract and
 [Writing a backend](../internals/writing-a-backend.md) the conventions.
 
