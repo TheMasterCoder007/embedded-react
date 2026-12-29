@@ -154,6 +154,29 @@ static int16_t clamp_size(int16_t value, const int16_t minimum, const int16_t ma
 }
 
 /**
+ * @brief The room a node keeps between its box and its flow children: its border plus its padding.
+ *
+ * @param[in] node  Node to resolve.
+ *
+ * @return The four edges, each >= 0.
+ */
+static ERPadding content_insets(const ERNode* node)
+{
+    const ERPadding border = er_node_border_insets(node);
+    const ERPadding padding = er_layout_padding(&node->layout);
+    const int32_t edges[] = {(int32_t)border.left + padding.left,
+                             (int32_t)border.top + padding.top,
+                             (int32_t)border.right + padding.right,
+                             (int32_t)border.bottom + padding.bottom};
+    ERPadding insets;
+    insets.left = (int16_t)(edges[0] > INT16_MAX ? INT16_MAX : edges[0]);
+    insets.top = (int16_t)(edges[1] > INT16_MAX ? INT16_MAX : edges[1]);
+    insets.right = (int16_t)(edges[2] > INT16_MAX ? INT16_MAX : edges[2]);
+    insets.bottom = (int16_t)(edges[3] > INT16_MAX ? INT16_MAX : edges[3]);
+    return insets;
+}
+
+/**
  * @brief Clamps a fractional size to [minimum, maximum], treating ER_LAYOUT_AUTO bounds as unconstrained.
  *
  * The float twin of clamp_size(), for the one place a size is still fractional: an absolute's size can
@@ -1179,7 +1202,7 @@ static void measure_content(const uint16_t tag, const int16_t available_width, i
     }
 
     /* Container / leaf View: derive content size from in-flow children (only when an axis is auto). */
-    const ERPadding padding = er_layout_padding(spec);
+    const ERPadding padding = content_insets(node);
     int16_t content_width = 0, content_height = 0;
     if (node->first_child_tag != ER_INVALID_TAG
         && (explicit_width == ER_LAYOUT_AUTO || explicit_height == ER_LAYOUT_AUTO))
@@ -1344,8 +1367,8 @@ compute_layout(const uint16_t tag, const int16_t width, const int16_t height, co
 
     const ERLayoutSpec* spec = &node->layout;
 
-    /* Padding (per-edge wins over shorthand). */
-    const ERPadding padding = er_layout_padding(spec);
+    /* Flow children sit inside the border and the padding. */
+    const ERPadding padding = content_insets(node);
     const int16_t padding_left = padding.left;
     const int16_t padding_right = padding.right;
     const int16_t padding_top = padding.top;
@@ -1862,6 +1885,12 @@ compute_layout(const uint16_t tag, const int16_t width, const int16_t height, co
     /*--------------------------------------------------------------------------
      * Pass 7 — absolutely positioned children.
      *------------------------------------------------------------------------*/
+    const ERPadding border = er_node_border_insets(node);
+    const int16_t block_x = (int16_t)(x + border.left);
+    const int16_t block_y = (int16_t)(y + border.top);
+    const int16_t block_width = (int16_t)(width > border.left + border.right ? width - border.left - border.right : 0);
+    const int16_t block_height =
+        (int16_t)(height > border.top + border.bottom ? height - border.top - border.bottom : 0);
     for (uint16_t child_tag = node->first_child_tag; child_tag != ER_INVALID_TAG;)
     {
         ERNode* child = er_get_node(child_tag);
@@ -1875,12 +1904,11 @@ compute_layout(const uint16_t tag, const int16_t width, const int16_t height, co
             const int16_t margin_top = edge_or(child_spec->margin_top, child_spec->margin);
             const int16_t margin_bottom = edge_or(child_spec->margin_bottom, child_spec->margin);
 
-            /* The containing block is the parent's PADDING box -- this node's own border box, since
-             * layout reserves no border width -- NOT the content box the flow children
-             * are placed in. That is what CSS and React Native resolve against: `left: 0` sits at the
-             * padding edge and ignores the parent's padding, and a percentage is a fraction of the
-             * whole box. Padding returns only for an axis with no inset at all, whose
-             * static position is the flow position the child would have had.
+            /* The containing block is the parent's PADDING box -- this node's box inside its border --
+             * NOT the content box the flow children are placed in. That is what CSS and React Native
+             * resolve against: `left: 0` sits at the padding edge and ignores the parent's padding, and
+             * a percentage is a fraction of that box. Padding returns only for an axis with no inset at
+             * all, whose static position is the flow position the child would have had.
              *
              * Size each axis from whatever the style actually pins it to: an explicit length, a
              * percentage of the containing block, or a pair of opposing insets. An axis none of those
@@ -1889,28 +1917,29 @@ compute_layout(const uint16_t tag, const int16_t width, const int16_t height, co
              * Insets and sizes stay FRACTIONAL through all of this. A percentage rarely lands on a whole
              * pixel, and rounding one before it is combined with the rest would round twice. */
             float inset_left = 0.0f, inset_right = 0.0f, inset_top = 0.0f, inset_bottom = 0.0f;
-            const bool has_left = inset_px(child_spec->left, child_spec->left_percent, width, &inset_left);
-            const bool has_right = inset_px(child_spec->right, child_spec->right_percent, width, &inset_right);
-            const bool has_top = inset_px(child_spec->top, child_spec->top_percent, height, &inset_top);
-            const bool has_bottom = inset_px(child_spec->bottom, child_spec->bottom_percent, height, &inset_bottom);
+            const bool has_left = inset_px(child_spec->left, child_spec->left_percent, block_width, &inset_left);
+            const bool has_right = inset_px(child_spec->right, child_spec->right_percent, block_width, &inset_right);
+            const bool has_top = inset_px(child_spec->top, child_spec->top_percent, block_height, &inset_top);
+            const bool has_bottom =
+                inset_px(child_spec->bottom, child_spec->bottom_percent, block_height, &inset_bottom);
 
             float child_width = 0.0f, child_height = 0.0f;
             bool have_width = true, have_height = true;
             if (child_spec->width != ER_LAYOUT_AUTO)
                 child_width = (float)child_spec->width;
             else if (child_spec->width_percent > 0.0f)
-                child_width = (float)width * child_spec->width_percent / PERCENT_SCALE;
+                child_width = (float)block_width * child_spec->width_percent / PERCENT_SCALE;
             else if (has_left && has_right)
-                child_width = (float)(width - margin_left - margin_right) - inset_left - inset_right;
+                child_width = (float)(block_width - margin_left - margin_right) - inset_left - inset_right;
             else
                 have_width = false;
 
             if (child_spec->height != ER_LAYOUT_AUTO)
                 child_height = (float)child_spec->height;
             else if (child_spec->height_percent > 0.0f)
-                child_height = (float)height * child_spec->height_percent / PERCENT_SCALE;
+                child_height = (float)block_height * child_spec->height_percent / PERCENT_SCALE;
             else if (has_top && has_bottom)
-                child_height = (float)(height - margin_top - margin_bottom) - inset_top - inset_bottom;
+                child_height = (float)(block_height - margin_top - margin_bottom) - inset_top - inset_bottom;
             else
                 have_height = false;
 
@@ -1992,16 +2021,16 @@ compute_layout(const uint16_t tag, const int16_t width, const int16_t height, co
             /* Insets measure from the padding box; an axis pinned by neither takes the static position. */
             float edge_x, edge_y;
             if (has_left)
-                edge_x = (float)(x + margin_left) + inset_left;
+                edge_x = (float)(block_x + margin_left) + inset_left;
             else if (has_right)
-                edge_x = (float)(x + width - margin_right) - inset_right - child_width;
+                edge_x = (float)(block_x + block_width - margin_right) - inset_right - child_width;
             else
                 edge_x = (float)(is_row ? main_static : cross_static);
 
             if (has_top)
-                edge_y = (float)(y + margin_top) + inset_top;
+                edge_y = (float)(block_y + margin_top) + inset_top;
             else if (has_bottom)
-                edge_y = (float)(y + height - margin_bottom) - inset_bottom - child_height;
+                edge_y = (float)(block_y + block_height - margin_bottom) - inset_bottom - child_height;
             else
                 edge_y = (float)(is_row ? cross_static : main_static);
 
