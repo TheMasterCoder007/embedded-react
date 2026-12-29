@@ -3119,6 +3119,14 @@ static bool child_clip_radii(const ERNode* node, int box_width, int box_height, 
     return radii->top_left > 0 || radii->top_right > 0 || radii->bottom_right > 0 || radii->bottom_left > 0;
 }
 
+#if ERUI_BORDER_AA
+/** @brief Whether an edge pixel's coverage still paints once the rounded clip rounds it to 8 bits. */
+static bool fringe_coverage_paints(float coverage)
+{
+    return coverage * ER_CHANNEL_MAX_FLOAT + 0.5f >= 1.0f;
+}
+#endif
+
 /* Documented in er_node_internal.h. */
 bool er_node_child_clip_contains(
     const ERNode* node, int box_x, int box_y, int box_width, int box_height, int point_x, int point_y)
@@ -3145,11 +3153,13 @@ bool er_node_child_clip_contains(
     {
         const int step = span.x0 - 1 - column;
         return step < er_rrect_fringe_max(span.left_radius)
-               && er_rrect_fringe_cov(span.left_radius, span.left_half_width, span.left_row_distance, step) > 0.0f;
+               && fringe_coverage_paints(
+                   er_rrect_fringe_cov(span.left_radius, span.left_half_width, span.left_row_distance, step));
     }
     const int step = column - span.x1;
     return step < er_rrect_fringe_max(span.right_radius)
-           && er_rrect_fringe_cov(span.right_radius, span.right_half_width, span.right_row_distance, step) > 0.0f;
+           && fringe_coverage_paints(
+               er_rrect_fringe_cov(span.right_radius, span.right_half_width, span.right_row_distance, step));
 #else
     return false;
 #endif
