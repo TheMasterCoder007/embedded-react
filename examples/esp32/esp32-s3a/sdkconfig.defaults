@@ -58,9 +58,9 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 # CONFIG_LCD_RGB_RESTART_IN_VSYNC is not set
 
 # --- Wi-Fi ---
-# Wi-Fi takes about 36 KB of internal RAM, which this board has little of: the panel's DMA buffers and the
-# engine's hot pools hold it. Wi-Fi and lwIP allocate from PSRAM first, and the driver's speed-ups stay out of
-# IRAM, which shares the internal RAM. A scan and an NTP sync need no throughput.
+# Wi-Fi takes about 36 KB of internal RAM. This board has little to spare, since the panel's DMA buffers and the
+# engine's hot pools take most of it. So Wi-Fi and lwIP allocate from PSRAM first, and the driver's speed-ups stay
+# out of IRAM, which shares the internal RAM. A scan and an NTP sync need no throughput.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
