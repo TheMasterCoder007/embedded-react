@@ -222,6 +222,47 @@ const ERBackend* er_backend(void);
 void er_push_clip_rect(int x, int y, int width, int height);
 
 /**
+ * @brief Pushes a clip rectangle with rounded corners, intersected with any currently active clip.
+ *
+ * As er_push_clip_rect(), and blits are also cut at each corner arc, with the anti-aliased edge a rounded
+ * fill of the same box and radii has.  Balance with er_pop_clip_rect().  A capture begun with
+ * er_push_clip_reset() leaves the corners out along with the rect, until it is popped.
+ *
+ * @param[in] x                    Left edge of the clip rectangle.
+ * @param[in] y                    Top edge of the clip rectangle.
+ * @param[in] width                Width of the clip rectangle in pixels.
+ * @param[in] height               Height of the clip rectangle in pixels.
+ * @param[in] radius_top_left      Top-left corner radius; clamped as er_rrect_clamp_radii() does.
+ * @param[in] radius_top_right     Top-right corner radius.
+ * @param[in] radius_bottom_right  Bottom-right corner radius.
+ * @param[in] radius_bottom_left   Bottom-left corner radius.
+ */
+void er_push_clip_rounded(int x,
+                          int y,
+                          int width,
+                          int height,
+                          int radius_top_left,
+                          int radius_top_right,
+                          int radius_bottom_right,
+                          int radius_bottom_left);
+
+/**
+ * @brief Narrows a rect to its rows that no rounded corner of the clips in effect cuts.
+ *
+ * On the rows left the clip is a plain rect, so a pixel is either drawn or not.  On the rows taken away a
+ * corner blends its edge pixels, and what is painted under them shows through: nothing there hides
+ * another paint whole.
+ *
+ * @param[in]     x       Rect left edge; the rect lies inside the clip.
+ * @param[in,out] y       Rect top edge.
+ * @param[in]     width   Rect width.
+ * @param[in,out] height  Rect height; 0 when no row is left.
+ *
+ * @return false when no corner reaches the rect, which is left as it was.
+ */
+bool er_clip_square_rows(int x, int* y, int width, int* height);
+
+/**
  * @brief Pops the most recently pushed clip rectangle.
  *
  * After this call the previous clip (or no clip, if the stack is now empty) is restored.
