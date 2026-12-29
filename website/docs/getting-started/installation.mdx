@@ -43,7 +43,8 @@ npm run dev
 ```
 
 `npm run dev` serves the simulator at [http://localhost:3333](http://localhost:3333). The next page,
-[Run it in the simulator](./simulator.md), covers what you can do there.
+[Run it in the simulator](./simulator.md), covers what you can do there, and how to run the app as a
+Flow B package.
 
 ### Start from a demo
 
@@ -64,10 +65,10 @@ npm create embedded-react@latest my-watch -- --template watch-face
 
 `npm create embedded-react@latest -- --list` prints the current list.
 
-:::tip[Heading for a board with no external RAM?]
-Every template builds for the ahead-of-time flow. The `thermostat` and `watch-face` templates also
-come with a ready-made `build:aot` script. See
-[Your first board](./first-board.md#flow-b-ahead-of-time).
+:::tip[Every template builds for Flow B]
+Flow B, the ahead-of-time flow, is the one to use on a microcontroller. In any template,
+`npm run dev:aot` runs the app as a package in the simulator and `npm run build:aot` compiles it for a
+board. See [Your first board](./first-board.md#flow-b-ahead-of-time).
 :::
 
 ## What you get
@@ -85,10 +86,15 @@ The project depends on two packages: `embedded-react` and `react`. Its scripts w
 
 | Script               | Runs                          | What it does                                                    |
 | -------------------- | ----------------------------- | --------------------------------------------------------------- |
-| `npm run dev`        | `embedded-react dev`          | The browser simulator, with hot reload                          |
-| `npm run dev:device` | `embedded-react dev --device` | Hot reload on a connected board over USB (Flow A)               |
+| `npm run dev`        | `embedded-react dev`          | The browser simulator, with hot reload (Flow A)                 |
+| `npm run dev:aot`    | `embedded-react dev --aot`    | The Flow B simulator: the app as a package, reloaded on save    |
+| `npm run build:aot`  | `embedded-react build --aot`  | The device artifact for Flow B: `dist/app.erpkg`                |
 | `npm run build`      | `embedded-react build`        | The device artifact for Flow A: `dist/app.erpkg`                |
+| `npm run dev:device` | `embedded-react dev --device` | Hot reload on a connected board over USB (Flow A)               |
 | `npm run export`     | `embedded-react export`       | A self-contained static copy of the simulator, to share or host |
+
+`npx embedded-react flash` writes `dist/app.erpkg` to a board in either flow, and
+`npx embedded-react dev --device PORT --aot` is hot reload on a board in Flow B.
 
 `npx embedded-react --help` lists every command and flag.
 
@@ -118,7 +124,7 @@ instead. Pass a path to use a different entry: `npx embedded-react dev path/to/e
 
 ## The engine, for firmware
 
-The npm package is the app side. The firmware side needs the C engine, plus the Flow B runtime for Flow B. They ship at
+The npm package is the app side. The firmware side needs the C engine and the Flow B runtime, or for Flow A the engine and the QuickJS bridge. They ship at
 the same version number through the channels below. You only need this once you are
 [wiring up a board](./first-board.md); the example projects already do it for you.
 
@@ -136,7 +142,7 @@ FetchContent_MakeAvailable(embedded-react)
 target_link_libraries(my_firmware PRIVATE embedded-react)
 ```
 
-For Flow B, add the runtime from the same checkout:
+Add the Flow B runtime from the same checkout:
 
 ```cmake
 add_subdirectory(${embedded-react_SOURCE_DIR}/runtime ${embedded-react_BINARY_DIR}/runtime)

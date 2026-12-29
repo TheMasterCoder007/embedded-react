@@ -1,14 +1,15 @@
 ---
 title: 'Linux and desktop'
 sidebar_label: 'Linux'
-description: 'The desktop host: the same engine and bridge as the boards, in an SDL2 window, for either flow.'
+description: 'The desktop host: the same engine and runtimes as the boards, in an SDL2 window, for either flow.'
 ---
 
 The desktop host is the analogue of a phone emulator, and the on-desktop peer of the boards: the
-same QuickJS bridge and C engine, with SDL2 as the backend. It is where the C side of a project can be
+same C engine, Flow B runtime and QuickJS bridge, with SDL2 as the backend. It is where the C side of a project can be
 learned before hardware arrives, and where the engine's own tests run. It builds on Linux, macOS and
 Windows; the folder is called `linux` for its origins. A Raspberry Pi running a desktop builds and runs it the
-same way.
+same way. A Linux board like it is what Flow A, full React on a JavaScript engine, is meant for, and a Raspberry Pi
+example of its own is planned.
 
 ## Flow A: `examples/linux`
 

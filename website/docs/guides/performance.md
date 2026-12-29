@@ -19,7 +19,8 @@ A frame has four phases, and the engine's instrumentation times each one:
 
 Raster and present scale with the **area repainted**. Layout scales with what moved. JS scales with
 how many components re-render and how many nodes the render changed, and on a Flow A board it is
-usually the slowest phase when something is slow.
+usually the slowest phase when something is slow. Flow B has no JS phase, which makes it the faster
+flow for a frame that changes state. Flow A's case is full React, not speed.
 
 ## Habits that keep an app fast
 
@@ -62,6 +63,17 @@ more independent updaters than that (a grid of dials) merges rectangles, and eve
 a merged rectangle re-rasterises in full. Boards with few updaters set the budget to 4 to save RAM;
 a dashboard wants it at the default.
 
+## Flow B specifics
+
+There is no JS phase: a state change is a slot write and a prop write. What remains is the
+engine, so layout, raster, and present are the whole frame, and the habits above about repaint area
+and animation are the entire story. Timers are advanced by `erb_tick()`, which the host calls
+once per frame.
+
+A state change re-sets only the nodes and drawings that read that state. A node that reads a ref or
+`Date.now()` while rendering is re-set on every state change, as a React re-render would read it again.
+Keep those reads out of nodes that otherwise depend on a single state.
+
 ## Flow A specifics
 
 - **One commit per frame.** The bridge batches a whole pump into one React render and one commit,
@@ -96,17 +108,6 @@ a dashboard wants it at the default.
   debug tables stripped, about 8× smaller than unstripped bytecode, and the device never runs the parser. A
   firmware that only ever loads bytecode can drop the parser entirely with
   `-DER_BRIDGE_QUICKJS_LITE=ON`, saving about 60 KB of flash.
-
-## Flow B specifics
-
-There is no JS phase: a state change is a slot write and a prop write. What remains is the
-engine, so layout, raster, and present are the whole frame, and the habits above about repaint area
-and animation are the entire story. Timers are advanced by `erb_tick()`, which the host calls
-once per frame.
-
-A state change re-sets only the nodes and drawings that read that state. A node that reads a ref or
-`Date.now()` while rendering is re-set on every state change, as a React re-render would read it again.
-Keep those reads out of nodes that otherwise depend on a single state.
 
 ## Measuring on the device
 

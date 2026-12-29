@@ -3,10 +3,10 @@
 </h1>
 
 **React Native for embedded MCUs**: write JSX, run it on a microcontroller. This package is the
-JavaScript layer: the React Native-style component API you import, the
+JavaScript layer: the React Native-style component API you import, the ahead-of-time compiler that
+turns your JSX into a package for a microcontroller (Flow B), the
 [`react-reconciler`](https://www.npmjs.com/package/react-reconciler) host config that drives the C
-engine at runtime (Flow A), the JSX-to-C ahead-of-time compiler (Flow B), and the `embedded-react`
-CLI with the browser simulator.
+engine at runtime on Linux-class devices (Flow A), and the `embedded-react` CLI with the simulators.
 
 **Documentation: [embedded-react.dev](https://embedded-react.dev)**
 

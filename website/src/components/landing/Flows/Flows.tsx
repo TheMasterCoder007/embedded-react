@@ -8,22 +8,11 @@ import card from '../card.module.css';
 
 import styles from './Flows.module.css';
 
+// Flow B first: it is the one a microcontroller project starts with.
 const flows = [
   {
-    tag: 'Flow A · runtime',
-    title: 'React on QuickJS',
-    steps: [
-      'JSX',
-      'esbuild bundle',
-      'QuickJS bytecode',
-      'React reconciler on the chip',
-      'C engine',
-    ],
-    body: 'Full runtime dynamism: live state, anything JavaScript can express, and hot reload. Wants external RAM for the JavaScript heap: PSRAM on an ESP32-S3, or SDRAM on an STM32H7.',
-  },
-  {
     tag: 'Flow B · ahead of time',
-    title: 'JSX compiled to a package',
+    title: 'For every microcontroller',
     steps: [
       'JSX',
       'AOT compiler',
@@ -31,7 +20,19 @@ const flows = [
       'Flow B runtime on the chip',
       'C engine',
     ],
-    body: 'State, handlers and animations are resolved at build time into a package a small runtime verifies and runs. Smaller, deterministic, and at home on MCUs with only internal RAM.',
+    body: 'State, handlers and animations are compiled into a package that a small fixed runtime checks and runs. No JavaScript engine and no heap, an instruction budget for every event, and a defined outcome for every fault. Runs in internal RAM.',
+  },
+  {
+    tag: 'Flow A · runtime',
+    title: 'Full React for Linux-class devices',
+    steps: [
+      'JSX',
+      'esbuild bundle',
+      'QuickJS bytecode',
+      'React reconciler on the device',
+      'C engine',
+    ],
+    body: 'A real React reconciler on QuickJS: anything JavaScript can express, and hot reload that keeps state. Meant for a board such as a Raspberry Pi, with RAM to spare for the JavaScript heap.',
   },
 ];
 
@@ -39,7 +40,7 @@ export default function Flows(): ReactNode {
   return (
     <Section
       eyebrow="Two ways to ship"
-      title="The same app, resolved at runtime or at compile time."
+      title="Compiled ahead of time for microcontrollers. Full React for Linux-class devices."
       tinted>
       <div className={styles.flows}>
         {flows.map(flow => (
@@ -56,7 +57,7 @@ export default function Flows(): ReactNode {
         ))}
       </div>
       <p className={styles.more}>
-        <Link to="/concepts/two-flows">How the two flows compare →</Link>
+        <Link to="/concepts/two-flows">Which flow to pick →</Link>
       </p>
     </Section>
   );

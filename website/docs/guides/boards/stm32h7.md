@@ -1,72 +1,63 @@
 ---
 title: 'STM32H7'
-description: 'Flow A on an STM32H7 with SDRAM and the Chrom-ART backend. The public example project is in progress.'
+description: 'Flow B on an STM32H7 with the Chrom-ART backend. The public example project is in progress.'
 ---
 
 :::info[Example project in progress]
-Embedded React runs Flow A on an STM32H7 with SDRAM today, through the `dma2d` (Chrom-ART) backend,
-but the public example project has not landed yet; it will be built on an STM32H7 Discovery board.
-Until then this page covers what is known to work and how a host is put together.
+Embedded React runs on an STM32H7 today, through the `dma2d` (Chrom-ART) backend,
+but the public example project has not landed yet. Until then this page covers what is known to work and how a
+host is put together.
 :::
+
+Flow B is the flow for an STM32, as for every microcontroller: the app is compiled to a package, and the Flow B
+runtime in the firmware checks it and runs it, with no JavaScript engine and no heap. That holds for an H7 with
+SDRAM too, where the SDRAM holds the framebuffers.
 
 ## What exists
 
 - **The backend.** `backends/dma2d` drives the STM32's Chrom-ART hardware blitter for the engine's
   fill, copy, and blend operations, SDK-free. It implements the optional format-aware copy, so an
   opaque RGB565 image is one DMA2D transfer.
-- **The runtime.** The QuickJS bridge is platform-neutral. A Flow A host on this class of board is
-  the same handful of calls as anywhere else: `er_runtime_init`, `er_runtime_load_bytecode` (or
-  `er_runtime_load_container`), then `er_runtime_pump` and `er_commit` each frame.
-- **The RAM.** An H7 with external SDRAM has what Flow A needs: the JavaScript heap goes in SDRAM,
-  the engine's buffers and the interpreter's stack stay in the fast internal RAM.
+- **The runtime.** The Flow B runtime is plain C99 with no platform headers. A host on this class of board is
+  the same handful of calls as anywhere else: `erb_load()` once, then `er_commit()` and `erb_tick()` each frame.
+- **The RAM.** The runtime uses one arena the firmware reserves, and the engine's pools are fixed at build
+  time, so everything the app's code touches fits in internal RAM. Framebuffers go in SDRAM when the board has it.
 
 ## Writing a host today
 
-The runtime configuration is where an STM32 host differs from the ESP32 one:
+Register the backend, give the runtime its arena, and load the package from wherever the firmware keeps it:
 
 ```c
-const ErRuntimeConfig cfg = {
-    .screen_width  = 800,
-    .screen_height = 480,
-    .log           = uart_log,
-    .memory_limit  = 1024 * 1024, /* a JS out-of-memory error instead of an exhausted system heap */
-    /* .malloc_functions = NULL: leave it unless the JS heap needs its own region */
+static uint32_t s_arena[ARENA_BYTES / sizeof(uint32_t)];
+
+const ErbConfig config = {
+    .arena       = s_arena,
+    .arena_bytes = sizeof(s_arena),
+    .log         = uart_log,
 };
+ErbError error;
+if (!erb_load(package, package_bytes, &config, &error)) {
+    /* the error screen is already up, with the reason */
+}
 ```
 
-Three things to get right:
-
-- **Heap accounting.** With `malloc_functions` left `NULL`, the bridge installs an allocator that
-  reports real block sizes. QuickJS uses those sizes to decide when to collect garbage and to enforce
-  `memory_limit`. If you supply your own allocator to put the heap in SDRAM (a TLSF pool, a FreeRTOS
-  heap), its `js_malloc_usable_size` **must** return the block's actual size. A stub returning 0
-  silently disables the garbage collector: free memory falls a few KB per re-render and never comes
-  back, which looks exactly like a leak in the app. `er_runtime_init` warns through `log` if it
-  detects this, and `er_runtime_gc_accounting_ok()` reports it to firmware.
-- **Collection frequency in SDRAM.** QuickJS starts its GC trigger at 256 KB and recomputes it to
-  1.5× the live set after each collection, so a small app in a multi-megabyte arena mark-sweeps far
-  more often than it needs to, walking the object graph over a slow bus each time.
-  `ErRuntimeConfig.gc_threshold` sets a floor under that trigger; keep it well under `memory_limit`.
-  `er_runtime_run_gc()` collects on demand if you would rather put the pause at a screen change.
-- **The stack.** QuickJS has no stack of its own; every JavaScript call frame lives on the C stack
-  of the task that calls into it. The default STM32 linker script puts the main stack in DTCM, the
-  fastest RAM on the part, which is where you want it. Set `ErRuntimeConfig.max_stack_size` below
-  the real stack size so deep recursion raises a JavaScript stack-overflow error rather than running
-  off the end.
-
-[Hosts with external RAM](../../api/native-ui-bridge.md#hosts-with-external-ram) has the full
-discussion, including why the runtime deliberately has no size-tiered allocator.
+The package has to stay readable and 4-byte aligned while the app runs, so memory-mapped flash suits it.
+`npx embedded-react build --aot` prints the arena and the pools an app needs, and `--bake` writes the package as a
+C array to link into the image. [`examples/linux-aot/main.c`](https://github.com/TheMasterCoder007/embedded-react/blob/master/examples/linux-aot/main.c)
+is the reference Flow B host in one file, and the [CYD](./esp32-cyd.md) and [RP2040](./rp2040.md) firmware follow
+the same shape. [Flow B packages](../../internals/flow-b-packages.md) has the loader's steps, and
+[Memory](../memory.md) the sizing.
 
 ## Power
 
-`er_runtime_next_frame_ms()` (`erb_next_frame_ms()` in Flow B) tells the main loop how long it may wait before the
+`erb_next_frame_ms()` (`er_runtime_next_frame_ms()` in Flow A) tells the main loop how long it may wait before the
 next frame. Between frames the loop can enter sleep or stop mode until the touch controller's interrupt or a timer
 set for that time: [Sleeping between frames](../../api/c-engine.md#sleeping-between-frames).
 
 ## Hard faults
 
 `er_fault_cortex_m.h` is a fault handler that records a hard fault for the next boot: the program counter, the
-link register, the fault status registers, words of the stack and, in a Flow B firmware, where the app was.
+link register, the fault status registers, words of the stack and where the app was.
 
 ```c
 static ERFaultRecord s_fault __attribute__((section(".noinit")));
@@ -81,7 +72,7 @@ void fault_handler_init(void)
         .record = &s_fault,
         .stacks = stacks,
         .stack_count = 1,
-        .recorded = erb_fault_record_app, /* Flow B */
+        .recorded = erb_fault_record_app,
     };
     er_cortex_m_fault_install(&config);
 }
@@ -273,8 +264,42 @@ does). That leaves the LTDC scanning `fb0` alone, so keep `er_set_display_buffer
 copy can land while the panel scans that area. 180 degrees keeps the panel's shape and takes the
 same path.
 
-## Which flow
+## Flow A on an H7 with SDRAM
 
-Flow A is the natural fit for an H7 with SDRAM, and it is what runs today. An STM32 without external
-RAM (most F4 parts, for example) is a Flow B target: compile the app to a package and run it on the Flow B runtime, as the
-[CYD](./esp32-cyd.md) and [RP2040](./rp2040.md) examples do, with the `dma2d` backend underneath.
+Flow A, full React on QuickJS, is meant for Linux-class devices and is not the recommended flow here. An H7 with
+SDRAM can run it, with the JavaScript heap in SDRAM and the interpreter's stack in internal RAM. The QuickJS
+bridge is platform-neutral: `er_runtime_init`, `er_runtime_load_container`, then `er_runtime_pump` and
+`er_commit` each frame. The runtime configuration is where an STM32 host differs from the ESP32 one:
+
+```c
+const ErRuntimeConfig cfg = {
+    .screen_width  = 800,
+    .screen_height = 480,
+    .log           = uart_log,
+    .memory_limit  = 1024 * 1024, /* a JS out-of-memory error instead of an exhausted system heap */
+    /* .malloc_functions = NULL: leave it unless the JS heap needs its own region */
+};
+```
+
+Three things to get right:
+
+- **Heap accounting.** With `malloc_functions` left `NULL`, the bridge installs an allocator that
+  reports real block sizes. QuickJS uses those sizes to decide when to collect garbage and to enforce
+  `memory_limit`. If you supply your own allocator to put the heap in SDRAM (a TLSF pool, a FreeRTOS
+  heap), its `js_malloc_usable_size` **must** return the block's actual size. A stub returning 0
+  silently disables the garbage collector: free memory falls a few KB per re-render and never comes
+  back, which looks exactly like a leak in the app. `er_runtime_init` warns through `log` if it
+  detects this, and `er_runtime_gc_accounting_ok()` reports it to firmware.
+- **Collection frequency in SDRAM.** QuickJS starts its GC trigger at 256 KB and recomputes it to
+  1.5× the live set after each collection, so a small app in a multi-megabyte arena mark-sweeps far
+  more often than it needs to, walking the object graph over a slow bus each time.
+  `ErRuntimeConfig.gc_threshold` sets a floor under that trigger; keep it well under `memory_limit`.
+  `er_runtime_run_gc()` collects on demand if you would rather put the pause at a screen change.
+- **The stack.** QuickJS has no stack of its own; every JavaScript call frame lives on the C stack
+  of the task that calls into it. The default STM32 linker script puts the main stack in DTCM, the
+  fastest RAM on the part, which is where you want it. Set `ErRuntimeConfig.max_stack_size` below
+  the real stack size so deep recursion raises a JavaScript stack-overflow error rather than running
+  off the end.
+
+[Hosts with external RAM](../../api/native-ui-bridge.md#hosts-with-external-ram) has the full
+discussion, including why the runtime deliberately has no size-tiered allocator.

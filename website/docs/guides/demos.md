@@ -13,7 +13,7 @@ npm create embedded-react@latest my-thermostat -- --template thermostat
 npm create embedded-react@latest my-watch -- --template watch-face
 ```
 
-A scaffolded copy has `npm run dev` (the browser simulator), `npm run dev:device` (hot reload on a
+A scaffolded copy has `npm run dev` (the browser simulator), `npm run dev:aot` (the Flow B simulator), `npm run dev:device` (hot reload on a
 board), `npm run build` (Flow A, `dist/app.erpkg`) and `npm run build:aot` (Flow B, `dist/app.erpkg` for
 every panel size). Inside the repository, `npm run sim -- thermostat` and
 `npm run pack -- …` from `packages/embedded-react` build a demo against the in-repo library with no

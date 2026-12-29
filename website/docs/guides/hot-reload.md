@@ -1,33 +1,35 @@
 ---
 title: 'Hot reload'
-description: 'The three edit-and-see loops: the browser simulator, the SDL simulator, and a board over USB. What survives a reload and why.'
+description: 'The edit-and-see loops of each flow: the simulators and a board over USB. What survives a reload and why.'
 ---
 
-Save a file, see the change. Embedded React has three Flow A loops that do this, at three distances
-from the hardware. All three re-run your app rather than patching it, and all three keep your
-component state across the reload, so a counter you had pressed five times still reads five.
+Save a file, see the change. Each flow has loops that do this, at different distances from the
+hardware. All of them re-run your app rather than patching it.
 
-| Loop              | Runs on                                      | Command                           | Needs                                          |
-| ----------------- | -------------------------------------------- | --------------------------------- | ---------------------------------------------- |
-| Browser simulator | The engine as WebAssembly, in a tab          | `npx embedded-react dev`          | Node.js                                        |
-| SDL simulator     | The engine and QuickJS natively, in a window | `npm run sim` (in the repository) | CMake, SDL2, a C compiler                      |
-| On the device     | Your board, over its native USB port         | `npx embedded-react dev --device` | A firmware built with `-DER_BOARD_HOTRELOAD=1` |
-| Flow B simulator  | The Flow B runtime as WebAssembly, in Node   | `npx embedded-react dev --aot`    | Node.js                                        |
+| Loop              | Flow | Runs on                                      | Command                                      | Needs                                          |
+| ----------------- | ---- | -------------------------------------------- | -------------------------------------------- | ---------------------------------------------- |
+| Flow B simulator  | B    | The Flow B runtime as WebAssembly, in Node   | `npx embedded-react dev --aot`               | Node.js                                        |
+| On the device     | B    | Your board, over its serial port             | `npx embedded-react dev --device PORT --aot` | A firmware built with `-DER_BOARD_HOTRELOAD=1` |
+| Browser simulator | A    | The engine as WebAssembly, in a tab          | `npx embedded-react dev`                     | Node.js                                        |
+| SDL simulator     | A    | The engine and QuickJS natively, in a window | `npm run sim` (in the repository)            | CMake, SDL2, a C compiler                      |
+| On the device     | A    | Your board, over its native USB port         | `npx embedded-react dev --device`            | A firmware built with `-DER_BOARD_HOTRELOAD=1` |
 
-Flow B has its own loops. The Flow B simulator compiles the app to a package on each save and runs it in the runtime
+The Flow B simulator compiles the app to a package on each save and runs it in the runtime
 a board runs, with a page that shows the panel, and an editor can
 [debug the app there](./debugging.md#in-the-simulator-with-no-board). On the device it
 [compiles a package and sends it](#on-the-device-with-flow-b). Both start the app over on each save.
 
-## In the browser
+The Flow A loops keep your component state across the reload, so a counter you had pressed five times
+still reads five. [What survives](#what-survives) says how.
+
+## In the browser with Flow A
 
 `npx embedded-react dev` bundles your app with esbuild in watch mode and serves a page that runs the
 engine as WebAssembly. On every save it rebundles, re-bakes any changed image or font, and pushes a
 reload to the page, which hands the new bundle to the engine in place. No wasm rebuild, no page
 reload, and it typically lands well under a second.
 
-This is the loop the [Getting started](../getting-started/simulator.md) pages use, and the one most
-development happens in. It renders at any panel size, so a layout can be checked against every
+This is the loop the [Getting started](../getting-started/simulator.md) pages open with. It renders at any panel size, so a layout can be checked against every
 target board without leaving the tab.
 
 ## On the desktop
@@ -47,7 +49,7 @@ also forgets persisted state. `ER_ROTATION=90 npm run sim -- thermostat` runs it
 mounted at 90 degrees (or 180, 270). Press **T** to turn the panel a quarter turn while the app runs,
 as a device that rotates live does: the app lays out at its new size and keeps its state.
 
-## On the device
+## On the device with Flow A
 
 The ESP32-S3 Flow A example accepts a fresh app over the board's native USB port while the old one keeps
 running, then swaps to the new one with no reboot and no blank "reloading" moment. It is opt-in:

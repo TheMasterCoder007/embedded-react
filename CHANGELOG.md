@@ -60,6 +60,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Changed
 
+- The website, the README and the docs lead with Flow B for microcontrollers, and say when to pick Flow A.
+- Every template has `npm run dev:aot` and `npm run build:aot`.
 - **Breaking:** a border takes room in layout, as in React Native. The children of a `View`, `Pressable`, `ScrollView`
   or `FlatList` sit inside its border, and a `ScrollView` scrolls by the box inside it.
 - **Breaking:** a backend must set `fill_rect` and `copy_rect`. `er_set_backend()` refuses one that leaves either NULL
