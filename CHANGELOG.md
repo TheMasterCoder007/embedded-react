@@ -56,6 +56,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `er_pool_limits()` reports the opacity depth, the transform source's size and the vector limits.
 - A scroll moves the pixels already on screen and draws only what came into view, on a backend with the new
   `buffer_scroll` hook. `esp32-lcd` has it in direct mode; `ER_BACKEND_BUFFER_SCROLL=0` turns it off.
+- A `ScrollView` with a border of its own scrolls by moving pixels too, unless its corners are rounded past the border.
 
 ### Changed
 
