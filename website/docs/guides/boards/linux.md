@@ -7,7 +7,8 @@ description: 'The desktop host: the same engine and bridge as the boards, in an 
 The desktop host is the analogue of a phone emulator, and the on-desktop peer of the boards: the
 same QuickJS bridge and C engine, with SDL2 as the backend. It is where the C side of a project can be
 learned before hardware arrives, and where the engine's own tests run. It builds on Linux, macOS and
-Windows; the folder is called `linux` for its origins.
+Windows; the folder is called `linux` for its origins. A Raspberry Pi running a desktop builds and runs it the
+same way.
 
 ## Flow A: `examples/linux`
 

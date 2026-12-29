@@ -114,6 +114,10 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `dev --device` prints a load that worked in green and one that failed in red.
 - The ESP32-S3 example logs its `alive:` line only when built with `ER_BOARD_PERF_DETAIL=1`.
 
+### Removed
+
+- The placeholder examples that held only a README, and the Raspberry Pi guide.
+
 ### Fixed
 
 - Flow B: a fault that stops the running app is logged, with its source line.

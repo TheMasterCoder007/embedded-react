@@ -33,7 +33,6 @@ const boards = [
     note: 'Linux, macOS, Windows · SDL',
     to: '/guides/boards/linux',
   },
-  {name: 'Raspberry Pi', note: 'Planned', to: '/guides/boards/raspberry-pi'},
 ];
 
 export default function Hardware(): ReactNode {

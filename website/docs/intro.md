@@ -73,7 +73,6 @@ tracked in the [roadmap](./roadmap.md).
 | Linux, macOS or Windows desktop (SDL)        | A and B | Working                                                  |
 | Browser (WebAssembly simulator)              | A       | Working                                                  |
 | STM32H7 with SDRAM (Chrom-ART backend)       | A       | Running on hardware; a public example project is planned |
-| Raspberry Pi                                 |         | Planned                                                  |
 
 ## Where to go next
 
