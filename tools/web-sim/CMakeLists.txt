@@ -93,7 +93,7 @@ target_link_libraries(websim PRIVATE er-bridge-quickjs)
 
 # The flat C ABI the host page drives via cwrap (leading underscore = C symbol in the wasm).
 set(ER_WEB_EXPORTS
-        "_er_web_init,_er_web_demo_scene,_er_web_load_source,_er_web_load_pack,_er_web_compile_bytecode,_er_web_resize,_er_web_pump,_er_web_touch,_er_web_reset,_er_web_clear_persist,_er_web_framebuffer,_er_web_framebuffer_width,_er_web_framebuffer_height,_malloc,_free")
+        "_er_web_init,_er_web_demo_scene,_er_web_load_source,_er_web_load_pack,_er_web_compile_bytecode,_er_web_resize,_er_web_pump,_er_web_touch,_er_web_key,_er_web_reset,_er_web_clear_persist,_er_web_framebuffer,_er_web_framebuffer_width,_er_web_framebuffer_height,_malloc,_free")
 
 target_link_options(websim PRIVATE
         "-sMODULARIZE=1"
@@ -121,7 +121,7 @@ target_include_directories(websim-aot PRIVATE
 target_link_libraries(websim-aot PRIVATE erb-runtime)
 
 set(ER_WEB_AOT_EXPORTS
-        "_er_web_aot_init,_er_web_aot_load,_er_web_aot_error,_er_web_aot_running,_er_web_aot_resize,_er_web_aot_pump,_er_web_aot_touch,_er_web_aot_framebuffer,_er_web_aot_dirty_top,_er_web_aot_debug,_malloc,_free")
+        "_er_web_aot_init,_er_web_aot_load,_er_web_aot_error,_er_web_aot_running,_er_web_aot_resize,_er_web_aot_pump,_er_web_aot_touch,_er_web_aot_key,_er_web_aot_framebuffer,_er_web_aot_dirty_top,_er_web_aot_debug,_malloc,_free")
 
 target_link_options(websim-aot PRIVATE
         "-sMODULARIZE=1"

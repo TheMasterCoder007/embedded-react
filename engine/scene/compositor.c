@@ -5238,6 +5238,17 @@ static void render_node_content(ERNode* node,
 
     if (clips)
         er_pop_clip_rect();
+
+    /* The focus ring goes over the node's children, inside its box. */
+    uint32_t ring_color;
+    int ring_width;
+    if (needs_paint && !occluded && er_focus_ring(node, &ring_color, &ring_width))
+    {
+        int radius = 0;
+        if (node->type == ER_NODE_VIEW || node->type == ER_NODE_PRESSABLE || is_scroller)
+            radius = (int)node->props.view.border_radius;
+        er_rrect_fill_bordered(0U, ring_color, ring_width, box_x, box_y, width, height, radius);
+    }
 }
 
 /**
@@ -6148,6 +6159,11 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     node->hit_slop_right = props->hit_slop_right;
     node->hit_slop_bottom = props->hit_slop_bottom;
     node->long_press_ms = props->long_press_ms;
+    node->focusable = props->focusable;
+    node->focus_ring_off = props->focus_ring_off != 0U;
+    if (props->auto_focus != 0U && !node->auto_focus)
+        er_focus_request(node);
+    node->auto_focus = props->auto_focus != 0U;
     if (props->paging_enabled != 0U)
         node->scroll_flags |= ER_SCROLL_FLAG_PAGING;
     else
@@ -6572,10 +6588,25 @@ void er_keyboard_set_listener(ERKeyboardListener listener, void* user_data)
     s_keyboard_listener_data = user_data;
 }
 
+ERNode* er_text_input_focused(void)
+{
+    return er_get_node(s_focused_input_tag);
+}
+
 void er_text_input_focus(ERNode* node)
 {
     if (node && node->type != ER_NODE_TEXT_INPUT)
         return;
+
+    /* One node has the focus: another kind of node that had it gives it up. Its blur handler is app code. */
+    if (node)
+    {
+        const ERNodeRef wanted = er_node_ref(node);
+        er_focus_release();
+        node = er_node_deref(wanted);
+        if (!node)
+            return;
+    }
 
     s_focus_changes++;
     /* A tap on the input that has the focus leaves it scrolled where it is. */
@@ -8649,6 +8680,7 @@ void er_reset(void)
     s_parallel_unsafe = 0; /* the old scene's vectors, arcs and shadow casters are gone with it */
     s_root_tag = ER_INVALID_TAG;
     s_focused_input_tag = ER_INVALID_TAG;
+    er_focus_reset();
     s_keyboard_shown = false; /* the old scene's listener is not told */
     s_keyboard_told_height = 0;
 #if ERUI_ONSCREEN_KEYBOARD
@@ -9539,6 +9571,8 @@ void er_commit(void)
      * are ERUI_MAX_NODES-proportional floors paid even by an idle commit, while composite and blit
      * scale with the damage — the split is what tells a "the pool walk dominates" frame from a "the
      * framebuffer writes dominate" one. */
+    er_focus_commit();
+
     ER_PERF_BEGIN(ER_PERF_PHASE_RASTER);
     ER_PERF_BLIT_RESET();
     input_follow_cursor();

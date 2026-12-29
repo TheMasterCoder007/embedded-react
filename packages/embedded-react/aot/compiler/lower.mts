@@ -88,6 +88,7 @@ import {
 } from './stored-callbacks.mts';
 import {rewriteWindowDimensions} from './window-dimensions.mts';
 import {alertState, emitAlertDialogs, rewriteAlerts} from './alerts.mts';
+import {rewriteFocusCalls} from './focus-calls.mts';
 import {rewriteKeyboardDismiss} from './keyboard-dismiss.mts';
 import {Out} from './out.mts';
 import type {BlockStatement} from '@babel/types';
@@ -352,6 +353,7 @@ function lowerProgram(
   rewriteWindowDimensions(ast);
   const raisesAlerts = rewriteAlerts(ast);
   rewriteKeyboardDismiss(ast);
+  rewriteFocusCalls(ast);
   inlineCustomHooks(ast);
   refuseHiddenContexts(ast);
   const shadowedClock = findShadowedClockCalls(ast);

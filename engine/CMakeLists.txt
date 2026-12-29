@@ -14,6 +14,7 @@ set(EMBEDDED_REACT_SOURCES
         scene/arc_widget.c
         scene/compositor.c
         scene/damage.c
+        scene/focus.c
         scene/hit_test.c
 
         # layout: Yoga 7-pass flexbox

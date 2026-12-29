@@ -133,6 +133,7 @@ import type {
 import type {IrPanResponder, IrPanRole} from '../ir/pan-responder.mts';
 import type {
   IrCallback,
+  IrFocus,
   IrScrollTo,
   IrStmt,
   IrUpdateVector,
@@ -481,18 +482,22 @@ function stringNativeCalls(
   }
 }
 
-/** An updateVector or scrollTo call, and where it is in the source. */
-type NodeCall = Extract<IrStmt, IrUpdateVector | IrScrollTo>;
+/** An updateVector, scrollTo or focus call, and where it is in the source. */
+type NodeCall = Extract<IrStmt, IrUpdateVector | IrScrollTo | IrFocus>;
 
 /**
- * Every updateVector and scrollTo call a statement list makes.
+ * Every updateVector, scrollTo and focus call a statement list makes.
  *
  * @param statements  The statements.
  * @param found  Collects the calls.
  */
 function nodeCalls(statements: IrStmt[], found: NodeCall[]): void {
   for (const statement of statements) {
-    if (statement.kind === 'updateVector' || statement.kind === 'scrollTo') {
+    if (
+      statement.kind === 'updateVector' ||
+      statement.kind === 'scrollTo' ||
+      statement.kind === 'focus'
+    ) {
       found.push(statement);
     } else if (statement.kind === 'if') {
       nodeCalls(statement.consequent, found);
@@ -1203,10 +1208,7 @@ function planSlots(
     }
   }
   const drawnOn = new Map(
-    [...refNodes].map(([ref, node]) => [
-      node,
-      callOf.get(ref)!.kind === 'scrollTo' ? 'scrollTo' : 'updateVector',
-    ]),
+    [...refNodes].map(([ref, node]) => [node, callOf.get(ref)!.kind]),
   );
   for (const call of calls) {
     if (call.kind !== 'scrollTo') continue;
@@ -1286,7 +1288,9 @@ function planSlots(
       const error = aotError(
         drawnOn.get(node) === 'scrollTo'
           ? 'AOT: scrollTo scrolls a node a conditional builds and destroys'
-          : 'AOT: updateVector draws on a node a conditional builds and destroys',
+          : drawnOn.get(node) === 'focus'
+            ? 'AOT: focus() focuses a node a conditional builds and destroys'
+            : 'AOT: updateVector draws on a node a conditional builds and destroys',
         'keep the node built and show it with visible={…} instead.',
       );
       locateError(error, node.location);
@@ -3898,6 +3902,20 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
     functions.some(programFunction => countOps(programFunction, ['BLUR']))
   ) {
     lowering.slots.arena.eventQueue(1);
+  }
+  // A focus() takes the focus from one node and gives it to another, so an onBlur and an onFocus wait.
+  if (
+    functions.some(
+      programFunction =>
+        programFunction.kind === ENGINE_VALUES.get('ER_EVENT_BLUR') ||
+        programFunction.kind === ENGINE_VALUES.get('ER_EVENT_FOCUS'),
+    )
+  ) {
+    let focuses = 0;
+    for (const programFunction of functions) {
+      focuses += countOps(programFunction, ['FOCUS']);
+    }
+    lowering.slots.arena.eventQueue(2 * focuses);
   }
   const {regions, bytes} = lowering.slots.arena.regions(
     stackCells(functions, callbacks),

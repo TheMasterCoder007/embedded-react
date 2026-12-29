@@ -47,7 +47,8 @@ The SDL simulator is the maintainers' tool: it runs the real C engine natively, 
 gdb and lldb, and it shows JavaScript errors on the error screen. Press **R** for a clean reset that
 also forgets persisted state. `ER_ROTATION=90 npm run sim -- thermostat` runs it behind a panel
 mounted at 90 degrees (or 180, 270). Press **T** to turn the panel a quarter turn while the app runs,
-as a device that rotates live does: the app lays out at its new size and keeps its state.
+as a device that rotates live does: the app lays out at its new size and keeps its state. **Tab**, the arrows
+and **Enter** move and activate the [focus](../api/components.md#focus), as a device's keys or encoder would.
 
 ## On the device with Flow A
 

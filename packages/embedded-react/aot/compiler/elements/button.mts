@@ -28,7 +28,7 @@ import {
   literalObject,
   refuseSpreads,
 } from './rewrite.mts';
-import {at} from './props.mts';
+import {at, FOCUS_EVENTS, FOCUS_PROPS} from './props.mts';
 import type * as t from '@babel/types';
 import type {AotError} from '../diagnostics.mts';
 import type {Out} from '../out.mts';
@@ -145,6 +145,16 @@ export function emitButton(
   const onPress = attributes.get('onPress');
   if (onPress && !disabled) {
     pressableAttributes.push(onPress);
+  }
+  // A disabled button takes no focus, as its <Pressable> would not.
+  for (const name of [...FOCUS_PROPS, ...FOCUS_EVENTS]) {
+    const attribute = attributes.get(name);
+    if (!attribute) continue;
+    pressableAttributes.push(
+      name === 'focusable' && disabled
+        ? attributeOf('focusable', {type: 'BooleanLiteral', value: false})
+        : attribute,
+    );
   }
 
   return emitNode(

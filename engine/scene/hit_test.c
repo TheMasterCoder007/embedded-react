@@ -1701,6 +1701,62 @@ void er_input_set_move_coalescing(bool enabled)
     s_coalesce_moves = enabled;
 }
 
+/**
+ * @brief Flips a Switch as a press does: starts the thumb animation and tells its value handler.
+ *
+ * @param[in] node  Switch node. The handler may destroy it.
+ * @param[in] x,y   Point reported to the handler.
+ */
+static void toggle_switch(ERNode* node, int x, int y)
+{
+    const uint8_t new_value = node->props.switch_props.value ? 0U : 1U;
+    node->props.switch_props.value = new_value;
+    ERAnimationConfig config;
+    memset(&config, 0, sizeof(config));
+    config.type = ER_ANIMATION_TIMING;
+    config.easing = ER_EASE_EASE_IN_OUT;
+    config.duration_ms = ER_SWITCH_THUMB_MS;
+    er_animation_start(node, ER_PROP_SWITCH_THUMB, new_value ? 1.0f : 0.0f, &config);
+    er_mark_dirty_upward(node);
+    /* onValueChange: the new value, so a host needs no PRESS-then-guess round-trip. */
+    const EREventHandler* value_handler = &node->events[ER_EVENT_VALUE_CHANGE];
+    if (value_handler->callback)
+    {
+        EREventData value_data = {0};
+        value_data.x = x;
+        value_data.y = y;
+        value_data.value = new_value ? 1.0f : 0.0f;
+        value_data.value_start = value_data.value;
+        value_handler->callback(node, &value_data, value_handler->user_data);
+    }
+}
+
+void er_input_click(ERNode* node)
+{
+    if (!node)
+        return;
+    /* The point a tap at the middle of the node would report. */
+    int scroll_x = 0, scroll_y = 0;
+    accumulate_scroll_offsets(node, &scroll_x, &scroll_y);
+    const int x = (int)node->computed.x + (int)node->computed.width / 2 - scroll_x;
+    const int y = (int)node->computed.y + (int)node->computed.height / 2 - scroll_y;
+
+    /* Each handler is app code that may destroy the node. */
+    const ERNodeRef ref = er_node_ref(node);
+    dispatch_to_node(node, ER_EVENT_PRESS_IN, x, y);
+    node = er_node_deref(ref);
+    if (node)
+        dispatch_to_node(node, ER_EVENT_PRESS_OUT, x, y);
+    node = er_node_deref(ref);
+    if (node && node->type == ER_NODE_SWITCH)
+    {
+        toggle_switch(node, x, y);
+        node = er_node_deref(ref);
+    }
+    if (node)
+        dispatch_to_node(node, ER_EVENT_PRESS, x, y);
+}
+
 void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 {
     if (finger_id >= ER_MAX_TOUCHES)
@@ -1727,6 +1783,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
         case ER_TOUCH_DOWN:
         {
             cancel_touch(touch, finger_id, x, y, chain);
+            er_focus_touched();
 
             ERNode* hit = hit_test(x, y);
             /* A touch that stops coasting content is the ScrollView's, and presses nothing. */
@@ -2056,27 +2113,8 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                      * ER_EVENT_PRESS handler (if any) runs immediately after. */
                     if (press_target->type == ER_NODE_SWITCH)
                     {
-                        const uint8_t new_value = press_target->props.switch_props.value ? 0U : 1U;
-                        press_target->props.switch_props.value = new_value;
-                        ERAnimationConfig config;
-                        memset(&config, 0, sizeof(config));
-                        config.type = ER_ANIMATION_TIMING;
-                        config.easing = ER_EASE_EASE_IN_OUT;
-                        config.duration_ms = ER_SWITCH_THUMB_MS;
-                        er_animation_start(press_target, ER_PROP_SWITCH_THUMB, new_value ? 1.0f : 0.0f, &config);
-                        er_mark_dirty_upward(press_target);
-                        /* onValueChange: the new value, so a host needs no PRESS-then-guess round-trip. */
-                        const EREventHandler* value_handler = &press_target->events[ER_EVENT_VALUE_CHANGE];
-                        if (value_handler->callback)
-                        {
-                            EREventData value_data = {0};
-                            value_data.x = x;
-                            value_data.y = y;
-                            value_data.value = new_value ? 1.0f : 0.0f;
-                            value_data.value_start = value_data.value;
-                            value_handler->callback(press_target, &value_data, value_handler->user_data);
-                            press_target = er_node_deref(press_ref);
-                        }
+                        toggle_switch(press_target, x, y);
+                        press_target = er_node_deref(press_ref);
                     }
                     /* A long press that reached a handler REPLACES the tap: the gesture already did its
                      * job, so releasing must not also run onPress. */

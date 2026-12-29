@@ -479,6 +479,53 @@ static void set_clock(void)
 
 static void restart(void);
 
+/** @brief A key step's name in a tap script, and what it does. */
+typedef struct
+{
+    const char* name;
+    bool activates;
+    ERFocusMove move;
+} FocusStep;
+
+static const FocusStep FOCUS_STEPS[] = {
+    {"!next", false, ER_FOCUS_NEXT},
+    {"!previous", false, ER_FOCUS_PREVIOUS},
+    {"!up", false, ER_FOCUS_UP},
+    {"!down", false, ER_FOCUS_DOWN},
+    {"!left", false, ER_FOCUS_LEFT},
+    {"!right", false, ER_FOCUS_RIGHT},
+    {"!press", true, ER_FOCUS_NEXT},
+};
+
+/** @brief Runs the key step a script is at, and moves past it. @return true when it was at one. */
+static bool focus_step(const char** cursor)
+{
+    const char* at = *cursor;
+    while (*at == ' ')
+    {
+        at++;
+    }
+    for (size_t index = 0; index < sizeof(FOCUS_STEPS) / sizeof(FOCUS_STEPS[0]); index++)
+    {
+        const FocusStep* step = &FOCUS_STEPS[index];
+        const size_t length = strlen(step->name);
+        if (strncmp(at, step->name, length) == 0 && (at[length] == ' ' || at[length] == '\0'))
+        {
+            if (step->activates)
+            {
+                er_focus_activate();
+            }
+            else
+            {
+                er_focus_move(step->move);
+            }
+            *cursor = at + length;
+            return true;
+        }
+    }
+    return false;
+}
+
 /** @brief Runs the taps, drags, holds, resizes, counts, clock sets and restarts in @p taps ("x,y x,y>x2,y2 x,y_ @WxH
  * !clock !restart ..."). */
 static void run_taps(const char* taps)
@@ -526,6 +573,11 @@ static void run_taps(const char* taps)
             cursor += characters_read;
             s_layout_counted = true;
             s_layout_passes_before = er_layout_pass_count();
+            continue;
+        }
+        if (focus_step(&cursor))
+        {
+            frame();
             continue;
         }
         characters_read = 0;

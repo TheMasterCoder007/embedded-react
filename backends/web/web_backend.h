@@ -136,6 +136,14 @@ extern "C"
     void er_web_touch(int phase, int x, int y);
 
     /**
+     * @brief Moves the focus as a device's keys or encoder would.
+     *
+     * @param[in] key  0 = next, 1 = previous, 2 = up, 3 = down, 4 = left, 5 = right (ERFocusMove order),
+     *                 6 = activate.
+     */
+    void er_web_key(int key);
+
+    /**
      * @brief Resets the simulator for a hot reload.
      *
      * W1: clears the framebuffer to opaque black. W2 wires this to er_runtime_reset() + bundle reload.

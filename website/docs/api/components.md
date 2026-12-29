@@ -14,7 +14,7 @@ Every host component accepts these, on top of its own.
 | ------------------------------------------------------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `style`                                                      | style object or array | See [Styles](./styles.md). Arrays and falsy entries are flattened, as in React Native                                                                                                        |
 | `visible`                                                    | `boolean`             | `false` prunes the subtree from layout, rendering and hit-testing without unmounting it; the nodes and their React state stay. A `display` in `style` wins over it                           |
-| `ref`                                                        | `Ref<NodeHandle>`     | Receives the engine node handle, for [`updateVector`, `updateText` and `scrollTo`](#imperative-updates)                                                                                      |
+| `ref`                                                        | `Ref<NodeHandle>`     | Receives the engine node handle, for [`updateVector`, `updateText`, `scrollTo` and `focus`](#imperative-updates)                                                                             |
 | `onLayout`                                                   | `(e) => void`         | `e.nativeEvent.layout` (also `e.layout`) is `{x, y, width, height}` relative to the parent, before any scroll offset or transform, after the commit that laid it out                         |
 | `onTouchStart`, `onTouchMove`, `onTouchEnd`, `onTouchCancel` | `(e) => void`         | Raw touches. They bubble from the node that was hit up through its ancestors, whatever the responder system decides. `onTouchCancel` fires when a sequence is abandoned rather than finished |
 
@@ -266,7 +266,7 @@ React Native's pre-styled button: a `Pressable` around one centred `Text`, two n
 | `color`    | colour        | Fill colour, replacing the default blue |
 | `disabled` | `boolean`     | Greys it out and detaches `onPress`     |
 
-Accessibility, TV-focus, and `testID` props are accepted and ignored. Flow B needs `disabled` to be a
+It takes the [focus props](#focus). Accessibility, `nextFocus*` and `testID` props are accepted and ignored. Flow B needs `disabled` to be a
 constant.
 
 `Button`, `ImageBackground` and `SectionList` are JavaScript over the primitives, as in React Native,
@@ -489,6 +489,57 @@ always `false`; `dismiss()` still takes the focus away.
 
 **Flow B:** `Keyboard.dismiss()` only. To follow the keyboard, set state in the input's `onFocus` and
 `onBlur`. See [Handlers](../guides/aot-subset.md#handlers).
+
+## Focus
+
+```jsx
+import {Pressable, Switch, Dial, focus} from 'embedded-react';
+
+<Pressable ref={save} autoFocus onPress={store} onFocus={() => setHint('Save')}>
+  <Text>Save</Text>
+</Pressable>
+<Switch value={muted} onValueChange={value => setMuted(value)} />
+<Dial value={level} adjustable onChange={value => setLevel(value)} />
+// later, from a handler: focus(save.current);
+```
+
+A device with keys or a rotary encoder instead of a touchscreen moves a focus through the app. The
+firmware turns its keys into [`er_focus_move()` and `er_focus_activate()`](./c-engine.md#events-and-input);
+the app needs no code for the common case.
+
+**What takes the focus.** A node with a press handler (`Pressable`, `TouchableOpacity`, `Button`, or a
+`View` with `onPress`), a `Switch`, an editable `TextInput` and an `adjustable` `Dial`. A `ScrollView`
+takes it only with `focusable`. A disabled `Pressable`, a hidden node and anything behind an open
+`Modal` are passed over.
+
+**Order.** Next and previous follow the order the nodes are written in, and wrap at the ends. Up, down,
+left and right pick the nearest focusable node that way on screen, and stay put when there is none.
+
+**Activate.** Presses the focused node, as a tap would (`onPressIn`, `onPressOut`, `onPress`), and flips a
+`Switch`. On a `Dial` or a focusable `ScrollView` it starts editing: the moves then turn the dial by its
+`step`, or scroll, and a second activate leaves. A `range` dial edits its start, then its end.
+
+**The ring.** The focused node is outlined, twice as wide while it is edited. The ring shows once a key
+moves the focus and hides again at a touch, which also takes the focus from anything but a `TextInput`.
+The firmware sets its colour and width with `er_focus_set_ring()`. A focused node scrolls into view.
+
+These props are on `View`, `Pressable`, `TouchableOpacity`, `Button`, `ScrollView`, `Switch`, `TextInput`
+and `Dial`:
+
+| Prop        | Type         | Notes                                                                                         |
+| ----------- | ------------ | --------------------------------------------------------------------------------------------- |
+| `focusable` | `boolean`    | `true` lets any of them take the focus, `false` passes it over. Left out, the rules above say |
+| `focusRing` | `boolean`    | `false` draws no ring on this node, for one that shows its focus with its own style           |
+| `autoFocus` | `boolean`    | Takes the focus when the node is first shown. The last one built wins                         |
+| `onFocus`   | `() => void` | The node took the focus                                                                       |
+| `onBlur`    | `() => void` | The focus left it                                                                             |
+
+To style a focused node yourself, set state in `onFocus` and `onBlur` and turn the ring off with
+`focusRing={false}`.
+
+[`focus(handle)` and `blur()`](#imperative-updates) move and drop the focus from code.
+
+**Flow B:** `autoFocus` is a constant. `focusable` and `focusRing` can follow state.
 
 ## Dial
 
@@ -963,6 +1014,10 @@ updateVector(
   it arrives.
   **Flow B:** pass the ref's `.current` and an object literal, with `animated` a literal `true` or `false`, and
   keep the position in a `const` before reading it.
+- **`focus(handle)`** gives a node the [focus](#focus), calling the `onBlur` of the node that had it and the
+  node's own `onFocus`. A `TextInput` brings up the keyboard. **`blur()`** takes the focus from whichever node
+  has it.
+  **Flow B:** pass the ref's `.current`. The ref can't be on a node in a conditional or a list row.
 - **`setKeyboardConfig(config?)`** replaces the on-screen keyboard's layout and colours
   (`panelColor`, `keyColor`, `keyActiveColor`, `keyPressedColor`, `labelColor`, `fontSize`, `rowHeight`, `keyGap`,
   `keyRadius`, `gridColumns`, and `layers` as rows of keys with `char`, `label`, `layer`, `backspace`,

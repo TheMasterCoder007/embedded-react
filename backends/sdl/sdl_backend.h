@@ -71,6 +71,16 @@ extern "C"
     bool er_sdl_backend_resize(int framebuffer_width, int framebuffer_height);
 
     /**
+     * @brief Moves the focus by a desktop key, as a device's keys or encoder would: Tab and Shift+Tab step
+     *        through the focusable nodes, the arrows move by direction, and Return or Space activates.
+     *
+     * @param[in] event  An event from SDL_PollEvent().
+     *
+     * @return true when the event was one of those keys.
+     */
+    bool er_sdl_focus_key(const SDL_Event* event);
+
+    /**
      * @brief Composites the persistent framebuffer onto the screen and presents it.
      *
      * Blits the internal render-target texture to the SDL renderer, then calls

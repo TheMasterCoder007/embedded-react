@@ -1240,6 +1240,9 @@ typedef enum
     PROP_OVERFLOW,
     PROP_POINTER_EVENTS,
     PROP_DELAY_LONG_PRESS,
+    PROP_FOCUSABLE,
+    PROP_FOCUS_RING,
+    PROP_AUTO_FOCUS,
     PROP_HORIZONTAL,
     PROP_PAGING_ENABLED,
     PROP_SNAP_TO_INTERVAL,
@@ -1373,6 +1376,9 @@ static const char* const k_prop_names[PROP_COUNT_] = {
     [PROP_OVERFLOW] = "overflow",
     [PROP_POINTER_EVENTS] = "pointerEvents",
     [PROP_DELAY_LONG_PRESS] = "delayLongPress",
+    [PROP_FOCUSABLE] = "focusable",
+    [PROP_FOCUS_RING] = "focusRing",
+    [PROP_AUTO_FOCUS] = "autoFocus",
     [PROP_HORIZONTAL] = "horizontal",
     [PROP_PAGING_ENABLED] = "pagingEnabled",
     [PROP_SNAP_TO_INTERVAL] = "snapToInterval",
@@ -2402,6 +2408,17 @@ static void apply_props(JSContext* ctx, int32_t slot, JSValueConst object)
             }
         }
     }
+
+    /* Focus: `focusable` left out lets the node decide by what it is, and `focusRing` is on unless false. */
+    if (!JS_IsUndefined(s_prop_slots[PROP_FOCUSABLE]) && !JS_IsNull(s_prop_slots[PROP_FOCUSABLE]))
+    {
+        props.focusable = JS_ToBool(ctx, s_prop_slots[PROP_FOCUSABLE]) > 0 ? ER_FOCUSABLE_YES : ER_FOCUSABLE_NO;
+    }
+    if (JS_IsBool(s_prop_slots[PROP_FOCUS_RING]) && JS_ToBool(ctx, s_prop_slots[PROP_FOCUS_RING]) == 0)
+    {
+        props.focus_ring_off = 1U;
+    }
+    props.auto_focus = JS_ToBool(ctx, s_prop_slots[PROP_AUTO_FOCUS]) > 0 ? 1U : 0U;
 
     /* ScrollView: `horizontal` lays the content out in a row, and the two snap props settle a released drag. */
     if (JS_ToBool(ctx, s_prop_slots[PROP_HORIZONTAL]) > 0)
@@ -4138,6 +4155,23 @@ void er_bridge_screen_changed(JSContext* ctx)
     JS_FreeValue(ctx, listener);
 }
 
+/** @brief JS `focus(handle)` — gives a node the focus, or with no handle takes it from the node that has it. */
+static JSValue js_focus(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
+{
+    (void)this_val;
+    if (argc < 1 || JS_IsUndefined(argv[0]) || JS_IsNull(argv[0]))
+    {
+        er_focus_set(NULL);
+        return JS_UNDEFINED;
+    }
+    ERNode* node = node_arg(ctx, argv[0]);
+    if (node)
+    {
+        er_focus_set(node);
+    }
+    return JS_UNDEFINED;
+}
+
 /** @brief JS `dismissKeyboard()` — takes the focus from the focused TextInput, which hides the keyboard. */
 static JSValue js_dismiss_keyboard(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
 {
@@ -5603,6 +5637,7 @@ void er_bridge_install(JSContext* ctx)
     JS_SetPropertyStr(ctx, native_ui, "maxVectorGrads", JS_NewInt32(ctx, VEC_BRIDGE_MAX_GRADS));
     JS_SetPropertyStr(ctx, native_ui, "setEvent", JS_NewCFunction(ctx, js_set_event, "setEvent", 3));
     JS_SetPropertyStr(ctx, native_ui, "scrollTo", JS_NewCFunction(ctx, js_scroll_to, "scrollTo", 4));
+    JS_SetPropertyStr(ctx, native_ui, "focus", JS_NewCFunction(ctx, js_focus, "focus", 1));
     JS_SetPropertyStr(ctx, native_ui, "commit", JS_NewCFunction(ctx, js_commit, "commit", 0));
     JS_SetPropertyStr(ctx, native_ui, "setBatcher", JS_NewCFunction(ctx, js_set_batcher, "setBatcher", 1));
 #if ERUI_PERF_STATS

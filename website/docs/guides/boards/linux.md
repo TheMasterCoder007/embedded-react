@@ -80,6 +80,10 @@ in the panel's coordinates. In the simulator and `examples/linux-aot`, **T** tur
 turn while the app runs: the window takes the app's new shape and the app keeps its state
 (`er_host_set_rotation()` in the simulator, `erb_set_screen_size()` in Flow B).
 
+The keyboard stands in for a device's keys or encoder: **Tab** and **Shift+Tab** step the
+[focus](../../api/components.md#focus), the arrows move it by direction, and **Enter** or **Space** activates
+it (`er_sdl_focus_key()`).
+
 Both desktop hosts register the watch face demo's `chip` [native module](../native-modules.md), from
 `examples/linux/desktop_natives.c`, so its package loads and the parity harness can compare the two flows. The [CYD](./esp32-cyd.md) and [RP2040](./rp2040.md) firmware
 follow the same shape.

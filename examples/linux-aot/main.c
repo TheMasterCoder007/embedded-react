@@ -538,6 +538,10 @@ int main(int argc, char** argv)
             {
                 turn_requested = true;
             }
+            else if (er_sdl_focus_key(&event))
+            {
+                /* Tab, the arrows and Return stand in for a device's keys or encoder. */
+            }
             else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT)
             {
                 mouse_touch(ER_TOUCH_DOWN, event.button.x, event.button.y, scale);

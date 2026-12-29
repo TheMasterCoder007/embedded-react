@@ -88,6 +88,20 @@ export function scrollTo(
 }
 
 /**
+ * Gives a node the focus, as the firmware's focus keys would. `handle` is the node handle from a ref. A node
+ * that cannot take the focus is left alone.
+ */
+export function focus(handle: Handle): void {
+  if (handle == null) return;
+  NativeUI.focus(handle);
+}
+
+/** Takes the focus from the node that has it. A focused <TextInput> hides its keyboard. */
+export function blur(): void {
+  NativeUI.focus(null);
+}
+
+/**
  * Customizes the on-screen software keyboard's appearance and/or layout. Only effective when the engine was
  * built with the keyboard enabled (ERUI_ONSCREEN_KEYBOARD=1); a no-op otherwise. The config is a plain
  * object of colors/sizes plus an optional `layers` array; omit `layers` to keep the built-in QWERTY:

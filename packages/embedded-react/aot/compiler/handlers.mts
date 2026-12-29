@@ -35,6 +35,13 @@ import {
   RuntimeLeaf,
 } from './static-eval.mts';
 import {ALERT_CALL, raiseAlert, withAlertBase} from './alerts.mts';
+import {
+  BLUR_CALL,
+  FOCUS_CALL,
+  isFocusCall,
+  lowerBlur,
+  lowerFocus,
+} from './focus-calls.mts';
 import {KEYBOARD_DISMISS_CALL} from './keyboard-dismiss.mts';
 import {fieldsUnder} from './list-items.mts';
 import {
@@ -2696,6 +2703,14 @@ function lowerHandlerExprImpl(
     expression.callee.name === KEYBOARD_DISMISS_CALL
   ) {
     return [{kind: 'dismissKeyboard'}];
+  }
+
+  // focus(ref.current) and blur() — move or drop the focus.
+  if (isFocusCall(expression, FOCUS_CALL)) {
+    return [lowerFocus(expression as t.CallExpression, environment)];
+  }
+  if (isFocusCall(expression, BLUR_CALL)) {
+    return [lowerBlur(expression as t.CallExpression)];
   }
 
   // setInterval / setTimeout(cb, ms) → register a host-tick timer (the returned id is discarded here).

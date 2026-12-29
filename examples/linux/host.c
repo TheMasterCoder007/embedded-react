@@ -461,6 +461,10 @@ bool er_host_step(ErHost* host)
         {
             host->turn_requested = true; /* likewise */
         }
+        else if (er_sdl_focus_key(&event))
+        {
+            /* Tab, the arrows and Return stand in for a device's keys or encoder. */
+        }
         else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT)
         {
             host_touch(host, ER_TOUCH_DOWN, event.button.x, event.button.y);

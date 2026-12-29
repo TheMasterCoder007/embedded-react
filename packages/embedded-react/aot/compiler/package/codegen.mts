@@ -2056,6 +2056,20 @@ export class Codegen {
         return;
       case 'dismissKeyboard':
         builder.abc('BLUR', 0);
+        return;
+      case 'focus':
+        this.scoped(() => {
+          const node = builder.register('node');
+          const handle = required(
+            this.program.vectors.refNodes.get(statement.node),
+            'the node a focus call focuses',
+          );
+          builder.abx('GET64', node.index, handle.index);
+          builder.abc('FOCUS', node.index);
+        });
+        return;
+      case 'blurFocus':
+        builder.abc('BLUR', 1);
     }
   }
 

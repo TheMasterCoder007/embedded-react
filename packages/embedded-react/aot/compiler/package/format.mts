@@ -29,7 +29,7 @@ export const FORMAT_MAJOR = 2;
 export const FORMAT_MINOR = 0;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
-export const ENGINE_ABI = 14;
+export const ENGINE_ABI = 15;
 
 export const PACKAGE_TAG = 'erb';
 
@@ -748,6 +748,9 @@ export const MAX_SPANS = 4;
 const PROPS_PAST_SPANS_FIRST = SPAN_PROP_FIRST + MAX_SPANS * SPAN_STRIDE;
 const PROPS_PAST_SPANS: [field: string, kind: PropKindName, max?: number][] = [
   ['text_is_default', 'bool'],
+  ['focusable', 'enum', 2],
+  ['focus_ring_off', 'bool'],
+  ['auto_focus', 'bool'],
 ];
 
 /** A span's fields, in its ids. */

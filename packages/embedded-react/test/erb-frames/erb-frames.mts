@@ -130,7 +130,7 @@ const everySize = (name: string, file: string, sizes: Size[]): Scenario[] =>
     everySize: true,
   }));
 
-// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag (of 8 moves, or of N with "/N" after it), "x,y_" is a press that is never released, "~N" runs the app for N ms, "#" starts the count of repainted pixels that `damage` limits, "^" starts the count of layout passes that `layouts` gives, and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
+// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag (of 8 moves, or of N with "/N" after it), "x,y_" is a press that is never released, "!next", "!previous", "!up", "!down", "!left" and "!right" move the focus as a key would and "!press" activates it, "~N" runs the app for N ms, "#" starts the count of repainted pixels that `damage` limits, "^" starts the count of layout passes that `layouts` gives, and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
 // takes the frame (500 when it is left out), so a scenario can sample an animation as it runs. `release` builds the
 // package for release, without its debug table.
 const SCENARIOS: Scenario[] = [
@@ -2454,6 +2454,56 @@ const SCENARIOS: Scenario[] = [
     file: fixture('keyboard-dismiss'),
     screen: PORTRAIT,
     taps: '120,30 ~250 140,247 177,217',
+    flowA: true,
+  },
+  // The button that asks for the focus has it, with no ring until a key moves it.
+  {name: 'focus-start', file: fixture('focus'), screen: PORTRAIT, flowA: true},
+  // Next shows the ring, next moves to the switch, and a press flips it.
+  {
+    name: 'focus-switch',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !next !press',
+    flowA: true,
+  },
+  // On the dial a press starts editing, three turns raise it, and a press leaves.
+  {
+    name: 'focus-dial',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !next !next !press !next !next !next !press',
+    flowA: true,
+  },
+  // Still editing: the ring is drawn twice as wide, and a turn back lowers the dial.
+  {
+    name: 'focus-dial-editing',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !next !next !press !previous',
+    flowA: true,
+  },
+  // Previous wraps to Drop, left is Back, whose press gives the focus to Save from code.
+  {
+    name: 'focus-call',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !previous !left !press',
+    flowA: true,
+  },
+  // Drop draws no ring, and its press drops the focus: nothing has it, and Save's onBlur ran once.
+  {
+    name: 'focus-blur',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !previous !press',
+    flowA: true,
+  },
+  // A touch takes the ring away and the focus with it.
+  {
+    name: 'focus-touched',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !next 200,300',
     flowA: true,
   },
   // A scrollTo fires onScroll: the text and the indicator follow, and the header hides.

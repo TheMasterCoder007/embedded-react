@@ -73,6 +73,9 @@ export interface NativeUIBridge {
     animated?: boolean,
   ): ScrollPosition | undefined;
 
+  // Gives a node the focus; with no node, takes it from the one that has it.
+  focus(node?: number | null): void;
+
   animValueCreate(initial: number): number;
   animValueDestroy(value: number): void;
   animValueSet(value: number, to: number): void;
