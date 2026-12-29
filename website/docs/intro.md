@@ -65,7 +65,8 @@ Pi, where there is RAM to spare for a JavaScript heap.
 | Trade-off   | A [subset of the API](./guides/aot-subset.md)                         | RAM, a garbage collector, and more time per frame                            |
 
 Choosing between them is a build flag, not a rewrite. [The two flows](./concepts/two-flows.md) goes
-deeper, and says what Flow B's [safety properties](./concepts/two-flows.md#what-flow-b-is-designed-for) are and are not.
+deeper, and lists what Flow B is [designed for](./concepts/two-flows.md#what-flow-b-is-designed-for). Embedded React
+is not certified to any safety standard.
 
 ## Status
 

@@ -64,6 +64,8 @@ such as a Raspberry Pi.
 | Trade-off        | A [subset of the API](https://embedded-react.dev/guides/aot-subset)         | RAM, a garbage collector, and more time per frame                                 |
 
 Choosing is a build flag, not a rewrite. [The two flows](https://embedded-react.dev/concepts/two-flows) goes deeper.
+Embedded React is not certified to any safety standard: Flow B's properties are what it is designed around, for
+you to weigh against your own requirements.
 
 ## Quick start
 
