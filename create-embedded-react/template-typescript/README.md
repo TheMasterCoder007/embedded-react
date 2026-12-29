@@ -8,7 +8,7 @@ A new [Embedded React](https://github.com/TheMasterCoder007/embedded-react) app 
 npm install
 npm run dev          # WASM simulator with hot reload → http://localhost:3333
 npm run dev:aot      # the app as a Flow B package, the way a microcontroller runs it
-npm run dev:device   # hot reload on a real board over USB (pass in -- <port> for non ESP32 devices) 
+npm run dev:device   # hot reload on a real board over USB, Flow A (pass in -- <port> for non ESP32 devices)
 npm run typecheck    # tsc --noEmit
 ```
 
@@ -18,7 +18,8 @@ viewport, so the browser's device toolbar drives the board size (e.g., 240×320)
 `npm run dev:device` streams the same edits to a connected board instead of the browser. The port is
 **auto-detected for ESP32-S3/C3 boards** (they have a fixed USB id); for any other board — STM32, RP2040,
 etc. — pass it explicitly: `npm run dev:device -- <port>`. Either way the board's firmware must have
-on-device hot reload enabled.
+on-device hot reload enabled. This sends a Flow A app; for a board running Flow B firmware add `--aot`:
+`npm run dev:device -- <port> --aot`.
 
 ## Share
 

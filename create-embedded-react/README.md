@@ -40,7 +40,7 @@ board's probe, or runs it in the simulator. It takes `esp32-s3`, `stm32f7`, `stm
 [Debugging on a board](https://embedded-react.dev/guides/debugging#a-new-project).
 
 Every template scaffolds the same way: `npm run dev` for the simulator and `npm run dev:aot` for the
-Flow B one, `npm run dev:device` for hot reload on a board, `npm run build:aot` for a Flow B package
+Flow B one, `npm run dev:device` for hot reload on a board (Flow A, or Flow B with `-- --aot`), `npm run build:aot` for a Flow B package
 and `npm run build` for the Flow A artifact, `npm run export` for a shareable static copy of the simulator.
 
 **Docs:** [Installation](https://embedded-react.dev/getting-started/installation),

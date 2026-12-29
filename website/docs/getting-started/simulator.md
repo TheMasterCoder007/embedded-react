@@ -108,6 +108,7 @@ both demo templates compile for it as they are.
 Both simulators run on your computer's CPU. They are exact about layout and pixels, and say nothing
 about **speed and memory**. A laptop is orders of magnitude faster than a microcontroller. Measure on
 the board; see [Performance](../guides/performance.md) and [Memory](../guides/memory.md).
-`npx embedded-react build --aot` prints the RAM and flash a Flow B app needs.
+`npx embedded-react build --aot` prints what a Flow B app needs of the firmware's pools and of flash, which is
+where [sizing a board](../guides/memory.md#sizing-from-the-build) starts.
 
 When the app looks right, [put it on a board](./first-board.md).

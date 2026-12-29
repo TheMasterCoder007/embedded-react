@@ -7,8 +7,9 @@ Everything the engine needs is allocated before the first frame, sized by compil
 nothing is allocated while rendering. That makes a board's memory budget a list of numbers you
 choose rather than a thing you discover under load. This page is the list.
 
-In Flow B the list is the whole budget: the runtime has no heap, and the build prints what an app
-needs of every number here. Flow A adds a JavaScript heap, which is [sized apart](#flow-a-the-javascript-heap)
+Flow B adds no heap to the list, and its build prints what an app needs of the limits it can count
+([Sizing from the build](#sizing-from-the-build)). The framebuffer, the stacks and what the firmware itself
+uses are still yours to add up. Flow A adds a JavaScript heap, which is [sized apart](#flow-a-the-javascript-heap)
 and needs external RAM on a microcontroller.
 
 ## Flag names
