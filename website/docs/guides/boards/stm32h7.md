@@ -31,11 +31,17 @@ SDRAM too, where the SDRAM holds the framebuffers and the engine's larger pools.
 Register the backend, give the runtime its arena, and load the package from wherever the firmware keeps it:
 
 ```c
-static uint32_t s_arena[ARENA_BYTES / sizeof(uint32_t)];
+#define ARENA_BYTES (32 * 1024) /* what build --aot prints for the app, with room to grow */
+#define FONT_COUNT  16          /* fonts a package may bring, one per family and size */
+
+static uint32_t        s_arena[ARENA_BYTES / sizeof(uint32_t)];
+static ERBitmapFont    s_fonts[FONT_COUNT];
+static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = FONT_COUNT};
 
 const ErbConfig config = {
     .arena       = s_arena,
     .arena_bytes = sizeof(s_arena),
+    .fonts       = &s_font_storage,
     .log         = uart_log,
 };
 ErbError error;
