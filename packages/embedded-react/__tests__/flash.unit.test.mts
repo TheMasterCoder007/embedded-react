@@ -749,17 +749,20 @@ describe('flashing', () => {
 
     const small = fakeBoard({
       0x8000: partitionTable([
-        ['erb_a', 0x200000, 0x100],
-        ['erb_b', 0x300000, 0x100],
+        ['erb_a', 0x200000, 0x2000],
+        ['erb_b', 0x300000, 0x2000],
       ]),
     });
+    const bigPackage = Buffer.from(
+      emitPackageContainer({program: Buffer.alloc(0x2000, 0x5a)}).bytes,
+    );
     expect(() =>
       flashSlot({
-        packageBytes: packageBytes(),
+        packageBytes: bigPackage,
         board: BOARDS['esp32-s3'],
         run: small.run,
       }),
-    ).toThrow(/slots hold 256 B/);
+    ).toThrow(/slots hold 8192 B/);
     expect(small.writes).toHaveLength(0);
   });
 
@@ -1231,6 +1234,25 @@ describe('a board described by options', () => {
       lastGood: null,
     });
     expect(fake.calls[0].slice(0, 3)).toEqual(['esptool', '--chip', 'esp32c6']);
+  });
+
+  it('refuses slots on the board that overlap or miss a sector', async () => {
+    const {board} = await resolveBoard({chip: 'esp32c6'}, tmpdir());
+    const flashWith = entries => {
+      const fake = fakeBoard({0x8000: partitionTable(entries)});
+      expect(() =>
+        flashSlot({packageBytes: packageBytes(), board, run: fake.run}),
+      ).toThrow(/The board's partition table: /);
+      expect(fake.writes).toHaveLength(0);
+    };
+    flashWith([
+      ['erb_a', 0x210000, 0x80000],
+      ['erb_b', 0x250000, 0x80000],
+    ]);
+    flashWith([
+      ['erb_a', 0x210100, 0x80000],
+      ['erb_b', 0x290000, 0x80000],
+    ]);
   });
 
   it('packs an ESP32 from its partitions.csv', () =>

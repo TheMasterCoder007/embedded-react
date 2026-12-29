@@ -20,14 +20,12 @@
 import {existsSync, readFileSync, statSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {BOARDS, SLOT_HEADER_BYTES, boardByName} from './flash.mts';
+import {BOARDS, boardByName, checkSlots} from './flash.mts';
 import type {Board, Slot} from './flash.mts';
 
 export const BOARDS_CONFIG = 'boards.config.js';
 
 const PICO_CHIP = 'rp2040';
-/** Where an RP2040 maps its flash: its slot addresses are memory addresses. */
-const PICO_FLASH_BASE = 0x10000000;
 const ESP_CHIP = /^esp/;
 /** Chips whose boot ROM esptool's default reset can leave crashed. */
 const ESP_RESET_AFTER: Record<string, string> = {esp32p4: 'watchdog-reset'};
@@ -64,8 +62,6 @@ export interface BoardOptions {
   slotBytes?: string;
   flowA?: boolean;
 }
-
-const hex = (value: number) => `0x${value.toString(16)}`;
 
 /** A number as partitions.csv writes one: decimal or hex, with K or M for a size. NaN when it isn't one. */
 function parseSize(text: string): number {
@@ -107,47 +103,6 @@ export function slotsFromPartitionsCsv(csv: string, file: string): Slot[] {
   });
 }
 
-/** Throws when two slots can't hold packages as the firmware lays them out. */
-function checkSlots(slots: unknown, chip: string, where: string): Slot[] {
-  if (!Array.isArray(slots) || slots.length !== SLOT_LABELS.length) {
-    throw new Error(`${where}: a board has two slots, a and b.`);
-  }
-  for (const slot of slots) {
-    const {address, bytes} = slot ?? {};
-    if (
-      !Number.isInteger(address) ||
-      !Number.isInteger(bytes) ||
-      address < 0 ||
-      address % SLOT_HEADER_BYTES !== 0
-    ) {
-      throw new Error(
-        `${where}: a slot's address is a multiple of ${SLOT_HEADER_BYTES}, the flash's erase sector.`,
-      );
-    }
-    if (bytes <= SLOT_HEADER_BYTES || bytes % SLOT_HEADER_BYTES !== 0) {
-      throw new Error(
-        `${where}: a slot's size is a multiple of ${SLOT_HEADER_BYTES}, and more than its ${SLOT_HEADER_BYTES} B header.`,
-      );
-    }
-    if (chip === PICO_CHIP && address < PICO_FLASH_BASE) {
-      throw new Error(
-        `${where}: an RP2040's slot addresses are memory addresses, from ${hex(PICO_FLASH_BASE)} where its flash starts. Add that to ${hex(address)}.`,
-      );
-    }
-  }
-  const [first, second] = slots as Slot[];
-  if (
-    first.address < second.address + second.bytes &&
-    second.address < first.address + first.bytes
-  ) {
-    throw new Error(`${where}: slots a and b overlap.`);
-  }
-  return [
-    {address: first.address, bytes: first.bytes},
-    {address: second.address, bytes: second.bytes},
-  ];
-}
-
 /**
  * A board from its chip, which names the tool that flashes it.
  *
@@ -162,7 +117,7 @@ function boardFromChip(
   }: {chip: string; slots?: Slot[]; flowA?: boolean; resetAfter?: string},
   where: string,
 ): Board {
-  const checked = slots && checkSlots(slots, chip, where);
+  const checked = slots && checkSlots(slots, where, chip === PICO_CHIP);
   const shared = flowA ? {flowA: true} : {};
   if (chip === PICO_CHIP) {
     if (!checked) {
