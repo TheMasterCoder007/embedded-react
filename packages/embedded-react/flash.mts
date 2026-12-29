@@ -119,7 +119,8 @@ export type Board = (
   | {
       tool: 'esptool';
       chip: string;
-      slots: Slot[];
+      /** Where its slots are, for `pack`. `flash` reads them from the board's partition table. */
+      slots?: Slot[];
       /** How esptool resets the board after a command, when its default reset won't do. */
       resetAfter?: string;
     }
@@ -207,12 +208,72 @@ export const BOARDS: Record<string, Board> = {
 
 const hex = (value: number) => `0x${value.toString(16)}`;
 
-/** The board for a --board value; throws naming the ones there are. */
-export function boardByName(name: string | undefined): Board {
-  const board = name ? BOARDS[name] : undefined;
+/** Where an RP2040 maps its flash. */
+const PICO_FLASH_BASE = 0x10000000;
+
+/**
+ * Two slots as the firmware lays them out; throws when they can't hold packages.
+ *
+ * @param where  What gave them, for an error.
+ * @param pico   They are an RP2040's, whose addresses are memory addresses.
+ */
+export function checkSlots(
+  slots: unknown,
+  where: string,
+  pico = false,
+): Slot[] {
+  if (!Array.isArray(slots) || slots.length !== SLOT_NAMES.length) {
+    throw new Error(`${where}: a board has two slots, a and b.`);
+  }
+  for (const slot of slots) {
+    const {address, bytes} = slot ?? {};
+    if (
+      !Number.isInteger(address) ||
+      !Number.isInteger(bytes) ||
+      address < 0 ||
+      address % SLOT_HEADER_BYTES !== 0
+    ) {
+      throw new Error(
+        `${where}: a slot's address is a multiple of ${SLOT_HEADER_BYTES}, the flash's erase sector.`,
+      );
+    }
+    if (bytes <= SLOT_HEADER_BYTES || bytes % SLOT_HEADER_BYTES !== 0) {
+      throw new Error(
+        `${where}: a slot's size is a multiple of ${SLOT_HEADER_BYTES}, and more than its ${SLOT_HEADER_BYTES} B header.`,
+      );
+    }
+    if (pico && address < PICO_FLASH_BASE) {
+      throw new Error(
+        `${where}: an RP2040's slot addresses are memory addresses, from ${hex(PICO_FLASH_BASE)} where its flash starts. Add that to ${hex(address)}.`,
+      );
+    }
+  }
+  const [first, second] = slots as Slot[];
+  if (
+    first.address < second.address + second.bytes &&
+    second.address < first.address + first.bytes
+  ) {
+    throw new Error(`${where}: slots a and b overlap.`);
+  }
+  return [
+    {address: first.address, bytes: first.bytes},
+    {address: second.address, bytes: second.bytes},
+  ];
+}
+
+/**
+ * The board for a --board value; throws naming the ones there are.
+ *
+ * @param boards  The boards to look in: the built-in ones, with a project's own when it has some.
+ */
+export function boardByName(
+  name: string | undefined,
+  boards: Record<string, Board> = BOARDS,
+): Board {
+  const board = name ? boards[name] : undefined;
   if (!board) {
     throw new Error(
-      `${name ? `Unknown board "${name}"` : 'No board given'}: pass --board with one of ${Object.keys(BOARDS).join(', ')}.`,
+      `${name ? `Unknown board "${name}"` : 'No board given'}: pass --board with one of ${Object.keys(boards).join(', ')}, or describe yours with --chip.`,
     );
   }
   return board;
@@ -597,10 +658,10 @@ const espAccess = ({
       const slots = slotsFromPartitionTable(readFileSync(file));
       if (!slots) {
         throw new Error(
-          "The board's partition table has no erb_a and erb_b partitions. Flash this example's Flow B firmware first.",
+          "The board's partition table has no erb_a and erb_b partitions. Flash a firmware that has them first.",
         );
       }
-      return slots;
+      return checkSlots(slots, "The board's partition table");
     },
     write: (address, file) =>
       esptool([...common, 'write_flash', hex(address), file], true),
@@ -658,7 +719,7 @@ const picoAccess = ({
         ['save', '-r', hex(address), hex(address + bytes), file, '-t', 'bin'],
         options,
       ),
-    slots: () => board.slots,
+    slots: () => board.slots!,
     write: (address, file) =>
       runTool(names, ['load', file, '-t', 'bin', '-o', hex(address)], {
         ...options,
@@ -696,6 +757,11 @@ export function packSlot({
     );
   }
   checkPackage(packageBytes, board);
+  if (!board.slots) {
+    throw new Error(
+      `pack has no board to read ${boardName}'s slots from. Give them with --partitions <partitions.csv>, or --slot-a, --slot-b and --slot-bytes, or in boards.config.js.`,
+    );
+  }
   const {address, bytes} = board.slots[slot];
   const image = slotImage(packageBytes, sequence);
   if (image.length > bytes) {
