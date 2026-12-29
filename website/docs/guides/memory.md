@@ -1,11 +1,16 @@
 ---
 title: 'Memory'
-description: "The engine's compile-time pools, the JavaScript heap in Flow A, and how the three board examples were sized to fit."
+description: "The engine's compile-time pools, the Flow B runtime's limits, the JavaScript heap in Flow A, and how the board examples were sized to fit."
 ---
 
 Everything the engine needs is allocated before the first frame, sized by compile-time flags, and
 nothing is allocated while rendering. That makes a board's memory budget a list of numbers you
 choose rather than a thing you discover under load. This page is the list.
+
+Flow B adds no heap to the list, and its build prints what an app needs of the limits it can count
+([Sizing from the build](#sizing-from-the-build)). The framebuffer, the stacks and what the firmware itself
+uses are still yours to add up. Flow A adds a JavaScript heap, which is [sized apart](#flow-a-the-javascript-heap)
+and needs external RAM on a microcontroller.
 
 ## Flag names
 
@@ -331,12 +336,12 @@ are 22 KB, which sit in PSRAM at no measurable cost. Flow B has none of this.
 |                    | ESP32-S3                           | ESP32 CYD                                             | RP2040                              |
 | ------------------ | ---------------------------------- | ----------------------------------------------------- | ----------------------------------- |
 | RAM                | 512 KB internal + 8 MB PSRAM       | ~208 KB free at boot, largest block ~110 KB; no PSRAM | 264 KB SRAM                         |
-| Flow               | A                                  | B                                                     | B                                   |
+| Flow               | B or A, one project each           | B                                                     | B                                   |
 | Profile            | `MCU_PSRAM`                        | `MCU`                                                 | `MCU`                               |
 | Framebuffer        | 800×480 in PSRAM                   | Two 40-row RGB565 bands, ~37 KB                       | 240×280 RGB565 in SRAM, 131 KB      |
-| JS heap            | In PSRAM                           | none                                                  | none                                |
+| JS heap            | In PSRAM, in Flow A only           | none                                                  | none                                |
 | Node pool          | 512, the profile's                 | 42, the thermostat and a spare                        | 46, the watch face pages            |
-| Flow B arena       | 32 KB in its Flow B build          | 2 KB                                                  | 4 KB                                |
+| Flow B arena       | 32 KB                              | 2 KB                                                  | 4 KB                                |
 | Animation pools    | the profile's                      | the profile's                                         | the profile's                       |
 | Built-in font      | 10, 12, 16, 20, 24, 32, 48         | 10, 12, 16, 20, 24, 32                                | 10, 12, 16, 20, 24, 48              |
 | Image registry     | the profile's                      | 16                                                    | 8, the profile's                    |

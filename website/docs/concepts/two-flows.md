@@ -1,12 +1,20 @@
 ---
-title: 'Two flows: runtime and ahead of time'
+title: 'Two flows: ahead of time and runtime'
 sidebar_label: 'Two flows'
-description: 'Flow A runs React on QuickJS on the chip. Flow B compiles the same JSX to a package ahead of time. Same engine, same app; the difference is when the dynamism is resolved.'
+description: 'Flow B compiles your JSX to a package ahead of time, and is the flow for microcontrollers. Flow A runs full React on QuickJS, for Linux-class devices. Same engine, same app.'
 ---
 
 The same JSX reaches the device through one of two flows. Both drive the **same C engine** and
-the same `<View>`/`<Text>`/flexbox model. The only difference is _when_ the dynamism in your app
-is resolved: on the device as it runs, or on your computer before it is flashed.
+the same `<View>`/`<Text>`/flexbox model. The difference is _when_ the dynamism in your app
+is resolved: on your computer before it is flashed, or on the device as it runs.
+
+- **Flow B, ahead of time, is the flow for every microcontroller.** The app is compiled to a
+  package, and a small fixed runtime checks it and runs it. There is no JavaScript engine and no heap.
+- **Flow A, at runtime, is full React for Linux-class devices.** A React reconciler runs on a
+  JavaScript engine on the device. It is meant for a board such as a Raspberry Pi, with RAM to spare
+  for a JavaScript heap.
+
+[Choosing](#choosing) has the details.
 
 ```jsx title="App.jsx"
 export default function App() {
@@ -19,13 +27,82 @@ export default function App() {
 }
 ```
 
-In Flow A, that `useState` is React's, running on a JavaScript engine on the chip. In Flow B, the
-compiler turns it into a slot in a package, the handler into bytecode, and the JSX into a tree the
-runtime builds through the engine. Either way the button counts.
+In Flow B, the compiler turns that `useState` into a slot in a package, the handler into bytecode,
+and the JSX into a tree the runtime builds through the engine. In Flow A, the `useState` is React's,
+running on a JavaScript engine on the chip. Either way the button counts.
 
-## Flow A: React at runtime
+## Flow B: JSX compiled to a package
 
-The React Native architecture, faithfully: a real JavaScript runtime ([QuickJS](https://bellard.org/quickjs/))
+The thing React Native cannot do. An ahead-of-time compiler consumes your JSX and **emits a package**
+that a small fixed runtime checks and runs against the engine. There is no JavaScript engine on the device, no garbage collector,
+no reconciler. The component tree, the `useState` state machine, event handlers, and animations are
+all resolved at compile time.
+
+```text
+JSX  →  AOT compiler (packages/embedded-react/aot)  →  app.erpkg
+                                                                   ↓
+                                                    a flash slot, or the firmware image
+                                                                   ↓
+                                                    the Flow B runtime (runtime/) calls er_scene.h   (engine/)
+```
+
+`npx embedded-react build --aot` writes a package, and `npx embedded-react flash` writes it
+to a flash slot, where the firmware's Flow B runtime verifies and runs it, so changing the UI needs no firmware
+rebuild. Layout, rendering, touch, scrolling, and animation are engine features, not JavaScript ones,
+so they are the same here as in Flow A.
+
+**What you get**
+
+- **Fits chips with only internal RAM.** The watch face demo runs
+  on an RP2040 with 264 KB of SRAM; the thermostat runs on a classic ESP32 with no PSRAM.
+- **No heap and no garbage collector.** The firmware reserves one arena when it is built, and a
+  package states how much of it, and of each engine pool, it needs.
+- **Less work per frame.** A state change re-sets only the nodes that read it. There is no render
+  and diff in an interpreter, which is the slowest part of a Flow A frame.
+- **UI updates without reflashing the firmware.** The firmware and the app are separate artifacts,
+  and a board keeps two package slots, so the last good package stays as a fallback.
+- **Debugging in the app's own terms**, through a probe or in the simulator: breakpoints in your
+  source, state by name. See [Debugging on a board](../guides/debugging.md).
+- A smaller, simpler firmware: the engine and the Flow B runtime, and the UI is data in a flash slot.
+
+### What Flow B is designed for
+
+Four properties make a Flow B app's behaviour something you can state ahead of time:
+
+- **No heap.** Nothing is allocated while the app runs, so it can't run out of memory an hour in or
+  fragment over a week.
+- **A package is checked whole before it runs.** The runtime verifies every table and every function
+  at load. A package that fails is refused with the reason, and a board with package slots runs
+  the last good one.
+- **An instruction budget.** Each event may run a fixed number of instructions, and the runtime works
+  out every handler's worst case at load. One that runs past the budget is stopped with the reason,
+  so it can't hang the screen.
+- **A defined outcome for every fault.** Everything an app can do wrong ends at the error screen with
+  the reason, at a reported skip, or at nothing. Arithmetic always has an answer: overflow saturates,
+  and division by zero is defined.
+
+Embedded React is not certified to any safety standard, and these properties don't make a product
+safe by themselves. They are what Flow B is designed around, for you to weigh against your own
+requirements. [Flow B packages](../internals/flow-b-packages.md#fault-policy) lists every check and
+every fault.
+
+**What it costs**
+
+- **A subset of the API.** The compiler handles what it can resolve statically: components, props,
+  `useState` and `setState` (including the updater form), `useEffect`, refs, `useCallback`/`useMemo`,
+  conditionals, `.map` lists, dynamic styles, the `Animated` API, `PanResponder`, `<Svg>` and
+  `<Dial>`. It rejects what it cannot compile, and says so at build time with the file and line.
+  [The AOT subset](../guides/aot-subset.md) lists the rules.
+- **Layouts are picked at boot, not rearranged while running.** A package holds a layout for each of
+  the app's breakpoints, and the panel's resolution picks one. See
+  [the AOT subset](../guides/aot-subset.md#assets-and-screen-size).
+- **Hot reload starts the app over.** [On the device](../guides/hot-reload.md#on-the-device-with-flow-b)
+  and in the simulator a save runs the new package from the start, since state doesn't carry across
+  a reload yet.
+
+## Flow A: full React at runtime
+
+For Linux-class devices, with RAM to spare. The React Native architecture, faithfully: a real JavaScript runtime ([QuickJS](https://bellard.org/quickjs/))
 hosts a React reconciler that drives the engine as the app runs.
 
 ```text
@@ -55,16 +132,17 @@ version it was built for, so a mismatched build shows an error panel rather than
   UI, write a new `app.erpkg`; the firmware stays as it is.
 - **Hot reload on the device.** A firmware built with `-DER_BOARD_HOTRELOAD=1` accepts a fresh container
   over USB on every save, with state preserved. See [Hot reload](../guides/hot-reload.md).
-- The browser simulator _is_ Flow A, so what you see there is what runs on the chip.
 
 **What it costs**
 
-- **RAM for the JavaScript heap.** React, the reconciler and your app live in QuickJS's heap, which
-  wants external RAM: PSRAM on an ESP32-S3, SDRAM on an STM32H7. The heap can go there while
+- **RAM for the JavaScript heap.** React, the reconciler and your app live in QuickJS's heap. On a
+  microcontroller that means external RAM: PSRAM on an ESP32-S3, SDRAM on an STM32H7. The heap can go there while
   the engine's own buffers stay in internal RAM.
-- **Per-frame dispatch.** A state change runs React's render and diff in JavaScript, then crosses the
+- **Time per frame.** A state change runs React's render and diff in JavaScript, then crosses the
   bridge into C. The bridge batches a whole frame into one engine commit, and animations run
-  natively once started, but the JavaScript half is still the slowest part of a Flow A frame.
+  natively once started, but the JavaScript half is still the slowest part of a Flow A frame. Flow A
+  is the flow with more of React, not the faster one.
+- **A heap and a garbage collector**, so memory use and timing depend on what the app has done.
 - **Flash.** The bytecode for React and the library is about 140 KB; a small app adds a few KB on
   top, plus its assets.
 
@@ -75,70 +153,42 @@ typed arrays unless the firmware
 opts in. The same profile runs on the device, the desktop, and the simulator, so nothing works in
 one place and not another.
 
-## Flow B: JSX compiled to a package
-
-The thing React Native cannot do. An ahead-of-time compiler consumes the same JSX and **emits a package**
-that a small verified runtime runs against the engine. There is no JavaScript engine on the device, no garbage collector,
-no reconciler. The component tree, the `useState` state machine, event handlers, and animations are
-all resolved at compile time.
-
-```text
-JSX  →  AOT compiler (packages/embedded-react/aot)  →  app.erpkg
-                                                                   ↓
-                                                    a flash slot, or the firmware image
-                                                                   ↓
-                                                    the Flow B runtime (runtime/) calls er_scene.h   (engine/)
-```
-
-`npx embedded-react build --aot` writes a package, and `npx embedded-react flash` writes it
-to a flash slot, where the firmware's Flow B runtime verifies and runs it, so changing the UI needs no firmware
-rebuild. Everything the engine does at runtime in Flow A it still does
-here: layout, rendering, touch, scrolling, and animation are engine features, not JavaScript ones.
-
-**What you get**
-
-- **Fits chips with only internal RAM.** The watch face demo runs
-  on an RP2040 with 264 KB of SRAM; the thermostat runs on a classic ESP32 with no PSRAM.
-- **Deterministic.** No garbage collector pauses, and no heap. Integer arithmetic is defined at
-  the edges (overflow saturates, division by zero has an answer).
-- A smaller, simpler firmware: the engine and the Flow B runtime, and the UI is data in a flash slot.
-
-**What it costs**
-
-- **A subset of the API.** The compiler handles what it can resolve statically: components, props,
-  `useState` and `setState` (including the updater form), `useEffect`, refs, `useCallback`/`useMemo`,
-  conditionals, `.map` lists, dynamic styles, the `Animated` API, `PanResponder`, `<Svg>` and
-  `<Dial>`. It rejects what it cannot compile, and says so at build time with the file and line.
-  [The AOT subset](../guides/aot-subset.md) lists the rules.
-- **Layouts are picked at boot, not rearranged while running.** A package holds a layout for each of
-  the app's breakpoints, and the panel's resolution picks one. See
-  [the AOT subset](../guides/aot-subset.md#assets-and-screen-size).
-- **Every UI change is a rebuild and a reflash**, because the app is part of the firmware image.
-- [Hot reload on the device](../guides/hot-reload.md#on-the-device-with-flow-b) starts the app over, since state
-  doesn't carry across a reload yet.
-
 ## Choosing
 
-Your board usually decides.
+**On a microcontroller, use Flow B.** It fits in internal RAM, it does less work per frame, and
+its behaviour is [bounded ahead of time](#what-flow-b-is-designed-for). That holds on a chip with
+external RAM too, such as an ESP32-S3, an ESP32-P4 or an STM32H7 with SDRAM: Flow B uses that RAM
+for the framebuffer, the engine's larger pools and, on the ESP32-S3, the runtime's arena.
 
-|                   | Flow A                                          | Flow B                                          |
-| ----------------- | ----------------------------------------------- | ----------------------------------------------- |
-| RAM               | External RAM for the JS heap (PSRAM or SDRAM)   | Internal RAM is enough                          |
-| Flash for the app | ~140 KB of runtime bytecode + your app + assets | Your app as a package, plus its assets          |
-| Update the UI by  | Replacing `app.erpkg`; no firmware rebuild      | Writing a new package; no firmware rebuild      |
-| API               | Everything                                      | [The AOT subset](../guides/aot-subset.md)       |
-| Development loop  | Simulator, then hot reload on the device        | Simulator, then hot reload on the device        |
-| Runtime errors    | The error screen                                | Most are compile errors instead                 |
-| Runs on           | ESP32-S3 (PSRAM), STM32H7 (SDRAM), Linux        | ESP32 "CYD" (no PSRAM), RP2040, ESP32-S3, Linux |
+**On a Linux-class device such as a Raspberry Pi, Flow A is the one to use.** There is RAM for a
+JavaScript heap, and full React is worth having: a component tree shaped by data that arrives at
+runtime, or an npm library that expects a JavaScript engine. A Raspberry Pi example is planned, and
+until it lands the [desktop host](../guides/boards/linux.md) is the Flow A reference.
+
+Flow A also runs on a microcontroller with external RAM, and the repository keeps an ESP32-S3 project
+for it. It is not the recommended flow there.
+
+|                        | Flow B                                                                 | Flow A                                               |
+| ---------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------- |
+| For                    | Every microcontroller, and products that must not fail in unknown ways | Full React on Linux-class devices                    |
+| RAM                    | Internal RAM is enough                                                 | Megabytes for the JS heap                            |
+| Heap                   | None                                                                   | The JavaScript heap, with a garbage collector        |
+| Flash for the app      | Your app as a package, plus its assets                                 | ~140 KB of runtime bytecode + your app + assets      |
+| Update the UI by       | Writing a new package; no firmware rebuild                             | Replacing `app.erpkg`; no firmware rebuild           |
+| API                    | [The AOT subset](../guides/aot-subset.md)                              | Everything                                           |
+| Development loop       | Simulator, then hot reload on the device                               | Simulator, then hot reload on the device             |
+| Hot reload keeps state | Not yet                                                                | Yes                                                  |
+| Errors                 | Most are compile errors; the rest have a defined outcome               | The error screen                                     |
+| Runs on                | ESP32-S3, ESP32-P4, ESP32 "CYD" (no PSRAM), RP2040, STM32H7, desktop   | Desktop and Linux, ESP32-S3 (PSRAM), STM32H7 (SDRAM) |
 
 Two things make the choice cheaper than it looks:
 
 - **It is a build flag, not a rewrite.** The demos in the repository build both ways from one
-  source. If you keep to the subset, an app written for Flow A compiles for Flow B, and a Flow B
-  app runs unchanged under Flow A.
-- **The simulator runs Flow A**, and accepts everything. If you are heading for a board without
-  external RAM, run `npx embedded-react build --aot` early and often so the compiler tells you
-  about anything outside the subset while it is still easy to change.
+  source. A Flow B app runs unchanged under Flow A, and an app written for Flow A compiles for
+  Flow B if it keeps to the subset.
+- **Each flow has a simulator.** `npx embedded-react dev --aot` runs your app as a package in the
+  runtime a board runs, and tells you on each save about anything outside the subset.
+  `npx embedded-react dev` runs Flow A, which accepts everything.
 
 ## Why one engine
 

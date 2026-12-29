@@ -1,6 +1,6 @@
 ---
 title: 'The AOT subset'
-description: 'What the ahead-of-time compiler accepts, what it refuses and how it tells you. For apps headed to a board with no external RAM.'
+description: 'What the ahead-of-time compiler accepts, what it refuses and how it tells you. For apps headed to a microcontroller.'
 ---
 
 The Flow B compiler turns JSX into a package. It can only do that for code it can fully resolve at build
@@ -20,9 +20,9 @@ message (`not yet supported`). Those are the ones that shrink with each release;
 stand today, then the habits that keep an app inside them.
 
 :::tip[Test early]
-The browser simulator runs Flow A and accepts everything. If a board without external RAM is the
-target, run `npx embedded-react build --aot` from the first day, so each rule turns up
-while the code that breaks it is still one line.
+`npm run dev` runs Flow A, which accepts everything. Develop in the Flow B simulator,
+`npx embedded-react dev --aot`, from the first day: it compiles the app on every save, so each rule
+turns up while the code that breaks it is still one line.
 :::
 
 ## Components and props

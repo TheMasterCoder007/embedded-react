@@ -7,7 +7,8 @@ A new [Embedded React](https://github.com/TheMasterCoder007/embedded-react) app 
 ```bash
 npm install
 npm run dev          # WASM simulator with hot reload → http://localhost:3333
-npm run dev:device   # hot reload on a real board over USB (pass in -- <port> for non ESP32 devices) 
+npm run dev:aot      # the app as a Flow B package, the way a microcontroller runs it
+npm run dev:device   # hot reload on a real board over USB, Flow A (pass in -- <port> for non ESP32 devices)
 ```
 
 Edit `App.jsx` and save — the simulator hot-reloads and your `useState` is preserved. The canvas fills the
@@ -16,7 +17,8 @@ viewport, so the browser's device toolbar drives the board size (e.g., 240×320)
 `npm run dev:device` streams the same edits to a connected board instead of the browser. The port is
 **auto-detected for ESP32-S3/C3 boards** (they have a fixed USB id); for any other board — STM32, RP2040,
 etc. — pass it explicitly: `npm run dev:device -- <port>`. Either way the board's firmware must have
-on-device hot reload enabled.
+on-device hot reload enabled. This sends a Flow A app; for a board running Flow B firmware add `--aot`:
+`npm run dev:device -- <port> --aot`.
 
 ## Share
 
@@ -31,10 +33,10 @@ npx serve sim-export # serve it locally, or deploy the folder to any static host
 npm run build        # → dist/app.erpkg  (QuickJS bytecode + baked assets)
 ```
 
-Upload `dist/app.erpkg` to your device's config region — your firmware loads it with
-`er_runtime_load_container()` (Flow A; needs a PSRAM-class chip). For no-PSRAM boards, compile the app
-ahead-of-time instead: `npx embedded-react build --aot` emits a package for your firmware's Flow B runtime,
-and `npx embedded-react flash` writes it to the board — note the AOT path supports a subset of the API. See
+That is the Flow A artifact: full React on QuickJS, for a Linux-class device such as a Raspberry Pi.
+On a microcontroller, use Flow B instead: `npm run build:aot` compiles the app ahead of time
+to a package for your firmware's Flow B runtime, with no JavaScript engine and no heap on the board —
+note it supports a subset of the API. `npx embedded-react flash --board <name>` writes either to the board. See
 [Your first board](https://embedded-react.dev/getting-started/first-board) for the flows and the
 board guides.
 
@@ -49,7 +51,7 @@ assets.config.js  the built-in font sizes your firmware has, and per-asset bake 
 
 ## On real hardware
 
-The same `App.jsx` runs on a device through the C engine — interpreted on QuickJS (Flow A) or compiled
-ahead of time to a package (Flow B). See the [embedded-react repo](https://github.com/TheMasterCoder007/embedded-react)
+The same `App.jsx` runs on a device through the C engine — compiled ahead of time to a package
+(Flow B, the one for microcontrollers) or interpreted on QuickJS (Flow A, full React for Linux-class devices). See the [embedded-react repo](https://github.com/TheMasterCoder007/embedded-react)
 for the engine, the hardware backends (ESP32, STM32, …), and the on-device examples, and
 [embedded-react.dev](https://embedded-react.dev) for the documentation.

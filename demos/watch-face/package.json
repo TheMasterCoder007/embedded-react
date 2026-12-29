@@ -6,6 +6,7 @@
   "description": "embedded-react watch face demo — a two-page swipe pager (digital watch face + bubble level) for the Waveshare RP2040-Touch-LCD-1.69 (240×280).",
   "scripts": {
     "dev": "embedded-react dev",
+    "dev:aot": "embedded-react dev --aot",
     "dev:device": "embedded-react dev --device",
     "export": "embedded-react export --out sim-export",
     "build": "embedded-react build",

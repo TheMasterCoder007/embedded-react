@@ -13,11 +13,11 @@ easier to place.
 3. **A backend** per display: the handful of pixel operations the engine needs from your hardware,
    and the code that pushes a finished frame to the panel.
 
-Between your app and the engine sits the question this section spends the most time on: does the
-app run as JavaScript on the chip, or is it compiled to a package before it gets there?
+Between your app and the engine sits the question this section spends the most time on: is the app
+compiled to a package before it reaches the chip, or does it run as JavaScript once it is there?
 
-- [Two flows](./two-flows.md): React at runtime on QuickJS, or JSX compiled ahead of time to a package.
-  Same engine, same app, different trade-offs.
+- [Two flows](./two-flows.md): JSX compiled ahead of time to a package, which is the flow for
+  microcontrollers, or full React at runtime on QuickJS for Linux-class devices. Same engine, same app.
 - [Engine and backends](./engine-and-backends.md): what the engine owns and what a backend has to
   provide.
 - [Rendering pipeline](./rendering-pipeline.md): from a state change to pixels on the panel:
