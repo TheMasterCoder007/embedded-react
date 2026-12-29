@@ -17,9 +17,9 @@
 /*
  * A scroll drawn by moving the pixels already on the panel: ERBackend.buffer_scroll.
  *
- * A software backend draws random scenes: a ScrollView of rows, sometimes inside a frame, under a
- * floating box, over a box behind it, or beside a rect reserved for the host. Each scene runs one
- * script of scrolls and other changes several ways:
+ * A software backend draws random scenes: a ScrollView of rows, sometimes with a border or rounded
+ * corners of its own, inside a frame, under a floating box, over a box behind it, or beside a rect
+ * reserved for the host. Each scene runs one script of scrolls and other changes several ways:
  *   - one buffer, fully repainted at every commit: the reference picture of each commit,
  *   - one buffer with buffer_scroll,
  *   - two and three page-flipped buffers with buffer_sync and buffer_scroll.
@@ -53,6 +53,8 @@
 #define CHANNEL_MAX 255U
 /** @brief Moves the default run must make in each mode, so a change that turns the move off is noticed. */
 #define MOVES_MIN 500
+/** @brief The same for a scroller with a border wider than 1 px. */
+#define BORDERED_MOVES_MIN 1000
 
 /** @brief The ways one scene's script is run. */
 typedef enum
@@ -75,6 +77,8 @@ static int s_buffer_count;
 static int s_back;      /**< The buffer being drawn. */
 static int s_presented; /**< The buffer drawn before the last flip. */
 static int s_move_calls;
+static int s_bordered_moves; /**< Moves made while the scroller had a border wider than 1 px. */
+static int s_rounded_moves;  /**< Moves made while the scroller's corners were rounded past its border. */
 
 static uint32_t s_random_state;
 
@@ -85,7 +89,8 @@ static ERNode* s_floater;
 static ERNode* s_rows[ROWS_MAX];
 static int s_row_count;
 static bool s_horizontal;
-static bool s_scroller_bordered;
+static int s_scroller_border; /**< The scroller's border width; 0 for none. */
+static int s_scroller_radius; /**< The scroller's corner radius; 0 for square. */
 static uint32_t s_scroller_color;
 static int s_scroller_padding;
 static ERRect s_frame_box;
@@ -343,11 +348,13 @@ static void set_scroller(bool restyle)
     props.flex_direction = s_horizontal ? ER_FLEX_ROW : ER_FLEX_COLUMN;
     if (s_scroller_padding > 0)
         props.padding = s_scroller_padding;
-    if (s_scroller_bordered)
+    if (s_scroller_border > 0)
     {
-        props.border_width = 1;
+        props.border_width = (int16_t)s_scroller_border;
         props.border_color = 0xFF808080U;
     }
+    if (s_scroller_radius > 0)
+        props.border_radius = (int16_t)s_scroller_radius;
     er_node_set_props(s_scroller, &props);
 }
 
@@ -418,7 +425,8 @@ static void build_scene(void)
     }
 
     s_horizontal = random_chance(30U);
-    s_scroller_bordered = random_chance(8U);
+    s_scroller_border = random_chance(30U) ? random_between(1, 4) : 0;
+    s_scroller_radius = random_chance(25U) ? random_between(2, 10) : 0;
     s_scroller_padding = 0;
     s_scroller = er_node_create(ER_NODE_SCROLL_VIEW);
     s_scroller_box = random_box(parent_width, parent_height, 30, parent_width, 24, parent_height);
@@ -516,7 +524,11 @@ static void apply_changes(void)
             }
             break;
         case 6U:
-            s_scroller_bordered = !s_scroller_bordered;
+            /* The list's border or corners change. */
+            if (random_chance(50U))
+                s_scroller_border = s_scroller_border > 0 ? 0 : random_between(1, 4);
+            else
+                s_scroller_radius = s_scroller_radius > 0 ? 0 : random_between(2, 10);
             set_scroller(random_chance(50U));
             break;
         case 7U:
@@ -644,6 +656,13 @@ static int run_scene(uint32_t seed, Mode mode)
                     return commit_index;
                 }
             }
+        if (s_move_calls != moves_before)
+        {
+            if (s_scroller_border > 1)
+                s_bordered_moves++;
+            if (s_scroller_radius > s_scroller_border)
+                s_rounded_moves++;
+        }
         if (s_buffer_count == 1 && s_move_calls != moves_before)
         {
             /* One buffer shows what changed: every pixel a moving commit changed is reported. */
@@ -747,6 +766,73 @@ static int moves_over_shadowed_card(uint32_t card_color)
 }
 #endif
 
+/**
+ * @brief Scrolls a list with a 3 px border of its own, and checks that its pixels move inside the border.
+ *
+ * The border's top edge is marked on the panel first: a list that scrolls down exposes rows at its bottom,
+ * so nothing may draw over the top edge again.
+ *
+ * @return true when every step moved pixels and the mark is still there.
+ */
+static bool moves_inside_border(void)
+{
+    static ERBackend backend;
+    memset(&backend, 0, sizeof(backend));
+    backend.fill_rect = fill_rect;
+    backend.copy_rect = copy_rect;
+    backend.blend_rect = blend_rect;
+    backend.buffer_scroll = buffer_scroll;
+    s_buffer_count = 1;
+    s_back = 0;
+    s_presented = 0;
+    er_reset();
+    er_set_backend(&backend);
+    er_set_display_buffer_count(1);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps props = props_default();
+    props.width = PANEL_WIDTH;
+    props.height = PANEL_HEIGHT;
+    props.background_color = 0xFF203040U;
+    er_node_set_props(root, &props);
+
+    ERNode* list = er_node_create(ER_NODE_SCROLL_VIEW);
+    const ERRect list_box = {10, 10, 70, 60};
+    props = props_absolute(&list_box, 0xFFFFFFFFU);
+    props.overflow = ER_OVERFLOW_SCROLL;
+    props.border_width = 3;
+    props.border_color = 0xFF808080U;
+    er_node_set_props(list, &props);
+    er_tree_append_child(root, list);
+    for (int row_index = 0; row_index < 8; row_index++)
+    {
+        ERNode* row = er_node_create(ER_NODE_VIEW);
+        props = props_default();
+        props.height = 14;
+        props.margin = 2;
+        props.flex_shrink = 0;
+        props.background_color = 0xFF000000U | (uint32_t)(0x202020 * (row_index + 1));
+        er_node_set_props(row, &props);
+        er_tree_append_child(list, row);
+    }
+    er_tree_set_root(root);
+    er_commit();
+
+    uint32_t* const top_edge = &s_buffers[0][(list_box.y + 1) * PANEL_WIDTH + list_box.x + 1];
+    for (int column = 0; column < list_box.width - 2; column++)
+        top_edge[column] = STALE_PIXEL;
+    s_move_calls = 0;
+    for (int step = 1; step <= 6; step++)
+    {
+        er_scroll_view_set_offset(list, 0.0f, (float)(step * 5));
+        er_commit();
+    }
+    for (int column = 0; column < list_box.width - 2; column++)
+        if (top_edge[column] != STALE_PIXEL)
+            return false;
+    return s_move_calls == 6;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -770,6 +856,12 @@ int main(void)
         return EXIT_FAILURE;
     }
 #endif
+
+    if (!moves_inside_border())
+    {
+        fprintf(stderr, "FAIL: a bordered list did not move its pixels inside its border\n");
+        return EXIT_FAILURE;
+    }
 
     int moves[MODE_COUNT] = {0};
     for (int scene = 0; scene < scene_count; scene++)
@@ -798,6 +890,17 @@ int main(void)
                 fprintf(stderr, "FAIL: only %d moved frames in mode %d\n", moves[mode], mode);
                 return EXIT_FAILURE;
             }
+    printf("%d moved frames inside a border wider than 1 px\n", s_bordered_moves);
+    if (s_rounded_moves != 0)
+    {
+        fprintf(stderr, "FAIL: %d moved frames in a scroller rounded past its border\n", s_rounded_moves);
+        return EXIT_FAILURE;
+    }
+    if (scene_count >= DEFAULT_SCENES && s_bordered_moves < BORDERED_MOVES_MIN)
+    {
+        fprintf(stderr, "FAIL: too few moved frames for a bordered scroller\n");
+        return EXIT_FAILURE;
+    }
     printf("PASS\n");
     return EXIT_SUCCESS;
 }

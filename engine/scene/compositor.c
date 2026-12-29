@@ -9046,6 +9046,7 @@ static void scroll_fixed_painted(const ERNode* node, int left, int top, int righ
  * Walks from the scroller to the root. Each node on the way must be a plain box whose own paint is one
  * colour across the area (no gradient, no group opacity, no border or rounded corner reaching in), up to
  * the first opaque one, which hides whatever lies further back: a flat colour moved is the same colour.
+ * The scroller's own border is not checked: @p area must already lie inside it.
  * Every other branch of the tree that reaches into the area, where it is or where it was last painted,
  * is noted in @p fixed: a button floating over a list does not scroll with it, so the caller draws its
  * rect again, and the rect the move carried its pixels to.
@@ -9098,10 +9099,10 @@ static bool scroll_shift_area_is_plain(const ERNode* scroller, const ERRect* are
             for (size_t edge_index = 0; edge_index < sizeof(edges) / sizeof(edges[0]); edge_index++)
                 if ((int)edges[edge_index] > inset)
                     inset = (int)edges[edge_index];
-            /* The scroller's own box is the viewport, so any edge of its own lies inside the area. */
-            if (inset > 0
-                && (node == scroller || area->x < box_x + inset || area->y < box_y + inset
-                    || area_right > box_x + box_width - inset || area_bottom > box_y + box_height - inset))
+            /* The scroller's own border is cut out of the area by the caller. */
+            if (inset > 0 && node != scroller
+                && (area->x < box_x + inset || area->y < box_y + inset || area_right > box_x + box_width - inset
+                    || area_bottom > box_y + box_height - inset))
                 return false;
             /* The colour must reach all of the area, or what shows past its box is not flat with it. */
             if ((view->background_color >> 24) != 0U
@@ -9224,7 +9225,13 @@ static void scroll_shift_prepare(ERNode* scroller,
         || box_x != (int)scroller->last_paint_rect.x || box_y != (int)scroller->last_paint_rect.y
         || box_width != (int)scroller->last_paint_rect.width || box_height != (int)scroller->last_paint_rect.height)
         return;
+    /* Its children show inside its border, so that is the rect that moves. A corner rounded past the
+     * border cuts them on a curve, and the viewport is repainted instead. */
+    ERChildClipRadii corners;
+    if (child_clip_radii(scroller, box_width, box_height, &corners))
+        return;
     int area_x = box_x, area_y = box_y, area_width = box_width, area_height = box_height;
+    er_node_inset_child_clip(scroller, &area_x, &area_y, &area_width, &area_height);
     clip_rect_to_clippers(scroller, &area_x, &area_y, &area_width, &area_height);
     int area_right = area_x + area_width, area_bottom = area_y + area_height;
     if (area_x < root_left)
