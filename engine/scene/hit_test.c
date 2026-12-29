@@ -246,29 +246,36 @@ static bool node_is_invisible(const ERNode* node)
 }
 
 /**
- * @brief Returns whether a point lies inside a node's strict computed rectangle.
+ * @brief Returns whether a point lies where a node's children can be painted.
  *
- * @param[in] node  Node whose computed rectangle should be tested.
- * @param[in] x     X coordinate in framebuffer pixels.
- * @param[in] y     Y coordinate in framebuffer pixels.
+ * A node that clips its children cuts them at the inside of its border and at its rounded corners; any
+ * other node leaves them whole.
  *
- * @return true when the point is inside node's strict bounds.
+ * @param[in] node  Node whose children are about to be tested.
+ * @param[in] x     X coordinate in the space of the node's computed rectangle.
+ * @param[in] y     Y coordinate in the space of the node's computed rectangle.
+ *
+ * @return true when a child can be showing at the point.
  */
-static bool point_inside_node(const ERNode* node, int x, int y)
+static bool point_inside_child_clip(const ERNode* node, int x, int y)
 {
-    const int left = node->computed.x;
-    const int top = node->computed.y;
-    const int right = left + node->computed.width;
-    const int bottom = top + node->computed.height;
+    if (!er_node_clips_children(node))
+        return true;
 
-    return x >= left && y >= top && x < right && y < bottom;
+    return er_node_child_clip_contains(node,
+                                       (int)node->computed.x,
+                                       (int)node->computed.y,
+                                       (int)node->computed.width,
+                                       (int)node->computed.height,
+                                       x,
+                                       y);
 }
 
 /**
  * @brief Returns whether a point lies inside a node's hit-slop-extended rectangle.
  *
  * Each edge is extended outward by the corresponding hit_slop field on the node.
- * When all slop values are zero this is identical to point_inside_node().
+ * When all slop values are zero this is the node's strict computed rectangle.
  *
  * @param[in] node  Node to test.
  * @param[in] x     X coordinate in framebuffer pixels.
@@ -516,7 +523,7 @@ static void accumulate_scroll_offsets(const ERNode* node, int* out_x, int* out_y
 /**
  * @brief Recursively finds the topmost deepest hittable node under a point.
  *
- * Respects pointer_events, hitSlop, and overflow:hidden / overflow:scroll clipping.
+ * Respects pointer_events, hitSlop, and the rect a clipping node cuts its children to.
  * For ScrollView nodes the hit coordinates are adjusted into content space before
  * recursing, so children are tested at their layout-computed positions regardless of
  * the current scroll offset.
@@ -564,10 +571,8 @@ static ERNode* hit_test_node(ERNode* node, int x, int y)
     /* Recurse into children unless box-only. */
     if (pointer_events != ER_POINTER_EVENTS_BOX_ONLY)
     {
-        /* overflow:hidden and overflow:scroll clip child hit-testing to strict bounds. */
-        const bool clips = (node->layout.overflow == ER_OVERFLOW_HIDDEN || node->layout.overflow == ER_OVERFLOW_SCROLL);
-
-        if (!clips || point_inside_node(node, local_x, local_y))
+        /* Children take the touch only where they are painted. */
+        if (point_inside_child_clip(node, local_x, local_y))
         {
             /* Translate query point into content space for ScrollView nodes so that
              * children are tested against their layout-computed positions. */
