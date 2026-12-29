@@ -11,7 +11,7 @@ host is put together.
 
 Flow B is the flow for an STM32, as for every microcontroller: the app is compiled to a package, and the Flow B
 runtime in the firmware checks it and runs it, with no JavaScript engine and no heap. That holds for an H7 with
-SDRAM too, where the SDRAM holds the framebuffers.
+SDRAM too, where the SDRAM holds the framebuffers and the engine's larger pools.
 
 ## What exists
 
@@ -21,7 +21,10 @@ SDRAM too, where the SDRAM holds the framebuffers.
 - **The runtime.** The Flow B runtime is plain C99 with no platform headers. A host on this class of board is
   the same handful of calls as anywhere else: `erb_load()` once, then `er_commit()` and `erb_tick()` each frame.
 - **The RAM.** The runtime uses one arena the firmware reserves, and the engine's pools are fixed at build
-  time, so everything the app's code touches fits in internal RAM. Framebuffers go in SDRAM when the board has it.
+  time, so there is no heap to size. An H7 with SDRAM builds the `MCU_PSRAM` profile, about 0.7 MB of pools:
+  place the framebuffers and the larger pools in SDRAM, and keep the vector rasterizer's pools in internal RAM. A
+  part with no SDRAM builds the `MCU` profile, about 70 KB, which fits in internal RAM. [Memory](../memory.md)
+  lists both.
 
 ## Writing a host today
 
