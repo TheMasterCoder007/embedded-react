@@ -504,8 +504,7 @@ void er_focus_commit(void)
     if (requested && !shown(requested))
         requested = NULL;
     const ERNode* held = er_node_deref(s_focus);
-    const ERNode* typing = er_text_input_focused();
-    if (!requested && !held && !typing && !s_ring_shown && !s_reveal)
+    if (!requested && !held && !er_text_input_focused() && !s_ring_shown && !s_reveal)
         return;
 
     ERNode* scope = focus_scope();
@@ -517,19 +516,27 @@ void er_focus_commit(void)
     {
         er_focus_release();
         lost = true;
+        /* Its blur handler may have destroyed nodes: nothing found before it is used again. */
+        scope = focus_scope();
     }
     /* An input a touch focused keeps the focus with focusable off, but not hidden or behind a Modal. */
+    const ERNode* typing = er_text_input_focused();
     if (typing && !reachable_in(typing, scope))
     {
         er_text_input_blur();
         lost = true;
+        scope = focus_scope();
     }
 
     if (requested)
     {
+        requested = er_node_deref(s_requested);
         s_requested = er_node_ref(NULL);
         if (can_focus(requested, scope))
+        {
             er_focus_set(requested);
+            scope = focus_scope();
+        }
     }
 
     /* On a device driven by keys the focus goes to what is left, so the next key starts from the top. */
@@ -667,12 +674,14 @@ void er_focus_set(ERNode* node)
     ERNode* typing = er_text_input_focused();
     s_moving++;
     er_focus_release();
+    /* The blur handler may have destroyed the node. */
+    node = er_node_deref(wanted);
     /* Last, and only the input that had the focus, so a focus its blur handler gives is kept. */
     if (typing && typing == er_text_input_focused() && (!node || node->type != ER_NODE_TEXT_INPUT))
         er_text_input_blur();
     s_moving--;
 
-    /* A blur handler may have destroyed the node, or given the focus itself: that focus stands. */
+    /* The input's blur handler may have destroyed the node too, or given the focus itself: that focus stands. */
     node = er_node_deref(wanted);
     ERNode* typing_now = er_text_input_focused();
     if (!node || er_node_deref(s_focus) || (typing_now && typing_now != typing))

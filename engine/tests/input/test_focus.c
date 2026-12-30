@@ -829,6 +829,59 @@ static void test_input_blur_handler_gives_the_focus(void)
     CHECK(er_focus_get() == other);
 }
 
+static ERNode* s_doomed;
+
+static void on_blur_destroy(ERNode* node, const EREventData* data, void* user_data)
+{
+    (void)node;
+    (void)data;
+    er_tree_remove_child((ERNode*)user_data, s_doomed);
+    er_node_destroy(s_doomed);
+}
+
+static void test_blur_handler_may_destroy_the_next_node(void)
+{
+    ERNode* root = begin_scene();
+    Record records[2];
+    ERNode* first = add_button(root, 10, 10, &records[0]);
+    ERNode* second = add_button(root, 90, 10, &records[1]);
+    er_event_set(first, ER_EVENT_BLUR, on_blur_destroy, root);
+    er_commit();
+
+    /* A call names it. */
+    er_focus_set(first);
+    s_doomed = second;
+    er_focus_set(second);
+    CHECK(er_focus_get() == NULL);
+    er_commit();
+    CHECK(er_focus_get() == NULL);
+
+    /* Its auto focus waits for the commit that hides the focused node. */
+    ERProps props;
+    er_props_default(&props);
+    props.width = 60;
+    props.height = 30;
+    props.auto_focus = 1U;
+    props.display = ER_DISPLAY_NONE;
+    ERNode* third = add_node(root, ER_NODE_PRESSABLE, 90, 60, NULL, &props);
+    er_focus_set(first);
+    er_commit();
+    CHECK(er_focus_get() == first);
+
+    s_doomed = third;
+    props.position = ER_POSITION_ABSOLUTE;
+    props.left = 90;
+    props.top = 60;
+    props.display = ER_DISPLAY_FLEX;
+    er_node_set_props(third, &props);
+    ERProps hide;
+    er_props_default(&hide);
+    hide.display = ER_DISPLAY_NONE;
+    er_node_set_props(first, &hide);
+    er_commit();
+    CHECK(er_focus_get() == NULL);
+}
+
 static void test_destroyed_node_leaves_nothing_focused(void)
 {
     ERNode* root = begin_scene();
@@ -897,6 +950,7 @@ int main(void)
     test_auto_focus_waits_for_a_hidden_node();
     test_text_input_takes_the_typing();
     test_input_blur_handler_gives_the_focus();
+    test_blur_handler_may_destroy_the_next_node();
     test_destroyed_node_leaves_nothing_focused();
     test_blur_handler_that_commits_keeps_the_move();
 
