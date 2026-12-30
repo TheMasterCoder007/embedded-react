@@ -704,6 +704,43 @@ static void test_text_input_takes_the_typing(void)
     CHECK(records[0].blur_count == 2);
 }
 
+static ERNode* s_handoff;
+
+static void on_blur_hand_off(ERNode* node, const EREventData* data, void* user_data)
+{
+    (void)node;
+    (void)data;
+    (void)user_data;
+    er_focus_set(s_handoff);
+}
+
+static void test_input_blur_handler_gives_the_focus(void)
+{
+    ERNode* root = begin_scene();
+    Record records[2];
+    ERNode* first = add_button(root, 10, 10, &records[0]);
+    ERNode* second = add_button(root, 90, 10, &records[1]);
+    ERProps props;
+    er_props_default(&props);
+    props.width = 200;
+    props.height = 40;
+    ERNode* input = add_node(root, ER_NODE_TEXT_INPUT, 10, 100, NULL, &props);
+    er_event_set(input, ER_EVENT_BLUR, on_blur_hand_off, NULL);
+    er_commit();
+
+    /* Over the node the caller asked for. */
+    s_handoff = second;
+    er_focus_set(input);
+    er_focus_set(first);
+    CHECK(er_focus_get() == second);
+    CHECK(records[1].focus_count == 1 && records[0].focus_count == 0);
+
+    /* And when the caller asked for nothing. */
+    er_focus_set(input);
+    er_focus_set(NULL);
+    CHECK(er_focus_get() == second);
+}
+
 static void test_destroyed_node_leaves_nothing_focused(void)
 {
     ERNode* root = begin_scene();
@@ -769,6 +806,7 @@ int main(void)
     test_auto_focus_takes_the_focus_at_the_commit();
     test_auto_focus_waits_for_a_hidden_node();
     test_text_input_takes_the_typing();
+    test_input_blur_handler_gives_the_focus();
     test_destroyed_node_leaves_nothing_focused();
     test_blur_handler_that_commits_keeps_the_move();
 

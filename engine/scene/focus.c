@@ -647,10 +647,12 @@ void er_focus_set(ERNode* node)
         return;
 
     const ERNodeRef wanted = er_node_ref(node);
+    ERNode* typing = er_text_input_focused();
     s_moving++;
-    if (!node || node->type != ER_NODE_TEXT_INPUT)
-        er_text_input_blur();
     er_focus_release();
+    /* Last, and only the input that had the focus, so a focus its blur handler gives is kept. */
+    if (typing && typing == er_text_input_focused() && (!node || node->type != ER_NODE_TEXT_INPUT))
+        er_text_input_blur();
     s_moving--;
 
     /* A blur handler may have destroyed the node, or given the focus itself: that focus stands. */
