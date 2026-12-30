@@ -52,11 +52,19 @@ function(er_engine_psram_fragment fragment_variable)
     endif()
 
     # An object named here stays in internal RAM; the rest of the archive goes to PSRAM
-    file(CONFIGURE OUTPUT "${fragment_path}" CONTENT
+    set(fragment
 "[mapping:engine_psram_bss]
 archive: libengine.a
 entries:
 ${internal_entries}    native_renderer (default)
     * (extram_bss)
-" @ONLY)
+")
+    # Written only when it changes, so configuring again does not relink
+    set(written "")
+    if(EXISTS "${fragment_path}")
+        file(READ "${fragment_path}" written)
+    endif()
+    if(NOT written STREQUAL fragment)
+        file(WRITE "${fragment_path}" "${fragment}")
+    endif()
 endfunction()
