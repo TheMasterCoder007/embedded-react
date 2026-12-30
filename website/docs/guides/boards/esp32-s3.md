@@ -203,6 +203,16 @@ panel keeps the canonical framebuffer as well, four in all, 1.5 MB more. Three f
 frame rate at rotation 0: dragging the thermostat dial in Flow A runs at about 47 fps with three or with
 one.
 
+For a board with no PSRAM to spare for two or three framebuffers, build with `-DER_BACKEND_BANDED=1`. The
+panel is made with one framebuffer, and the engine draws each change through a band of
+`ER_BACKEND_BANDED_ROWS` rows (60 by default) in internal RAM, in strips as wide as the change, which the
+backend copies into the framebuffer. The band takes 2 bytes a pixel: 96 KB for 60 rows at 800 wide. It comes
+from the heap, with fewer rows when no block is that large; `-DER_BACKEND_BANDED_WIDTH=800` makes it a static
+buffer instead. A scroll still moves the pixels already in the framebuffer. Banded mode needs an RGB565
+panel at rotation 0. Strips land in the framebuffer being scanned out and nothing waits for the panel's
+refresh, so a moving node can tear, as on any panel with no memory of its own. The Flow A example's
+on-panel metrics are drawn over whenever the app repaints under them.
+
 To mount the panel turned, set `ER_BOARD_ROTATION` (0, 90, 180, or 270) in `main/CMakeLists.txt`. The
 host hands it to `er_set_display_rotation()` before the backend comes up; the backend reads it from the
 engine and turns each region onto the panel with `er_rotate_copy()`, and the touch driver passes its

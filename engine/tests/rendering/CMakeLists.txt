@@ -309,6 +309,14 @@ target_link_libraries(test_reserved_rect PRIVATE embedded-react)
 target_include_directories(test_reserved_rect PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core ${CMAKE_CURRENT_SOURCE_DIR}/../../scene)
 add_test(NAME rendering_reserved_rect COMMAND test_reserved_rect)
 
+# test_band_strips needs engine/core for renderer_internal.h (er_force_full_repaint) and engine/text for
+# text_renderer.h (er_text_measure_lines).
+add_executable(test_band_strips test_band_strips.c)
+target_link_libraries(test_band_strips PRIVATE embedded-react)
+target_include_directories(test_band_strips PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../text)
+add_test(NAME rendering_band_strips COMMAND test_band_strips)
+
 # test_perf_overlay_band builds the overlay itself, switched on, whatever the engine was built with.
 add_executable(test_perf_overlay_band test_perf_overlay_band.c ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering/perf_overlay.c)
 target_compile_definitions(test_perf_overlay_band PRIVATE ERUI_PERF_OVERLAY=1)

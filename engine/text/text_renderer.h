@@ -168,4 +168,12 @@ void er_text_measure_lines(const ERTextRenderParams* params, int max_width, int*
 const char* er_text_next_line(
     const ERTextRenderParams* params, int max_width, const char* text, const char** out_start, int* out_length);
 
+/**
+ * @brief Forgets the line breaks er_text_render() carries from one band strip to the next.
+ *
+ * A strip resumes a long text at the line the strip above drew first. That holds for one commit, while no
+ * text changes, so the compositor calls this before it draws a commit's strips.
+ */
+void er_text_resume_reset(void);
+
 #endif

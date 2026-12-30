@@ -22,7 +22,8 @@
  * reserved for the host. Each scene runs one script of scrolls and other changes several ways:
  *   - one buffer, fully repainted at every commit: the reference picture of each commit,
  *   - one buffer with buffer_scroll,
- *   - two and three page-flipped buffers with buffer_sync and buffer_scroll.
+ *   - two and three page-flipped buffers with buffer_sync and buffer_scroll,
+ *   - one buffer drawn through a band a few rows tall, with buffer_scroll.
  * The buffer just drawn must equal the reference at every commit, and a commit that moved pixels must
  * report every pixel it changed. ER_SCROLL_MOVE_SCENES runs more scenes.
  */
@@ -44,6 +45,7 @@
 #define PANEL_HEIGHT 80
 #define PANEL_PIXELS (PANEL_WIDTH * PANEL_HEIGHT)
 #define BUFFERS_MAX 3
+#define BAND_PIXELS (PANEL_WIDTH * 7)
 #define COMMITS_PER_SCENE 24
 #define ROWS_MAX 14
 #define DEFAULT_SCENES 400
@@ -63,6 +65,7 @@ typedef enum
     MODE_ONE_BUFFER,
     MODE_TWO_BUFFERS,
     MODE_THREE_BUFFERS,
+    MODE_BANDED,
     MODE_COUNT
 } Mode;
 
@@ -73,6 +76,8 @@ typedef enum
 static uint32_t s_buffers[BUFFERS_MAX][PANEL_PIXELS];
 static uint32_t s_reference[COMMITS_PER_SCENE + 1][PANEL_PIXELS];
 static uint32_t s_before[PANEL_PIXELS];
+static uint32_t s_band[BAND_PIXELS];
+static ERRect s_strip; /**< The strip being drawn through the band; no width outside one. */
 static int s_buffer_count;
 static int s_back;      /**< The buffer being drawn. */
 static int s_presented; /**< The buffer drawn before the last flip. */
@@ -119,9 +124,19 @@ static uint32_t over(uint32_t destination, uint32_t alpha, uint32_t red, uint32_
     return 0xFF000000U | (red << 16) | (green << 8) | blue;
 }
 
-/** @brief Clips an op to the panel. Returns false when nothing is left. */
+/** @brief Returns the pixel an op writes: in the band while a strip is open, else in the buffer being drawn. */
+static uint32_t* target_pixel(int x, int y)
+{
+    if (s_strip.width > 0)
+        return &s_band[y * s_strip.width + x];
+    return &s_buffers[s_back][y * PANEL_WIDTH + x];
+}
+
+/** @brief Clips an op to the panel, or to the open strip. Returns false when nothing is left. */
 static bool clip_operation(int* x, int* y, int* width, int* height, int* source_x, int* source_y)
 {
+    const int target_width = s_strip.width > 0 ? s_strip.width : PANEL_WIDTH;
+    const int target_height = s_strip.width > 0 ? s_strip.height : PANEL_HEIGHT;
     *source_x = *source_y = 0;
     if (*x < 0)
     {
@@ -135,10 +150,10 @@ static bool clip_operation(int* x, int* y, int* width, int* height, int* source_
         *height += *y;
         *y = 0;
     }
-    if (*x + *width > PANEL_WIDTH)
-        *width = PANEL_WIDTH - *x;
-    if (*y + *height > PANEL_HEIGHT)
-        *height = PANEL_HEIGHT - *y;
+    if (*x + *width > target_width)
+        *width = target_width - *x;
+    if (*y + *height > target_height)
+        *height = target_height - *y;
     return *width > 0 && *height > 0;
 }
 
@@ -155,7 +170,7 @@ static void fill_rect(uint32_t argb, int x, int y, int width, int height, void* 
     for (int row = y; row < y + height; row++)
         for (int column = x; column < x + width; column++)
         {
-            uint32_t* pixel = &s_buffers[s_back][row * PANEL_WIDTH + column];
+            uint32_t* pixel = target_pixel(column, row);
             *pixel = over(*pixel, alpha, red, green, blue);
         }
 }
@@ -175,7 +190,7 @@ blend_rect(const void* source, int stride_bytes, uint8_t alpha, int x, int y, in
         for (int column = 0; column < width; column++)
         {
             const uint32_t source_pixel = source_row[column];
-            uint32_t* pixel = &s_buffers[s_back][(y + row) * PANEL_WIDTH + x + column];
+            uint32_t* pixel = target_pixel(x + column, y + row);
             *pixel = over(*pixel,
                           div255((source_pixel >> 24) * alpha),
                           div255(((source_pixel >> 16) & 0xFFU) * alpha),
@@ -188,6 +203,26 @@ blend_rect(const void* source, int stride_bytes, uint8_t alpha, int x, int y, in
 static void copy_rect(const void* source, int stride_bytes, int x, int y, int width, int height, void* context)
 {
     blend_rect(source, stride_bytes, (uint8_t)OPACITY_OPAQUE, x, y, width, height, context);
+}
+
+/** @brief Opens a strip. The band is left stale: the engine draws every pixel of a strip. */
+static void band_begin(int x, int y, int width, int height, void* context)
+{
+    (void)context;
+    s_strip = (ERRect){x, y, width, height};
+    for (int pixel = 0; pixel < BAND_PIXELS; pixel++)
+        s_band[pixel] = STALE_PIXEL;
+}
+
+/** @brief Copies the finished strip into the buffer. */
+static void band_flush(void* context)
+{
+    (void)context;
+    for (int row = 0; row < s_strip.height; row++)
+        memcpy(&s_buffers[s_back][(s_strip.y + row) * PANEL_WIDTH + s_strip.x],
+               &s_band[row * s_strip.width],
+               (size_t)s_strip.width * sizeof(uint32_t));
+    s_strip = (ERRect){0, 0, 0, 0};
 }
 
 /** @brief Copies the rects from the buffer drawn before the last flip. */
@@ -607,6 +642,13 @@ static int run_scene(uint32_t seed, Mode mode)
         backend.buffer_scroll = buffer_scroll;
     if (mode == MODE_TWO_BUFFERS || mode == MODE_THREE_BUFFERS)
         backend.buffer_sync = buffer_sync;
+    if (mode == MODE_BANDED)
+    {
+        backend.band_pixels = BAND_PIXELS;
+        backend.band_begin = band_begin;
+        backend.band_flush = band_flush;
+    }
+    s_strip = (ERRect){0, 0, 0, 0};
     s_buffer_count = mode == MODE_TWO_BUFFERS ? 2 : mode == MODE_THREE_BUFFERS ? 3 : 1;
 
     er_reset();
@@ -645,9 +687,9 @@ static int run_scene(uint32_t seed, Mode mode)
                 if (drawn != s_reference[commit_index][y * PANEL_WIDTH + x])
                 {
                     fprintf(stderr,
-                            "seed %u, %d buffer(s), commit %d, (%d, %d): %08x, expected %08x\n",
+                            "seed %u, mode %d, commit %d, (%d, %d): %08x, expected %08x\n",
                             (unsigned)seed,
-                            s_buffer_count,
+                            (int)mode,
                             commit_index,
                             x,
                             y,
@@ -878,11 +920,12 @@ int main(void)
             moves[mode] += s_move_calls;
         }
     }
-    printf("%d scenes: %d, %d and %d moved frames with one, two and three buffers\n",
+    printf("%d scenes: %d, %d and %d moved frames with one, two and three buffers, %d through a band\n",
            scene_count,
            moves[MODE_ONE_BUFFER],
            moves[MODE_TWO_BUFFERS],
-           moves[MODE_THREE_BUFFERS]);
+           moves[MODE_THREE_BUFFERS],
+           moves[MODE_BANDED]);
     if (scene_count >= DEFAULT_SCENES)
         for (int mode = MODE_ONE_BUFFER; mode < MODE_COUNT; mode++)
             if (moves[mode] < MOVES_MIN)

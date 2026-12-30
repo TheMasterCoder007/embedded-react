@@ -27,3 +27,8 @@ er_flags(${COMPONENT_LIB} PRIVATE ER_BACKEND_DITHER=1)
 er_flags(
     ${COMPONENT_LIB}
     PRIVATE ER_BACKEND_DIRECT ER_BACKEND_BUFFER_SYNC ER_BACKEND_BUFFER_SCROLL ER_BACKEND_PPA ER_BACKEND_PPA_MIN_PIXELS)
+
+# Banded mode: `idf.py -DER_BACKEND_BANDED=1` draws through a band of ER_BACKEND_BANDED_ROWS rows in internal RAM
+# and copies each strip into the panel's one framebuffer. ER_BACKEND_BANDED_WIDTH=800 makes the band a static
+# buffer, for one larger than any free block of the heap.
+er_flags(${COMPONENT_LIB} PRIVATE ER_BACKEND_BANDED ER_BACKEND_BANDED_ROWS ER_BACKEND_BANDED_WIDTH)

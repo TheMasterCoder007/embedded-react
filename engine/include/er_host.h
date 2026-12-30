@@ -159,7 +159,8 @@ extern "C"
            changes what is on screen, so a backend that presents only what was painted counts the area
            as painted. The area can take in the rect of er_set_reserved_rect(): a host that draws
            there puts its pixels back after the move. Leave NULL to have scrolls repainted. A backend
-           that bands (band_height or band_pixels) is never asked.
+           that bands sets it only when its strips go into a framebuffer it can move pixels in: the
+           exposed strip is then drawn through the band as any other damage is.
          ------------------------------------------------------------------------------------------------*/
 
         /** @brief Fill `area` with the last frame's pixels moved by (dx, dy); see above. */

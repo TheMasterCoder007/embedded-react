@@ -2847,6 +2847,16 @@ static bool composite_with_opacity(
         if (clip_y + clip_height < region_bottom)
             region_bottom = clip_y + clip_height;
     }
+    /* A band strip takes only its own rows of the layer, so the layer is drawn once across the strips it
+     * crosses, not once for each. */
+    int band_top, band_bottom;
+    if (er_band_emit_rows(&band_top, &band_bottom))
+    {
+        if (band_top > region_top)
+            region_top = band_top;
+        if (band_bottom < region_bottom)
+            region_bottom = band_bottom;
+    }
     if (cc()->tile_active)
     {
         if (cc()->tile_x > region_left)
@@ -9238,8 +9248,7 @@ static void scroll_shift_prepare(ERNode* scroller,
     if (er_kbd_visible() || s_keyboard_painted_strip.height > 0)
         return;
 #endif
-    if (er_keyboard_active() || er_layout_animation_has_pending() || er_layout_animation_is_active()
-        || er_backend_bands_by_pixels(backend) || backend->band_height > 0)
+    if (er_keyboard_active() || er_layout_animation_has_pending() || er_layout_animation_is_active())
         return;
     if (s_display_buffer_count > 1)
     {
@@ -10524,6 +10533,9 @@ void er_commit(void)
 
     ER_PERF_RASTER_END(ER_PERF_RASTER_PREPASS);
     ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_RENDER);
+
+    if (backend_is_banded(backend))
+        er_text_resume_reset(); /* line breaks carried between strips hold for one commit */
 
     if (bands_by_pixels)
     {

@@ -56,8 +56,11 @@
 #define LCD_SYNC_PULSE_WIDTH 4
 
 // With three framebuffers the backend draws into one that isn't on screen and flips at vsync, so a moving node is
-// never shown half drawn, at any rotation.
+// never shown half drawn, at any rotation. A banded build (ER_BACKEND_BANDED=1) sets one: strips are copied into
+// the framebuffer on screen.
+#ifndef LCD_FRAMEBUFFERS
 #define LCD_FRAMEBUFFERS 3
+#endif
 
 // reset pulse, and the panel's recovery time after it
 #define LCD_RESET_MS 20
