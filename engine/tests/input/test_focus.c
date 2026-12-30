@@ -627,6 +627,51 @@ static void test_auto_focus_takes_the_focus_at_the_commit(void)
     CHECK(er_focus_get() == NULL);
 }
 
+static void test_auto_focus_waits_for_a_hidden_node(void)
+{
+    ERNode* root = begin_scene();
+    Record records[2];
+    add_button(root, 10, 10, &records[0]);
+    ERProps props;
+    er_props_default(&props);
+    props.position = ER_POSITION_ABSOLUTE;
+    props.left = 90;
+    props.top = 10;
+    props.width = BUTTON_SIZE;
+    props.height = BUTTON_SIZE;
+    props.auto_focus = 1U;
+    props.display = ER_DISPLAY_NONE;
+    ERNode* wanted = add_node(root, ER_NODE_PRESSABLE, 90, 10, &records[1], &props);
+    er_event_set(wanted, ER_EVENT_PRESS, on_press, &records[1]);
+    er_commit();
+    CHECK(er_focus_get() == NULL);
+    er_commit();
+    CHECK(er_focus_get() == NULL);
+
+    /* Shown, it takes the focus it asked for. */
+    props.display = ER_DISPLAY_FLEX;
+    er_node_set_props(wanted, &props);
+    er_commit();
+    CHECK(er_focus_get() == wanted);
+    CHECK(records[1].focus_count == 1);
+
+    /* A request the node gives up while hidden is dropped. */
+    er_focus_set(NULL);
+    props.auto_focus = 0U;
+    er_node_set_props(wanted, &props);
+    props.auto_focus = 1U;
+    props.display = ER_DISPLAY_NONE;
+    er_node_set_props(wanted, &props);
+    er_commit();
+    props.auto_focus = 0U;
+    er_node_set_props(wanted, &props);
+    er_commit();
+    props.display = ER_DISPLAY_FLEX;
+    er_node_set_props(wanted, &props);
+    er_commit();
+    CHECK(er_focus_get() == NULL);
+}
+
 static void test_text_input_takes_the_typing(void)
 {
     ERNode* root = begin_scene();
@@ -722,6 +767,7 @@ int main(void)
     test_ring_can_be_turned_off();
     test_modal_keeps_the_focus_inside();
     test_auto_focus_takes_the_focus_at_the_commit();
+    test_auto_focus_waits_for_a_hidden_node();
     test_text_input_takes_the_typing();
     test_destroyed_node_leaves_nothing_focused();
     test_blur_handler_that_commits_keeps_the_move();

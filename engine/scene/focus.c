@@ -65,7 +65,7 @@ typedef struct
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static ERNodeRef s_focus;     /**< The focused node, when it is not a TextInput: that one is the compositor's. */
-static ERNodeRef s_requested; /**< A node whose auto_focus was set since the last commit. */
+static ERNodeRef s_requested; /**< A node whose auto_focus was set and that has not been shown since. */
 static uint8_t s_edit = FOCUS_EDIT_NONE;
 static bool s_ring_shown = false; /**< The host moved the focus last, not a touch. */
 static bool s_reveal = false;     /**< The focus moved since the last commit scrolled it into view. */
@@ -100,6 +100,17 @@ static bool has_press_handler(const ERNode* node)
 {
     return node->events[ER_EVENT_PRESS].callback || node->events[ER_EVENT_LONG_PRESS].callback
            || node->events[ER_EVENT_PRESS_IN].callback || node->events[ER_EVENT_PRESS_OUT].callback;
+}
+
+/** @brief Whether a node and everything above it can be seen and touched. */
+static bool shown(const ERNode* node)
+{
+    for (; node; node = er_get_node(node->parent_tag))
+    {
+        if (!subtree_reachable(node))
+            return false;
+    }
+    return true;
 }
 
 /** @brief Whether a node takes the focus by its own props and type. Its ancestors are not asked. */
@@ -474,6 +485,14 @@ void er_focus_commit(void)
     if (s_moving)
         return;
     ERNode* requested = er_node_deref(s_requested);
+    if (requested && !requested->auto_focus)
+    {
+        requested = NULL;
+        s_requested = er_node_ref(NULL);
+    }
+    /* A hidden node's request waits until the node is shown. */
+    if (requested && !shown(requested))
+        requested = NULL;
     const ERNode* held = er_node_deref(s_focus);
     if (!requested && !held && !s_ring_shown && !s_reveal)
         return;
@@ -489,9 +508,12 @@ void er_focus_commit(void)
         lost = true;
     }
 
-    s_requested = er_node_ref(NULL);
     if (requested)
-        er_focus_set(requested);
+    {
+        s_requested = er_node_ref(NULL);
+        if (can_focus(requested, scope))
+            er_focus_set(requested);
+    }
 
     /* On a device driven by keys the focus goes to what is left, so the next key starts from the top. */
     if (lost && s_ring_shown && !er_focus_get())
