@@ -494,6 +494,72 @@ static void test_scroll_view_scrolls_while_edited(void)
     CHECK(!er_focus_is_editing());
 }
 
+static void on_scroll_destroy(ERNode* node, const EREventData* data, void* user_data)
+{
+    (void)data;
+    er_tree_remove_child((ERNode*)user_data, node);
+    er_node_destroy(node);
+}
+
+static void test_edited_scroll_view_may_destroy_itself(void)
+{
+    ERNode* root = begin_scene();
+    Record list_record;
+    ERNode* list = add_list(root, &list_record, NULL, NULL, ER_FOCUSABLE_YES);
+    er_event_set(list, ER_EVENT_SCROLL, on_scroll_destroy, root);
+    er_commit();
+
+    CHECK(er_focus_move(ER_FOCUS_NEXT));
+    CHECK(er_focus_activate());
+    CHECK(!er_focus_move(ER_FOCUS_NEXT));
+    CHECK(er_focus_get() == NULL);
+    CHECK(!er_focus_is_editing());
+}
+
+static void test_hidden_input_gives_up_the_focus(void)
+{
+    ERNode* root = begin_scene();
+    Record input_record;
+    ERProps props;
+    er_props_default(&props);
+    props.width = 200;
+    props.height = 40;
+    props.focusable = ER_FOCUSABLE_NO;
+    ERNode* input = add_node(root, ER_NODE_TEXT_INPUT, 10, 100, &input_record, &props);
+    er_commit();
+
+    /* A touch focuses an input the keys pass over, and it keeps the focus. */
+    er_touch(0, ER_TOUCH_DOWN, 20, 110);
+    er_touch(0, ER_TOUCH_UP, 20, 110);
+    er_commit();
+    CHECK(er_focus_get() == input);
+
+    ERNode* modal = er_node_create(ER_NODE_MODAL);
+    ERProps modal_props;
+    er_props_default(&modal_props);
+    modal_props.modal_visible = 1U;
+    er_node_set_props(modal, &modal_props);
+    er_tree_append_child(root, modal);
+    er_commit();
+    CHECK(er_focus_get() == NULL); /* behind the modal */
+    CHECK(input_record.blur_count == 1);
+
+    modal_props.modal_visible = 0U;
+    er_node_set_props(modal, &modal_props);
+    er_commit();
+    er_touch(0, ER_TOUCH_DOWN, 20, 110);
+    er_touch(0, ER_TOUCH_UP, 20, 110);
+    CHECK(er_focus_get() == input);
+    props.position = ER_POSITION_ABSOLUTE;
+    props.left = 10;
+    props.top = 100;
+    props.display = ER_DISPLAY_NONE;
+    er_node_set_props(input, &props);
+    er_commit();
+    CHECK(er_focus_get() == NULL); /* hidden */
+    CHECK(input_record.blur_count == 2);
+}
+
 static void test_scroll_view_without_the_prop_is_passed_over(void)
 {
     ERNode* root = begin_scene();
@@ -820,6 +886,8 @@ int main(void)
     test_dial_is_edited_then_left();
     test_range_dial_edits_each_end();
     test_scroll_view_scrolls_while_edited();
+    test_edited_scroll_view_may_destroy_itself();
+    test_hidden_input_gives_up_the_focus();
     test_scroll_view_without_the_prop_is_passed_over();
     test_focused_row_scrolls_into_view();
     test_touch_takes_the_focus_and_hides_the_ring();

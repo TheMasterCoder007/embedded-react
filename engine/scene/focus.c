@@ -389,10 +389,13 @@ static bool edit_scroller(ERNode* scroller, ERFocusMove move)
     const float change = forward ? (float)step : -(float)step;
     const float x = horizontal ? offset.x + change : offset.x;
     const float y = horizontal ? offset.y : offset.y + change;
+    /* Its scroll handler is app code, and may destroy it. */
+    const ERNodeRef scrolled = er_node_ref(scroller);
     er_scroll_view_set_offset(scroller, x, y);
+    scroller = er_node_deref(scrolled);
 
     ERScrollOffset after;
-    return er_scroll_view_get_offset(scroller, &after) && (after.x != offset.x || after.y != offset.y);
+    return scroller && er_scroll_view_get_offset(scroller, &after) && (after.x != offset.x || after.y != offset.y);
 }
 
 /** @brief Scrolls every ScrollView around a node so the node shows. */
@@ -436,7 +439,14 @@ static void reveal(const ERNode* node)
         if (target_y > offset.max_y)
             target_y = offset.max_y;
         if (target_x != offset.x || target_y != offset.y)
+        {
+            /* Its scroll handler is app code, and may destroy it. */
+            const ERNodeRef scrolled = er_node_ref(above);
             er_scroll_view_scroll_to(above, target_x, target_y, true);
+            above = er_node_deref(scrolled);
+            if (!above)
+                return;
+        }
 
         /* The scrollers further out see the node where this one will have put it. */
         left -= (int)target_x;
@@ -494,7 +504,8 @@ void er_focus_commit(void)
     if (requested && !shown(requested))
         requested = NULL;
     const ERNode* held = er_node_deref(s_focus);
-    if (!requested && !held && !s_ring_shown && !s_reveal)
+    const ERNode* typing = er_text_input_focused();
+    if (!requested && !held && !typing && !s_ring_shown && !s_reveal)
         return;
 
     ERNode* scope = focus_scope();
@@ -505,6 +516,12 @@ void er_focus_commit(void)
     if (held && !can_focus(held, scope))
     {
         er_focus_release();
+        lost = true;
+    }
+    /* An input a touch focused keeps the focus with focusable off, but not hidden or behind a Modal. */
+    if (typing && !reachable_in(typing, scope))
+    {
+        er_text_input_blur();
         lost = true;
     }
 
