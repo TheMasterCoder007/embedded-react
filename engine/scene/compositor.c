@@ -6638,9 +6638,9 @@ void er_text_input_focus(ERNode* node)
                 handler->callback(previous, &data, handler->user_data);
             }
         }
-        /* The handler may have destroyed the node, or focused an input itself: its focus stands. */
+        /* The handler may have destroyed the node, or given the focus itself: its focus stands. */
         node = er_node_deref(requested);
-        if (s_focused_input_tag != ER_INVALID_TAG)
+        if (er_focus_get())
             node = NULL;
     }
 

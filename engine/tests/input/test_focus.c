@@ -739,6 +739,28 @@ static void test_input_blur_handler_gives_the_focus(void)
     er_focus_set(input);
     er_focus_set(NULL);
     CHECK(er_focus_get() == second);
+
+    /* And when the caller asked for another input, by a call or a tap: one node has the focus. */
+    ERNode* other = add_node(root, ER_NODE_TEXT_INPUT, 10, 160, NULL, &props);
+    er_commit();
+    er_focus_set(input);
+    er_focus_set(other);
+    CHECK(er_focus_get() == second);
+    er_key(0U, "x");
+    CHECK(strcmp(er_text_input_get_text(other), "") == 0);
+    er_focus_set(input);
+    er_touch(0, ER_TOUCH_DOWN, 20, 170);
+    er_touch(0, ER_TOUCH_UP, 20, 170);
+    CHECK(er_focus_get() == second);
+    CHECK(records[1].focus_count == records[1].blur_count + 1);
+
+    /* A button's blur handler that focuses an input keeps it over the input the caller asked for. */
+    er_event_set(input, ER_EVENT_BLUR, NULL, NULL);
+    er_event_set(first, ER_EVENT_BLUR, on_blur_hand_off, NULL);
+    er_focus_set(first);
+    s_handoff = other;
+    er_focus_set(input);
+    CHECK(er_focus_get() == other);
 }
 
 static void test_destroyed_node_leaves_nothing_focused(void)

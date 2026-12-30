@@ -657,7 +657,8 @@ void er_focus_set(ERNode* node)
 
     /* A blur handler may have destroyed the node, or given the focus itself: that focus stands. */
     node = er_node_deref(wanted);
-    if (!node || er_node_deref(s_focus))
+    ERNode* typing_now = er_text_input_focused();
+    if (!node || er_node_deref(s_focus) || (typing_now && typing_now != typing))
         return;
 
     s_reveal = true;
