@@ -1031,7 +1031,7 @@ static bool focus_event_passes(const ERNode* node, bool focused)
 
 void erb_rt_focus_given(const ERNode* node)
 {
-    s_focus_given = er_node_ref(er_focus_get() == node ? node : NULL);
+    s_focus_given = er_node_ref(node);
 }
 
 static void queue_pop(ErbEvent* event)

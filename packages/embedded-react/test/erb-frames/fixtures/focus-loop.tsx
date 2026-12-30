@@ -9,17 +9,24 @@ export function App() {
   const [rightFocuses, setRightFocuses] = useState(0);
   const left = useRef(null);
   const right = useRef(null);
+  const loop = useRef(null);
+  const hidden = useRef(null);
 
   return (
     <View style={styles.root}>
       <Pressable
+        ref={loop}
         autoFocus
         style={styles.button}
         onBlur={() => setStarts(starts + 1)}
         onPress={() => {
+          // It has the focus already, and a hidden node is refused it: neither changes what is heard.
+          focus(loop.current);
           for (let turn = 0; turn < 40; turn++) {
             focus(left.current);
+            focus(hidden.current);
             focus(right.current);
+            focus(hidden.current);
           }
         }}>
         <Text style={styles.label}>Loop</Text>
@@ -39,6 +46,7 @@ export function App() {
         onFocus={() => setRightFocuses(rightFocuses + 1)}>
         <Text style={styles.label}>Right</Text>
       </Pressable>
+      <Pressable ref={hidden} style={styles.hidden} onPress={() => {}} />
       <Text style={styles.label}>
         s{starts} l{leftFocuses} {leftBlurs} r{rightFocuses}
       </Text>
@@ -55,5 +63,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#203040',
     justifyContent: 'center',
   },
+  hidden: {display: 'none'},
   label: {fontSize: 16, color: '#8090a0'},
 });

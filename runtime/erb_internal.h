@@ -529,7 +529,7 @@ ErbStatus erb_rt_queue_effect(uint16_t function);
 /**
  * @brief Notes the node a FOCUS instruction focused, so its blur in the same run is not told to the app.
  *
- * @param[in] node  The node the instruction named.
+ * @param[in] node  The node the instruction gave the focus.
  */
 void erb_rt_focus_given(const ERNode* node);
 int32_t erb_rt_timer_start(uint16_t function, int32_t interval_ms, bool repeat);
