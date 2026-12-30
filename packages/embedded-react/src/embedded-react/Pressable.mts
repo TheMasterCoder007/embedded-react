@@ -19,6 +19,7 @@
 // Setting `disabled` withholds all press-related event handlers (`onPress`, `onLongPress`, `onPressIn`,
 // `onPressOut`) so that NativeUI never registers callbacks on the native node. The C hit-testing
 // logic skips nodes without press handlers, preventing disabled pressables from claiming the gesture responder.
+// A disabled Pressable takes no focus either.
 import {createElement, forwardRef} from 'react';
 import {Pressable as HostPressable} from './components.mts';
 import type {PressableProps} from './index.d.ts';
@@ -40,6 +41,7 @@ export const Pressable = forwardRef<number, PressableProps>(function Pressable(
     ...rest,
     ref,
     disabled,
+    focusable: disabled ? false : rest.focusable,
     onPress: disabled ? undefined : onPress,
     onLongPress: disabled ? undefined : onLongPress,
     onPressIn: disabled ? undefined : onPressIn,

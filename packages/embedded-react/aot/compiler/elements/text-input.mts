@@ -42,7 +42,8 @@ import {
   lowerEventHandler,
   lowerRefBinds,
 } from '../nodes.mts';
-import {elementSpec} from './props.mts';
+import {elementSpec, FOCUS_PROPS} from './props.mts';
+import {lowerFocusProps} from './focus.mts';
 import {STRING} from '../ir/types.mts';
 import type * as t from '@babel/types';
 import type {Out} from '../out.mts';
@@ -252,6 +253,7 @@ export function emitTextInput(
     // skip non-props
     const name = (attribute.name as t.JSXIdentifier).name;
     if (name === 'style' || name === 'ref' || name === 'key') continue;
+    if (FOCUS_PROPS.includes(name)) continue;
 
     // process props
     const node = attrExpr(attribute);
@@ -345,6 +347,15 @@ export function emitTextInput(
   if (text) {
     checkEngineString(constantText(text), 'ER_TEXT_MAX', 'a <TextInput> value');
   }
+
+  lowerFocusProps(
+    element.openingElement,
+    'TextInput',
+    staticAssigns,
+    dynamicAssigns,
+    scope,
+    environment,
+  );
 
   // value → the input's text buffer (er_node_set_props → er_text_input_set_text): static literal, or a
   // state-driven value re-synced each update.

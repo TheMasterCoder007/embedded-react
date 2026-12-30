@@ -733,6 +733,49 @@ void er_text_input_set_cursor_at(ERNode* node, int x, int y);
  */
 bool er_text_input_drag(ERNode* node, int delta_y);
 
+/**
+ * @brief Presses a node as a tap at its centre would: press in, press out, a Switch's toggle, press.
+ *
+ * @param[in] node  Node to press.
+ */
+void er_input_click(ERNode* node);
+
+/** @brief The TextInput that has the keyboard focus, or NULL. */
+ERNode* er_text_input_focused(void);
+
+/** @brief er_focus_move() behind the error screen check. */
+bool er_focus_nav_move(int move);
+
+/** @brief er_focus_activate() behind the error screen check. */
+bool er_focus_nav_activate(void);
+
+/** @brief Takes the focus from a node that is not a TextInput, firing its blur. A TextInput keeps its own. */
+void er_focus_release(void);
+
+/** @brief A touch came down: the ring hides and a focused node that is not a TextInput loses the focus. */
+void er_focus_touched(void);
+
+/** @brief Remembers a node whose auto_focus prop was just set, for the next commit to focus. */
+void er_focus_request(ERNode* node);
+
+/** @brief Per-commit focus work, after layout: drops a focus that can no longer be held, gives a requested
+ *         one, and scrolls the focused node into view. */
+void er_focus_commit(void);
+
+/**
+ * @brief The ring to draw on a node, if it has the focus and its ring shows.
+ *
+ * @param[in]  node   Node being painted.
+ * @param[out] color  Ring colour.
+ * @param[out] width  Ring width in pixels.
+ *
+ * @return true when the node gets a ring.
+ */
+bool er_focus_ring(const ERNode* node, uint32_t* color, int* width);
+
+/** @brief Forgets the focus. Part of er_reset(). */
+void er_focus_reset(void);
+
 /** @brief Fingers tracked at once. */
 #define ER_MAX_TOUCHES 5U
 

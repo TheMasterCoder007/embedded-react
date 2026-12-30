@@ -827,8 +827,8 @@ enum
     X(BUILD,    ERB_F_ABC, 2, 1, ERBO_N, ERBO_N, ERBO_N)  /* A = template under B, before C (C == B: last) */   \
     X(DESTROY,  ERB_F_ABC, 1, 0, ERBO_N, ERBO_X, ERBO_X)  /* remove and destroy A and its subtree */                   \
     X(SCROLL,   ERB_F_ABC, 1, 0, ERBO_N, ERBO_F, ERBO_F)                                                               \
-    X(FOCUS,    ERB_F_ABC, 1, 0, ERBO_N, ERBO_X, ERBO_X)                                                               \
-    X(BLUR,     ERB_F_ABC, 1, 0, ERBO_X, ERBO_X, ERBO_X)                                                               \
+    X(FOCUS,    ERB_F_ABC, 1, 0, ERBO_N, ERBO_X, ERBO_X)  /* give node A the focus */                                  \
+    X(BLUR,     ERB_F_ABC, 1, 0, ERBO_K, ERBO_X, ERBO_X)  /* blur the text input, or with A any focused node */        \
     X(INPUT,    ERB_F_ABX, 1, 0, ERBO_N, ERBO_K, ERBO_X)  /* copy text input A's text into string slot Bx */           \
     /* Timers */                                                                                                       \
     X(TSTART,   ERB_F_ABC, 2, 1, ERBO_I, ERBO_I, ERBO_K)  /* A = id of timer ext, every B ms, repeating if C */        \

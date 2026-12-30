@@ -32,8 +32,19 @@ import {
   collectStyleAssigns,
 } from '../style-text.mts';
 import {lowerValueHandler} from '../handlers.mts';
-import {checkInterpolations, lowerRefBinds} from '../nodes.mts';
-import {at, elementSpec} from './props.mts';
+import {
+  checkInterpolations,
+  lowerEventHandler,
+  lowerRefBinds,
+} from '../nodes.mts';
+import {
+  at,
+  elementSpec,
+  EVENT_TYPES,
+  FOCUS_EVENTS,
+  FOCUS_PROPS,
+} from './props.mts';
+import {lowerFocusProps} from './focus.mts';
 import type * as t from '@babel/types';
 import type {Out} from '../out.mts';
 import type {Env, Scope, StateTable} from '../types.mts';
@@ -106,6 +117,7 @@ export function emitSwitch(
     // skip non-props
     const name = (attribute.name as t.JSXIdentifier).name;
     if (name === 'style' || name === 'ref' || name === 'key') continue;
+    if (FOCUS_PROPS.includes(name) || FOCUS_EVENTS.includes(name)) continue;
 
     // process props
     const node = attrExpr(attribute);
@@ -189,6 +201,15 @@ export function emitSwitch(
     }
   }
 
+  lowerFocusProps(
+    element.openingElement,
+    'Switch',
+    staticAssigns,
+    dynamicAssigns,
+    scope,
+    environment,
+  );
+
   const node: IrNode = {
     id: nodeId,
     location: currentLoc(),
@@ -241,6 +262,21 @@ export function emitSwitch(
       kind: 'event',
       event: 'ER_EVENT_PRESS',
       handler: handlerName,
+    });
+  }
+
+  for (const attribute of element.openingElement.attributes) {
+    const name = (attribute as t.JSXAttribute).name.name as string;
+    if (!FOCUS_EVENTS.includes(name)) continue;
+    node.wiring.push({
+      kind: 'event',
+      event: EVENT_TYPES[name],
+      handler: lowerEventHandler(
+        attribute as t.JSXAttribute,
+        output,
+        environment,
+        state,
+      ),
     });
   }
 

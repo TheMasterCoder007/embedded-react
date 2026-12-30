@@ -1223,3 +1223,17 @@ void er_key(uint32_t keycode, const char* utf8_char)
         return;
     er_text_input_key(keycode, utf8_char);
 }
+
+bool er_focus_move(ERFocusMove move)
+{
+    if (er_error_screen_active())
+        return false;
+    return er_focus_nav_move((int)move);
+}
+
+bool er_focus_activate(void)
+{
+    if (er_error_screen_active())
+        return false;
+    return er_focus_nav_activate();
+}

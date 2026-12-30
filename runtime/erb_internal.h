@@ -525,6 +525,13 @@ void erb_rt_set_paint(uint8_t paint, uint8_t field, const int32_t* cell);
 void erb_rt_set_gradient(uint8_t gradient, uint8_t field, const int32_t* cell);
 void erb_rt_commit_tape(ERNode* node, uint16_t tape, const float* floats, bool own_paints);
 ErbStatus erb_rt_queue_effect(uint16_t function);
+
+/**
+ * @brief Notes the node a FOCUS instruction focused, so its blur in the same run is not told to the app.
+ *
+ * @param[in] node  The node the instruction gave the focus.
+ */
+void erb_rt_focus_given(const ERNode* node);
 int32_t erb_rt_timer_start(uint16_t function, int32_t interval_ms, bool repeat);
 void erb_rt_timer_clear(int32_t timer_id);
 void erb_rt_timer_stop(uint16_t function);

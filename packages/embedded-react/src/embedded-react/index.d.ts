@@ -398,9 +398,28 @@ export interface PressEventProps {
   delayLongPress?: number;
 }
 
+/**
+ * Focus, for a device driven by keys or a rotary encoder. The firmware moves the focus and activates the
+ * focused node; activating runs `onPress`, flips a `<Switch>`, and starts or ends editing a `<Dial>` or a
+ * `<ScrollView>`. A touch takes the focus away again.
+ */
+export interface FocusProps {
+  /**
+   * Whether the node takes the focus. Left out, a node with a press handler, a `<Switch>`, an editable
+   * `<TextInput>` and an adjustable `<Dial>` do. A `<ScrollView>` or a plain `<View>` needs `true`.
+   */
+  focusable?: boolean;
+  /** `false` draws no focus ring on this node, for one that shows its focus itself from `onFocus`. */
+  focusRing?: boolean;
+  /** Takes the focus when the node mounts. */
+  autoFocus?: boolean;
+  onFocus?: (event: NativeEvent<'focus'>) => void;
+  onBlur?: (event: NativeEvent<'blur'>) => void;
+}
+
 // --- Components ------------------------------------------------------------
 
-export interface ViewProps extends TouchEventProps {
+export interface ViewProps extends TouchEventProps, FocusProps {
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
   /** Prunes the subtree from layout, raster and hit-testing without unmounting it (style `display` wins). */
@@ -438,7 +457,8 @@ export interface ImageProps extends TouchEventProps {
   ref?: Ref<NodeHandle>;
 }
 
-export interface PressableProps extends TouchEventProps, PressEventProps {
+export interface PressableProps
+  extends TouchEventProps, PressEventProps, FocusProps {
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
   disabled?: boolean;
@@ -538,7 +558,7 @@ export interface SectionListRenderItemInfo<ItemT, SectionT = DefaultSectionT> {
  * `<Text>` yourself. Accessibility, TV-focus and `testID` props are accepted and ignored (no OS to
  * report them to); anything else warns once.
  */
-export interface ButtonProps {
+export interface ButtonProps extends FocusProps {
   title?: string;
   onPress?: (event: PressEvent<'press'>) => void;
   /** Fill colour, replacing the default blue. */
@@ -565,7 +585,7 @@ export interface ImageBackgroundProps extends Omit<
   ref?: Ref<NodeHandle>;
 }
 
-export interface TextInputProps extends TouchEventProps {
+export interface TextInputProps extends TouchEventProps, FocusProps {
   style?: StyleProp<TextInputStyle>;
   /**
    * The input's text. With one the input is controlled: it shows this text, and typing changes it only when
@@ -600,12 +620,10 @@ export interface TextInputProps extends TouchEventProps {
   visible?: boolean;
   onChangeText?: (text: string) => void;
   onSubmitEditing?: (event: NativeEvent<'submitEditing'>) => void;
-  onFocus?: (event: NativeEvent<'focus'>) => void;
-  onBlur?: (event: NativeEvent<'blur'>) => void;
   ref?: Ref<NodeHandle>;
 }
 
-export interface SwitchProps extends TouchEventProps {
+export interface SwitchProps extends TouchEventProps, FocusProps {
   style?: StyleProp<ViewStyle>;
   value?: boolean;
   onValueChange?: (value: boolean) => void;
@@ -642,7 +660,7 @@ export interface DialGradient {
  * Native arc widget: a dial / gauge / progress ring rasterized analytically by the engine. Angles are
  * degrees clockwise from 3 o'clock; the default is a 270° sweep starting at 135° (the LVGL arc).
  */
-export interface DialProps extends TouchEventProps {
+export interface DialProps extends TouchEventProps, FocusProps {
   style?: StyleProp<ViewStyle>;
   /** Current value in [min, max]. Animatable with Animated.Value (native driver). */
   value?: number | AnimatedNode;
@@ -1567,6 +1585,15 @@ export function scrollTo(
   handle: NodeHandle | null | undefined,
   offset?: {x?: number; y?: number; animated?: boolean},
 ): ScrollPosition | undefined;
+
+/**
+ * Gives a node the focus, as the firmware's focus keys would. `handle` is the node handle from a ref. A
+ * node that cannot take the focus is left alone.
+ */
+export function focus(handle: NodeHandle | null | undefined): void;
+
+/** Takes the focus from the node that has it. A focused `<TextInput>` hides its keyboard. */
+export function blur(): void;
 
 /**
  * One key in a `setKeyboardConfig` layer. `char` types it; `layer` switches layer; `backspace`/`done` act;

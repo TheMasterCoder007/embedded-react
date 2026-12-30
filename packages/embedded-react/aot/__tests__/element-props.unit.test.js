@@ -76,6 +76,15 @@ const HOST = {
   onLayout: `onLayout=${HANDLER}`,
 };
 
+/** The props of a node that can hold the focus. */
+const FOCUS = {
+  focusable: 'focusable={false}',
+  focusRing: 'focusRing={false}',
+  autoFocus: 'autoFocus',
+  onFocus: `onFocus=${HANDLER}`,
+  onBlur: `onBlur=${HANDLER}`,
+};
+
 /** The paint every shape takes. */
 const PAINT = {
   fill: 'fill="#f00"',
@@ -169,10 +178,11 @@ const DEFINITION_SAMPLES = {
  * that sets it, or a complete [without, with] pair of attribute strings when it needs other attributes to show.
  */
 const SAMPLES = {
-  View: {props: HOST},
+  View: {props: {...HOST, ...FOCUS}},
   ScrollView: {
     props: {
       ...HOST,
+      ...FOCUS,
       onScroll: `onScroll=${HANDLER}`,
       onMomentumScrollEnd: `onMomentumScrollEnd=${HANDLER}`,
       horizontal: 'horizontal',
@@ -183,12 +193,14 @@ const SAMPLES = {
   Pressable: {
     props: {
       ...HOST,
+      ...FOCUS,
       disabled: [`onPress=${HANDLER}`, `disabled onPress=${HANDLER}`],
     },
   },
   TouchableOpacity: {
     props: {
       ...HOST,
+      ...FOCUS,
       disabled: 'disabled',
       activeOpacity: 'activeOpacity={0.5}',
     },
@@ -212,6 +224,7 @@ const SAMPLES = {
   },
   Switch: {
     props: {
+      ...FOCUS,
       style: 'style={{marginLeft: 3}}',
       value: 'value={true}',
       onValueChange: [
@@ -229,8 +242,7 @@ const SAMPLES = {
       defaultValue: 'defaultValue="x"',
       onChangeText: 'onChangeText={text => setN(1)}',
       onSubmitEditing: `onSubmitEditing=${HANDLER}`,
-      onFocus: `onFocus=${HANDLER}`,
-      onBlur: `onBlur=${HANDLER}`,
+      ...FOCUS,
       placeholder: 'placeholder="x"',
       placeholderTextColor: 'placeholderTextColor="#f00"',
       cursorColor: 'cursorColor="#f00"',
@@ -261,6 +273,7 @@ const SAMPLES = {
   },
   Dial: {
     props: {
+      ...FOCUS,
       style: 'style={{marginLeft: 3}}',
       value: 'value={5}',
       min: 'min={1}',
@@ -326,6 +339,7 @@ const SAMPLES = {
   Button: {
     base: 'title="go"',
     props: {
+      ...FOCUS,
       title: ['title="go"', 'title="stop"'],
       onPress: `onPress=${HANDLER}`,
       color: 'color="#f00"',
@@ -570,8 +584,8 @@ describe('declared element props', () => {
   }
 
   it('refuses the props Flow A or React Native know, with what to do instead', () => {
-    expect(() => gen('<TextInput autoFocus />')).toThrow(
-      /prop "autoFocus" is not supported[\s\S]*hint: the engine's TextInput has no such setting/,
+    expect(() => gen('<TextInput autoCorrect />')).toThrow(
+      /prop "autoCorrect" is not supported[\s\S]*hint: the engine's TextInput has no such setting/,
     );
     expect(() => gen('<Modal visible transparent />')).toThrow(
       /prop "transparent" is not supported[\s\S]*hint: the engine always draws a backdrop/,

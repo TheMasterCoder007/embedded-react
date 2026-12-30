@@ -39,6 +39,8 @@ const RGBA_BYTES = 4;
 /** A frame message's header: the panel's width and height, the first row and how many, each 16 bits. */
 const FRAME_HEADER_BYTES = 8;
 const TOUCH_PHASES = 3;
+/** The keys a page sends: six focus moves, then activate. */
+const FOCUS_KEYS = 7;
 /** Where the server listens: this machine alone, at the address every `localhost` reaches. */
 const LOOPBACK = '127.0.0.1';
 /** The longest side a panel may have. */
@@ -363,6 +365,8 @@ export async function runAotDevServer(
           x: Math.round(message.x),
           y: Math.round(message.y),
         });
+      } else if (message.type === 'key' && whole(message.key, FOCUS_KEYS - 1)) {
+        toWorker({kind: 'key', key: message.key});
       } else if (
         message.type === 'resize' &&
         whole(message.width, LARGEST_SIDE) &&

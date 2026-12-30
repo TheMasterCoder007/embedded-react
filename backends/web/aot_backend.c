@@ -44,6 +44,9 @@
 /** @brief An alpha of this value is fully opaque. */
 #define ALPHA_OPAQUE 0xFFU
 
+/** @brief The key er_web_aot_key() takes for an activate; the ones below it are ERFocusMove values. */
+#define WEB_KEY_ACTIVATE 6
+
 /** @brief The touch phases er_web_aot_touch() takes from the host. */
 #define WEB_TOUCH_DOWN 0
 #define WEB_TOUCH_MOVE 1
@@ -399,6 +402,19 @@ void er_web_aot_touch(int phase, int x, int y)
             break;
     }
     er_touch(0, touch_phase, x, y);
+}
+
+EMSCRIPTEN_KEEPALIVE
+void er_web_aot_key(int key)
+{
+    if (key == WEB_KEY_ACTIVATE)
+    {
+        er_focus_activate();
+    }
+    else if (key >= (int)ER_FOCUS_NEXT && key <= (int)ER_FOCUS_RIGHT)
+    {
+        er_focus_move((ERFocusMove)key);
+    }
 }
 
 EMSCRIPTEN_KEEPALIVE

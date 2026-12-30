@@ -566,6 +566,43 @@ void er_sdl_set_show_dirty_rect(bool enable, float scale)
     s_dirty_scale = (scale > 0.0f) ? scale : 1.0f;
 }
 
+bool er_sdl_focus_key(const SDL_Event* event)
+{
+    if (event->type != SDL_KEYDOWN)
+    {
+        return false;
+    }
+    switch (event->key.keysym.sym)
+    {
+        case SDLK_TAB:
+            er_focus_move((event->key.keysym.mod & KMOD_SHIFT) ? ER_FOCUS_PREVIOUS : ER_FOCUS_NEXT);
+            return true;
+        case SDLK_UP:
+            er_focus_move(ER_FOCUS_UP);
+            return true;
+        case SDLK_DOWN:
+            er_focus_move(ER_FOCUS_DOWN);
+            return true;
+        case SDLK_LEFT:
+            er_focus_move(ER_FOCUS_LEFT);
+            return true;
+        case SDLK_RIGHT:
+            er_focus_move(ER_FOCUS_RIGHT);
+            return true;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+        case SDLK_SPACE:
+            /* A held key would press the node over and over. */
+            if (!event->key.repeat)
+            {
+                er_focus_activate();
+            }
+            return true;
+        default:
+            return false;
+    }
+}
+
 void er_sdl_present(void)
 {
     if (!s_ctx.renderer)

@@ -415,6 +415,9 @@ struct ERNode
     int16_t hit_slop_right;  /**< Pixels by which the right hit edge extends beyond the computed rect. */
     int16_t hit_slop_bottom; /**< Pixels by which the bottom hit edge extends beyond the computed rect. */
     uint16_t long_press_ms;  /**< Hold time before a long press fires; 0 = the engine default. */
+    uint8_t focusable;       /**< ER_FOCUSABLE_* — whether the node takes the focus. */
+    bool focus_ring_off;     /**< The engine draws no focus ring on this node. */
+    bool auto_focus;         /**< The node asked for the focus when the prop was set. */
     ERLayoutSpec layout;
     ERLayoutRect computed;
     ERLayoutRect previous_layout; /**< Rect last reported to ER_EVENT_LAYOUT (x/y relative to the parent). */

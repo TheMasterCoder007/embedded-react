@@ -55,6 +55,7 @@ export type ToWorker =
       height: number;
     }
   | {kind: 'touch'; phase: number; x: number; y: number}
+  | {kind: 'key'; key: number}
   | {kind: 'resize'; width: number; height: number}
   | {kind: 'attach'; attached: boolean}
   | {kind: 'request'; id: number; request: Record<string, any>};
@@ -111,6 +112,7 @@ interface SimulatorModule {
   _er_web_aot_resize(width: number, height: number): number;
   _er_web_aot_pump(deltaMs: number): number;
   _er_web_aot_touch(phase: number, x: number, y: number): void;
+  _er_web_aot_key(key: number): void;
   _er_web_aot_framebuffer(): number;
   _er_web_aot_dirty_top(): number;
   _er_web_aot_debug(): number;
@@ -370,6 +372,11 @@ function handle(message: ToWorker): void {
       // A stopped app's panel is frozen.
       if (!stopped && !paused && width > 0) {
         simulator._er_web_aot_touch(message.phase, message.x, message.y);
+      }
+      break;
+    case 'key':
+      if (!stopped && !paused && width > 0) {
+        simulator._er_web_aot_key(message.key);
       }
       break;
     case 'attach':

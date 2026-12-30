@@ -65,7 +65,18 @@ export const EVENT_TYPES: Record<string, string> = {
   onLayout: 'ER_EVENT_LAYOUT',
   onScroll: 'ER_EVENT_SCROLL',
   onMomentumScrollEnd: 'ER_EVENT_MOMENTUM_SCROLL_END',
+  onFocus: 'ER_EVENT_FOCUS',
+  onBlur: 'ER_EVENT_BLUR',
 };
+
+/** The props that say whether and how a node takes the focus. */
+export const FOCUS_PROPS = ['focusable', 'focusRing', 'autoFocus'];
+
+/** The events a node that can take the focus fires. */
+export const FOCUS_EVENTS = ['onFocus', 'onBlur'];
+
+/** Everything a node that can take the focus accepts for it. */
+const FOCUS_ATTRIBUTES = [...FOCUS_PROPS, ...FOCUS_EVENTS];
 
 /** Style keys every node lays out by, and the transform every node draws through. */
 const LAYOUT_STYLE = [
@@ -211,7 +222,7 @@ const SCROLL_EVENTS = ['onScroll', 'onMomentumScrollEnd'];
 
 /** The events every host node takes. */
 const HOST_EVENTS = Object.keys(EVENT_TYPES).filter(
-  name => !SCROLL_EVENTS.includes(name),
+  name => !SCROLL_EVENTS.includes(name) && !FOCUS_EVENTS.includes(name),
 );
 
 /** Why the engine's ScrollView refuses a snap prop it has no setting for. */
@@ -239,7 +250,7 @@ const SVG_EVENT =
 const ELEMENTS: Record<string, ElementSpec> = {
   View: element(
     'View',
-    HOST_PROPS,
+    [...HOST_PROPS, ...FOCUS_ATTRIBUTES],
     [...LAYOUT_STYLE, ...VIEW_STYLE],
     'nodes',
     {},
@@ -249,6 +260,7 @@ const ELEMENTS: Record<string, ElementSpec> = {
     'ScrollView',
     [
       ...HOST_PROPS,
+      ...FOCUS_ATTRIBUTES,
       ...SCROLL_EVENTS,
       'horizontal',
       'pagingEnabled',
@@ -265,7 +277,7 @@ const ELEMENTS: Record<string, ElementSpec> = {
   ),
   Pressable: element(
     'Pressable',
-    [...HOST_PROPS, 'disabled'],
+    [...HOST_PROPS, ...FOCUS_ATTRIBUTES, 'disabled'],
     [...LAYOUT_STYLE, ...VIEW_STYLE],
     'nodes',
     {},
@@ -273,7 +285,7 @@ const ELEMENTS: Record<string, ElementSpec> = {
   ),
   TouchableOpacity: element(
     'TouchableOpacity',
-    [...HOST_PROPS, 'disabled', 'activeOpacity'],
+    [...HOST_PROPS, ...FOCUS_ATTRIBUTES, 'disabled', 'activeOpacity'],
     [...LAYOUT_STYLE, ...VIEW_STYLE],
     'nodes',
     {},
@@ -305,6 +317,7 @@ const ELEMENTS: Record<string, ElementSpec> = {
       'trackColor',
       'thumbColor',
       'disabled',
+      ...FOCUS_ATTRIBUTES,
     ],
     LAYOUT_STYLE,
     'none',
@@ -318,8 +331,7 @@ const ELEMENTS: Record<string, ElementSpec> = {
       'defaultValue',
       'onChangeText',
       'onSubmitEditing',
-      'onFocus',
-      'onBlur',
+      ...FOCUS_ATTRIBUTES,
       'placeholder',
       'placeholderTextColor',
       'cursorColor',
@@ -334,7 +346,7 @@ const ELEMENTS: Record<string, ElementSpec> = {
     [...LAYOUT_STYLE, ...TEXT_INPUT_STYLE],
     'none',
     Object.fromEntries(
-      ['autoFocus', 'autoCapitalize', 'autoCorrect'].map(name => [
+      ['autoCapitalize', 'autoCorrect'].map(name => [
         name,
         NO_TEXT_INPUT_FIELD,
       ]),
@@ -371,6 +383,7 @@ const ELEMENTS: Record<string, ElementSpec> = {
     [
       'style',
       'ref',
+      ...FOCUS_ATTRIBUTES,
       'value',
       'min',
       'max',
@@ -432,7 +445,7 @@ const ELEMENTS: Record<string, ElementSpec> = {
   ),
   Button: element(
     'Button',
-    ['title', 'onPress', 'color', 'disabled'],
+    ['title', 'onPress', 'color', 'disabled', ...FOCUS_ATTRIBUTES],
     [],
     'none',
     {

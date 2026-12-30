@@ -47,7 +47,17 @@ const styles: Record<string, TextStyle> = {
 };
 
 /** The props that do something here. RN's rest are OS services with nothing to wrap on an MCU. */
-const SUPPORTED = ['title', 'onPress', 'color', 'disabled'];
+const SUPPORTED = [
+  'title',
+  'onPress',
+  'color',
+  'disabled',
+  'focusable',
+  'focusRing',
+  'autoFocus',
+  'onFocus',
+  'onBlur',
+];
 
 const warnUnsupportedProps = createPropWarner(
   'Button',
@@ -66,7 +76,17 @@ const warnUnsupportedProps = createPropWarner(
  * is a glyph the font bake never baked). `onPress` is not attached while `disabled`.
  */
 export function Button(props: ButtonProps = {}) {
-  const {title, onPress, color, disabled} = props;
+  const {
+    title,
+    onPress,
+    color,
+    disabled,
+    focusable,
+    focusRing,
+    autoFocus,
+    onFocus,
+    onBlur,
+  } = props;
 
   warnUnsupportedProps(props);
 
@@ -84,6 +104,11 @@ export function Button(props: ButtonProps = {}) {
       style: buttonStyles,
       disabled,
       onPress,
+      focusable,
+      focusRing,
+      autoFocus,
+      onFocus,
+      onBlur,
     },
     createElement(
       Text,

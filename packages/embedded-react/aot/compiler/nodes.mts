@@ -70,6 +70,7 @@ import {resolveImageAttrs} from './elements/image.mts';
 import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
 import type {Out} from './out.mts';
+import {lowerFocusProps} from './elements/focus.mts';
 import type {AnimBind} from './style-text.mts';
 import type {IrBranch, IrElement, IrNode, IrShow, IrWire} from './ir/nodes.mts';
 import type {IrPressFade} from './ir/functions.mts';
@@ -932,6 +933,16 @@ function emitBranchImpl(
       environment,
     );
   }
+
+  lowerFocusProps(
+    element.openingElement,
+    tag,
+    staticAssigns,
+    dynamicAssigns,
+    scope,
+    environment,
+    isPressDisabled,
+  );
 
   // A state-driven conditional flips `display` in the update; pushed last to beat the element's visible/display.
   if (options.show) {

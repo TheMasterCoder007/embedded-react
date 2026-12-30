@@ -12,6 +12,12 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 ## [Unreleased]
 ### Added
 
+- Focus navigation for devices with keys or an encoder and no touchscreen, in both flows. The firmware calls
+  `er_focus_move()` and `er_focus_activate()`; an encoder edits a focused `Dial` or `ScrollView`.
+- `focusable`, `focusRing`, `autoFocus`, `onFocus` and `onBlur` on `View`, `Pressable`, `TouchableOpacity`,
+  `Button`, `ScrollView`, `Switch` and `Dial`, and `focus(handle)` and `blur()` to move the focus from code.
+- `er_focus_set_ring()` sets the focus ring's colour and width.
+- The simulators move the focus with Tab, the arrows and Enter.
 - `embedded-react flash` and `pack` work with a board that has no example: describe it with `--chip`, or declare
   it in the project's `boards.config.js`.
 - Flow B: the `textAlign` style on `Text`.
@@ -107,7 +113,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   stays only when `onChangeText` sets the value. Flow A used to ignore `value`.
 - A `Modal` with `backdropColor="transparent"` draws no backdrop. In C, `backdrop_color` 0 now means none, and
   `er_props_default()` sets the default dim.
-- The engine ABI is 14. Rebuild firmware and Flow B apps together.
+- The engine ABI is 15. Rebuild firmware and Flow B apps together.
 - The Flow B package format is 2.0, the format 1.0 freezes. Firmware no longer loads packages from older builds, and
   refuses a package with a section it doesn't know. Rebuild firmware and apps together.
 - Dials and `<Svg>` arcs draw faster, with the same pixels. The ESP32-S3 example sets `ERUI_ARC_SPAN_CACHE=16`.

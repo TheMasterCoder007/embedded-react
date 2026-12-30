@@ -14,6 +14,10 @@ declare function __layoutPasses(): number;
 declare function __dirtyRect(): [number, number, number, number];
 /** The framebuffer word at (x, y) as 0xAARRGGBB, or 0 when off-screen. */
 declare function __pixel(x: number, y: number): number;
+/** Moves the focus as the firmware's keys would: 0 next, 1 previous, 2 up, 3 down, 4 left, 5 right. */
+declare function __focusMove(move: number): boolean;
+/** Presses the focused node as the firmware's select key would. */
+declare function __focusActivate(): boolean;
 declare function __setWallClock(milliseconds: number): void;
 /** Sets the time zone the Date getters read in: local time minus UTC, in minutes. */
 declare function __setTimeZone(minutes: number): void;

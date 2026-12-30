@@ -217,6 +217,9 @@ static const ErbPropInfo s_props[] = {
     SPAN_PROPS(2)
     SPAN_PROPS(3)
     [192] = {offsetof(ERProps, text_is_default), ERB_PROP_KIND_BOOL, ERB_NO_ANIMATION, 0},
+    [193] = {offsetof(ERProps, focusable), ERB_PROP_KIND_ENUM, ERB_NO_ANIMATION, ER_FOCUSABLE_NO},
+    [194] = {offsetof(ERProps, focus_ring_off), ERB_PROP_KIND_BOOL, ERB_NO_ANIMATION, 0},
+    [195] = {offsetof(ERProps, auto_focus), ERB_PROP_KIND_BOOL, ERB_NO_ANIMATION, 0},
 };
 /* clang-format on */
 

@@ -2319,7 +2319,13 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 }
                 else if (ERB_OP(word) == ERB_OP_FOCUS)
                 {
-                    er_text_input_focus(node);
+                    /* Only a call that moved the focus gave it: not one refused, nor one to the node that had it. */
+                    const ERNode* focused_before = er_focus_get();
+                    er_focus_set(node);
+                    if (focused_before != node && er_focus_get() == node)
+                    {
+                        erb_rt_focus_given(node);
+                    }
                 }
                 else if (ERB_OP(word) == ERB_OP_INPUT)
                 {
@@ -2363,7 +2369,14 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 break;
             }
             case ERB_OP_BLUR:
-                er_text_input_blur();
+                if (operand_a != 0u)
+                {
+                    er_focus_set(NULL);
+                }
+                else
+                {
+                    er_text_input_blur();
+                }
                 break;
 
             /* Timers */

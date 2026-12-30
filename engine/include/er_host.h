@@ -361,6 +361,51 @@ extern "C"
      */
     void er_key(uint32_t keycode, const char* utf8_char);
 
+    /**
+     * @brief Where er_focus_move() takes the focus.
+     */
+    typedef enum
+    {
+        ER_FOCUS_NEXT,     /**< The next focusable node in tree order, back to the first after the last. */
+        ER_FOCUS_PREVIOUS, /**< The one before, back to the last after the first. */
+        ER_FOCUS_UP,       /**< The nearest focusable node above the focused one. */
+        ER_FOCUS_DOWN,     /**< The nearest one below. */
+        ER_FOCUS_LEFT,     /**< The nearest one to the left. */
+        ER_FOCUS_RIGHT,    /**< The nearest one to the right. */
+    } ERFocusMove;
+
+    /**
+     * @brief Moves the focus, for a device driven by keys or a rotary encoder.
+     *
+     * With nothing focused, any move focuses the first focusable node (the last for ER_FOCUS_PREVIOUS).
+     * A directional move with nothing in that direction leaves the focus where it is. The focused node
+     * is scrolled into view at the next er_commit().
+     *
+     * The focus ring is hidden until the first er_focus_move() or er_focus_activate(), and again after a
+     * touch. A call that finds a focused node with its ring hidden only shows the ring.
+     *
+     * While a node is being edited (see er_focus_activate()), a move changes it and the focus stays:
+     * ER_FOCUS_NEXT, ER_FOCUS_RIGHT and ER_FOCUS_UP raise a Dial by its step, the others lower it. A
+     * ScrollView scrolls along the move, with ER_FOCUS_NEXT and ER_FOCUS_PREVIOUS on the axis it can scroll.
+     *
+     * @param[in] move  Where to go.
+     *
+     * @return true when the focus moved, its ring was shown, or the edited node changed.
+     */
+    bool er_focus_move(ERFocusMove move);
+
+    /**
+     * @brief Activates the focused node: the select key, or a press of the encoder.
+     *
+     * A node with press handlers gets ER_EVENT_PRESS_IN, ER_EVENT_PRESS_OUT and ER_EVENT_PRESS, and a
+     * Switch toggles as a tap would. An adjustable Dial or a ScrollView starts being edited, and the next
+     * activation ends it; a range Dial edits its low end, then its high end, then ends. With nothing
+     * focused, the first focusable node takes the focus.
+     *
+     * @return true when something was activated, focused or shown.
+     */
+    bool er_focus_activate(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -50,7 +50,7 @@ turns up while the code that breaks it is still one line.
   started stop, whether or not a cleanup clears them. A branch inside a branch does the same on its own.
   In a list row, every branch is built with the row and toggled, so a component in one keeps its state while it
   is hidden, and its mount effects run once, when the app starts.
-  `updateVector` can't draw on a node in a branch, and `scrollTo` can't scroll one.
+  `updateVector` can't draw on a node in a branch, `scrollTo` can't scroll one and `focus` can't focus one.
 - An app can be split across files. The compiler follows `App`'s relative imports of `.ts`, `.tsx`, `.js` and
   `.jsx` files, and theirs: components, custom hooks, helpers and constants compile as if they were written in
   the entry, and every rule here applies in each file. Each file keeps its own names, so two files can each
@@ -244,7 +244,7 @@ built with `+`, a template literal or the string helpers above; `if` and
 `else`; `switch`; `for` and `for…of` loops with `break` and `continue`; `return`, early or not; state setter calls;
 `ref.current` writes, including `+=` and `++`; `setInterval`, `setTimeout` and their clears; `updateVector` calls;
 `scrollTo(ref.current, {x, y, animated})`, whose position a `const` keeps (`const {y, maxY} = scrollTo(list.current)`);
-[native module](../api/hooks.md#nativemodule) calls; `Alert.alert`; `Keyboard.dismiss()`; `console.log`, `warn` and `error`; and `.start()` or `.stop()`
+[native module](../api/hooks.md#nativemodule) calls; `Alert.alert`; `Keyboard.dismiss()`; `focus(ref.current)` and `blur()`; `console.log`, `warn` and `error`; and `.start()` or `.stop()`
 on any `Animated` animation or composition. `while` and `try` are not lowered, and a
 `break` in a `switch` must end its case.
 
@@ -274,6 +274,10 @@ on any `Animated` animation or composition. `while` and `try` are not lowered, a
   `--release` package leaves the calls out.
 - [`Keyboard.dismiss()`](../api/components.md#keyboard) is the one `Keyboard` call a package has. Its events are
   not lowered; an input's `onFocus` and `onBlur` say when the keyboard shows and hides.
+- [`focus(ref.current)` and `blur()`](../api/components.md#focus) move and drop the focus. They are followed by
+  their import from `embedded-react`, so they can only be called, not stored or passed. A handler that moves
+  the focus more than once fires `onBlur` and `onFocus` for what changed by its end, not for each step. Of the
+  focus props, `autoFocus` is a constant.
 - [`Alert.alert(title, message, buttons, options)`](../api/components.md#alert) builds its dialog where it is
   called, so `buttons` is written out as an array there, and a button's `style` and `cancelable` are constants. The
   dialog is drawn after the handler returns: its title, message, labels and handlers read state, props and

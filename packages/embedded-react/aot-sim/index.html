@@ -184,6 +184,18 @@
       };
       canvas.addEventListener('pointerup', release);
       canvas.addEventListener('pointercancel', release);
+
+      // Keys stand in for a device's buttons or encoder: Tab and Shift+Tab step the focus, the arrows move it,
+      // and Enter or Space activates. The numbers are the ones the simulator takes.
+      const FOCUS_KEYS = {ArrowUp: 2, ArrowDown: 3, ArrowLeft: 4, ArrowRight: 5, Enter: 6, ' ': 6};
+      window.addEventListener('keydown', event => {
+        // The page's own controls keep their keys.
+        if (event.target instanceof Element && event.target.closest('input, select, button, textarea')) return;
+        const code = event.key === 'Tab' ? (event.shiftKey ? 1 : 0) : FOCUS_KEYS[event.key];
+        if (code === undefined || event.ctrlKey || event.metaKey || event.altKey) return;
+        event.preventDefault();
+        if (code !== 6 || !event.repeat) send({type: 'key', key: code});
+      });
       sizeSelect.addEventListener('change', () => {
         const [width, height] = sizeSelect.value.split('x').map(Number);
         send({type: 'resize', width, height});

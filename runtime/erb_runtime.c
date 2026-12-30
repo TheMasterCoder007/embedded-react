@@ -985,6 +985,55 @@ static bool queue_replace_scroll(const ErbEvent* event)
     return false;
 }
 
+static ERNodeRef s_focus_given;   /**< The node a focus() gave the focus, until its handler hears of it. */
+static ERNodeRef s_focus_waiting; /**< The node of the focus event that waits in the queue. */
+
+static bool is_focus_call(const ErbEvent* event)
+{
+    return event->kind == ERB_EVENT_CALL
+           && erb_function(&g_erb.program, event->function)[ERB_FUNCTION_KIND_AT] == ER_EVENT_FOCUS;
+}
+
+/**
+ * @brief Decides whether a node's focus or blur event goes on to its handler. A function that moves the focus
+ * many times queues only what changed by its end: one blur, of the node that had the focus before, and one
+ * focus, of the last node to take it. So a loop of focus() calls needs two places in the queue.
+ *
+ * @param[in] node     The node that gained or lost the focus.
+ * @param[in] focused  true for a focus event, false for a blur.
+ *
+ * @return false for an event to drop.
+ */
+static bool focus_event_passes(const ERNode* node, bool focused)
+{
+    if (!g_erb.in_vm)
+    {
+        return true;
+    }
+    /* A focus that waits was lost again, or is replaced by this one. */
+    for (uint32_t index = s_queue_effects; index < s_queue_count;)
+    {
+        if (!is_focus_call(queue_record(index)))
+        {
+            index++;
+            continue;
+        }
+        for (uint32_t later = index; later + 1u < s_queue_count; later++)
+        {
+            *queue_record(later) = *queue_record(later + 1u);
+        }
+        s_queue_count--;
+    }
+    s_focus_waiting = er_node_ref(focused ? node : NULL);
+    /* A node that gained the focus in this run and lost it again has nothing to hear. */
+    return focused || er_node_deref(s_focus_given) != node;
+}
+
+void erb_rt_focus_given(const ERNode* node)
+{
+    s_focus_given = er_node_ref(node);
+}
+
 static void queue_pop(ErbEvent* event)
 {
     *event = *queue_record(0);
@@ -1014,6 +1063,11 @@ ErbStatus erb_rt_queue_effect(uint16_t function)
 /** @brief Runs one function with the VM, as one run with its own budget. */
 static ErbStatus run(uint16_t function, int32_t instance, int32_t* result)
 {
+    /* With no event waiting, nothing is left of the focus calls of the runs before. */
+    if (s_queue_count == s_queue_effects)
+    {
+        s_focus_given = er_node_ref(NULL);
+    }
     g_erb.in_vm = true;
     const ErbStatus status = erb_vm_run(function, &instance, result);
     g_erb.in_vm = false;
@@ -1120,6 +1174,17 @@ static ErbStatus run_event(const ErbEvent* event)
     }
 #endif
     ErbStatus status = ERB_OK;
+    if (is_focus_call(event) && er_node_deref(s_focus_waiting))
+    {
+        /* A focus that waited is told only if its node still has it. */
+        const ERNode* waited = er_node_deref(s_focus_waiting);
+        s_focus_waiting = er_node_ref(NULL);
+        if (waited != er_focus_get())
+        {
+            return ERB_OK;
+        }
+        s_focus_given = er_node_ref(NULL);
+    }
     if (event->kind != ERB_EVENT_UPDATE)
     {
         g_erb.event = *event;
@@ -1159,7 +1224,6 @@ static void dispatch(const ErbEvent* event)
 
 static void on_event(ERNode* node, const EREventData* data, void* user_data)
 {
-    (void)node;
     if (!g_erb.loaded || g_erb.faulted)
     {
         return;
@@ -1171,6 +1235,10 @@ static void on_event(ERNode* node, const EREventData* data, void* user_data)
     event.instance = ERB_HIGH16(packed);
     event.kind = ERB_EVENT_CALL;
     const uint8_t kind = erb_function(&g_erb.program, event.function)[ERB_FUNCTION_KIND_AT];
+    if ((kind == ER_EVENT_FOCUS || kind == ER_EVENT_BLUR) && !focus_event_passes(node, kind == ER_EVENT_FOCUS))
+    {
+        return;
+    }
     if (kind == ER_EVENT_LAYOUT)
     {
         event.x = (int16_t)data->layout_rect.x;
@@ -2187,6 +2255,8 @@ static void teardown(void)
     s_queue_head = 0;
     s_queue_count = 0;
     s_queue_effects = 0;
+    s_focus_given = er_node_ref(NULL);
+    s_focus_waiting = er_node_ref(NULL);
     g_erb.in_vm = false;
 }
 

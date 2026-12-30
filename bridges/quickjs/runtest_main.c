@@ -217,6 +217,30 @@ static JSValue rt_touch(JSContext* ctx, JSValueConst this_val, int argc, JSValue
 }
 
 /**
+ * @brief __focusMove(move): moves the focus as the firmware's keys would (an ERFocusMove value: 0 next,
+ *        1 previous, 2 up, 3 down, 4 left, 5 right). Returns what er_focus_move() does. Test runner only.
+ */
+static JSValue rt_focus_move(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
+{
+    (void)this_val;
+    int32_t move = 0;
+    if (argc >= 1)
+    {
+        JS_ToInt32(ctx, &move, argv[0]);
+    }
+    return JS_NewBool(ctx, er_focus_move((ERFocusMove)move));
+}
+
+/** @brief __focusActivate(): presses the focused node as the firmware's select key would. Test runner only. */
+static JSValue rt_focus_activate(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
+{
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    return JS_NewBool(ctx, er_focus_activate());
+}
+
+/**
  * @brief __layoutPasses(): the engine's executed-layout-pass count (er_layout_pass_count).
  *
  * One per commit that re-solved layout, so a test that changes something sized can read it before
@@ -328,6 +352,8 @@ static void rt_install_globals(JSContext* ctx)
 {
     JSValue global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "__touch", JS_NewCFunction(ctx, rt_touch, "__touch", 4));
+    JS_SetPropertyStr(ctx, global, "__focusMove", JS_NewCFunction(ctx, rt_focus_move, "__focusMove", 1));
+    JS_SetPropertyStr(ctx, global, "__focusActivate", JS_NewCFunction(ctx, rt_focus_activate, "__focusActivate", 0));
     JS_SetPropertyStr(ctx, global, "__layoutPasses", JS_NewCFunction(ctx, rt_layout_passes, "__layoutPasses", 0));
     JS_SetPropertyStr(ctx, global, "__dirtyRect", JS_NewCFunction(ctx, rt_dirty_rect, "__dirtyRect", 0));
     JS_SetPropertyStr(ctx, global, "__pixel", JS_NewCFunction(ctx, rt_pixel, "__pixel", 2));

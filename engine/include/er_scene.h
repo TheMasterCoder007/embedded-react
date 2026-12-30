@@ -105,7 +105,7 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 14
+#define ER_ABI 15
 #define ER_ABI_MIN 14
 
     /*----------------------------------------------------------------------------------------------------------------------
@@ -491,15 +491,15 @@ extern "C"
 /** @brief Maximum length of a single text span's content, excluding the null terminator. */
 #define ER_SPAN_TEXT_MAX 63
 
-/*
- * Per-node vector STORAGE caps — how much of an er_node_set_vector_ops() call the engine keeps. Anything
- * past them is truncated (with a diagnostics warning naming the pool). They are part of the ABI rather
- * than an engine detail because a caller marshals into them: a bridge or a language binding sizes its own
- * staging buffers from these, and one that stages LESS truncates the op-tape before the engine ever sees
- * it — a shape silently missing from the drawing, with the engine's own cap never reached. They are
- * ERUI_MAX_VECTOR_TAPE, ERUI_MAX_VECTOR_PAINTS and ERUI_MAX_VECTOR_GRADIENTS, sized by the profile
- * (er_pools.h), so a consumer derives rather than guesses.
- */
+    /*
+     * Per-node vector STORAGE caps — how much of an er_node_set_vector_ops() call the engine keeps. Anything
+     * past them is truncated (with a diagnostics warning naming the pool). They are part of the ABI rather
+     * than an engine detail because a caller marshals into them: a bridge or a language binding sizes its own
+     * staging buffers from these, and one that stages LESS truncates the op-tape before the engine ever sees
+     * it — a shape silently missing from the drawing, with the engine's own cap never reached. They are
+     * ERUI_MAX_VECTOR_TAPE, ERUI_MAX_VECTOR_PAINTS and ERUI_MAX_VECTOR_GRADIENTS, sized by the profile
+     * (er_pools.h), so a consumer derives rather than guesses.
+     */
 
     /**
      * @brief Type of gradient fill applied to a View-family node background.
@@ -697,8 +697,8 @@ extern "C"
         ER_EVENT_LAYOUT,              /**< Computed layout rectangle changed. */
         ER_EVENT_CHANGE_TEXT,         /**< TextInput text changed; data->changed_text holds the new string. */
         ER_EVENT_SUBMIT_EDITING,      /**< TextInput Return/Enter key pressed. */
-        ER_EVENT_FOCUS,               /**< TextInput gained keyboard focus. */
-        ER_EVENT_BLUR,                /**< TextInput lost keyboard focus. */
+        ER_EVENT_FOCUS,               /**< The node took the focus. */
+        ER_EVENT_BLUR,                /**< The node lost the focus. */
         ER_EVENT_VALUE_CHANGE,        /**< Arc value changed by a native drag; data->value holds the new value. */
         ER_EVENT_MOMENTUM_SCROLL_END, /**< A released or animated scroll came to rest (ScrollView). */
         ER_EVENT_TYPE_COUNT_,         /**< Sentinel — not a real event; used for array sizing. */
@@ -820,6 +820,9 @@ extern "C"
         int16_t hit_slop_right;  /**< Extend hit area beyond right edge in pixels. */
         int16_t hit_slop_bottom; /**< Extend hit area beyond bottom edge in pixels. */
         uint16_t long_press_ms;  /**< Hold time before ER_EVENT_LONG_PRESS fires; 0 = the 500 ms default. */
+        uint8_t focusable;       /**< Whether the node takes the focus: an ER_FOCUSABLE_* value. */
+        uint8_t focus_ring_off;  /**< 1 = the engine draws no focus ring on this node. */
+        uint8_t auto_focus;      /**< 1 = the node takes the focus at the first commit after it is set. */
 
         /* --- ScrollView --- */
         uint8_t paging_enabled;    /**< 1 = a released drag settles on a multiple of the viewport size. */
@@ -2121,6 +2124,55 @@ extern "C"
     int er_touch_active_count(void);
 
     /*------------------------------------------------------------------------------------------------------
+     - Focus (for devices driven by keys or an encoder; the host calls are in er_host.h)
+     ------------------------------------------------------------------------------------------------------*/
+
+/** @brief ERProps.focusable: the node decides by what it is. A node with a press handler, a Switch, an
+ *         editable TextInput and an adjustable Arc take the focus. */
+#define ER_FOCUSABLE_AUTO 0U
+#define ER_FOCUSABLE_YES 1U /**< The node takes the focus, whatever it is. */
+#define ER_FOCUSABLE_NO 2U  /**< The node never takes the focus. */
+
+/** @brief The focus ring's colour and width until er_focus_set_ring() changes them. */
+#define ER_FOCUS_RING_COLOR 0xFF4488FFU
+#define ER_FOCUS_RING_WIDTH 2
+
+    /**
+     * @brief Gives a node the focus, or takes it from the node that has it.
+     *
+     * Fires ER_EVENT_BLUR on the node that had the focus, then ER_EVENT_FOCUS on the new one. A TextInput
+     * given the focus takes the typing as with er_text_input_focus(). A node that cannot take the focus
+     * (see ERProps.focusable; hidden, or outside the Modal that is showing) is left alone. The next
+     * er_commit() scrolls the ScrollViews around the node to bring it into view.
+     *
+     * @param[in] node  Node to focus, or NULL to leave nothing focused.
+     */
+    void er_focus_set(ERNode* node);
+
+    /**
+     * @brief Returns the node that has the focus, a focused TextInput included, or NULL.
+     */
+    ERNode* er_focus_get(void);
+
+    /**
+     * @brief Reports whether er_focus_activate() has put the focused node into editing.
+     *
+     * While editing, er_focus_move() changes the focused Dial's value or scrolls the focused ScrollView.
+     */
+    bool er_focus_is_editing(void);
+
+    /**
+     * @brief Sets the ring the engine draws inside the focused node's box.
+     *
+     * The ring shows once the host has moved or activated the focus, and hides at the next touch. It is drawn
+     * at twice the width while the node is being edited. A node with ERProps.focus_ring_off draws none.
+     *
+     * @param[in] color  ARGB8888 ring colour.
+     * @param[in] width  Ring width in pixels; 0 draws no ring on any node.
+     */
+    void er_focus_set_ring(uint32_t color, int width);
+
+    /*------------------------------------------------------------------------------------------------------
      - On-screen software keyboard (compiled in only when ERUI_ONSCREEN_KEYBOARD=1; for touch-only devices)
      ------------------------------------------------------------------------------------------------------*/
 
@@ -2280,7 +2332,7 @@ extern "C"
     /**
      * @brief Gives keyboard focus to a TextInput node.
      *
-     * Blurs any previously focused input, marks the node dirty to draw the cursor,
+     * Blurs whichever node had the focus, marks the node dirty to draw the cursor,
      * and fires ER_EVENT_FOCUS on the new node and ER_EVENT_BLUR on the old one.
      * The cursor starts at the end of the text.
      * The old node has lost the focus by the time its blur handler runs, so the handler may blur again

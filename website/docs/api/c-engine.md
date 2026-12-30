@@ -146,6 +146,27 @@ the cursor, `ER_KEY_BACKSPACE` and `ER_KEY_DELETE` remove the character before a
 `set_text` drive a text input; `er_keyboard_set_config` swaps the on-screen keyboard, whose keys may each carry a `fill_color`, a `label_color` and an `icon` (`ER_KEYBOARD_ICON_*`) drawn in place of the label, and whose layer keys may be `one_shot` (back to the layer they were pressed on after the next character), and an input's `keyboard_type` prop picks which of its layouts it brings up (`ER_KEYBOARD_TYPE_DEFAULT`, `ER_KEYBOARD_TYPE_NUMERIC`, or `ER_KEYBOARD_TYPE_CUSTOM` plus an index into the config's `layouts`), its `max_length` prop the most characters typing may leave in it, its `return_key_type` prop (`ER_RETURN_KEY_*`) what the done keys read while it has the focus, its `multiline` prop wraps its text and has `ER_KEY_RETURN` add a line break, its `submit_behavior` prop (`ER_SUBMIT_BEHAVIOR_*`) has the key submit instead, and its `text` prop is its controlled text (an edit is undone unless the `ER_EVENT_CHANGE_TEXT` handler sets the text again), or with `text_is_default` only the text it starts with; `er_keyboard_set_listener` reports when it shows and hides, and `er_keyboard_get_frame` reads the strip it covers;
 `er_arc_get_value(node)` reads a `Dial`'s current value.
 
+A device with keys or an encoder and no touchscreen drives the [focus](./components.md#focus) from
+`er_host.h`:
+
+```c
+/* An encoder: a turn steps the focus, the button activates it. */
+if (turned_clockwise)
+    er_focus_move(ER_FOCUS_NEXT);
+if (turned_back)
+    er_focus_move(ER_FOCUS_PREVIOUS);
+if (button_pressed)
+    er_focus_activate();
+```
+
+`er_focus_move()` also takes `ER_FOCUS_UP`, `DOWN`, `LEFT` and `RIGHT` for a keypad. Each returns whether
+anything changed, for a key click. While a `Dial` or a `ScrollView` is edited (`er_focus_is_editing()`), the
+same moves change it, so an encoder needs no second mode in the firmware. The first call after boot or after a
+touch shows the ring on the focused node and moves nothing; call `er_focus_move(ER_FOCUS_NEXT)` once at start
+on a device with no touch, so the ring is there from the first frame. `er_focus_set_ring(color, width)` sets
+the ring (`ER_FOCUS_RING_COLOR`, `ER_FOCUS_RING_WIDTH` by default; width 0 draws none), and
+`er_focus_set(node)` / `er_focus_get()` move and read the focus.
+
 ## Animation
 
 The engine animates two things: a node property directly, and a standalone value bound to one or

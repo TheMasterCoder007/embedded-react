@@ -59,6 +59,7 @@ add_library(er_engine STATIC
     "${E}/scene/arc_widget.c"
     "${E}/scene/compositor.c"
     "${E}/scene/damage.c"
+    "${E}/scene/focus.c"
     "${E}/scene/hit_test.c"
     "${E}/layout/layout_engine.c"
     "${E}/rendering/arc.c"
