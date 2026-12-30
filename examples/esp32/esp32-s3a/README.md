@@ -60,5 +60,10 @@ Wi-Fi is on by default, and the first boot writes a key for the saved settings i
 permanent. Set `CONFIG_NVS_ENCRYPTION=n` in `sdkconfig.defaults` before the first flash to leave the eFuses alone.
 The NTP server is `CONFIG_ER_SNTP_SERVER` in menuconfig, under **embedded-react: Wi-Fi**.
 
+The pools a frame works hardest are in internal RAM, which leaves about 22 KB of it free with Wi-Fi up. A firmware
+that needs more can move them to PSRAM: `-DER_BOARD_PSRAM_SCRATCH=1` (the opacity strips, 64 KB),
+`-DER_BOARD_PSRAM_VECTOR=1` (the `<Svg>` rasterizer, 82 KB) and `-DER_BOARD_PSRAM_ARC=1` (the `Dial`, 12 KB).
+`../common/engine_psram.cmake` has what each costs in frame time.
+
 `-DER_BOARD_PERF_DETAIL=1` adds the engine's frame timings to the on-panel metrics and an `alive:` line to the log,
 and `-DERUI_PERF_OVERLAY=0` takes the metrics off the panel.

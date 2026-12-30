@@ -59,6 +59,11 @@ permanent. Set `CONFIG_NVS_ENCRYPTION=n` in `sdkconfig.defaults` before the firs
 The NTP server is `CONFIG_ER_SNTP_SERVER` in menuconfig, under **embedded-react: Wi-Fi**. The engine's pools are set
 in `components/engine/CMakeLists.txt` and `main/CMakeLists.txt`.
 
+The pools a frame works hardest are in internal RAM, which leaves about 22 KB of it free with Wi-Fi up. A firmware
+that needs more can move them to PSRAM: `-DER_BOARD_PSRAM_SCRATCH=1` (the opacity strips, 64 KB),
+`-DER_BOARD_PSRAM_VECTOR=1` (the `<Svg>` rasterizer, 82 KB) and `-DER_BOARD_PSRAM_ARC=1` (the `Dial`, 12 KB).
+`../common/engine_psram.cmake` has what each costs in frame time.
+
 `-DER_BOARD_CRASH_TEST=1` forces a panic 5 s after boot and `=2` a hang, to check the error screen after the reset.
 After a panic the log has a `fault record:` line, which `npx embedded-react decode-fault` traces with the firmware's
 ELF. `=3` panics when an app calls `Chip.freeMemory()`, to check a debugger's stop in a call the app made.

@@ -21,7 +21,8 @@ CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_SPIRAM_USE_MALLOC=y
 # Small allocations stay in internal RAM; large ones, and the JS heap, use PSRAM.
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
-# The engine's and the bridge's static pools go to PSRAM through their components' linker_psram.lf.
+# The engine's static pools go to PSRAM through ../common/engine_psram.cmake, and the bridge's through its
+# component's linker_psram.lf.
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
 # --- Main task stack ---

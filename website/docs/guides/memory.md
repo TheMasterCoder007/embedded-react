@@ -87,8 +87,8 @@ Flags no profile sets:
 | `ERUI_PERF_OVERLAY`, `ERUI_PERF_STATS`                                       | off                      | The [perf overlay and frame timing](./performance.md#measuring-on-the-device)                                           |
 | `ERUI_LAYOUT_VERIFY`                                                         | off                      | Tests only: checks each subtree layout pass against a whole one                                                         |
 
-The vector rasterize has its own pools, and unlike the pixel scratch they must live in **internal
-RAM** on a PSRAM board, because the scanline loops touch them per pixel:
+The vector rasterizer has its own pools. The examples keep them in internal RAM on a board with external RAM;
+[Internal RAM beside external RAM](#internal-ram-beside-external-ram) has what moving them costs.
 
 | Flag                                              | `MCU`    | `MCU_PSRAM` | `DESKTOP`  | Bounds                                                                                                         |
 | ------------------------------------------------- | -------- | ----------- | ---------- | -------------------------------------------------------------------------------------------------------------- |
@@ -120,6 +120,45 @@ side, since the app is that wide in one of its two orientations.
 
 Turn the perf overlay on and its `VEC n/8 IMG n/128` line shows the pools filling; a screen missing an
 asset reads as a full image pool.
+
+## Internal RAM beside external RAM
+
+On a board with PSRAM or SDRAM the firmware's linker placement decides which pools stay in internal RAM.
+External RAM sits behind a cache, so a pool is slow there only when a frame reads and writes more of it than
+the cache holds. Timed on the ESP32-S3 example (800×480, both cores drawing), render time of a frame:
+
+| Pool                                 | Size  | In internal RAM | In PSRAM | Scene                                  |
+| ------------------------------------ | ----- | --------------- | -------- | -------------------------------------- |
+| Opacity strips (`scratch_pool.c`)    | 64 KB | 18.5 ms         | 31.2 ms  | A 760×440 translucent group, redrawn   |
+|                                      |       | 5.3 ms          | 8.4 ms   | A 320×200 translucent group, redrawn   |
+| Vector lists and rows (`vector.c`)   | 82 KB | 113.9 ms        | 116.7 ms | A 420×420 `<Svg>`, rasterized again    |
+|                                      |       | 468.7 ms        | 500.0 ms | The same with 1,024 edges in one shape |
+| Arc span cache and rows (`arc.c`)    | 12 KB | 11.4 ms         | 11.5 ms  | Twelve `<Dial>`s sweeping              |
+| The ESP32 panel backend's blend rows | 12 KB | 18.4 ms         | 19.4 ms  | The 760×440 translucent group          |
+
+The node pool, the transform source, the fade cache, each `<Svg>`'s stored drawing and its cache are in
+external RAM on every example.
+
+The ESP32-S3 examples keep all four internal, and take a flag to move each of the three large ones
+(`examples/esp32/common/engine_psram.cmake`):
+
+| Flag                       | What it moves to PSRAM                 | Internal RAM freed |
+| -------------------------- | -------------------------------------- | ------------------ |
+| `ER_BOARD_PSRAM_SCRATCH=1` | The opacity strips                     | 64 KB              |
+| `ER_BOARD_PSRAM_VECTOR=1`  | The vector rasterizer's lists and rows | 82 KB              |
+| `ER_BOARD_PSRAM_ARC=1`     | The arc widget's span cache and rows   | 12 KB              |
+
+Free internal RAM once the app is running:
+
+| Board     | Profile     | Build                                              | Free internal RAM |
+| --------- | ----------- | -------------------------------------------------- | ----------------- |
+| ESP32-S3  | `MCU_PSRAM` | The defaults, Wi-Fi up                             | 22 KB             |
+| ESP32-S3  | `MCU_PSRAM` | `-DER_BOARD_PSRAM_VECTOR=1 -DER_BOARD_PSRAM_ARC=1` | 116 KB            |
+| ESP32-S3  | `MCU_PSRAM` | All three flags                                    | 180 KB            |
+| ESP32 CYD | `MCU`       | The defaults, no Wi-Fi                             | 165 KB            |
+
+The rest of the S3's 416 KB holds the firmware's code and data that run from RAM (about 93 KB), the panel's two
+bounce buffers (32 KB), the main task's stack (32 KB in Flow B) and Wi-Fi (about 36 KB).
 
 ## Sizing from the build
 
@@ -333,22 +372,22 @@ are 22 KB, which sit in PSRAM at no measurable cost. Flow B has none of this.
 
 ## How the examples are sized
 
-|                    | ESP32-S3                           | ESP32 CYD                                             | RP2040                              |
-| ------------------ | ---------------------------------- | ----------------------------------------------------- | ----------------------------------- |
-| RAM                | 512 KB internal + 8 MB PSRAM       | ~208 KB free at boot, largest block ~110 KB; no PSRAM | 264 KB SRAM                         |
-| Flow               | B or A, one project each           | B                                                     | B                                   |
-| Profile            | `MCU_PSRAM`                        | `MCU`                                                 | `MCU`                               |
-| Framebuffer        | 800×480 in PSRAM                   | Two 40-row RGB565 bands, ~37 KB                       | 240×280 RGB565 in SRAM, 131 KB      |
-| JS heap            | In PSRAM, in Flow A only           | none                                                  | none                                |
-| Node pool          | 512, the profile's                 | 42, the thermostat and a spare                        | 46, the watch face pages            |
-| Flow B arena       | 32 KB                              | 2 KB                                                  | 4 KB                                |
-| Animation pools    | the profile's                      | the profile's                                         | the profile's                       |
-| Built-in font      | 10, 12, 16, 20, 24, 32, 48         | 10, 12, 16, 20, 24, 32                                | 10, 12, 16, 20, 24, 48              |
-| Image registry     | the profile's                      | 16                                                    | 8, the profile's                    |
-| Damage rectangles  | 16                                 | 4                                                     | 4                                   |
-| Stack              | 64 KB main task (36 KB with Wi-Fi) | 20 KB main task                                       | 8 KB, both scratch banks, guarded   |
-| Shadows, gradients | shadows off                        | shadows off                                           | shadows, gradients and keyboard off |
-| Free after boot    | logged at boot                     | ~165 KB internal                                      | fits with the framebuffer           |
+|                    | ESP32-S3                          | ESP32 CYD                                             | RP2040                              |
+| ------------------ | --------------------------------- | ----------------------------------------------------- | ----------------------------------- |
+| RAM                | 512 KB internal + 8 MB PSRAM      | ~208 KB free at boot, largest block ~110 KB; no PSRAM | 264 KB SRAM                         |
+| Flow               | B or A, one project each          | B                                                     | B                                   |
+| Profile            | `MCU_PSRAM`                       | `MCU`                                                 | `MCU`                               |
+| Framebuffer        | 800×480 in PSRAM                  | Two 40-row RGB565 bands, ~37 KB                       | 240×280 RGB565 in SRAM, 131 KB      |
+| JS heap            | In PSRAM, in Flow A only          | none                                                  | none                                |
+| Node pool          | 512, the profile's                | 42, the thermostat and a spare                        | 46, the watch face pages            |
+| Flow B arena       | 32 KB                             | 2 KB                                                  | 4 KB                                |
+| Animation pools    | the profile's                     | the profile's                                         | the profile's                       |
+| Built-in font      | 10, 12, 16, 20, 24, 32, 48        | 10, 12, 16, 20, 24, 32                                | 10, 12, 16, 20, 24, 48              |
+| Image registry     | the profile's                     | 16                                                    | 8, the profile's                    |
+| Damage rectangles  | 16                                | 4                                                     | 4                                   |
+| Stack              | 32 KB main task (36 KB in Flow A) | 20 KB main task                                       | 8 KB, both scratch banks, guarded   |
+| Shadows, gradients | shadows off                       | shadows off                                           | shadows, gradients and keyboard off |
+| Free after boot    | ~22 KB internal                   | ~165 KB internal                                      | fits with the framebuffer           |
 
 The CYD logs free RAM at boot and again after start-up, the ESP32-S3 once after boot, and in every
 `alive:` line of a build with `-DER_BOARD_PERF_DETAIL=1`; watch the later number as you add features. The three `CMakeLists.txt` files are the worked examples of a profile plus a board's own overrides.
