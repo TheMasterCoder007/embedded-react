@@ -65,6 +65,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A scroll moves the pixels already on screen and draws only what came into view, on a backend with the new
   `buffer_scroll` hook. `esp32-lcd` has it in direct mode; `ER_BACKEND_BUFFER_SCROLL=0` turns it off.
 - A `ScrollView` with a border of its own scrolls by moving pixels too, unless its corners are rounded past the border.
+- The ESP32-S3 examples can move the engine's hot pools to PSRAM to free internal RAM: `ER_BOARD_PSRAM_SCRATCH`,
+  `ER_BOARD_PSRAM_VECTOR` and `ER_BOARD_PSRAM_ARC`. The memory guide has what each frees and costs.
 
 ### Changed
 

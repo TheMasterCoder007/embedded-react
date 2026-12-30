@@ -296,6 +296,17 @@ the panel's DMA buffers and the engine's hot pools hold it, so both projects are
 A firmware that needs no Wi-Fi can leave `network_start()` out of `main.c` and give that RAM back to the stack
 and the edge list.
 
+With Wi-Fi up, about 22 KB of internal RAM is free. A firmware that needs more for its own code can move the
+engine's hot pools to PSRAM, one flag each (`examples/esp32/common/engine_psram.cmake`):
+
+| Flag                         | Moves to PSRAM                                             | Frees | Costs                                                  |
+| ---------------------------- | ---------------------------------------------------------- | ----- | ------------------------------------------------------ |
+| `-DER_BOARD_PSRAM_VECTOR=1`  | The `<Svg>` rasterizer's lists, and the edge list is 2,048 | 82 KB | 3 to 7% on an `<Svg>` that is rasterized again         |
+| `-DER_BOARD_PSRAM_ARC=1`     | The `Dial`'s span cache and rows                           | 12 KB | About 1% on a sweeping `Dial`                          |
+| `-DER_BOARD_PSRAM_SCRATCH=1` | The opacity strips                                         | 64 KB | Up to 70% on a large translucent group that is redrawn |
+
+[Memory](../memory.md#internal-ram-beside-external-ram) has the timings.
+
 **The saved settings are encrypted**, password included, with a key in eFuse. **The first boot
 writes a random key into eFuse `BLOCK_KEY5`, and that is permanent.** It is the block the
 S3 cannot use for flash encryption, so nothing is lost, and the block is read-protected. If KEY5

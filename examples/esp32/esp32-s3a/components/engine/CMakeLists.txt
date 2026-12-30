@@ -5,6 +5,13 @@
 # identical values (hence PUBLIC).
 set(E "${EMBEDDED_REACT_SRC_DIR}/engine")
 
+# Which pools stay in internal RAM and which go to PSRAM (ER_BOARD_PSRAM_SCRATCH, _VECTOR and _ARC).
+set(engine_psram_fragment "")
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    include("${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common/engine_psram.cmake")
+    er_engine_psram_fragment(engine_psram_fragment)
+endif()
+
 idf_component_register(
     SRCS
         "${E}/core/native_renderer.c"
@@ -50,13 +57,13 @@ idf_component_register(
         "${E}/text"
         "${E}/animation"
         "${E}/font"
-    LDFRAGMENTS "linker_psram.lf"
+    LDFRAGMENTS ${engine_psram_fragment}
 )
 
 # Feature flags and the pool profile — PUBLIC so dependents (bridge, main) agree on struct layout.
 #
 # The MCU_PSRAM profile (engine/include/er_pools.h) sizes the pools for this board: 512 nodes, 800-wide
-# compositing strips 10 rows tall (kept in internal DRAM, see linker_psram.lf) and a 240x240 transform
+# compositing strips 10 rows tall (in internal RAM, see common/engine_psram.cmake) and a 240x240 transform
 # source. The fade cache below is this board's own, in PSRAM.
 # ERUI_TRANSFORMS=FULL enables the 2D affine path (scale/rotate) the starter's
 # Animated.timing(scale) logo pulse needs; under TRANSLATE_ONLY that pulse silently does
@@ -70,6 +77,13 @@ if(ER_BOARD_PERF_DETAIL OR ER_BOARD_FRAME_LOG OR ER_BOARD_FRAME_LOG_BLITS)
 endif()
 if(ER_BOARD_PERF_DETAIL OR ER_BOARD_FRAME_LOG_BLITS)
     set(board_perf_blit_time 1)
+endif()
+# In internal RAM the edge list is the largest of the rasterizer's pools and Wi-Fi needs about 36 KB there, so
+# the list is half the profile's. With -DER_BOARD_PSRAM_VECTOR=1 it is the profile's. An <Svg> with more edges
+# than the list holds is not painted.
+set(board_vector_edges "")
+if(NOT ER_BOARD_PSRAM_VECTOR)
+    set(board_vector_edges ERUI_MAX_VECTOR_EDGES=1024)
 endif()
 include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
 er_engine_flags(${COMPONENT_LIB}
@@ -87,20 +101,15 @@ er_engine_flags(${COMPONENT_LIB}
     ERUI_FADE_CACHE_HEIGHT=480
     ERUI_ONSCREEN_KEYBOARD=1
 
-    # Vector (SVG) pools. The per-node op-tape storage pool (vector_store.o) is mapped to PSRAM by
-    # linker_psram.lf, so ERUI_MAX_VECTOR_NODES can be raised well past the profile's 8, handy for icon- or
-    # vector-heavy screens. The hot rasterize scratch (vector.o) stays in internal DRAM, so its other caps
-    # keep the profile's sizes.
+    # Vector (SVG) pools. Each <Svg>'s stored drawing (vector_store.c) is in PSRAM, so ERUI_MAX_VECTOR_NODES
+    # can be raised well past the profile's 8, handy for icon- or vector-heavy screens.
     ERUI_MAX_VECTOR_NODES=32
-    # Wi-Fi needs about 36 KB of internal RAM, and the edge list is the largest pool held there, so it is half the
-    # profile's. An <Svg> with more edges than this is not painted.
-    ERUI_MAX_VECTOR_EDGES=1024
-    # The widest <Svg> row, 10 B of internal RAM a pixel: past the panel's 800 px for a chart that scrolls
-    # sideways. A wider drawing is not painted.
+    ${board_vector_edges}
+    # The widest <Svg> row, 10 B a pixel: past the panel's 800 px for a chart that scrolls sideways. A wider
+    # drawing is not painted.
     ERUI_MAX_VECTOR_ROW=1536
     # Edge cache (vector_cache.c): the edges and coverage of a static <Svg>, so repainting or moving it skips
-    # the rasterizer. One entry for each <Svg> on a busy screen. The pool also lives in PSRAM
-    # (linker_psram.lf), ~135 KB per node.
+    # the rasterizer. One entry for each <Svg> on a busy screen. The pool is in PSRAM, ~135 KB per node.
     ERUI_VECTOR_CACHE_NODES=12
     # Arc half-chord tables, ~0.5 KB each. A dial uses four, and a screen of three animating dials needs 12.
     ERUI_ARC_SPAN_CACHE=16
