@@ -2506,6 +2506,13 @@ const SCENARIOS: Scenario[] = [
     taps: '!next !next 200,300',
     flowA: true,
   },
+  // A press runs forty focus() pairs in a loop: Right has the focus, and each handler ran at most once.
+  {
+    name: 'focus-loop',
+    file: fixture('focus-loop'),
+    screen: PORTRAIT,
+    taps: '!next !press',
+  },
   // A scrollTo fires onScroll: the text and the indicator follow, and the header hides.
   {
     name: 'scroll-events-jump',

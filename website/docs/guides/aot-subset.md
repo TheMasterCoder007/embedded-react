@@ -275,8 +275,9 @@ on any `Animated` animation or composition. `while` and `try` are not lowered, a
 - [`Keyboard.dismiss()`](../api/components.md#keyboard) is the one `Keyboard` call a package has. Its events are
   not lowered; an input's `onFocus` and `onBlur` say when the keyboard shows and hides.
 - [`focus(ref.current)` and `blur()`](../api/components.md#focus) move and drop the focus. They are followed by
-  their import from `embedded-react`, so they can only be called, not stored or passed. Of the focus props,
-  `autoFocus` is a constant.
+  their import from `embedded-react`, so they can only be called, not stored or passed. A handler that moves
+  the focus more than once fires `onBlur` and `onFocus` for what changed by its end, not for each step. Of the
+  focus props, `autoFocus` is a constant.
 - [`Alert.alert(title, message, buttons, options)`](../api/components.md#alert) builds its dialog where it is
   called, so `buttons` is written out as an array there, and a button's `style` and `cancelable` are constants. The
   dialog is drawn after the handler returns: its title, message, labels and handlers read state, props and

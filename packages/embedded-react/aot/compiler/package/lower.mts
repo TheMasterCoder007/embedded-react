@@ -3892,18 +3892,9 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
     }
     lowering.slots.arena.eventQueue(scrolls);
   }
-  // A Keyboard.dismiss() in a function fires onBlur, which waits in the queue until the function ends. One input
-  // has the focus, so one blur waits at a time.
-  if (
-    functions.some(
-      programFunction =>
-        programFunction.kind === ENGINE_VALUES.get('ER_EVENT_BLUR'),
-    ) &&
-    functions.some(programFunction => countOps(programFunction, ['BLUR']))
-  ) {
-    lowering.slots.arena.eventQueue(1);
-  }
-  // A focus() takes the focus from one node and gives it to another, so an onBlur and an onFocus wait.
+  // A function that moves or drops the focus fires onBlur and onFocus, which wait in the queue until it ends.
+  // The runtime keeps what changed by then: one blur, and one focus when a focus() can give it. So a loop
+  // needs no more room.
   if (
     functions.some(
       programFunction =>
@@ -3911,11 +3902,16 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
         programFunction.kind === ENGINE_VALUES.get('ER_EVENT_FOCUS'),
     )
   ) {
-    let focuses = 0;
-    for (const programFunction of functions) {
-      focuses += countOps(programFunction, ['FOCUS']);
+    const count = (ops: string[]) =>
+      functions.reduce(
+        (total, programFunction) => total + countOps(programFunction, ops),
+        0,
+      );
+    if (count(['FOCUS'])) {
+      lowering.slots.arena.eventQueue(2);
+    } else if (count(['BLUR'])) {
+      lowering.slots.arena.eventQueue(1);
     }
-    lowering.slots.arena.eventQueue(2 * focuses);
   }
   const {regions, bytes} = lowering.slots.arena.regions(
     stackCells(functions, callbacks),

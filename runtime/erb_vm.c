@@ -2320,6 +2320,7 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 else if (ERB_OP(word) == ERB_OP_FOCUS)
                 {
                     er_focus_set(node);
+                    erb_rt_focus_given(node);
                 }
                 else if (ERB_OP(word) == ERB_OP_INPUT)
                 {
