@@ -75,6 +75,8 @@ static uint32_t s_watched_color;
 static long s_watched_pixels;
 /* Pixels handed over in copies and blends, on the screen or off it. */
 static long s_source_pixels;
+/* Rows in the tallest copy or blend. */
+static int s_tallest_copy;
 
 static void log_reset(void)
 {
@@ -82,6 +84,7 @@ static void log_reset(void)
     s_operation_count = 0;
     s_watched_pixels = 0;
     s_source_pixels = 0;
+    s_tallest_copy = 0;
 }
 
 /** @brief Whether any fill this frame used the given colour (alpha included). */
@@ -152,6 +155,8 @@ static void fb_composite(const void* source, int stride, uint32_t alpha, int x, 
 {
     s_operation_count++;
     s_source_pixels += (long)width * height;
+    if (height > s_tallest_copy)
+        s_tallest_copy = height;
     for (int row = 0; row < height; row++)
     {
         const uint32_t* source_row = (const uint32_t*)((const uint8_t*)source + (size_t)row * (size_t)stride);
@@ -1296,7 +1301,10 @@ static int check_tiles_cull_background(void)
     return EXIT_SUCCESS;
 }
 
-/* A tiled image larger than its clip copies only the tiles in sight. */
+/* The most rows a tiled image copies before moving across; less than a tile of the test image. */
+#define REPEAT_STRIP_ROWS_MAX 8
+
+/* A tiled image larger than its clip copies only the tiles in sight, in strips a few rows tall. */
 static int check_repeat_draws_tiles_in_sight(void)
 {
     er_reset();
@@ -1314,6 +1322,8 @@ static int check_repeat_draws_tiles_in_sight(void)
     /* 200 px from 30 px into a tile reaches into 12 tiles across, and the rows stop at the clip. */
     if (s_source_pixels > (long)12 * IMAGE_SIZE * SCREEN)
         return fail("a tiled image copied tiles outside its clip");
+    if (s_tallest_copy > REPEAT_STRIP_ROWS_MAX)
+        return fail("a tiled image copied a whole tile at a time, not a strip across its width");
     if (!rect_is(0, 0, SCREEN, SCREEN, IMAGE_PIXEL))
         return fail("the tiled image did not land on screen");
     return EXIT_SUCCESS;
