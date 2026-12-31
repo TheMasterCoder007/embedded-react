@@ -97,6 +97,8 @@
 #define TOUCH_PROBE_ATTEMPTS 5
 #define TOUCH_PROBE_RETRY_MS 50
 #define I2C_TIMEOUT_US 2000
+#define I2C_RECOVER_CLOCKS 9      /* enough to clock out the byte a chip was left sending */
+#define I2C_RECOVER_HALF_BIT_US 5 /* a 100 kHz clock */
 
 /* --- IMU: QMI8658 on the SAME I2C1 bus. The demo uses only the ACCELEROMETER (steps + the bubble
        level's tilt), so the gyro is left disabled. --- */
@@ -349,40 +351,111 @@ static void tp_int_isr(uint gpio, uint32_t events)
     s_touch_int_ms = to_ms_since_boot(get_absolute_time());
 }
 
-/** @brief Writes one CST816S register. Returns false on a NAK/timeout. */
-static bool tp_write(uint8_t register_address, uint8_t value)
-{
-    const uint8_t buffer[2] = {register_address, value};
-    return i2c_write_timeout_us(TOUCH_I2C, CST816_ADDRESS, buffer, sizeof(buffer), false, I2C_TIMEOUT_US)
-           == sizeof(buffer);
-}
+static bool touch_start(void);
 
-/** @brief Reads @p count consecutive CST816S registers starting at @p register_address. Returns false on error. */
-static bool tp_read(uint8_t register_address, uint8_t* out, size_t count)
-{
-    if (i2c_write_timeout_us(TOUCH_I2C, CST816_ADDRESS, &register_address, 1, true, I2C_TIMEOUT_US) != 1)
-    {
-        return false;
-    }
-    return i2c_read_timeout_us(TOUCH_I2C, CST816_ADDRESS, out, count, false, I2C_TIMEOUT_US) == (int)count;
-}
+/** @brief True once the touch chip has been started, and while a recovery is restarting it. */
+static bool s_touch_started, s_bus_recovering;
 
-bool board_touch_init(void)
+/** @brief Starts I2C1 on the touch pins. */
+static void bus_start(void)
 {
     i2c_init(TOUCH_I2C, TOUCH_I2C_HZ);
     gpio_set_function(PIN_TOUCH_SDA, GPIO_FUNC_I2C);
     gpio_set_function(PIN_TOUCH_SCL, GPIO_FUNC_I2C);
     gpio_pull_up(PIN_TOUCH_SDA);
     gpio_pull_up(PIN_TOUCH_SCL);
+}
+
+/** @brief Pulls a bus pin low, or lets its pull-up raise it, for half a bit. */
+static void bus_pin_low(uint pin, bool low)
+{
+    gpio_set_dir(pin, low ? GPIO_OUT : GPIO_IN);
+    sleep_us(I2C_RECOVER_HALF_BIT_US);
+}
+
+/**
+ * @brief Frees the bus after a transfer that timed out.
+ *
+ * A chip left holding a line low makes every later transfer time out too: touch stops and the level's dot
+ * drifts to the center. Clocking the bus by hand lets a chip finish its byte, a stop ends the transfer, and
+ * the touch chip is reset in case it is the one holding on.
+ */
+static void bus_recover(void)
+{
+    i2c_deinit(TOUCH_I2C);
+    gpio_init(PIN_TOUCH_SDA);
+    gpio_init(PIN_TOUCH_SCL);
+    gpio_pull_up(PIN_TOUCH_SDA);
+    gpio_pull_up(PIN_TOUCH_SCL);
+    gpio_put(PIN_TOUCH_SDA, 0);
+    gpio_put(PIN_TOUCH_SCL, 0);
+    sleep_us(I2C_RECOVER_HALF_BIT_US);
+    for (int clock = 0; clock < I2C_RECOVER_CLOCKS && !gpio_get(PIN_TOUCH_SDA); clock++)
+    {
+        bus_pin_low(PIN_TOUCH_SCL, true);
+        bus_pin_low(PIN_TOUCH_SCL, false);
+    }
+    /* A stop: data rises while the clock is high. */
+    bus_pin_low(PIN_TOUCH_SCL, true);
+    bus_pin_low(PIN_TOUCH_SDA, true);
+    bus_pin_low(PIN_TOUCH_SCL, false);
+    bus_pin_low(PIN_TOUCH_SDA, false);
+    bus_start();
+
+    if (s_touch_started && !s_bus_recovering)
+    {
+        s_bus_recovering = true;
+        printf("board: I2C1 timed out, freeing the bus and restarting touch\n");
+        touch_start();
+        s_bus_recovering = false;
+    }
+}
+
+/** @brief Passes a transfer's result on, after freeing the bus if it timed out. */
+static int bus_result(int result)
+{
+    if (result == PICO_ERROR_TIMEOUT)
+    {
+        bus_recover();
+    }
+    return result;
+}
+
+/** @brief Writes one CST816S register. Returns false on a NAK/timeout. */
+static bool tp_write(uint8_t register_address, uint8_t value)
+{
+    const uint8_t buffer[2] = {register_address, value};
+    return bus_result(i2c_write_timeout_us(TOUCH_I2C, CST816_ADDRESS, buffer, sizeof(buffer), false, I2C_TIMEOUT_US))
+           == sizeof(buffer);
+}
+
+/** @brief Reads @p count consecutive CST816S registers starting at @p register_address. Returns false on error. */
+static bool tp_read(uint8_t register_address, uint8_t* out, size_t count)
+{
+    if (bus_result(i2c_write_timeout_us(TOUCH_I2C, CST816_ADDRESS, &register_address, 1, true, I2C_TIMEOUT_US)) != 1)
+    {
+        return false;
+    }
+    return bus_result(i2c_read_timeout_us(TOUCH_I2C, CST816_ADDRESS, out, count, false, I2C_TIMEOUT_US)) == (int)count;
+}
+
+bool board_touch_init(void)
+{
+    bus_start();
     /* INT is the chip's report strobe — an edge ISR stamps it (a 60 Hz poll would miss the ~ms pulse). */
     gpio_init(PIN_TOUCH_INT);
     gpio_set_dir(PIN_TOUCH_INT, GPIO_IN);
     gpio_pull_up(PIN_TOUCH_INT);
     gpio_set_irq_enabled_with_callback(PIN_TOUCH_INT, GPIO_IRQ_EDGE_FALL, true, tp_int_isr);
-
-    /* Hardware reset. */
     gpio_init(PIN_TOUCH_RST);
     gpio_set_dir(PIN_TOUCH_RST, GPIO_OUT);
+    s_touch_started = true;
+    return touch_start();
+}
+
+/** @brief Resets the touch chip and sets it up. Returns false if it doesn't answer. */
+static bool touch_start(void)
+{
     gpio_put(PIN_TOUCH_RST, 0);
     sleep_ms(TOUCH_RESET_MS);
     gpio_put(PIN_TOUCH_RST, 1);
@@ -473,18 +546,18 @@ static uint8_t s_qmi_address; /* resolved at init (0x6A or 0x6B); 0 until a chip
 static bool qmi_write(uint8_t register_address, uint8_t value)
 {
     const uint8_t buffer[2] = {register_address, value};
-    return i2c_write_timeout_us(TOUCH_I2C, s_qmi_address, buffer, sizeof(buffer), false, I2C_TIMEOUT_US)
+    return bus_result(i2c_write_timeout_us(TOUCH_I2C, s_qmi_address, buffer, sizeof(buffer), false, I2C_TIMEOUT_US))
            == sizeof(buffer);
 }
 
 /** @brief Reads @p count consecutive QMI8658 registers from @p register_address. Returns false on error. */
 static bool qmi_read(uint8_t register_address, uint8_t* out, size_t count)
 {
-    if (i2c_write_timeout_us(TOUCH_I2C, s_qmi_address, &register_address, 1, true, I2C_TIMEOUT_US) != 1)
+    if (bus_result(i2c_write_timeout_us(TOUCH_I2C, s_qmi_address, &register_address, 1, true, I2C_TIMEOUT_US)) != 1)
     {
         return false;
     }
-    return i2c_read_timeout_us(TOUCH_I2C, s_qmi_address, out, count, false, I2C_TIMEOUT_US) == (int)count;
+    return bus_result(i2c_read_timeout_us(TOUCH_I2C, s_qmi_address, out, count, false, I2C_TIMEOUT_US)) == (int)count;
 }
 
 bool board_imu_init(void)

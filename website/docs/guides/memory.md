@@ -296,21 +296,22 @@ draws in the first family it registered, and until one is registered no text dra
 
 The biggest single number on most boards, and the backend's to choose:
 
-- **Full framebuffer.** The ESP32-S3 example keeps an 800×480 framebuffer in PSRAM; the RP2040
-  example keeps a 240×280 RGB565 framebuffer in SRAM, 131 KB of its 264 KB.
+- **Full framebuffer.** The ESP32-S3 example keeps an 800×480 framebuffer in PSRAM.
 - **Banded.** A backend with no room for a framebuffer keeps a band of `band_height` rows and lets
   the panel's memory retain the rest. The CYD example's two 40-row RGB565 strips are about 19 KB
   each, in place of a 150 KB framebuffer, and they ping-pong so drawing overlaps the SPI transfer.
-  `ER_BACKEND_BANDED_ROWS` sets the height: smaller is less RAM and more transfers.
+  `ER_BACKEND_BANDED_ROWS` sets the height: smaller is less RAM and more transfers. The RP2040
+  example keeps one band of 80 rows, 38 KB, where a 240×280 framebuffer is 131 KB of its 264 KB; the
+  [RP2040 guide](./boards/rp2040.md#banded-or-a-framebuffer) has what each height costs.
 
 The backends' flags that size it:
 
-| Flag                                          | Backend                | Default | What it does                                                      |
-| --------------------------------------------- | ---------------------- | ------- | ----------------------------------------------------------------- |
-| `ER_BACKEND_FB_RGB565`                        | `esp32-lcd`            | 1       | An RGB565 framebuffer, 2 bytes a pixel; 0 keeps ARGB8888, 4 bytes |
-| `ER_BACKEND_FB8`                              | `esp32-spi-lcd`        | 0       | 1 keeps an RGB332 framebuffer, 1 byte a pixel                     |
-| `ER_BACKEND_BANDED`, `ER_BACKEND_BANDED_ROWS` | `esp32-spi-lcd`, `sdl` | 0, 40   | Draws through a band of rows in place of a framebuffer            |
-| `ER_BACKEND_BOUNCE_ROWS`                      | `esp32-spi-lcd`        | 24      | Rows in the DMA buffer a framebuffer is sent through              |
+| Flag                                          | Backend                                | Default | What it does                                                      |
+| --------------------------------------------- | -------------------------------------- | ------- | ----------------------------------------------------------------- |
+| `ER_BACKEND_FB_RGB565`                        | `esp32-lcd`                            | 1       | An RGB565 framebuffer, 2 bytes a pixel; 0 keeps ARGB8888, 4 bytes |
+| `ER_BACKEND_FB8`                              | `esp32-spi-lcd`                        | 0       | 1 keeps an RGB332 framebuffer, 1 byte a pixel                     |
+| `ER_BACKEND_BANDED`, `ER_BACKEND_BANDED_ROWS` | `esp32-spi-lcd`, `pico-spi-lcd`, `sdl` | 0, 40   | Draws through a band of rows in place of a framebuffer            |
+| `ER_BACKEND_BOUNCE_ROWS`                      | `esp32-spi-lcd`                        | 24      | Rows in the DMA buffer a framebuffer is sent through              |
 
 ## Flow B: the runtime's limits
 
@@ -377,9 +378,9 @@ are 22 KB, which sit in PSRAM at no measurable cost. Flow B has none of this.
 | RAM                | 512 KB internal + 8 MB PSRAM      | ~208 KB free at boot, largest block ~110 KB; no PSRAM | 264 KB SRAM                         |
 | Flow               | B or A, one project each          | B                                                     | B                                   |
 | Profile            | `MCU_PSRAM`                       | `MCU`                                                 | `MCU`                               |
-| Framebuffer        | 800×480 in PSRAM                  | Two 40-row RGB565 bands, ~37 KB                       | 240×280 RGB565 in SRAM, 131 KB      |
+| Framebuffer        | 800×480 in PSRAM                  | Two 40-row RGB565 bands, ~37 KB                       | One 80-row RGB565 band, 38 KB       |
 | JS heap            | In PSRAM, in Flow A only          | none                                                  | none                                |
-| Node pool          | 512, the profile's                | 42, the thermostat and a spare                        | 46, the watch face pages            |
+| Node pool          | 512, the profile's                | 42, the thermostat and a spare                        | 168                                 |
 | Flow B arena       | 32 KB                             | 2 KB                                                  | 4 KB                                |
 | Animation pools    | the profile's                     | the profile's                                         | the profile's                       |
 | Built-in font      | 10, 12, 16, 20, 24, 32, 48        | 10, 12, 16, 20, 24, 32                                | 10, 12, 16, 20, 24, 48              |
@@ -387,7 +388,7 @@ are 22 KB, which sit in PSRAM at no measurable cost. Flow B has none of this.
 | Damage rectangles  | 16                                | 4                                                     | 4                                   |
 | Stack              | 32 KB main task (36 KB in Flow A) | 20 KB main task                                       | 8 KB, both scratch banks, guarded   |
 | Shadows, gradients | shadows off                       | shadows off                                           | shadows, gradients and keyboard off |
-| Free after boot    | ~22 KB internal                   | ~165 KB internal                                      | fits with the framebuffer           |
+| Free after boot    | ~22 KB internal                   | ~165 KB internal                                      | ~19 KB                              |
 
 The CYD logs free RAM at boot and again after start-up, the ESP32-S3 once after boot, and in every
 `alive:` line of a build with `-DER_BOARD_PERF_DETAIL=1`; watch the later number as you add features. The three `CMakeLists.txt` files are the worked examples of a profile plus a board's own overrides.

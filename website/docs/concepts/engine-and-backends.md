@@ -63,7 +63,7 @@ live.
 | `esp32-dsi`             | ESP32-P4 MIPI-DSI panels: RGB888 drawn straight into the panel's framebuffers in PSRAM                         | Runs on hardware |
 | `esp32-lcd`             | ESP32-S3 RGB-parallel and ESP32-P4 MIPI-DSI panels, RGB565 or RGB888, framebuffer in PSRAM                     | Runs on hardware |
 | `esp32-spi-lcd`         | SPI panels on an ESP32 with no PSRAM: two band buffers (`ER_BACKEND_BANDED=1`) or one internal-RAM framebuffer | Runs on hardware |
-| `pico-spi-lcd`          | SPI panels on the RP2040: one RGB565 framebuffer, dirty-rect flush                                             | Runs on hardware |
+| `pico-spi-lcd`          | SPI panels on the RP2040: one band buffer (`ER_BACKEND_BANDED=1`) or one RGB565 framebuffer, dirty-rect flush  | Runs on hardware |
 | `dma2d`                 | STM32 Chrom-ART hardware blitter                                                                               | Runs on hardware |
 | `sdl`                   | SDL2 window: the desktop host and the test target                                                              | Working          |
 | `software` + `web`      | A CPU compositor and the WebAssembly present layer behind the browser simulator                                | Working          |

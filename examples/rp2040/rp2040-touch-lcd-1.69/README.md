@@ -34,6 +34,10 @@ npx embedded-react flash --board rp2040-touch-lcd-1.69
 npx embedded-react pack --board rp2040-touch-lcd-1.69
 ```
 
+The display is banded: the engine draws through a band of 80 rows (38 KB) in place of a 131 KB framebuffer,
+which leaves room for 168 nodes. `-DER_BACKEND_BANDED_ROWS` sets the rows and `-DER_BACKEND_BANDED=0` builds
+with the framebuffer; the guide has what each costs.
+
 To send a package on every save instead, build the firmware with `-DER_BOARD_HOTRELOAD=1` and run
 `npx embedded-react dev --device PORT --aot`.
 

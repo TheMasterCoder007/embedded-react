@@ -261,6 +261,15 @@ static bool visible_part(int x, int y, int width, int height, int* x0, int* y0, 
         if (clip_y + clip_height - y < *y1)
             *y1 = clip_y + clip_height - y;
     }
+    /* A band strip only takes its own rows, so the others aren't scaled. */
+    int band_top, band_bottom;
+    if (er_band_emit_rows(&band_top, &band_bottom))
+    {
+        if (band_top - y > *y0)
+            *y0 = band_top - y;
+        if (band_bottom - y < *y1)
+            *y1 = band_bottom - y;
+    }
     return *x0 < *x1 && *y0 < *y1;
 }
 
