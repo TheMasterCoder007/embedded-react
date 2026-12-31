@@ -48,6 +48,9 @@
 #define CHANNEL_MAX 255U
 /** @brief Lines the page text must wrap to, so it crosses many strips. */
 #define PAGE_LINES_MIN 8
+/** @brief Wrapped texts side by side: more of them cross a strip than the renderer carries line breaks for. */
+#define COLUMN_COUNT 6
+#define COLUMN_PITCH 33
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
@@ -255,7 +258,8 @@ static ERNode* add_node(ERNode* parent, ERNodeType type, const ERProps* props)
     return node;
 }
 
-/** @brief A page of wrapped text on the left, a cut and a centred text on the right, a see-through group over both. */
+/** @brief A page of wrapped text on the left, a cut and a centred text on the right, a row of narrow columns, a
+ * see-through group over them. */
 static void build_scene(void)
 {
     s_root = er_node_create(ER_NODE_VIEW);
@@ -279,6 +283,12 @@ static void build_scene(void)
     props.line_height = 17;
     props.font_weight = 1;
     add_node(s_root, ER_NODE_TEXT, &props);
+
+    for (int column = 0; column < COLUMN_COUNT; column++)
+    {
+        props = props_text(2 + column * COLUMN_PITCH, 96, COLUMN_PITCH - 3, 62, s_cut, 0xFFFF9090U);
+        add_node(s_root, ER_NODE_TEXT, &props);
+    }
 
     props = props_absolute(60, 30, 120, 110, 0xFF4060C0U);
     props.opacity = 150;

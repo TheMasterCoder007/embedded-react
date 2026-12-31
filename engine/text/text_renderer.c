@@ -30,7 +30,7 @@
 /** @brief Maximum line count tracked per er_text_render() call. */
 #define TEXT_MAX_LINES 64
 
-/** @brief Long texts whose line breaks are remembered from one band strip to the next. */
+/** @brief Long texts crossing one band strip whose line breaks are remembered for the strip below. */
 #define TEXT_RESUME_SLOTS 4
 
 /** @brief Per-row italic shear factor.  Each row shifts right by (g->height - 1 - row) * this value. */
@@ -156,6 +156,8 @@ typedef struct
     uint8_t span_count;       /**< Spans in span mode. */
     uint8_t line_index;       /**< The line the strip drew first. */
     uint32_t offset;          /**< Byte in the text where that line's breaking starts. */
+    int16_t strip_top;        /**< First row of the strip that stored this. */
+    int16_t strip_bottom;     /**< Row after that strip's last. */
 } TextResume;
 
 /**
@@ -193,7 +195,6 @@ static uint32_t s_text_measure_count = 0;
 
 /* Line breaks carried between band strips, dropped at each commit. Strips are drawn on one thread. */
 static TextResume s_text_resume[TEXT_RESUME_SLOTS];
-static uint8_t s_text_resume_next = 0;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
@@ -1285,20 +1286,36 @@ static TextResume* resume_find(const ERTextRenderParams* params, const ERBitmapF
 /**
  * @brief Records the line a strip drew first, so the next strip starts its line breaking there.
  *
- * @param[in] slot        The text's slot from resume_find(), or NULL to take the oldest.
- * @param[in] params      Render parameters of the text being drawn.
- * @param[in] font        Font resolved from params.
- * @param[in] line_index  The line drawn first.
- * @param[in] offset      Byte in the text where that line's breaking starts.
+ * A text with no slot takes one that is empty, or whose text ended above this strip, or that neither this
+ * strip nor the one above it stored. With every slot in use the text goes without, and the texts that hold
+ * the slots keep them.
+ *
+ * @param[in] slot          The text's slot from resume_find(), or NULL to take a free one.
+ * @param[in] params        Render parameters of the text being drawn.
+ * @param[in] font          Font resolved from params.
+ * @param[in] line_index    The line drawn first.
+ * @param[in] offset        Byte in the text where that line's breaking starts.
+ * @param[in] strip_top     First row of the strip being drawn.
+ * @param[in] strip_bottom  Row after the strip's last.
  */
-static void resume_store(
-    TextResume* slot, const ERTextRenderParams* params, const ERBitmapFont* font, int line_index, size_t offset)
+static void resume_store(TextResume* slot,
+                         const ERTextRenderParams* params,
+                         const ERBitmapFont* font,
+                         int line_index,
+                         size_t offset,
+                         int strip_top,
+                         int strip_bottom)
 {
-    if (!slot)
+    for (int slot_index = 0; !slot && slot_index < TEXT_RESUME_SLOTS; slot_index++)
     {
-        slot = &s_text_resume[s_text_resume_next];
-        s_text_resume_next = (uint8_t)((s_text_resume_next + 1U) % TEXT_RESUME_SLOTS);
+        const TextResume* candidate = &s_text_resume[slot_index];
+        const bool ended = candidate->clip.y + candidate->clip.height <= strip_top;
+        const bool stale = candidate->strip_top != strip_top && candidate->strip_bottom != strip_top;
+        if (!candidate->content || ended || stale)
+            slot = &s_text_resume[slot_index];
     }
+    if (!slot)
+        return;
     slot->content = params->span_count > 0U && params->spans ? (const void*)params->spans : (const void*)params->text;
     slot->font = font;
     slot->clip = params->clip;
@@ -1309,6 +1326,8 @@ static void resume_store(
     slot->span_count = params->span_count;
     slot->line_index = (uint8_t)line_index;
     slot->offset = (uint32_t)offset;
+    slot->strip_top = (int16_t)strip_top;
+    slot->strip_bottom = (int16_t)strip_bottom;
 }
 
 /**
@@ -1379,7 +1398,9 @@ static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
                            span_end,
                            span_count};
     /* Strips come top to bottom, so the line the last one drew first is where this one starts breaking. */
-    const bool banded = er_band_active(NULL, NULL);
+    int strip_top = 0;
+    int strip_height = 0;
+    const bool banded = er_band_active(&strip_top, &strip_height);
     TextResume* resume = banded ? resume_find(params, font) : NULL;
     int first_line = 0;
     if (resume && params->clip.y + (int)resume->line_index * line_height - line_reach <= draw_clip.y)
@@ -1413,7 +1434,8 @@ static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
         {
             resume_stored = true;
             if (line_index > 0 && line_index <= UINT8_MAX)
-                resume_store(resume, params, font, line_index, (size_t)(line_from - text));
+                resume_store(
+                    resume, params, font, line_index, (size_t)(line_from - text), strip_top, strip_top + strip_height);
         }
         const bool is_last = !have_next;
         const bool apply_ellipsis = is_last && breaker.truncated && (params->ellipsize_mode != ER_TEXT_ELLIPSIZE_CLIP);
@@ -1873,7 +1895,6 @@ const char* er_text_next_line(
 void er_text_resume_reset(void)
 {
     memset(s_text_resume, 0, sizeof(s_text_resume));
-    s_text_resume_next = 0;
 }
 
 uint32_t er_text_measure_count(void)
