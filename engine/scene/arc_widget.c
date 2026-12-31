@@ -335,6 +335,15 @@ void er_arc_render(ERNode* node, int box_x, int box_y, int width, int height)
         if (scissor_y + scissor_height < clip_bottom)
             clip_bottom = scissor_y + scissor_height;
     }
+    /* A band strip only takes its own rows, so the others aren't rasterized. */
+    int band_top, band_bottom;
+    if (er_band_emit_rows(&band_top, &band_bottom))
+    {
+        if (band_top > clip_top)
+            clip_top = band_top;
+        if (band_bottom < clip_bottom)
+            clip_bottom = band_bottom;
+    }
     if (clip_right <= clip_left || clip_bottom <= clip_top)
     {
         node->arc_painted_value = node->arc_value;

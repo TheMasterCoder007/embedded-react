@@ -112,6 +112,43 @@ static bool block_in_clip(int x, int y, int width, int height)
 }
 
 /**
+ * @brief Narrows a shape's rows to those the clip and the strip being drawn can show.
+ *
+ * A shape drawn row by row skips the others before working out their arcs: a box painted in pieces, through a
+ * small damage rect or in band strips, pays only for the rows it shows.
+ *
+ * @param[in]  y          The shape's top edge in framebuffer pixels.
+ * @param[in]  height     Its rows.
+ * @param[out] first_row  First row that can show, relative to y.
+ * @param[out] end_row    One past the last, relative to y; equal to first_row when none can.
+ */
+static void rows_in_clip(int y, int height, int* first_row, int* end_row)
+{
+    int top = y;
+    int bottom = y + height;
+    int clip_top = 0, clip_height = 0;
+    if (er_get_clip_rect(NULL, &clip_top, NULL, &clip_height))
+    {
+        if (clip_top > top)
+            top = clip_top;
+        if (clip_top + clip_height < bottom)
+            bottom = clip_top + clip_height;
+    }
+    int band_top, band_bottom;
+    if (er_band_emit_rows(&band_top, &band_bottom))
+    {
+        if (band_top > top)
+            top = band_top;
+        if (band_bottom < bottom)
+            bottom = band_bottom;
+    }
+    if (bottom < top)
+        bottom = top;
+    *first_row = top - y;
+    *end_row = bottom - y;
+}
+
+/**
  * @brief Whether corner blocks reach the framebuffer as the row path's fills do.
  *
  * Under an inherited alpha a copy becomes a blend, and a scratch capture premultiplies a fill its own way:
@@ -279,8 +316,11 @@ void er_rrect_fill(uint32_t argb, int x, int y, int width, int height, int radiu
      */
     /* Rows the clip leaves out are skipped before their arc is worked out: a box painted in pieces,
      * or through a small damage rect, pays only for the corner rows it shows. */
-    int clip_top = 0, clip_height = 0;
-    const bool clipped = er_get_clip_rect(NULL, &clip_top, NULL, &clip_height);
+    int first_shown, end_shown;
+    rows_in_clip(y, height, &first_shown, &end_shown);
+    const bool clipped = first_shown > 0 || end_shown < height;
+    const int clip_top = y + first_shown;
+    const int clip_height = end_shown - first_shown;
 
     for (int corner_row = 1; corner_row <= corner_radius; corner_row++)
     {
@@ -586,7 +626,9 @@ void er_rrect_fill_corners(uint32_t argb,
 
     er_rrect_clamp_radii(width, height, &radius_top_left, &radius_top_right, &radius_bottom_right, &radius_bottom_left);
 
-    for (int row = 0; row < height; row++)
+    int first_row, end_row;
+    rows_in_clip(y, height, &first_row, &end_row);
+    for (int row = first_row; row < end_row; row++)
     {
         ERRRectRow span;
         er_rrect_row(
@@ -1065,7 +1107,9 @@ void er_rrect_fill_ring_edges(int x,
     BandCtx band;
     band_init(&band, border, width, height, radius_top_left, radius_top_right, radius_bottom_right, radius_bottom_left);
 
-    for (int row = 0; row < height; row++)
+    int first_row, end_row;
+    rows_in_clip(y, height, &first_row, &end_row);
+    for (int row = first_row; row < end_row; row++)
     {
         ERRRectRow outer;
         er_rrect_row(
@@ -1455,11 +1499,13 @@ static void fill_bordered_opaque(uint32_t background_argb,
         return;
     }
 
-    for (int row = 0; row < height; row++)
+    int first_row, end_row;
+    rows_in_clip(y, height, &first_row, &end_row);
+    for (int row = first_row; row < end_row; row++)
     {
-        if (row == straight_top)
+        if (row >= straight_top && row < straight_bottom)
             row = straight_bottom;
-        if (row >= height)
+        if (row >= end_row)
             break;
 
         ERRRectRow outer;

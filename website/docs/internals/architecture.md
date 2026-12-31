@@ -112,8 +112,8 @@ and the [C engine](../api/c-engine.md) reference cover it from the outside;
 [Engine internals](./engine-internals.md) covers the inside.
 
 **The backends** (`backends/`) each implement `ERBackend` for one API: `esp32-lcd`
-(RGB parallel and MIPI-DSI, PSRAM framebuffer), `esp32-dsi` (ESP32-P4 MIPI-DSI, RGB888 drawn into the panel), `esp32-spi-lcd` (banded RGB565), `pico-spi-lcd` (RP2040, one
-RGB565 framebuffer), `dma2d` (STM32 Chrom-ART), `sdl` (desktop), `software` and `web` (the browser
+(RGB parallel and MIPI-DSI, PSRAM framebuffer), `esp32-dsi` (ESP32-P4 MIPI-DSI, RGB888 drawn into the panel), `esp32-spi-lcd` (banded RGB565), `pico-spi-lcd` (RP2040, banded RGB565 or one
+framebuffer), `dma2d` (STM32 Chrom-ART), `sdl` (desktop), `software` and `web` (the browser
 simulator). [Writing a backend](./writing-a-backend.md) is the guide.
 
 **The examples** (`examples/`) are the reference hosts, one per board and flow, and the place a

@@ -400,6 +400,15 @@ clip_box(int x, int y, int width, int height, int* first_column, int* end_column
         if (clip_y + clip_height - y < *end_row)
             *end_row = clip_y + clip_height - y;
     }
+    /* A band strip only takes its own rows, so the others aren't worked out. */
+    int band_top, band_bottom;
+    if (er_band_emit_rows(&band_top, &band_bottom))
+    {
+        if (band_top - y > *first_row)
+            *first_row = band_top - y;
+        if (band_bottom - y < *end_row)
+            *end_row = band_bottom - y;
+    }
     return *end_column > *first_column && *end_row > *first_row;
 }
 

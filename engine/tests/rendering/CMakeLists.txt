@@ -297,6 +297,28 @@ target_link_libraries(test_dma2d_band PRIVATE embedded-react)
 target_include_directories(test_dma2d_band PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../backends/dma2d ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
 add_test(NAME rendering_dma2d_band COMMAND test_dma2d_band)
 
+# test_pico_spi_lcd_band builds the pico-spi-lcd backend four times for the host, each under its own names: with a
+# framebuffer and banded, with the dither off and on. It needs engine/core for renderer_internal.h
+# (er_force_full_repaint).
+set(PICO_SPI_LCD_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../backends/pico-spi-lcd)
+add_executable(test_pico_spi_lcd_band test_pico_spi_lcd_band.c)
+foreach(build IN ITEMS framebuffer banded framebuffer_dither banded_dither)
+    string(FIND ${build} banded banded_at)
+    string(FIND ${build} dither dither_at)
+    add_library(pico_spi_lcd_${build} OBJECT ${PICO_SPI_LCD_DIR}/renderer_backend.c)
+    target_compile_definitions(pico_spi_lcd_${build} PRIVATE
+            er_pico_spi_lcd_backend_init=pico_${build}_init
+            er_pico_spi_lcd_present=pico_${build}_present
+            ER_BACKEND_BANDED=$<IF:$<EQUAL:${banded_at},-1>,0,1>
+            ER_BACKEND_BANDED_ROWS=6
+            ER_BACKEND_DITHER=$<IF:$<EQUAL:${dither_at},-1>,0,1>)
+    target_link_libraries(pico_spi_lcd_${build} PRIVATE embedded-react)
+    target_sources(test_pico_spi_lcd_band PRIVATE $<TARGET_OBJECTS:pico_spi_lcd_${build}>)
+endforeach()
+target_link_libraries(test_pico_spi_lcd_band PRIVATE embedded-react)
+target_include_directories(test_pico_spi_lcd_band PRIVATE ${PICO_SPI_LCD_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
+add_test(NAME rendering_pico_spi_lcd_band COMMAND test_pico_spi_lcd_band)
+
 # test_buffer_sync needs engine/core for renderer_internal.h (er_force_full_repaint).
 add_executable(test_buffer_sync test_buffer_sync.c)
 target_link_libraries(test_buffer_sync PRIVATE embedded-react)

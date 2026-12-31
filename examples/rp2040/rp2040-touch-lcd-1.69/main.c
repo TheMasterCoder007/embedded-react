@@ -371,8 +371,7 @@ static void host_log(const char* line, void* context)
 }
 
 #if ER_BOARD_HOTRELOAD
-/** @brief Chunk size: the USB serial port is quick, so a small chunk is fine and costs little RAM beside the
- *  framebuffer. */
+/** @brief Chunk size: the USB serial port is quick, so a small chunk is fine and costs little RAM. */
 #define RELOAD_CHUNK_BYTES 1024U
 
 /** @brief Bytes read from the USB port per poll, before the watchdog is seen to again. */
@@ -555,7 +554,7 @@ int main(void)
     }
     if (!er_pico_spi_lcd_backend_init(board_lcd_ops(), BOARD_LCD_WIDTH, BOARD_LCD_HEIGHT))
     {
-        printf("render backend init failed (framebuffer alloc?) — halting\n");
+        printf("render backend init failed (display buffer alloc?) — halting\n");
         return 1;
     }
 #if ER_BOARD_DEBUG >= 2
@@ -577,7 +576,7 @@ int main(void)
     Pedometer pedometer;
     pedometer_reset(&pedometer);
 
-    /* Lives on this stack for good: static RAM has no room beside the framebuffer. */
+    /* Lives on this stack for good, which keeps it out of static RAM. */
     ERFaultRecord shown_fault;
     show_recorded_fault(touch, &shown_fault);
 

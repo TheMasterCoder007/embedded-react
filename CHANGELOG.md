@@ -10,6 +10,7 @@ ESP-IDF Component Registry, PlatformIO) — a single version drives every artifa
 See [Releasing](https://embedded-react.dev/internals/releasing) for the release process.
 
 ## [Unreleased]
+
 ### Added
 
 - Focus navigation for devices with keys or an encoder and no touchscreen, in both flows. The firmware calls
@@ -70,6 +71,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - `esp32-lcd`: a banded mode for a panel with one framebuffer, `ER_BACKEND_BANDED=1`. The engine draws through a
   band in internal RAM (`ER_BACKEND_BANDED_ROWS`) and each strip is copied into the framebuffer. It can tear.
 - A backend that bands into a framebuffer can set `buffer_scroll`, so a scroll moves pixels there too.
+- `pico-spi-lcd`: a banded mode, `ER_BACKEND_BANDED=1`. The engine draws through a band of
+  `ER_BACKEND_BANDED_ROWS` rows and each strip goes straight to the panel, in place of a framebuffer.
 
 ### Changed
 
@@ -77,6 +80,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - Every template has `npm run dev:aot` and `npm run build:aot`.
 - A banded backend draws only the lines of a text that reach each strip, and an opacity layer once across the
   strips it crosses, not once for each.
+- A rounded box, a dial, a gradient, and a scaled image work out only the rows the clip or the strip shows.
+- The RP2040 example is banded, with 80 rows in 38 KB where the framebuffer took 131 KB, and holds 168 nodes
+  where it held 84. `-DER_BACKEND_BANDED=0` builds it with the framebuffer.
 - **Breaking:** a border takes room in layout, as in React Native. The children of a `View`, `Pressable`, `ScrollView`
   or `FlatList` sit inside its border, and a `ScrollView` scrolls by the box inside it.
 - **Breaking:** a backend must set `fill_rect` and `copy_rect`. `er_set_backend()` refuses one that leaves either NULL
@@ -142,6 +148,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Fixed
 
+- The RP2040 example frees its touch and motion sensor bus after a transfer times out, where touch stopped for good.
 - Flow B: a fault that stops the running app is logged, with its source line.
 - Flow B: every `Easing` token runs its own curve, and an easing the engine does not have fails the build.
 - ESP32-S3: the panel gets its full 10-line bounce buffer in Flow B. The Flow B arena moved to PSRAM, which frees
@@ -171,6 +178,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A round line join where a path doubles straight back always rounds the tip.
 
 ## [0.31.0] - 2026-12-21
+
 ### Changed
 
 - The engine no longer paints a background that opaque views drawn over it cover, such as the root background under
@@ -178,6 +186,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A view with a border and an opaque background is painted in one pass instead of two.
 
 ## [0.30.0] - 2026-12-21
+
 ### Added
 
 - Flow B calls function props and context functions from a handler, an effect, or a timer, with arguments, and
@@ -226,6 +235,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   `NAMES.push('c');` at module level or in a component's body, instead of dropping it.
 
 ## [0.29.0] - 2026-12-15
+
 ### Added
 
 - Flow B compiles classes whose instances are made at module level: fields, methods, getters, setters, statics

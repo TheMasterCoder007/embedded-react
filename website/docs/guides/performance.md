@@ -197,7 +197,7 @@ The backends' flags:
 | `ER_BACKEND_PPA_MIN_PIXELS`                                        | `esp32-lcd`                                  | 4096        | The smallest operation sent to it                                          |
 | `ER_BACKEND_PPA_FILL_MIN_PIXELS`, `ER_BACKEND_PPA_COPY_MIN_PIXELS` | `esp32-dsi`                                  | 4096, 16384 | The smallest fill and copy sent to it                                      |
 | `ER_BACKEND_DITHER`                                                | `esp32-lcd`, `esp32-spi-lcd`, `pico-spi-lcd` | 1, 0, 0     | Dithers 8-bit colour down to RGB565, about 100 ns a pixel on SPI           |
-| `ER_BACKEND_BANDED`, `ER_BACKEND_BANDED_ROWS`                      | `esp32-spi-lcd`, `sdl`                       | 0, 40       | Bands in place of a framebuffer: fewer rows is less RAM and more transfers |
+| `ER_BACKEND_BANDED`, `ER_BACKEND_BANDED_ROWS`                      | `esp32-spi-lcd`, `pico-spi-lcd`, `sdl`       | 0, 40       | Bands in place of a framebuffer: fewer rows is less RAM and more transfers |
 | `ER_BACKEND_FB_RGB565`, `ER_BACKEND_FB8`                           | `esp32-lcd`, `esp32-spi-lcd`                 | 1, 0        | The framebuffer's format: fewer bytes a pixel is less to move              |
 | `ER_BACKEND_BOUNCE_ROWS`                                           | `esp32-spi-lcd`                              | 24          | Rows a transfer sends at once                                              |
 | `ER_BACKEND_SWAP_BGR`                                              | `esp32-spi-lcd`                              | 0           | For a panel that shows red and blue swapped                                |
