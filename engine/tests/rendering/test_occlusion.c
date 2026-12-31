@@ -31,6 +31,9 @@
  *   - pixel equivalence: the culled frame is byte-identical to one rendered with everything drawn,
  *   - pages: a page inside a ScrollView hides the root's background, alone or with the page beside it,
  *   - cards: a background is painted around opaque children that leave gaps, not under them,
+ *   - images: an opaque bitmap hides what is under it as an opaque background does, where it is placed,
+ *   - translates: a translated cover hides what is under where it lands,
+ *   - tiles: images in rows that cover the region between them hide the background behind the wall,
  *   - random box trees: no frame depends on what the panel held before, and every incremental commit
  *     matches a full repaint.
  *
@@ -70,12 +73,18 @@ static int s_operation_count;
 /* Pixels filled in one colour, for measuring how much of a background was painted. */
 static uint32_t s_watched_color;
 static long s_watched_pixels;
+/* Pixels handed over in copies and blends, on the screen or off it. */
+static long s_source_pixels;
+/* Rows in the tallest copy or blend. */
+static int s_tallest_copy;
 
 static void log_reset(void)
 {
     s_fill_count = 0;
     s_operation_count = 0;
     s_watched_pixels = 0;
+    s_source_pixels = 0;
+    s_tallest_copy = 0;
 }
 
 /** @brief Whether any fill this frame used the given colour (alpha included). */
@@ -145,6 +154,9 @@ static void fb_fill(uint32_t argb, int x, int y, int width, int height, void* ct
 static void fb_composite(const void* source, int stride, uint32_t alpha, int x, int y, int width, int height)
 {
     s_operation_count++;
+    s_source_pixels += (long)width * height;
+    if (height > s_tallest_copy)
+        s_tallest_copy = height;
     for (int row = 0; row < height; row++)
     {
         const uint32_t* source_row = (const uint32_t*)((const uint8_t*)source + (size_t)row * (size_t)stride);
@@ -1001,6 +1013,345 @@ static int check_background_painted_around_cards(void)
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
+ - Images, translates and tiles
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+#define IMAGE_OPAQUE "opaque"   /* 20x20 ARGB8888, every pixel opaque */
+#define IMAGE_WIDE "wide"       /* 20x10 ARGB8888, every pixel opaque */
+#define IMAGE_CLEAR "clear"     /* 20x20 ARGB8888, one pixel in four translucent */
+#define IMAGE_RGB565 "rgb565"   /* 20x20 RGB565 */
+#define IMAGE_PATTERN "pattern" /* 20x20 ARGB8888, opaque, every pixel holds its own row and column */
+#define IMAGE_SIZE 20
+#define IMAGE_PIXEL 0xFF102030U /* every opaque pixel of the ARGB images */
+#define IMAGE_CLEAR_PIXEL 0x80081018U
+
+static uint32_t s_image_opaque[IMAGE_SIZE * IMAGE_SIZE];
+static uint32_t s_image_clear[IMAGE_SIZE * IMAGE_SIZE];
+static uint32_t s_image_pattern[IMAGE_SIZE * IMAGE_SIZE];
+static uint16_t s_image_rgb565[IMAGE_SIZE * IMAGE_SIZE];
+
+/** @brief The pattern image's pixel at a column and row of the bitmap. */
+static uint32_t pattern_pixel(int column, int row)
+{
+    return 0xFF000000U | ((uint32_t)row << 8) | (uint32_t)column;
+}
+
+/** @brief Registers the test images. er_reset() leaves the registry alone, so once is enough. */
+static void load_images(void)
+{
+    for (int pixel = 0; pixel < IMAGE_SIZE * IMAGE_SIZE; pixel++)
+    {
+        s_image_opaque[pixel] = IMAGE_PIXEL;
+        s_image_clear[pixel] = (pixel % 4 == 0) ? IMAGE_CLEAR_PIXEL : IMAGE_PIXEL;
+        s_image_rgb565[pixel] = (uint16_t)(pixel * 37);
+        s_image_pattern[pixel] = pattern_pixel(pixel % IMAGE_SIZE, pixel / IMAGE_SIZE);
+    }
+    er_image_load(IMAGE_OPAQUE, s_image_opaque, IMAGE_SIZE, IMAGE_SIZE);
+    er_image_load(IMAGE_WIDE, s_image_opaque, IMAGE_SIZE, IMAGE_SIZE / 2);
+    er_image_load(IMAGE_CLEAR, s_image_clear, IMAGE_SIZE, IMAGE_SIZE);
+    er_image_load_rgb565(IMAGE_RGB565, s_image_rgb565, IMAGE_SIZE, IMAGE_SIZE);
+    er_image_load(IMAGE_PATTERN, s_image_pattern, IMAGE_SIZE, IMAGE_SIZE);
+}
+
+/** @brief An absolutely positioned Image. */
+static ERProps image_box(int x, int y, int width, int height, const char* name, ERResizeMode resize_mode)
+{
+    ERProps props = box(x, y, width, height, 0U);
+    strncpy(props.image_name, name, sizeof(props.image_name) - 1U);
+    props.resize_mode = (uint8_t)resize_mode;
+    return props;
+}
+
+/** @brief Whether every pixel of a screen rect has the colour, alpha aside. */
+static bool rect_is(int x, int y, int width, int height, uint32_t argb)
+{
+    for (int row = y; row < y + height; row++)
+        for (int column = x; column < x + width; column++)
+            if ((s_framebuffer[row * SCREEN + column] & 0x00FFFFFFU) != (argb & 0x00FFFFFFU))
+                return false;
+    return true;
+}
+
+/* An opaque bitmap that fills the screen hides everything painted before it. One with a translucent
+ * pixel, a faded one and a missing one hide nothing. */
+static int check_opaque_image_culls(void)
+{
+    ERProps cover_props = image_box(0, 0, SCREEN, SCREEN, IMAGE_OPAQUE, ER_RESIZE_STRETCH);
+    build_as(ER_NODE_IMAGE, &cover_props, NULL, NULL);
+    full_frame();
+#if ERUI_OCCLUSION_CULLING
+    if (drew(COLOR_ROOT) || drew(COLOR_DEEP) || drew(COLOR_INNER))
+        return fail("a layer drew under a full opaque image");
+#endif
+    if (!drew(COLOR_TOP))
+        return fail("the sibling above the image was wrongly culled");
+    if (!rect_is(0, 0, 150, SCREEN, IMAGE_PIXEL))
+        return fail("the opaque image did not land on screen");
+
+    cover_props = image_box(0, 0, SCREEN, SCREEN, IMAGE_RGB565, ER_RESIZE_REPEAT);
+    build_as(ER_NODE_IMAGE, &cover_props, NULL, NULL);
+    full_frame();
+#if ERUI_OCCLUSION_CULLING
+    if (drew(COLOR_ROOT) || drew(COLOR_DEEP) || drew(COLOR_INNER))
+        return fail("a layer drew under a full tiled RGB565 image");
+#endif
+
+    cover_props = image_box(0, 0, SCREEN, SCREEN, IMAGE_CLEAR, ER_RESIZE_STRETCH);
+    build_as(ER_NODE_IMAGE, &cover_props, NULL, NULL);
+    full_frame();
+    if (!drew(COLOR_DEEP) || !drew(COLOR_INNER))
+        return fail("buried subtree skipped under an image with translucent pixels");
+
+    cover_props = image_box(0, 0, SCREEN, SCREEN, IMAGE_OPAQUE, ER_RESIZE_STRETCH);
+    cover_props.opacity = 128U;
+    build_as(ER_NODE_IMAGE, &cover_props, NULL, NULL);
+    full_frame();
+    if (!drew(COLOR_DEEP) || !drew(COLOR_INNER))
+        return fail("buried subtree skipped under a faded image");
+
+    cover_props = image_box(0, 0, SCREEN, SCREEN, "missing", ER_RESIZE_STRETCH);
+    build_as(ER_NODE_IMAGE, &cover_props, NULL, NULL);
+    full_frame();
+    if (!drew(COLOR_DEEP) || !drew(COLOR_INNER))
+        return fail("buried subtree skipped under an image that is not registered");
+    if (!rect_is(20, 20, 100, 100, COLOR_INNER))
+        return fail("the layer under a missing image did not land on screen");
+    return EXIT_SUCCESS;
+}
+
+/* `contain` letterboxes a wide bitmap: the bars show what is under them, and the background is painted
+ * only there. Rounded corners keep the corner squares showing too. */
+static int check_image_hides_only_where_placed(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = box(0, 0, SCREEN, SCREEN, COLOR_ROOT);
+    root_props.position = ER_POSITION_RELATIVE;
+    er_node_set_props(root, &root_props);
+    ERNode* image = er_node_create(ER_NODE_IMAGE);
+    ERProps image_props = image_box(0, 0, SCREEN, SCREEN, IMAGE_WIDE, ER_RESIZE_CONTAIN);
+    er_node_set_props(image, &image_props);
+    er_tree_append_child(root, image);
+    er_tree_set_root(root);
+
+    s_watched_color = COLOR_ROOT;
+    full_frame();
+    long root_pixels = s_watched_pixels;
+    s_watched_color = 0U;
+#if ERUI_OCCLUSION_CULLING
+    if (root_pixels != (long)SCREEN * SCREEN / 2)
+        return fail("root background was not painted around a letterboxed image");
+#endif
+    if (!rect_is(0, 0, SCREEN, SCREEN / 4, COLOR_ROOT) || !rect_is(0, SCREEN * 3 / 4, SCREEN, SCREEN / 4, COLOR_ROOT))
+        return fail("the bars beside a letterboxed image are not the root's colour");
+    if (!rect_is(0, SCREEN / 4, SCREEN, SCREEN / 2, IMAGE_PIXEL))
+        return fail("the letterboxed image did not land on screen");
+
+    image_props = image_box(0, 0, SCREEN, SCREEN, IMAGE_OPAQUE, ER_RESIZE_STRETCH);
+    image_props.border_radius = 40;
+    er_node_set_props(image, &image_props);
+    s_watched_color = COLOR_ROOT;
+    full_frame();
+    root_pixels = s_watched_pixels;
+    s_watched_color = 0U;
+#if ERUI_OCCLUSION_CULLING
+    if (root_pixels != 4L * 40 * 40)
+        return fail("root background was not painted in just the corner squares of a rounded image");
+#endif
+    if ((s_framebuffer[0] & 0x00FFFFFFU) != (COLOR_ROOT & 0x00FFFFFFU))
+        return fail("the corner of a rounded image is not the root's colour");
+    if (!rect_is(40, 0, SCREEN - 80, SCREEN, IMAGE_PIXEL))
+        return fail("the rounded image did not land on screen");
+    return EXIT_SUCCESS;
+}
+
+/* A rounded image is opaque in a cross. A change buried under either arm of it is not drawn. */
+static int check_rounded_image_culls_under_both_arms(void)
+{
+    const int radius = 40;
+    const ERProps buried_boxes[2] = {
+        box(radius + 20, 5, 80, 25, COLOR_INNER), /* between the top corners */
+        box(5, radius + 20, 25, 80, COLOR_INNER), /* between the left corners */
+    };
+    for (int arm_index = 0; arm_index < 2; arm_index++)
+    {
+        er_reset();
+        ERNode* root = er_node_create(ER_NODE_VIEW);
+        ERProps root_props = box(0, 0, SCREEN, SCREEN, COLOR_ROOT);
+        root_props.position = ER_POSITION_RELATIVE;
+        er_node_set_props(root, &root_props);
+        ERNode* buried = er_node_create(ER_NODE_VIEW);
+        ERProps buried_props = buried_boxes[arm_index];
+        er_node_set_props(buried, &buried_props);
+        er_tree_append_child(root, buried);
+        ERNode* image = er_node_create(ER_NODE_IMAGE);
+        ERProps image_props = image_box(0, 0, SCREEN, SCREEN, IMAGE_OPAQUE, ER_RESIZE_STRETCH);
+        image_props.border_radius = (int16_t)radius;
+        er_node_set_props(image, &image_props);
+        er_tree_append_child(root, image);
+        er_tree_set_root(root);
+        full_frame();
+
+        buried_props.background_color = 0xFF123456U;
+        er_node_set_props(buried, &buried_props);
+        log_reset();
+        er_commit();
+#if ERUI_OCCLUSION_CULLING
+        if (drew(0xFF123456U))
+            return fail("a change under one arm of a rounded image was drawn");
+#endif
+        if (!rect_is(radius, 0, SCREEN - 2 * radius, SCREEN, IMAGE_PIXEL)
+            || !rect_is(0, radius, SCREEN, SCREEN - 2 * radius, IMAGE_PIXEL))
+            return fail("the rounded image is not whole after a change under it");
+    }
+    return EXIT_SUCCESS;
+}
+
+/* A cover hides what is under where its translate puts it, not where its layout box is. */
+static int check_translated_cover(void)
+{
+    /* Laid out half off the screen, translated back over all of it. */
+    ERProps cover_props = box(0, -100, SCREEN, SCREEN, COLOR_COVER);
+    cover_props.transform_translate_y = 100.0f;
+    build(&cover_props, NULL, NULL);
+    full_frame();
+#if ERUI_OCCLUSION_CULLING
+    if (drew(COLOR_ROOT) || drew(COLOR_DEEP) || drew(COLOR_INNER))
+        return fail("a layer drew under a cover translated over the whole screen");
+#endif
+    if (!rect_is(0, 0, 150, SCREEN, COLOR_COVER))
+        return fail("the translated cover did not land on screen");
+
+    /* Laid out over all of the screen, translated half off it. */
+    cover_props = box(0, 0, SCREEN, SCREEN, COLOR_COVER);
+    cover_props.transform_translate_y = 100.0f;
+    build(&cover_props, NULL, NULL);
+    full_frame();
+    if (!drew(COLOR_DEEP) || !drew(COLOR_INNER))
+        return fail("buried subtree skipped under a cover translated half off the screen");
+    if (!rect_is(20, 20, 100, 80, COLOR_INNER))
+        return fail("the layer a translated cover left showing did not land on screen");
+    return EXIT_SUCCESS;
+}
+
+#define TILE_SIZE 50
+#define TILE_COLUMNS 4
+#define TILE_ROWS 6
+
+/**
+ * @brief Builds root → wall → rows of image tiles, the wall taller than the screen.
+ *
+ * @param[in] gap  Space left between one tile and the next.
+ */
+static ERNode* build_wall(int gap)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = box(0, 0, SCREEN, SCREEN, COLOR_ROOT);
+    root_props.position = ER_POSITION_RELATIVE;
+    er_node_set_props(root, &root_props);
+    ERNode* wall = er_node_create(ER_NODE_VIEW);
+    ERProps wall_props = box(0, 0, TILE_COLUMNS * TILE_SIZE, TILE_ROWS * TILE_SIZE, 0U);
+    er_node_set_props(wall, &wall_props);
+    for (int tile_row = 0; tile_row < TILE_ROWS; tile_row++)
+    {
+        for (int tile_column = 0; tile_column < TILE_COLUMNS; tile_column++)
+        {
+            ERNode* tile = er_node_create(ER_NODE_IMAGE);
+            const ERProps tile_props = image_box(tile_column * TILE_SIZE,
+                                                 tile_row * TILE_SIZE,
+                                                 TILE_SIZE - gap,
+                                                 TILE_SIZE - gap,
+                                                 IMAGE_OPAQUE,
+                                                 ER_RESIZE_STRETCH);
+            er_node_set_props(tile, &tile_props);
+            er_tree_append_child(wall, tile);
+        }
+    }
+    er_tree_append_child(root, wall);
+    er_tree_set_root(root);
+    return wall;
+}
+
+/* A wall of opaque tiles covers the screen between them, so the background behind it is never drawn,
+ * however far the wall has moved. Tiles with gaps between them cover nothing whole. */
+static int check_tiles_cull_background(void)
+{
+    ERNode* wall = build_wall(0);
+    full_frame();
+#if ERUI_OCCLUSION_CULLING
+    if (drew(COLOR_ROOT))
+        return fail("root background drew behind a wall of tiles");
+#endif
+    if (!rect_is(0, 0, SCREEN, SCREEN, IMAGE_PIXEL))
+        return fail("the wall of tiles did not land on screen");
+
+    static uint32_t incremental[SCREEN * SCREEN];
+    for (int offset = -7; offset >= -100; offset -= 31)
+    {
+        ERProps wall_props = box(0, 0, TILE_COLUMNS * TILE_SIZE, TILE_ROWS * TILE_SIZE, 0U);
+        wall_props.transform_translate_y = (float)offset;
+        er_node_set_props(wall, &wall_props);
+        log_reset();
+        er_commit();
+#if ERUI_OCCLUSION_CULLING
+        if (drew(COLOR_ROOT))
+            return fail("root background drew behind a moving wall of tiles");
+#endif
+        memcpy(incremental, s_framebuffer, sizeof(incremental));
+        full_frame();
+        if (memcmp(incremental, s_framebuffer, sizeof(incremental)) != 0)
+            return fail("a moved wall of tiles differs from a full repaint");
+    }
+
+    build_wall(2);
+    full_frame();
+    if (!rect_is(TILE_SIZE - 2, 0, 2, SCREEN, COLOR_ROOT))
+        return fail("the gap between two tiles is not the root's colour");
+    return EXIT_SUCCESS;
+}
+
+/* The most rows a tiled image copies before moving across; less than a tile of the test image. */
+#define REPEAT_STRIP_ROWS_MAX 8
+
+/* A tiled image larger than its clip copies only the tiles in sight, in strips a few rows tall. */
+static int check_repeat_draws_tiles_in_sight(void)
+{
+    er_reset();
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = box(0, 0, SCREEN, SCREEN, COLOR_ROOT);
+    root_props.position = ER_POSITION_RELATIVE;
+    root_props.overflow = ER_OVERFLOW_HIDDEN;
+    er_node_set_props(root, &root_props);
+    ERNode* image = er_node_create(ER_NODE_IMAGE);
+    const ERProps image_props = image_box(-30, -30, 40 * IMAGE_SIZE, 40 * IMAGE_SIZE, IMAGE_OPAQUE, ER_RESIZE_REPEAT);
+    er_node_set_props(image, &image_props);
+    er_tree_append_child(root, image);
+    er_tree_set_root(root);
+    full_frame();
+    /* 200 px from 30 px into a tile reaches into 12 tiles across, and the rows stop at the clip. */
+    if (s_source_pixels > (long)12 * IMAGE_SIZE * SCREEN)
+        return fail("a tiled image copied tiles outside its clip");
+    if (s_tallest_copy > REPEAT_STRIP_ROWS_MAX)
+        return fail("a tiled image copied a whole tile at a time, not a strip across its width");
+    if (!rect_is(0, 0, SCREEN, SCREEN, IMAGE_PIXEL))
+        return fail("the tiled image did not land on screen");
+
+    /* Every pixel comes from the right place in its tile, with the first tile starting off the screen. */
+    const int tile_offset = 30;
+    const ERProps pattern_props =
+        image_box(-tile_offset, -tile_offset, 40 * IMAGE_SIZE, 40 * IMAGE_SIZE, IMAGE_PATTERN, ER_RESIZE_REPEAT);
+    er_node_set_props(image, &pattern_props);
+    full_frame();
+    for (int screen_y = 0; screen_y < SCREEN; screen_y++)
+        for (int screen_x = 0; screen_x < SCREEN; screen_x++)
+            if (s_framebuffer[screen_y * SCREEN + screen_x]
+                != pattern_pixel((screen_x + tile_offset) % IMAGE_SIZE, (screen_y + tile_offset) % IMAGE_SIZE))
+                return fail("a tiled image drew a pixel from the wrong place in its tile");
+    return EXIT_SUCCESS;
+}
+
+/*----------------------------------------------------------------------------------------------------------------------
  - Random box trees
  ---------------------------------------------------------------------------------------------------------------------*/
 
@@ -1054,6 +1405,21 @@ static ERProps random_box(void)
         props.transform_translate_x = (float)((int)random_below(60U) - 30);
         props.transform_translate_y = (float)((int)random_below(60U) - 30);
     }
+    return props;
+}
+
+/** @brief A random box turned into an Image: some bitmap, some resize mode, sometimes padded. */
+static ERProps random_image(void)
+{
+    static const char* const k_names[] = {IMAGE_OPAQUE, IMAGE_OPAQUE, IMAGE_WIDE, IMAGE_RGB565, IMAGE_CLEAR};
+    ERProps props = random_box();
+    props.background_color = 0U;
+    props.border_width = 0;
+    props.overflow = ER_OVERFLOW_VISIBLE;
+    strncpy(props.image_name, k_names[random_below(5U)], sizeof(props.image_name) - 1U);
+    props.resize_mode = (uint8_t)random_below(5U);
+    if (random_chance(15U))
+        props.padding = (int16_t)(1 + random_below(12U));
     return props;
 }
 
@@ -1113,11 +1479,14 @@ static int random_trees(int tree_count, uint32_t* out_hash)
         {
             /* Parents are picked from the nodes so far, which nests some boxes several levels down. */
             ERNode* parent = nodes[random_below((uint32_t)node_count)];
+            if (er_node_get_type(parent) == ER_NODE_IMAGE)
+                continue; /* a leaf */
             const ERNodeType type = random_chance(15U)   ? ER_NODE_SCROLL_VIEW
                                     : random_chance(10U) ? ER_NODE_PRESSABLE
+                                    : random_chance(25U) ? ER_NODE_IMAGE
                                                          : ER_NODE_VIEW;
             ERNode* node = er_node_create(type);
-            const ERProps props = random_box();
+            const ERProps props = type == ER_NODE_IMAGE ? random_image() : random_box();
             er_node_set_props(node, &props);
             er_tree_append_child(parent, node);
             nodes[node_count++] = node;
@@ -1143,7 +1512,7 @@ static int random_trees(int tree_count, uint32_t* out_hash)
                 er_scroll_view_set_offset(node, (int)random_below(60U), (int)random_below(60U));
             else
             {
-                const ERProps props = random_box();
+                const ERProps props = er_node_get_type(node) == ER_NODE_IMAGE ? random_image() : random_box();
                 er_node_set_props(node, &props);
             }
             er_commit();
@@ -1177,6 +1546,7 @@ int main(int argc, char** argv)
 {
     static const ERBackend k_backend = {.fill_rect = fb_fill, .copy_rect = fb_copy, .blend_rect = fb_blend};
     er_set_backend(&k_backend);
+    load_images();
 
     if (argc > 1 && strcmp(argv[1], "hash") == 0)
     {
@@ -1209,6 +1579,12 @@ int main(int argc, char** argv)
         check_pages_cull_root_background,
         check_pages_that_do_not_cover,
         check_background_painted_around_cards,
+        check_opaque_image_culls,
+        check_image_hides_only_where_placed,
+        check_rounded_image_culls_under_both_arms,
+        check_translated_cover,
+        check_tiles_cull_background,
+        check_repeat_draws_tiles_in_sight,
         check_random_trees,
     };
 

@@ -3282,6 +3282,28 @@ static bool view_opaque_box(const ERNode* node, int translate_x, int translate_y
 }
 
 /**
+ * @brief Whether the occlusion cull can place a node, moving the translation by a plain translate.
+ *
+ * @param[in]     node         Node to test.
+ * @param[in,out] translate_x  Scroll translation in effect for node, less its own translate on return.
+ * @param[in,out] translate_y  Vertical counterpart.
+ *
+ * @return false when the node is not shown, or is scaled or turned.
+ */
+static bool cull_places_node(const ERNode* node, int* translate_x, int* translate_y)
+{
+    if (node->layout.display == ER_DISPLAY_NONE || node->subtree_hidden)
+        return false;
+    if (!node->has_transform)
+        return true;
+    if (!er_node_has_offset_translate(node))
+        return false;
+    *translate_x -= (int)node->transform_translate_x;
+    *translate_y -= (int)node->transform_translate_y;
+    return true;
+}
+
+/**
  * @brief Whether a node's own background paints every pixel of a screen rect at full alpha.
  *
  * The test the occlusion cull is built on: when this holds for a node painted LATER, everything
@@ -3368,6 +3390,57 @@ static bool rect_clip_to(ERRect* rect, const ERRect* bounds)
 }
 
 /**
+ * @brief The parts of an Image node's box that its bitmap fills at full alpha.
+ *
+ * Rounded corners leave a cross filled whole, as a rounded View does: the rows between the corners come
+ * first, the columns between them second.
+ *
+ * @param[in]  node         Image node, shown and placed by cull_places_node().
+ * @param[in]  translate_x  Scroll translation in effect for node.
+ * @param[in]  translate_y  Vertical counterpart.
+ * @param[out] boxes        The filled boxes, in screen space.
+ *
+ * @return How many boxes were found: 0 when the bitmap is missing, translucent or faded.
+ */
+static int image_opaque_boxes(const ERNode* node, int translate_x, int translate_y, ERRect boxes[2])
+{
+    const ERImageProps* image_props = &node->props.image;
+    const ERRect box = {
+        node->animated.x - translate_x, node->animated.y - translate_y, node->animated.width, node->animated.height};
+    int content_x = box.x, content_y = box.y, content_width = box.width, content_height = box.height;
+    er_layout_content_box(&node->layout, &content_x, &content_y, &content_width, &content_height);
+    ERRect filled;
+    if (!er_image_opaque_rect(image_props, content_x, content_y, content_width, content_height, &filled))
+        return 0;
+
+    int radius = 0;
+    if ((int)image_props->border_top_left_radius > radius)
+        radius = (int)image_props->border_top_left_radius;
+    if ((int)image_props->border_top_right_radius > radius)
+        radius = (int)image_props->border_top_right_radius;
+    if ((int)image_props->border_bottom_right_radius > radius)
+        radius = (int)image_props->border_bottom_right_radius;
+    if ((int)image_props->border_bottom_left_radius > radius)
+        radius = (int)image_props->border_bottom_left_radius;
+    if (radius == 0)
+    {
+        boxes[0] = filled;
+        return 1;
+    }
+
+    int count = 0;
+    const ERRect between_rows = {box.x, box.y + radius, box.width, box.height - 2 * radius};
+    const ERRect between_columns = {box.x + radius, box.y, box.width - 2 * radius, box.height};
+    boxes[count] = filled;
+    if (rect_clip_to(&boxes[count], &between_rows))
+        count++;
+    boxes[count] = filled;
+    if (rect_clip_to(&boxes[count], &between_columns))
+        count++;
+    return count;
+}
+
+/**
  * @brief Narrows the region a node's children paint in to the rows where every clip on them is square.
  *
  * A rounded clip blends the pixels along its corners, so what is painted under them shows through. The
@@ -3440,12 +3513,60 @@ static void covered_rect_add(ERRect* covered, const ERRect* piece)
     }
 }
 
+/** @brief What a node's children cover so far: one rect, and the run of pieces still being joined. */
+typedef struct
+{
+    ERRect covered; /**< Rect covered by the runs that have ended; no width when there is none. */
+    ERRect run;     /**< Pieces in a row or a column, joined; no width when there is none. */
+} ERCoveredRuns;
+
+/** @brief Ends the run, adding it to the rect covered so far. */
+static void covered_runs_end(ERCoveredRuns* runs)
+{
+    if (runs->run.width <= 0)
+        return;
+    if (runs->covered.width > 0)
+        covered_rect_add(&runs->covered, &runs->run);
+    else
+        runs->covered = runs->run;
+    runs->run.width = 0;
+}
+
+/**
+ * @brief Adds a covered piece, joining it to the pieces before it while they line up.
+ *
+ * Tiles in rows cover a region between them though no row does: each row joins into a strip, and the
+ * strips then join into the rect.
+ *
+ * @param[in,out] runs   What is covered so far.
+ * @param[in]     piece  Rect covered by a later node.
+ */
+static void covered_runs_add(ERCoveredRuns* runs, const ERRect* piece)
+{
+    if (runs->run.width > 0)
+    {
+        const ERRect* run = &runs->run;
+        const bool same_row = piece->y == run->y && piece->height == run->height && piece->x <= run->x + run->width
+                              && run->x <= piece->x + piece->width;
+        const bool same_column = piece->x == run->x && piece->width == run->width && piece->y <= run->y + run->height
+                                 && run->y <= piece->y + piece->height;
+        if (same_row || same_column)
+        {
+            covered_rect_add(&runs->run, piece);
+            return;
+        }
+        covered_runs_end(runs);
+    }
+    runs->run = *piece;
+}
+
 /**
  * @brief Finds the part of a region that a node's subtree paints at full alpha.
  *
- * The node's own background when it is opaque. Otherwise what its children cover between them, looked
- * for only through View-family nodes that are shown, untransformed and fully opaque, with each clipping
- * node's box narrowing the region. A Modal is left to node_covers_opaque(): its backdrop is not in its box.
+ * The node's own background when it is opaque, or an Image's bitmap. Otherwise what its children cover
+ * between them, looked for only through View-family nodes that are shown, fully opaque and at most
+ * translated, with each clipping node's box narrowing the region. A Modal is left to node_covers_opaque():
+ * its backdrop is not in its box.
  *
  * Each node is asked at most once per level searched, so the cull's cost per node stays fixed.
  *
@@ -3461,8 +3582,25 @@ static void covered_rect_add(ERRect* covered, const ERRect* piece)
 static bool subtree_covered_rect(
     const ERNode* node, int translate_x, int translate_y, const ERRect* region, int depth, ERRect* covered)
 {
-    if (node->layout.display == ER_DISPLAY_NONE || node->subtree_hidden || node->has_transform)
+    if (!cull_places_node(node, &translate_x, &translate_y))
         return false;
+    if (node->type == ER_NODE_IMAGE)
+    {
+        /* A rounded image has two boxes: the one covering more of the region is kept. */
+        ERRect boxes[2];
+        const int box_count = image_opaque_boxes(node, translate_x, translate_y, boxes);
+        bool any_covered = false;
+        for (int box_index = 0; box_index < box_count; box_index++)
+        {
+            ERRect clipped = boxes[box_index];
+            if (!rect_clip_to(&clipped, region))
+                continue;
+            if (!any_covered || clipped.width * clipped.height > covered->width * covered->height)
+                *covered = clipped;
+            any_covered = true;
+        }
+        return any_covered;
+    }
     if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
         && node->type != ER_NODE_FLAT_LIST)
         return false;
@@ -3490,20 +3628,17 @@ static bool subtree_covered_rect(
     const int child_translate_x = is_scroller ? translate_x + (int)node->scroll_offset_x : translate_x;
     const int child_translate_y = is_scroller ? translate_y + (int)node->scroll_offset_y : translate_y;
 
-    bool found = false;
+    ERCoveredRuns runs = {{0, 0, 0, 0}, {0, 0, 0, 0}};
     ERChildCursor cursor;
     for (const ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor))
     {
         ERRect piece;
-        if (!subtree_covered_rect(child, child_translate_x, child_translate_y, &child_region, depth - 1, &piece))
-            continue;
-        if (found)
-            covered_rect_add(covered, &piece);
-        else
-            *covered = piece;
-        found = true;
+        if (subtree_covered_rect(child, child_translate_x, child_translate_y, &child_region, depth - 1, &piece))
+            covered_runs_add(&runs, &piece);
     }
-    return found;
+    covered_runs_end(&runs);
+    *covered = runs.covered;
+    return runs.covered.width > 0;
 }
 
 /** @brief Whether a box has a background to save painting: a colour with any alpha, or a gradient. */
@@ -3524,9 +3659,10 @@ static bool view_has_fill(const ERViewProps* view_props)
 /**
  * @brief Collects the opaque boxes a node's subtree paints inside a region, each clipped to it.
  *
- * The same nodes subtree_covered_rect() looks through, but every box is kept instead of one rect that
- * joins them: cards with gaps between them cover no region whole, yet hide most of the page behind them.
- * A box with rounded corners gives two rects, which leave out only its corner squares.
+ * The same nodes subtree_covered_rect() looks through, opaque Images included, but every box is kept
+ * instead of one rect that joins them: cards with gaps between them cover no region whole, yet hide most
+ * of the page behind them. A box with rounded corners gives two rects, which leave out only its corner
+ * squares.
  *
  * @param[in]     node         Node to test, with its subtree.
  * @param[in]     translate_x  Scroll translation in effect for node.
@@ -3546,8 +3682,17 @@ static void subtree_opaque_boxes(const ERNode* node,
 {
     if (*hole_count >= BACKGROUND_HOLES_MAX)
         return;
-    if (node->layout.display == ER_DISPLAY_NONE || node->subtree_hidden || node->has_transform)
+    if (!cull_places_node(node, &translate_x, &translate_y))
         return;
+    if (node->type == ER_NODE_IMAGE)
+    {
+        ERRect boxes[2];
+        const int box_count = image_opaque_boxes(node, translate_x, translate_y, boxes);
+        for (int box_index = 0; box_index < box_count && *hole_count < BACKGROUND_HOLES_MAX; box_index++)
+            if (rect_clip_to(&boxes[box_index], region))
+                holes[(*hole_count)++] = boxes[box_index];
+        return;
+    }
     if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
         && node->type != ER_NODE_FLAT_LIST)
         return;
@@ -5104,10 +5249,11 @@ static void render_node_content(ERNode* node,
      * gates the burial too. A translated node can still be walked occluded inside a clipping container;
      * render_tree applies its offset there, so its record stays right.
      *
-     * A child covers with its own background or, through plain views and scrollers, with what its
-     * subtree paints: a page inside a ScrollView buries the root background under it. Children that cover
-     * the region only between them, as two pages do part way through a swipe, bury this node's own
-     * background and no sibling.
+     * A child covers with its own background, an opaque Image with its bitmap, or, through plain views
+     * and scrollers, with what its subtree paints: a page inside a ScrollView buries the root background
+     * under it. A translated child covers where its translate puts it. Children that cover the region only
+     * between them, as two pages do part way through a swipe or the tiles of a wallpaper do, bury this
+     * node's own background and no sibling.
      *
      * The children are scanned front to back (the cursor only walks forward), keeping the last match. */
     int occluder_index = -1;
@@ -5162,7 +5308,7 @@ static void render_node_content(ERNode* node,
             const ERRect child_clip = {child_clip_x, child_clip_y, child_clip_width, child_clip_height};
             child_region_left = rect_clip_to(&child_region, &child_clip);
         }
-        ERRect covered = {0, 0, 0, 0};
+        ERCoveredRuns runs = {{0, 0, 0, 0}, {0, 0, 0, 0}};
         int child_index = 0;
         for (const ERNode* child = er_child_first(&cursor, node); child_region_left && child;
              child = er_child_next(&cursor), child_index++)
@@ -5185,13 +5331,11 @@ static void render_node_content(ERNode* node,
                 continue;
             if (piece.width == child_region.width && piece.height == child_region.height)
                 occluder_index = child_index;
-            if (covered.width > 0)
-                covered_rect_add(&covered, &piece);
-            else
-                covered = piece;
+            covered_runs_add(&runs, &piece);
         }
+        covered_runs_end(&runs);
         children_cover =
-            child_region_left && covered.width == child_region.width && covered.height == child_region.height;
+            child_region_left && runs.covered.width == child_region.width && runs.covered.height == child_region.height;
         if (region_width > 0 && region_height > 0)
         {
             cull_region = region;

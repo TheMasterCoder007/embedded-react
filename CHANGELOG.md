@@ -88,6 +88,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - **Breaking:** a backend must set `fill_rect` and `copy_rect`. `er_set_backend()` refuses one that leaves either NULL
   and logs which.
 - A background is painted around the opaque boxes on top of it, not under them.
+- An opaque image hides what is under it, as an opaque background does, and so does a box or image moved by a
+  translate. Opaque tiles that cover the screen between them hide the background behind them.
+- A `resizeMode: 'repeat'` image copies only the tiles a repaint shows, a few rows at a time across its width.
 - Upright text reaches the backend a block of glyph rows at a time, not a row at a time.
 - Opaque rounded rects send each corner to the backend as a block, and skip the corners a repaint leaves out.
 - A change on a node that is out of view is settled once, not measured again on every frame.
