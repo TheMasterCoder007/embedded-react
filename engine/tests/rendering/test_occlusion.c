@@ -1016,17 +1016,25 @@ static int check_background_painted_around_cards(void)
  - Images, translates and tiles
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#define IMAGE_OPAQUE "opaque" /* 20x20 ARGB8888, every pixel opaque */
-#define IMAGE_WIDE "wide"     /* 20x10 ARGB8888, every pixel opaque */
-#define IMAGE_CLEAR "clear"   /* 20x20 ARGB8888, one pixel in four translucent */
-#define IMAGE_RGB565 "rgb565" /* 20x20 RGB565 */
+#define IMAGE_OPAQUE "opaque"   /* 20x20 ARGB8888, every pixel opaque */
+#define IMAGE_WIDE "wide"       /* 20x10 ARGB8888, every pixel opaque */
+#define IMAGE_CLEAR "clear"     /* 20x20 ARGB8888, one pixel in four translucent */
+#define IMAGE_RGB565 "rgb565"   /* 20x20 RGB565 */
+#define IMAGE_PATTERN "pattern" /* 20x20 ARGB8888, opaque, every pixel holds its own row and column */
 #define IMAGE_SIZE 20
 #define IMAGE_PIXEL 0xFF102030U /* every opaque pixel of the ARGB images */
 #define IMAGE_CLEAR_PIXEL 0x80081018U
 
 static uint32_t s_image_opaque[IMAGE_SIZE * IMAGE_SIZE];
 static uint32_t s_image_clear[IMAGE_SIZE * IMAGE_SIZE];
+static uint32_t s_image_pattern[IMAGE_SIZE * IMAGE_SIZE];
 static uint16_t s_image_rgb565[IMAGE_SIZE * IMAGE_SIZE];
+
+/** @brief The pattern image's pixel at a column and row of the bitmap. */
+static uint32_t pattern_pixel(int column, int row)
+{
+    return 0xFF000000U | ((uint32_t)row << 8) | (uint32_t)column;
+}
 
 /** @brief Registers the test images. er_reset() leaves the registry alone, so once is enough. */
 static void load_images(void)
@@ -1036,11 +1044,13 @@ static void load_images(void)
         s_image_opaque[pixel] = IMAGE_PIXEL;
         s_image_clear[pixel] = (pixel % 4 == 0) ? IMAGE_CLEAR_PIXEL : IMAGE_PIXEL;
         s_image_rgb565[pixel] = (uint16_t)(pixel * 37);
+        s_image_pattern[pixel] = pattern_pixel(pixel % IMAGE_SIZE, pixel / IMAGE_SIZE);
     }
     er_image_load(IMAGE_OPAQUE, s_image_opaque, IMAGE_SIZE, IMAGE_SIZE);
     er_image_load(IMAGE_WIDE, s_image_opaque, IMAGE_SIZE, IMAGE_SIZE / 2);
     er_image_load(IMAGE_CLEAR, s_image_clear, IMAGE_SIZE, IMAGE_SIZE);
     er_image_load_rgb565(IMAGE_RGB565, s_image_rgb565, IMAGE_SIZE, IMAGE_SIZE);
+    er_image_load(IMAGE_PATTERN, s_image_pattern, IMAGE_SIZE, IMAGE_SIZE);
 }
 
 /** @brief An absolutely positioned Image. */
@@ -1326,6 +1336,18 @@ static int check_repeat_draws_tiles_in_sight(void)
         return fail("a tiled image copied a whole tile at a time, not a strip across its width");
     if (!rect_is(0, 0, SCREEN, SCREEN, IMAGE_PIXEL))
         return fail("the tiled image did not land on screen");
+
+    /* Every pixel comes from the right place in its tile, with the first tile starting off the screen. */
+    const int tile_offset = 30;
+    const ERProps pattern_props =
+        image_box(-tile_offset, -tile_offset, 40 * IMAGE_SIZE, 40 * IMAGE_SIZE, IMAGE_PATTERN, ER_RESIZE_REPEAT);
+    er_node_set_props(image, &pattern_props);
+    full_frame();
+    for (int screen_y = 0; screen_y < SCREEN; screen_y++)
+        for (int screen_x = 0; screen_x < SCREEN; screen_x++)
+            if (s_framebuffer[screen_y * SCREEN + screen_x]
+                != pattern_pixel((screen_x + tile_offset) % IMAGE_SIZE, (screen_y + tile_offset) % IMAGE_SIZE))
+                return fail("a tiled image drew a pixel from the wrong place in its tile");
     return EXIT_SUCCESS;
 }
 
