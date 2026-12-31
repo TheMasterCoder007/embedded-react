@@ -3586,11 +3586,20 @@ static bool subtree_covered_rect(
         return false;
     if (node->type == ER_NODE_IMAGE)
     {
+        /* A rounded image has two boxes: the one covering more of the region is kept. */
         ERRect boxes[2];
-        if (image_opaque_boxes(node, translate_x, translate_y, boxes) == 0)
-            return false;
-        *covered = boxes[0];
-        return rect_clip_to(covered, region);
+        const int box_count = image_opaque_boxes(node, translate_x, translate_y, boxes);
+        bool any_covered = false;
+        for (int box_index = 0; box_index < box_count; box_index++)
+        {
+            ERRect clipped = boxes[box_index];
+            if (!rect_clip_to(&clipped, region))
+                continue;
+            if (!any_covered || clipped.width * clipped.height > covered->width * covered->height)
+                *covered = clipped;
+            any_covered = true;
+        }
+        return any_covered;
     }
     if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
         && node->type != ER_NODE_FLAT_LIST)

@@ -1150,6 +1150,48 @@ static int check_image_hides_only_where_placed(void)
     return EXIT_SUCCESS;
 }
 
+/* A rounded image is opaque in a cross. A change buried under either arm of it is not drawn. */
+static int check_rounded_image_culls_under_both_arms(void)
+{
+    const int radius = 40;
+    const ERProps buried_boxes[2] = {
+        box(radius + 20, 5, 80, 25, COLOR_INNER), /* between the top corners */
+        box(5, radius + 20, 25, 80, COLOR_INNER), /* between the left corners */
+    };
+    for (int arm_index = 0; arm_index < 2; arm_index++)
+    {
+        er_reset();
+        ERNode* root = er_node_create(ER_NODE_VIEW);
+        ERProps root_props = box(0, 0, SCREEN, SCREEN, COLOR_ROOT);
+        root_props.position = ER_POSITION_RELATIVE;
+        er_node_set_props(root, &root_props);
+        ERNode* buried = er_node_create(ER_NODE_VIEW);
+        ERProps buried_props = buried_boxes[arm_index];
+        er_node_set_props(buried, &buried_props);
+        er_tree_append_child(root, buried);
+        ERNode* image = er_node_create(ER_NODE_IMAGE);
+        ERProps image_props = image_box(0, 0, SCREEN, SCREEN, IMAGE_OPAQUE, ER_RESIZE_STRETCH);
+        image_props.border_radius = (int16_t)radius;
+        er_node_set_props(image, &image_props);
+        er_tree_append_child(root, image);
+        er_tree_set_root(root);
+        full_frame();
+
+        buried_props.background_color = 0xFF123456U;
+        er_node_set_props(buried, &buried_props);
+        log_reset();
+        er_commit();
+#if ERUI_OCCLUSION_CULLING
+        if (drew(0xFF123456U))
+            return fail("a change under one arm of a rounded image was drawn");
+#endif
+        if (!rect_is(radius, 0, SCREEN - 2 * radius, SCREEN, IMAGE_PIXEL)
+            || !rect_is(0, radius, SCREEN, SCREEN - 2 * radius, IMAGE_PIXEL))
+            return fail("the rounded image is not whole after a change under it");
+    }
+    return EXIT_SUCCESS;
+}
+
 /* A cover hides what is under where its translate puts it, not where its layout box is. */
 static int check_translated_cover(void)
 {
@@ -1507,6 +1549,7 @@ int main(int argc, char** argv)
         check_background_painted_around_cards,
         check_opaque_image_culls,
         check_image_hides_only_where_placed,
+        check_rounded_image_culls_under_both_arms,
         check_translated_cover,
         check_tiles_cull_background,
         check_repeat_draws_tiles_in_sight,
