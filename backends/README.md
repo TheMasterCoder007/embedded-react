@@ -13,7 +13,7 @@ conventions (including the inclusive/exclusive dirty-rectangle rule that bites m
 |---|---|---|
 | `dma2d/` | STM32 DMA2D (Chrom-ART) hardware blitter, F4/F7/H7/U5, SDK-free | Runs on hardware |
 | `esp32-dsi/` | MIPI-DSI panels on the ESP32-P4: RGB888 drawn straight into the panel's framebuffers in PSRAM, PPA fills and copies | Runs on hardware |
-| `esp32-lcd/` | `esp_lcd` RGB panels (ESP32-S3) and MIPI-DSI panels (ESP32-P4), RGB565 or RGB888, framebuffer in PSRAM, optional PPA drawing on the P4 | Runs on hardware |
+| `esp32-lcd/` | `esp_lcd` RGB panels (ESP32-S3) and MIPI-DSI panels (ESP32-P4), RGB565 or RGB888, framebuffer in PSRAM or banded through internal RAM, optional PPA drawing on the P4 | Runs on hardware |
 | `esp32-spi-lcd/` | SPI panels on a no-PSRAM ESP32: banded RGB565 through internal RAM | Runs on hardware |
 | `pico-spi-lcd/` | SPI panels on the RP2040: one RGB565 framebuffer, dirty-rect flush | Runs on hardware |
 | `sdl/` | SDL2 window: the desktop host and the test target | Working |

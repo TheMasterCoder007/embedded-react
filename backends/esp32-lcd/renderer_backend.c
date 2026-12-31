@@ -136,12 +136,40 @@
 #endif
 
 /**
- * @brief 1 = in direct mode, a scroll moves the pixels already drawn (buffer_scroll) and the engine draws
- *         only what the move exposed. 0 = the engine redraws the scrolled area. Needs ER_BACKEND_BUFFER_SYNC.
+ * @brief 1 = in direct and banded mode, a scroll moves the pixels already drawn (buffer_scroll) and the engine
+ *         draws only what the move exposed. 0 = the engine redraws the scrolled area. Direct mode needs
+ *         ER_BACKEND_BUFFER_SYNC too.
  */
 #ifndef ER_BACKEND_BUFFER_SCROLL
 #define ER_BACKEND_BUFFER_SCROLL 1
 #endif
+
+/**
+ * @brief 1 = draw through a band of rows in internal RAM and copy each finished strip into the panel's one
+ *         framebuffer, in place of drawing into framebuffers in PSRAM. It needs the RGB565 canonical format, an
+ *         RGB565 panel, rotation 0 and a panel made with one framebuffer. Nothing waits for the panel's refresh,
+ *         so a moving node can tear.
+ */
+#ifndef ER_BACKEND_BANDED
+#define ER_BACKEND_BANDED 0
+#endif
+
+/** @brief Rows in the band when ER_BACKEND_BANDED is on (internal RAM = screen width x rows x 2 bytes). A band
+ *         from the heap is tried from this many rows down in steps of 10 until the allocation fits. */
+#ifndef ER_BACKEND_BANDED_ROWS
+#define ER_BACKEND_BANDED_ROWS 60
+#endif
+
+/**
+ * @brief 0 = the band comes from the heap at init. The panel's width in pixels = the band is a static buffer of
+ *         that width by ER_BACKEND_BANDED_ROWS, for a band larger than any free block of the heap.
+ */
+#ifndef ER_BACKEND_BANDED_WIDTH
+#define ER_BACKEND_BANDED_WIDTH 0
+#endif
+
+/** @brief Rows a band from the heap is cut by when an allocation fails, and the fewest it is tried at. */
+#define BAND_ROWS_STEP 10
 
 /** @brief 1 = use the ESP32-S3 PIE 128-bit SIMD blend routines (8 px/iteration) for the hot
  *         source-over paths, verified against the scalar reference by a self-test at init.
@@ -333,6 +361,9 @@ typedef struct
     uint8_t* panel_framebuffers[TRIPLE_BUFFER_COUNT]; /**< The panel's framebuffers, in its format. */
     int panel_framebuffer_count;   /**< Number of panel framebuffers (1 to 3); 1 = present draws the live one. */
     int back;                      /**< Index of the off-screen framebuffer to draw next. */
+    bool banded;                   /**< Banded mode: `framebuffer` is a band of `band_rows` rows in internal RAM. */
+    int band_rows;                 /**< Rows in the band. */
+    ERRect strip;                  /**< The strip being drawn, in screen coordinates. */
     bool direct;                   /**< Direct mode: the engine composites straight into the panel framebuffers and the
                                         engine's multi-buffer damage replay keeps them all current — no canonical framebuffer,
                                         no present copy. Requires RGB565 canonical format and panel, rotation 0, and 2+ panel
@@ -425,9 +456,11 @@ static bool clip_rect(int* x, int* y, int* width, int* height)
     {
         *width = s_lcd.width - *x;
     }
-    if (*y + *height > s_lcd.height)
+    /* Banded: y is local to the strip, and the band holds no more rows than the strip has. */
+    const int rows = s_lcd.banded ? s_lcd.strip.height : s_lcd.height;
+    if (*y + *height > rows)
     {
-        *height = s_lcd.height - *y;
+        *height = rows - *y;
     }
     return (*width > 0 && *height > 0);
 }
@@ -622,6 +655,42 @@ static void buffer_scroll_cb(const ERRect* area, int dx, int dy, void* ctx)
         }
     }
     mark_dirty(first_column, first_row, end_column - first_column, end_row - first_row);
+}
+
+/**
+ * @brief Banded mode: moves an area of the panel's framebuffer by (dx, dy), where it is on screen.
+ *
+ * Only the pixels whose source lies in the area are written; the engine draws the strip the move exposes.
+ */
+static void band_scroll_cb(const ERRect* area, int dx, int dy, void* ctx)
+{
+    (void)ctx;
+    const int left = area->x < 0 ? 0 : area->x;
+    const int top = area->y < 0 ? 0 : area->y;
+    const int right = area->x + area->width > s_lcd.panel_width ? s_lcd.panel_width : area->x + area->width;
+    const int bottom = area->y + area->height > s_lcd.height ? s_lcd.height : area->y + area->height;
+    /* Destination rows and columns whose source, at (column - dx, row - dy), is inside the area. */
+    const int first_column = dx > 0 ? left + dx : left;
+    const int end_column = dx > 0 ? right : right + dx;
+    const int first_row = dy > 0 ? top + dy : top;
+    const int end_row = dy > 0 ? bottom : bottom + dy;
+    if (end_column <= first_column || end_row <= first_row)
+    {
+        return;
+    }
+    fbpx_t* panel = (fbpx_t*)s_lcd.panel_framebuffers[0];
+    const size_t row_bytes = (size_t)(end_column - first_column) * sizeof(fbpx_t);
+    /* A move down starts at the bottom row, so no row is read after it was written, and memmove covers a move
+     * within a row. */
+    for (int step = 0; step < end_row - first_row; step++)
+    {
+        const int row = dy > 0 ? end_row - 1 - step : first_row + step;
+        memmove(panel + (size_t)row * s_lcd.panel_width + first_column,
+                panel + (size_t)(row - dy) * s_lcd.panel_width + (first_column - dx),
+                row_bytes);
+    }
+    /* draw_bitmap with the panel's own buffer copies nothing: it writes the cache back over the window. */
+    esp_lcd_panel_draw_bitmap(s_lcd.panel, first_column, first_row, end_column, end_row, s_lcd.panel_framebuffers[0]);
 }
 
 /** @brief Stamps part of the overlay snapshot back over the framebuffer. */
@@ -1531,8 +1600,10 @@ blend_cb(const void* source, int source_stride_bytes, uint8_t alpha, int x, int 
             }
             const int group_count = width / ER_PIE_LANES;
             /* Dither phase = (x + y) parity of the row's first pixel, so the checkerboard is
-             * anchored to screen coordinates (spatially stable across frames and regions). */
-            const int dither_phase = ER_BACKEND_DITHER ? ((x + y + row) & 1) : ER_PIE_DITHER_UNIFORM;
+             * anchored to screen coordinates (spatially stable across frames and regions). A strip's
+             * pixels sit at its origin on the screen. */
+            const int strip_origin = s_lcd.banded ? s_lcd.strip.x + s_lcd.strip.y : 0;
+            const int dither_phase = ER_BACKEND_DITHER ? ((strip_origin + x + y + row) & 1) : ER_PIE_DITHER_UNIFORM;
             er_pie_blend_row_565(stage, simd_source, group_count, (uint8_t)global_alpha, dither_phase);
 
             for (int column = group_count * ER_PIE_LANES; column < width; column++)
@@ -1596,11 +1667,50 @@ bool er_esp32_lcd_ppa_enabled(void)
 #endif
 }
 
+/**
+ * @brief Banded mode: starts a strip. The engine draws every pixel of it, so the band is not cleared.
+ *
+ * A strip is as wide as the damage it belongs to, and the blits that follow are local to it in both axes, so
+ * the band is a `width x height` surface: the composite width becomes the strip's until it is flushed.
+ */
+static void band_begin_cb(int x, int y, int width, int height, void* ctx)
+{
+    (void)ctx;
+    s_lcd.strip = (ERRect){x, y, width, height};
+    s_lcd.width = width;
+}
+
+/** @brief Banded mode: copies the finished strip into the panel's framebuffer, which is on screen. */
+static void band_flush_cb(void* ctx)
+{
+    (void)ctx;
+    const ERRect strip = s_lcd.strip;
+    if (strip.width <= 0 || strip.height <= 0)
+    {
+        return;
+    }
+    fbpx_t* panel = (fbpx_t*)s_lcd.panel_framebuffers[0];
+    s_lcd.width = s_lcd.panel_width;
+    for (int row = 0; row < strip.height; row++)
+    {
+        memcpy(panel + (size_t)(strip.y + row) * s_lcd.panel_width + strip.x,
+               s_lcd.framebuffer + (size_t)row * strip.width,
+               (size_t)strip.width * sizeof(fbpx_t));
+    }
+    /* draw_bitmap with the panel's own buffer copies nothing: it writes the cache back over the window. */
+    esp_lcd_panel_draw_bitmap(
+        s_lcd.panel, strip.x, strip.y, strip.x + strip.width, strip.y + strip.height, s_lcd.panel_framebuffers[0]);
+}
+
 /** @brief Pushes the painted (dirty) region to the panel, re-compositing the overlay. */
 void er_esp32_lcd_present(void)
 {
     ERRect damage;
     const bool has_damage = take_dirty(&damage);
+    if (s_lcd.banded)
+    {
+        return; /* each strip went to the panel as it was finished */
+    }
 
     if (s_lcd.direct)
     {
@@ -1725,7 +1835,7 @@ static void overlay_drop(void)
 bool er_esp32_lcd_overlay_begin(void)
 {
     memcpy(s_lcd.saved_dirty, s_lcd.dirty, sizeof(s_lcd.saved_dirty));
-    if (!s_lcd.overlay_active)
+    if (s_lcd.banded || !s_lcd.overlay_active)
     {
         return false;
     }
@@ -1740,6 +1850,12 @@ void er_esp32_lcd_overlay_capture(const ERRect* panel, const ERRect* drawn)
     int y = panel->y;
     int width = panel->width;
     int height = panel->height;
+    if (s_lcd.banded)
+    {
+        /* The band holds one strip, so there is no frame to snapshot: the overlay is drawn whole each time. */
+        restore_dirty_box();
+        return;
+    }
     if (width <= 0 || height <= 0 || !clip_rect(&x, &y, &width, &height))
     {
         overlay_drop();
@@ -1942,8 +2058,9 @@ bool er_esp32_lcd_backend_rotation_changed(void)
 {
     int width = 0;
     int height = 0;
-    /* A turn keeps the panel, so the canonical framebuffer holds the new shape as it is. Direct mode has none. */
-    if (!s_lcd.panel || s_lcd.direct || !er_get_display_size(&width, &height)
+    /* A turn keeps the panel, so the canonical framebuffer holds the new shape as it is. Direct and banded mode
+     * have none. */
+    if (!s_lcd.panel || s_lcd.direct || s_lcd.banded || !er_get_display_size(&width, &height)
         || width * height != s_lcd.width * s_lcd.height)
     {
         return false;
@@ -2077,7 +2194,54 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
     ppa_start(); /* before the framebuffers: it reads the cache line size they are allocated on */
 #endif
 
-    if (s_lcd.direct)
+    s_lcd.banded = false;
+#if ER_BACKEND_BANDED && ER_BACKEND_FB_RGB565
+    if (panel_format == ER_LCD_PIXEL_RGB565 && rotation == ER_ROTATION_0 && s_lcd.panel_framebuffer_count == 1)
+    {
+#if ER_BACKEND_BANDED_WIDTH > 0
+        static fbpx_t s_band[ER_BACKEND_BANDED_WIDTH * ER_BACKEND_BANDED_ROWS]
+            __attribute__((aligned(STAGE_ALIGNMENT)));
+        if (width <= ER_BACKEND_BANDED_WIDTH)
+        {
+            s_lcd.framebuffer = s_band;
+            s_lcd.banded = true;
+            s_lcd.band_rows = ER_BACKEND_BANDED_WIDTH * ER_BACKEND_BANDED_ROWS / width;
+        }
+#else
+        for (int rows = ER_BACKEND_BANDED_ROWS; rows >= BAND_ROWS_STEP && !s_lcd.banded; rows -= BAND_ROWS_STEP)
+        {
+            s_lcd.framebuffer = (fbpx_t*)heap_caps_aligned_alloc(
+                STAGE_ALIGNMENT, (size_t)width * rows * sizeof(fbpx_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            if (s_lcd.framebuffer)
+            {
+                s_lcd.banded = true;
+                s_lcd.band_rows = rows;
+            }
+        }
+#endif
+        if (s_lcd.banded)
+        {
+            memset(s_lcd.panel_framebuffers[0], 0, (size_t)width * height * (size_t)s_lcd.panel_bytes_per_pixel);
+            esp_lcd_panel_draw_bitmap(panel, 0, 0, width, height, s_lcd.panel_framebuffers[0]);
+            s_lcd.strip = (ERRect){0, 0, width, s_lcd.band_rows};
+            ESP_LOGI(TAG, "banded: a %d-row band in internal RAM, copied into one panel framebuffer", s_lcd.band_rows);
+        }
+        else
+        {
+            ESP_LOGW(TAG, "banded: no internal RAM for a band, or one narrower than the panel; using a framebuffer");
+        }
+    }
+    else
+    {
+        ESP_LOGW(TAG, "banded: needs an RGB565 panel, rotation 0 and one panel framebuffer; using a framebuffer");
+    }
+#endif
+
+    if (s_lcd.banded)
+    {
+        /* the band is the composite target */
+    }
+    else if (s_lcd.direct)
     {
         /* All panel framebuffers start as the composite target; clear them to opaque black. */
         for (int index = 0; index < s_lcd.panel_framebuffer_count; index++)
@@ -2119,9 +2283,16 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
     backend.blend_rect = blend_cb;
     backend.wait = NULL;
     backend.frame_ready = NULL; /* engine doesn't auto-present; the host calls er_esp32_lcd_present() */
+    backend.band_pixels = s_lcd.banded ? s_lcd.band_rows * width : 0;
+    backend.band_begin = s_lcd.banded ? band_begin_cb : NULL;
+    backend.band_flush = s_lcd.banded ? band_flush_cb : NULL;
     backend.buffer_sync = (s_lcd.direct && ER_BACKEND_BUFFER_SYNC) ? buffer_sync_cb : NULL;
     backend.buffer_scroll =
         (s_lcd.direct && ER_BACKEND_BUFFER_SYNC && ER_BACKEND_BUFFER_SCROLL) ? buffer_scroll_cb : NULL;
+    if (s_lcd.banded && ER_BACKEND_BUFFER_SCROLL)
+    {
+        backend.buffer_scroll = band_scroll_cb;
+    }
     s_lcd.synced = (ERRect){0, 0, 0, 0};
     backend.context = NULL;
     er_set_backend(&backend);
@@ -2141,6 +2312,18 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
     }
 #endif
 
+    const char* mode = "canonical fb";
+    const char* canonical = ER_BACKEND_FB_RGB565 ? "RGB565" : "ARGB8888";
+    if (s_lcd.banded)
+    {
+        mode = "BANDED into the panel fb,";
+        canonical = "no canonical fb";
+    }
+    else if (s_lcd.direct)
+    {
+        mode = "DIRECT to panel fbs,";
+        canonical = "no canonical fb";
+    }
     ESP_LOGI(TAG,
              "LCD backend ready: %s %s panel, logical %dx%d, panel %dx%d, rotation %d°, %d fb(s), %s %s",
              panel_kind == PANEL_KIND_DSI ? "MIPI-DSI" : "RGB",
@@ -2151,10 +2334,8 @@ static bool backend_init(esp_lcd_panel_handle_t panel, PanelKind panel_kind, ERL
              s_lcd.panel_height,
              (int)rotation,
              s_lcd.panel_framebuffer_count,
-             s_lcd.direct ? "DIRECT to panel fbs," : "canonical fb",
-             s_lcd.direct           ? "no canonical fb"
-             : ER_BACKEND_FB_RGB565 ? "RGB565"
-                                    : "ARGB8888");
+             mode,
+             canonical);
     return true;
 }
 

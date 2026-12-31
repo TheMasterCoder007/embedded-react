@@ -67,11 +67,16 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A `ScrollView` with a border of its own scrolls by moving pixels too, unless its corners are rounded past the border.
 - The ESP32-S3 examples can move the engine's hot pools to PSRAM to free internal RAM: `ER_BOARD_PSRAM_SCRATCH`,
   `ER_BOARD_PSRAM_VECTOR` and `ER_BOARD_PSRAM_ARC`. The memory guide has what each frees and costs.
+- `esp32-lcd`: a banded mode for a panel with one framebuffer, `ER_BACKEND_BANDED=1`. The engine draws through a
+  band in internal RAM (`ER_BACKEND_BANDED_ROWS`) and each strip is copied into the framebuffer. It can tear.
+- A backend that bands into a framebuffer can set `buffer_scroll`, so a scroll moves pixels there too.
 
 ### Changed
 
 - The website, the README and the docs lead with Flow B for microcontrollers, and say when to pick Flow A.
 - Every template has `npm run dev:aot` and `npm run build:aot`.
+- A banded backend draws only the lines of a text that reach each strip, and an opacity layer once across the
+  strips it crosses, not once for each.
 - **Breaking:** a border takes room in layout, as in React Native. The children of a `View`, `Pressable`, `ScrollView`
   or `FlatList` sit inside its border, and a `ScrollView` scrolls by the box inside it.
 - **Breaking:** a backend must set `fill_rect` and `copy_rect`. `er_set_backend()` refuses one that leaves either NULL

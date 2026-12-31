@@ -38,3 +38,9 @@ er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_FRAME_LOG=0 ER_BOARD_FRAME_LOG_BLITS=
 # A forced failure, to check the error screen on hardware: 1 = a panic, 2 = a hang, and 3 = a panic when an app
 # calls Chip.freeMemory().
 er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_CRASH_TEST)
+
+# `idf.py -DER_BACKEND_BANDED=1` draws through a band in internal RAM into one panel framebuffer (see the
+# backend), so the panel is made with one.
+if(ER_BACKEND_BANDED)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE LCD_FRAMEBUFFERS=1)
+endif()

@@ -51,6 +51,10 @@ extern "C"
      * first. The canonical framebuffer has the logical shape, and present turns it onto the panel with
      * er_rotate_copy(). Direct mode needs rotation 0 and RGB565 for both the canonical format and the panel.
      *
+     * Built with ER_BACKEND_BANDED=1, and given an RGB565 panel with one framebuffer at rotation 0, it keeps no
+     * canonical framebuffer: the engine draws through a band in internal RAM and each strip is copied into the
+     * panel's framebuffer, where it is on screen.
+     *
      * @param[in] panel         An initialised esp_lcd RGB panel handle (esp_lcd_new_rgb_panel).
      * @param[in] panel_format  The pixel format the panel's framebuffers hold. The driver has no call that
      *                          reports it, so a wrong value draws a scrambled screen.
@@ -84,7 +88,7 @@ extern "C"
      * screen. An overlay goes until its next capture. In Flow A, call er_runtime_set_screen_size(0, 0) next so the
      * app lays out at its new size.
      *
-     * @return false before init, in direct mode, or when the panel size changed; the backend is then as it was, so
+     * @return false before init, in direct or banded mode, or when the panel size changed; the backend is then as it was, so
      *         put the old rotation back.
      */
     bool er_esp32_lcd_backend_rotation_changed(void);
@@ -118,7 +122,8 @@ extern "C"
      * app's flush.
      *
      * @return true when the framebuffer holds the overlay as last captured, so only its changes need
-     *         drawing; false when it must be drawn whole (er_perf_overlay_reset()).
+     *         drawing; false when it must be drawn whole (er_perf_overlay_reset()), as it always is in banded
+     *         mode.
      */
     bool er_esp32_lcd_overlay_begin(void);
 
