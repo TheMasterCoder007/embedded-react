@@ -51,6 +51,7 @@
 /** @brief Wrapped texts side by side: more of them cross a strip than the renderer carries line breaks for. */
 #define COLUMN_COUNT 6
 #define COLUMN_PITCH 33
+#define TURNED_DEGREES 8.0f
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
@@ -289,6 +290,13 @@ static void build_scene(void)
         props = props_text(2 + column * COLUMN_PITCH, 96, COLUMN_PITCH - 3, 62, s_cut, 0xFFFF9090U);
         add_node(s_root, ER_NODE_TEXT, &props);
     }
+
+#if ERUI_TRANSFORMS_FULL
+    /* A turned text is captured whole for every strip that shows part of it. */
+    props = props_text(118, 62, 78, 90, s_label, 0xFFFFFFFFU);
+    props.transform_rotate_z = TURNED_DEGREES;
+    add_node(s_root, ER_NODE_TEXT, &props);
+#endif
 
     props = props_absolute(60, 30, 120, 110, 0xFF4060C0U);
     props.opacity = 150;

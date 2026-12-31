@@ -1397,13 +1397,14 @@ static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
                            params->spans,
                            span_end,
                            span_count};
-    /* Strips come top to bottom, so the line the last one drew first is where this one starts breaking. */
+    /* Strips come top to bottom, so the line the last one drew first is where this one starts breaking. It is
+     * taken only when every line before it ends above the rows being drawn. */
     int strip_top = 0;
     int strip_height = 0;
     const bool banded = er_band_active(&strip_top, &strip_height);
     TextResume* resume = banded ? resume_find(params, font) : NULL;
     int first_line = 0;
-    if (resume && params->clip.y + (int)resume->line_index * line_height - line_reach <= draw_clip.y)
+    if (resume && params->clip.y + ((int)resume->line_index - 1) * line_height + line_extent <= draw_clip.y)
     {
         first_line = (int)resume->line_index;
         breaker.cursor = text + resume->offset;
