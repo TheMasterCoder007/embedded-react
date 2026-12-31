@@ -1600,8 +1600,10 @@ blend_cb(const void* source, int source_stride_bytes, uint8_t alpha, int x, int 
             }
             const int group_count = width / ER_PIE_LANES;
             /* Dither phase = (x + y) parity of the row's first pixel, so the checkerboard is
-             * anchored to screen coordinates (spatially stable across frames and regions). */
-            const int dither_phase = ER_BACKEND_DITHER ? ((x + y + row) & 1) : ER_PIE_DITHER_UNIFORM;
+             * anchored to screen coordinates (spatially stable across frames and regions). A strip's
+             * pixels sit at its origin on the screen. */
+            const int strip_origin = s_lcd.banded ? s_lcd.strip.x + s_lcd.strip.y : 0;
+            const int dither_phase = ER_BACKEND_DITHER ? ((strip_origin + x + y + row) & 1) : ER_PIE_DITHER_UNIFORM;
             er_pie_blend_row_565(stage, simd_source, group_count, (uint8_t)global_alpha, dither_phase);
 
             for (int column = group_count * ER_PIE_LANES; column < width; column++)
