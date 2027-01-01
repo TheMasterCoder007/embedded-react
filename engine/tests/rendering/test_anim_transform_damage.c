@@ -347,6 +347,120 @@ static int run_slide(TestCtx* test_context, bool with_fade)
     return EXIT_SUCCESS;
 }
 
+/**
+ * @brief Drops two cards by different amounts on the native driver, checking every frame against a full repaint.
+ *
+ * Each card carries its child with it, so a pass repainting one card can skip the other by its moved bounds.
+ * The second half also slides the first card's child inside it, which takes that card out of the skip.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ */
+static int run_falling_cards(TestCtx* test_context)
+{
+    static uint32_t incremental[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+
+    er_reset();
+    memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = FRAMEBUFFER_WIDTH;
+    root_props.height = FRAMEBUFFER_HEIGHT;
+    root_props.background_color = 0xFF101010U;
+    er_node_set_props(root, &root_props);
+
+    ERNode* cards[2];
+    ERNode* badges[2];
+    for (int card_index = 0; card_index < 2; card_index++)
+    {
+        cards[card_index] = er_node_create(ER_NODE_VIEW);
+        ERProps card_props = props_default();
+        card_props.position = ER_POSITION_ABSOLUTE;
+        card_props.left = (int16_t)(20 + card_index * 150);
+        card_props.top = 10;
+        card_props.width = 120;
+        card_props.height = 50;
+        card_props.background_color = 0xFFFFFFFFU;
+        er_node_set_props(cards[card_index], &card_props);
+
+        badges[card_index] = er_node_create(ER_NODE_VIEW);
+        ERProps badge_props = props_default();
+        badge_props.position = ER_POSITION_ABSOLUTE;
+        badge_props.left = 10;
+        badge_props.top = 10;
+        badge_props.width = 30;
+        badge_props.height = 30;
+        badge_props.background_color = 0xFF4DA3FFU;
+        er_node_set_props(badges[card_index], &badge_props);
+
+        er_tree_append_child(cards[card_index], badges[card_index]);
+        er_tree_append_child(root, cards[card_index]);
+    }
+    er_tree_set_root(root);
+    er_force_full_repaint();
+    er_commit();
+
+    ERAnimationConfig config = {0};
+    config.type = ER_ANIMATION_TIMING;
+    config.duration_ms = ANIMATION_MS;
+    config.easing = ER_EASE_LINEAR;
+
+    ERAnimationValueHandle first_drop = er_animation_value_create(0.0f);
+    ERAnimationValueHandle second_drop = er_animation_value_create(0.0f);
+    ERAnimationValueHandle badge_slide = er_animation_value_create(0.0f);
+    er_animation_value_bind(first_drop, cards[0], ER_PROP_TRANSLATE_Y);
+    er_animation_value_bind(second_drop, cards[1], ER_PROP_TRANSLATE_Y);
+    er_animation_value_bind(badge_slide, badges[0], ER_PROP_TRANSLATE_X);
+
+    for (int pass_index = 0; pass_index < 2; pass_index++)
+    {
+        const bool falling = pass_index == 0;
+        er_animation_value_animate(first_drop, falling ? 30.0f : 0.0f, &config);
+        er_animation_value_animate(second_drop, falling ? 55.0f : 10.0f, &config);
+        if (!falling)
+            er_animation_value_animate(badge_slide, 60.0f, &config);
+
+        for (int frame_index = 0; frame_index < FRAMES; frame_index++)
+        {
+            er_tick(FRAME_MS);
+            er_commit();
+            memcpy(incremental, test_context->framebuffer, sizeof(incremental));
+
+            memset(test_context->framebuffer, 0, sizeof(incremental));
+            er_force_full_repaint();
+            er_commit();
+
+            if (memcmp(incremental, test_context->framebuffer, sizeof(incremental)) != 0)
+            {
+                char message[160];
+                snprintf(message,
+                         sizeof(message),
+                         "falling cards: frame %d of pass %d differs from a full repaint of the same state",
+                         frame_index,
+                         pass_index);
+                return fail(message);
+            }
+            memcpy(test_context->framebuffer, incremental, sizeof(incremental));
+
+            if (falling && frame_index == 2)
+            {
+                if (cards[1]->subtree_prunable || !cards[1]->subtree_moves_whole)
+                    return fail("a card moved by a translate is not skipped by its moved bounds");
+            }
+            if (!falling && frame_index == 2)
+            {
+                if (cards[0]->subtree_moves_whole)
+                    return fail("a card with a moving child is still skipped by its own bounds");
+                if (!cards[1]->subtree_moves_whole)
+                    return fail("a moving child in one card stopped the other card being skipped");
+            }
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
 #if ERUI_TRANSFORMS_FULL
 
 /**
@@ -498,6 +612,8 @@ int main(void)
     if (run_slide(&test_context, false) != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (run_slide(&test_context, true) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (run_falling_cards(&test_context) != EXIT_SUCCESS)
         return EXIT_FAILURE;
 #if ERUI_TRANSFORMS_FULL
     if (run_lift(&test_context) != EXIT_SUCCESS)

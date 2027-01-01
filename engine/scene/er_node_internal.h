@@ -522,6 +522,9 @@ struct ERNode
      * false when the bounds may be unreliable (a transform in the subtree), disabling the skip there. */
     int16_t subtree_x, subtree_y, subtree_width, subtree_height;
     bool subtree_prunable;
+    /* Whether the bounds above hold for everything under this node, leaving its own transform aside. With
+     * a plain translate the whole subtree paints at the bounds moved by it, so render_tree can still skip it. */
+    bool subtree_moves_whole;
     /* Whether this node or any descendant has a transform that needs the capture path (rotate, scale, 3D),
      * refreshed with the bounds above. Unlike subtree_prunable it counts the children of a clipping node
      * too: the occlusion cull reads it, and an occluded walk cannot record a captured node's transformed

@@ -80,6 +80,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 - The website, the README and the docs lead with Flow B for microcontrollers, and say when to pick Flow A.
 - Every template has `npm run dev:aot` and `npm run build:aot`.
+- A view moved by `translateX` or `translateY` is skipped when a repaint does not reach it.
 - A banded backend draws only the lines of a text that reach each strip, and an opacity layer once across the
   strips it crosses, not once for each.
 - A rounded box, a dial, a gradient, and a scaled image work out only the rows the clip or the strip shows.
