@@ -262,6 +262,13 @@ whose test now picks another, then `BUILD`s each branch picked that isn't built,
 sibling after it that is. So a panel's `node_count` is the most nodes any one state of the app shows.
 A conditional in a list row is built with its row instead, every branch toggled by `display`.
 
+**The update is split by branch.** The code that builds a branch and sets its props runs only while its
+conditional picks it, so a page or popup that isn't shown costs a test. A branch with more than 512 words of that
+code is a helper the update calls, and the conditionals inside it split the same way. The longest function then
+follows the largest single branch, not the whole app. A smaller branch stays in the function around it, so an app
+with many small conditionals doesn't use up `ERB_MAX_FUNCTIONS`. The helpers come after the update in the function
+table, as a `CALL` goes to a later function.
+
 **A branch's components start again.** What the components in a branch own is the branch's: their state, refs, lists
 and animated values, their effects, and the timers their code starts. A branch that owns something has an int slot:
 0 while it isn't built, 1 once it is, and 2 once its mount effects have run. Before the update `BUILD`s the branch it
@@ -674,8 +681,12 @@ pass, one effect, or one queued event. An event as a whole is bounded by the pas
 [Running an event](#running-an-event), not by the budget.
 
 The verifier works out each entry point's worst case in the same unit:
-straight-line code counts its length, a loop its body's worst case times its bound, a call its callee's
-worst case, and a `BUILD` the nodes its template creates.
+the longest path through the function's branches, a loop its costliest pass times its bound, a call its callee's
+worst case, and a `BUILD` the nodes its template creates. Of the branches a test picks between only the costliest
+counts, so an update's worst case holds its largest page, not every page. Branches go forward, so one pass over
+the code is enough: it keeps the most any path has run on arriving at each branch target still ahead, up to 16 of
+them at once. A function with more is summed instead, every instruction once for each pass of the loops around
+it, which is never less.
 
 When an entry point's worst case fits the budget, it runs with no counting at all. Otherwise the VM
 counts exactly: at every branch, `LOOP`, `CALL` and `RET` it charges the instructions run since the

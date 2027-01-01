@@ -1848,6 +1848,117 @@ static void test_budget(void)
     CHECK(!((s_program.counting[0] >> FUNCTION_PRESS) & 1u), "an entry well inside the budget isn't");
 }
 
+/** @brief Whether the timer's worst case is exactly `worst`: counted with a budget one under it, and not at it. */
+static bool timer_worst_is(uint32_t worst)
+{
+    s_config.budget = worst - 1u;
+    EXPECT(ERB_OK, "the timer's code passes");
+    const bool counted_under = (s_program.counting[0] >> FUNCTION_TIMER) & 1u;
+    s_config.budget = worst;
+    EXPECT(ERB_OK, "the timer's code passes");
+    const bool counted_at = (s_program.counting[0] >> FUNCTION_TIMER) & 1u;
+    s_config.budget = 0;
+    return counted_under && !counted_at;
+}
+
+static void test_worst_case_paths(void)
+{
+    const uint8_t types[] = {ERB_TYPE_BOOL, ERB_TYPE_INT, ERB_TYPE_INT};
+    {
+        /* Of two branches only the longer counts: the test, five instructions and the return. */
+        const uint32_t code[] = {
+            OP_ABX(JF, 0, 4),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABX(JMP, 0, 5),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 3, code, 11);
+        CHECK(timer_worst_is(7), "two branches count as the longer one");
+    }
+    {
+        /* A loop of 10 counts its longest pass, 7, each time, whether a pass branches or leaves early. */
+        const uint32_t code[] = {
+            OP_ABX(LOOPSET, 2, 10),
+            OP_ABX(JF, 0, 3),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABX(JMP, 0, 1),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(JT, 0, 2),
+            OP_ABX(LOADI, 1, 3),
+            OP_ABX(LOOP, 2, -8),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 3, code, 10);
+        CHECK(timer_worst_is(72), "a loop counts its longest pass times its bound");
+    }
+    {
+        /* A return in one branch ends that path; the other runs on. */
+        const uint32_t code[] = {
+            OP_ABX(JF, 0, 2),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABC(RET, 0, 0, 0),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 3, code, 7);
+        CHECK(timer_worst_is(5), "a path ends at its return");
+    }
+    {
+        /* Every pass returns, so nothing reaches the LOOP. */
+        const uint32_t code[] = {
+            OP_ABX(LOOPSET, 2, 10),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABC(RET, 0, 0, 0),
+            OP_ABX(LOOP, 2, -3),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 3, code, 5);
+        CHECK(timer_worst_is(21), "a loop every pass returns from still counts");
+    }
+    for (uint32_t tests = 16; tests <= 17u; tests++)
+    {
+        /* Two instructions no path reaches, then `tests` branch targets ahead at once. */
+        uint32_t code[40];
+        uint32_t words = 0;
+        code[words++] = OP_ABX(JMP, 0, 2);
+        code[words++] = OP_ABX(LOADI, 1, 1);
+        code[words++] = OP_ABX(LOADI, 1, 1);
+        for (uint32_t test = 0; test < tests; test++)
+        {
+            code[words++] = OP_ABX(JT, 0, tests - 1u);
+        }
+        for (uint32_t test = 0; test < tests; test++)
+        {
+            code[words++] = OP_ABX(LOADI, 1, 2);
+        }
+        code[words++] = OP_ABC(RET, 0, 0, 0);
+        base();
+        set_code_types(FUNCTION_TIMER, types, 3, code, words);
+        if (tests == 16u)
+        {
+            CHECK(timer_worst_is(words - 2u), "code no path reaches isn't counted");
+        }
+        else
+        {
+            CHECK(timer_worst_is(words), "a function with too many branch targets ahead is summed");
+        }
+    }
+}
+
 /** @brief Subscribes to sensors.reading (an int and a bool) with a handler of these register types. */
 static uint16_t subscribe(TPkg* package, uint8_t first_type, uint8_t second_type)
 {
@@ -2926,6 +3037,7 @@ int main(void)
     test_calls();
     test_callbacks();
     test_budget();
+    test_worst_case_paths();
     test_imports_and_inputs();
     test_native_events();
     test_native_values();

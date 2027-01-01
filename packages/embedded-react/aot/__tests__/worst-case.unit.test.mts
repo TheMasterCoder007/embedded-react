@@ -22,7 +22,7 @@ import {entryRuns, worstCases} from '../compiler/package/worst-case.mts';
 import {budgetWarning} from '../size-report.mts';
 import type {Program} from '../compiler/package/writer.mts';
 
-// The most instructions a run can execute, summed as the verifier sums it, and the build's warning past the budget.
+// The most instructions a run can execute, worked out as the verifier does, and the build's warning past the budget.
 
 const SCREEN = {screen: {width: 240, height: 320}};
 
@@ -132,6 +132,94 @@ describe('a worst case', () => {
       ],
     ]);
     expect(worstCases(program)).toEqual([0xffffffff]);
+  });
+
+  // The same programs, with the same counts, as the verifier's test_worst_case_paths.
+  it('counts two branches as the longer one', () => {
+    const program = programOf([
+      [
+        FunctionKind.timer,
+        [
+          word('JF', 0, 4),
+          ...Array(3).fill(word('LOADI', 1, 1)),
+          word('JMP', 0, 5),
+          ...Array(5).fill(word('LOADI', 1, 2)),
+          RET,
+        ],
+      ],
+    ]);
+    expect(worstCases(program)).toEqual([7]);
+  });
+
+  it('counts a loop as its longest pass times its bound', () => {
+    const program = programOf([
+      [
+        FunctionKind.timer,
+        [
+          word('LOOPSET', 2, 10),
+          word('JF', 0, 3),
+          word('LOADI', 1, 1),
+          word('LOADI', 1, 1),
+          word('JMP', 0, 1),
+          word('LOADI', 1, 2),
+          // Leaves the loop early.
+          word('JT', 0, 2),
+          word('LOADI', 1, 3),
+          word('LOOP', 2, -8),
+          RET,
+        ],
+      ],
+    ]);
+    // The LOOPSET, ten passes of 7, and the return.
+    expect(worstCases(program)).toEqual([72]);
+  });
+
+  it('ends a path at its return', () => {
+    const program = programOf([
+      [
+        FunctionKind.timer,
+        [
+          word('JF', 0, 2),
+          word('LOADI', 1, 1),
+          RET,
+          ...Array(3).fill(word('LOADI', 1, 2)),
+          RET,
+        ],
+      ],
+    ]);
+    expect(worstCases(program)).toEqual([5]);
+  });
+
+  it('counts a loop every pass returns from', () => {
+    const program = programOf([
+      [
+        FunctionKind.timer,
+        [
+          word('LOOPSET', 2, 10),
+          word('LOADI', 1, 1),
+          RET,
+          word('LOOP', 2, -3),
+          RET,
+        ],
+      ],
+    ]);
+    expect(worstCases(program)).toEqual([21]);
+  });
+
+  it('leaves out code no path reaches, and sums a function with too many branch targets ahead', () => {
+    /** Two instructions a jump skips, then `tests` branches that each skip to a target of their own. */
+    const codeOf = (tests: number): number[] => [
+      word('JMP', 0, 2),
+      word('LOADI', 1, 1),
+      word('LOADI', 1, 1),
+      ...Array(tests).fill(word('JT', 0, tests - 1)),
+      ...Array(tests).fill(word('LOADI', 1, 2)),
+      RET,
+    ];
+    const worst = (tests: number): number =>
+      worstCases(programOf([[FunctionKind.timer, codeOf(tests)]]))[0];
+    expect(worst(16)).toBe(codeOf(16).length - 2);
+    expect(worst(17)).toBe(codeOf(17).length);
   });
 
   it('is listed for the functions the runtime runs by itself', () => {

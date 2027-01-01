@@ -83,13 +83,31 @@ typedef struct
     uint32_t start; /**< First word of the body (just after its LOOPSET). */
     uint32_t end;   /**< The LOOP instruction. */
     uint32_t bound;
+    uint32_t entry;   /**< Most a path had run on reaching the loop. */
+    uint32_t leaving; /**< Most one pass has run where a path leaves the loop, or the function from inside it. */
     uint8_t counter;
 } Loop;
+
+/** @brief Most branch targets ahead of an instruction at once, for the longest path; past it a function is summed. */
+#define ERB_COST_JOINS 16u
+
+/** @brief The loop index of a join whose cost is counted from the function's start. */
+#define NO_LOOP UINT32_MAX
+
+typedef struct
+{
+    uint32_t target; /**< The branch target, ahead of the instruction being checked. */
+    uint32_t cost;   /**< Most any path so far has run on arriving there. */
+    uint32_t loop;   /**< The loop whose pass the cost is counted from the start of, or NO_LOOP. */
+} Join;
 
 static FunctionCost s_costs[ERB_MAX_FUNCTIONS];
 static uint32_t s_starts[ERB_BIT_WORDS(ERB_MAX_FUNCTION_WORDS)];
 static Loop s_loops[ERB_MAX_LOOPS];
 static uint32_t s_loop_count;
+static Join s_joins[ERB_COST_JOINS];
+static uint32_t s_join_count;
+static bool s_joins_full;
 static uint16_t s_tree[ERB_MAX_ANIM_TREE];
 
 /* The asset pack's image names, sorted, so each image prop is a binary search rather than a walk of the pack. */
@@ -1130,8 +1148,7 @@ static bool check_data_tables(ErbProgram* program, ErbError* error)
                                || type == ERB_TYPE_FUNCTION;
             if (!known || field[ERB_FIELD_RESERVED_AT] != 0u || (type == ERB_TYPE_STRING && capacity == 0u)
                 || (type == ERB_TYPE_FUNCTION && capacity >= program->callback_set_count) || !erb_aligned4(offset)
-                || offset < next
-                || !in_bounds(offset, erb_field_bytes(type, capacity), size))
+                || offset < next || !in_bounds(offset, erb_field_bytes(type, capacity), size))
             {
                 return fail(error, ERB_ERROR_STATE, "row field type, cap or offset");
             }
@@ -3027,7 +3044,61 @@ static bool branch_target(uint32_t program_counter, uint32_t word, uint32_t* tar
     }
 }
 
-/** @brief Checks one function's code and works out its cost (its callees are already done). */
+/**
+ * @brief The innermost loop around an instruction, from `from` on in the table, or NO_LOOP.
+ *
+ * The table lists loops by where they end, so the first one found is the innermost.
+ */
+static uint32_t loop_around(uint32_t program_counter, uint32_t from)
+{
+    for (uint32_t loop = from; loop < s_loop_count; loop++)
+    {
+        if (program_counter >= s_loops[loop].start && program_counter <= s_loops[loop].end)
+        {
+            return loop;
+        }
+    }
+    return NO_LOOP;
+}
+
+/**
+ * @brief Notes the most a path has run on arriving at a branch target ahead.
+ *
+ * A path that leaves the loop it is in counts as one of the loop's passes.
+ */
+static void join_arrive(uint32_t target, uint32_t cost, uint32_t loop)
+{
+    if (loop != NO_LOOP && target > s_loops[loop].end && cost > s_loops[loop].leaving)
+    {
+        s_loops[loop].leaving = cost;
+    }
+    for (uint32_t join = 0; join < s_join_count; join++)
+    {
+        if (s_joins[join].target == target && s_joins[join].loop == loop)
+        {
+            if (cost > s_joins[join].cost)
+            {
+                s_joins[join].cost = cost;
+            }
+            return;
+        }
+    }
+    if (s_join_count == ERB_COST_JOINS)
+    {
+        s_joins_full = true;
+        return;
+    }
+    s_joins[s_join_count++] = (Join){target, cost, loop};
+}
+
+/**
+ * @brief Checks one function's code and works out its cost (its callees are already done).
+ *
+ * The cost is the longest path through the function's branches, which go forward: one pass keeps the most any path
+ * has run on arriving at each branch target still ahead. A loop counts its costliest pass times its bound. A
+ * function with more targets ahead at once than ERB_COST_JOINS is summed instead, every instruction once for each
+ * pass of the loops around it, which is never less.
+ */
 static bool check_function(const ErbProgram* program, uint32_t index, ErbError* error)
 {
     const uint8_t* record = erb_function(program, index);
@@ -3119,7 +3190,13 @@ static bool check_function(const ErbProgram* program, uint32_t index, ErbError* 
 
     /* Pass 2: operands, branches and cost. */
     uint32_t cost = 0;
+    uint32_t path = 0;
+    uint32_t longest = 0;
+    /* Whether any path reaches the instruction: none does after a JMP, RET or TRAP, until a branch arrives. */
+    bool reached = true;
     uint32_t depth = 0;
+    s_join_count = 0;
+    s_joins_full = false;
     for (uint32_t program_counter = 0; program_counter < context.words;)
     {
         const uint32_t word = context.code[program_counter];
@@ -3215,9 +3292,76 @@ static bool check_function(const ErbProgram* program, uint32_t index, ErbError* 
                                    + ERB_TEMPLATE_NODE_COUNT_AT));
         }
         cost = sat_add(cost, sat_mul(step, times));
+
+        /* The longest path: what arrives here, then the instruction, then where it goes. */
+        for (uint32_t join = s_join_count; join-- > 0u;)
+        {
+            if (s_joins[join].target == program_counter)
+            {
+                path = reached && path > s_joins[join].cost ? path : s_joins[join].cost;
+                reached = true;
+                s_joins[join] = s_joins[--s_join_count];
+            }
+        }
+        /* A loop that starts here, the outer one first: a pass is counted from its start. */
+        for (uint32_t loop = s_loop_count; loop-- > 0u;)
+        {
+            if (s_loops[loop].start == program_counter)
+            {
+                s_loops[loop].entry = path;
+                s_loops[loop].leaving = 0;
+                path = 0;
+            }
+        }
+        const uint32_t around = loop_around(program_counter, 0);
+        /* Code no path reaches costs nothing. */
+        if (reached)
+        {
+            path = sat_add(path, step);
+            if (opcode == ERB_OP_JMP || opcode == ERB_OP_JT || opcode == ERB_OP_JF || opcode == ERB_OP_JDIRTY)
+            {
+                join_arrive(target, path, around);
+                reached = opcode != ERB_OP_JMP;
+            }
+            else if (opcode == ERB_OP_RET || opcode == ERB_OP_TRAP)
+            {
+                uint32_t* most = around == NO_LOOP ? &longest : &s_loops[around].leaving;
+                *most = path > *most ? path : *most;
+                reached = false;
+            }
+        }
+        if (opcode == ERB_OP_LOOP)
+        {
+            /* Every pass at its costliest, whether it loops again or leaves. */
+            const Loop* ended = &s_loops[around];
+            const uint32_t pass = path > ended->leaving ? path : ended->leaving;
+            const uint32_t total = sat_add(ended->entry, sat_mul(pass, ended->bound));
+            const uint32_t outer = loop_around(program_counter, around + 1u);
+            /* What left the loop arrives having run no more than the whole loop. */
+            for (uint32_t join = s_join_count; join-- > 0u;)
+            {
+                if (s_joins[join].loop == around)
+                {
+                    const uint32_t left = s_joins[join].target;
+                    s_joins[join] = s_joins[--s_join_count];
+                    join_arrive(left, total, outer);
+                }
+            }
+            if (!reached)
+            {
+                /* Every pass returned, so the function ends having run the loop. */
+                uint32_t* most = outer == NO_LOOP ? &longest : &s_loops[outer].leaving;
+                *most = total > *most ? total : *most;
+            }
+            path = total;
+        }
+        if (!reached)
+        {
+            path = 0;
+        }
         program_counter += info->words;
     }
-    s_costs[index].worst = cost;
+    s_costs[index].worst = s_joins_full ? cost : (longest > path ? longest : path);
     s_costs[index].depth = ERB_FRAME_CELLS + context.registers + depth;
     return true;
 }

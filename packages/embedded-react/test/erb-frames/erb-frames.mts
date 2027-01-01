@@ -1169,6 +1169,39 @@ const SCENARIOS: Scenario[] = [
     taps: '32,48 84,48 32,132 32,132 84,48 84,48',
     flowA: true,
   },
+  // Five large pages, each in a function of its own: the first page, counted once.
+  {
+    name: 'pages',
+    file: fixture('pages'),
+    screen: PORTRAIT,
+    taps: '78,20',
+    flowA: true,
+  },
+  // The third page, counted three times, with its note.
+  {
+    name: 'pages-third',
+    file: fixture('pages'),
+    screen: PORTRAIT,
+    taps: '26,20 26,20 78,20 78,20 78,20',
+    flowA: true,
+  },
+  // The popup over the second page, and a count both show.
+  {
+    name: 'pages-popup',
+    file: fixture('pages'),
+    screen: PORTRAIT,
+    taps: '26,20 130,20 78,20 78,20',
+    flowA: true,
+  },
+  // Every page shown in turn and the popup opened and closed leaves the first page as it was.
+  {
+    name: 'pages-around',
+    file: fixture('pages'),
+    screen: PORTRAIT,
+    taps: '26,20 26,20 26,20 26,20 26,20 130,20 78,20 130,20',
+    sameAs: 'pages',
+    flowA: true,
+  },
   // A picker between two screens, with a frame's children under it.
   {
     name: 'remount-picks',

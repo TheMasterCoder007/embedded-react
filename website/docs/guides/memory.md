@@ -248,7 +248,7 @@ The count takes every loop at its full length. Do less in one run, or raise ERB_
 ```
 
 The package is still written, and the firmware loads it. The count is a worst case: every loop at its full
-length and both sides of every `if`, so a run may stay well under it. With `--limits` the build reads the
+length and the costlier side of every `if`, so a run may stay under it. With `--limits` the build reads the
 budget from the firmware's file.
 
 ## Warnings
@@ -316,7 +316,8 @@ The backends' flags that size it:
 ## Flow B: the runtime's limits
 
 The Flow B runtime's flags say how large an app the firmware accepts. Most size the verifier's fixed
-scratch, and a package past one is refused with the reason.
+scratch, and a package past one is refused with the reason. Each large page, popup or other branch is a function of
+its own, so `ERB_MAX_FUNCTION_WORDS` follows the largest one and `ERB_MAX_FUNCTIONS` grows by one for each.
 
 | Flag                      | Default                    | What it sizes                                                                  |
 | ------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
