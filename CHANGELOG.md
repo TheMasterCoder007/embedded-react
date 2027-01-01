@@ -78,7 +78,11 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Changed
 
-- The website, the README and the docs lead with Flow B for microcontrollers, and say when to pick Flow A.
+- Flow B: each large page, popup and branch has its own update function, so an app with many pages fits the
+  firmware's function size limit. A branch that isn't shown is skipped with one test.
+- Flow B: the instruction budget's worst case follows the longest path through a function, so only the largest
+  of the pages or branches a test picks between counts. The firmware and the build work it out the same way.
+- The website, the README, and the docs lead with Flow B for microcontrollers, and say when to pick Flow A.
 - Every template has `npm run dev:aot` and `npm run build:aot`.
 - A view moved by `translateX` or `translateY` is skipped when a repaint does not reach it.
 - A banded backend draws only the lines of a text that reach each strip, and an opacity layer once across the

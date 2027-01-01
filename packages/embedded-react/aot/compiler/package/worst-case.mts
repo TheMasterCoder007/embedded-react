@@ -15,9 +15,14 @@
  */
 
 /*
- * The most instructions one run of each entry point can execute, summed as the verifier sums it at load: every
- * instruction once for each pass of the loops around it, a call its callee's worst case, and a BUILD the nodes
- * its template creates. The firmware stops a run that passes its budget, ERB_EVENT_BUDGET.
+ * The most instructions one run of each entry point can execute, worked out as the verifier works it out at load:
+ * the longest path through the function's branches, a loop its costliest pass times its bound, a call its
+ * callee's worst case, and a BUILD the nodes its template creates. So of the branches a test picks between, only
+ * the costliest counts. The firmware stops a run that passes its budget, ERB_EVENT_BUDGET.
+ *
+ * Branches go forward, so one pass over the code keeps the most any path has run on arriving at each branch
+ * target still ahead. A function with more targets ahead at once than MAX_JOINS is summed instead: every
+ * instruction once for each pass of the loops around it.
  */
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -47,6 +52,18 @@ interface Loop {
   start: number;
   end: number;
   bound: number;
+  /** The most a path had run on reaching the loop. */
+  entry: number;
+  /** The most one pass has run where a path leaves the loop or the function from inside it. */
+  leaving: number;
+}
+
+/** The most any path so far has run on arriving at a branch target ahead. */
+interface Join {
+  target: number;
+  cost: number;
+  /** The loop the cost is counted from the start of a pass of, or null for the function's start. */
+  loop: Loop | null;
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -58,6 +75,14 @@ export const DEFAULT_EVENT_BUDGET = 100000;
 
 /** Where the verifier's count stops: it adds and multiplies in 32 bits, saturating. */
 const MAX_INSTRUCTIONS = 0xffffffff;
+
+/** The most branch targets ahead at once: the verifier's ERB_COST_JOINS. */
+const MAX_JOINS = 16;
+
+/** The opcodes that branch forward when a test holds, and run on when it doesn't. */
+const TESTS: ReadonlySet<number> = new Set(
+  ['JT', 'JF', 'JDIRTY'].map(name => OP[name].code),
+);
 
 /** Each opcode's length in words, by its number. */
 const OP_WORDS = new Map(
@@ -92,7 +117,13 @@ function loopsOf(code: readonly number[]): Loop[] {
   for (let at = 0; at < code.length; at += OP_WORDS.get(opcodeOf(code[at]))!) {
     if (opcodeOf(code[at]) !== OP.LOOP.code) continue;
     const start = at + OP.LOOP.words + ((code[at] >> 16) | 0);
-    loops.push({start, end: at, bound: operandBx(code[start - 1]) || 1});
+    loops.push({
+      start,
+      end: at,
+      bound: operandBx(code[start - 1]) || 1,
+      entry: 0,
+      leaving: 0,
+    });
   }
   return loops;
 }
@@ -112,7 +143,39 @@ export function worstCases(program: Program): number[] {
   };
   const costOfFunction = ({code}: ProgramFunction): number => {
     const loops = loopsOf(code);
-    let cost = 0;
+    const inside = (loop: Loop, at: number): boolean =>
+      at >= loop.start && at <= loop.end;
+    // The innermost loop around an instruction: loops nest, so the one that ends first.
+    const loopAt = (at: number): Loop | null =>
+      loops.find(loop => inside(loop, at)) ?? null;
+    const joins: Join[] = [];
+    let tooManyJoins = false;
+    // A path that leaves a loop from inside it counts as one of the loop's passes.
+    const leave = (loop: Loop | null, target: number, cost: number): void => {
+      if (loop && target > loop.end) {
+        loop.leaving = Math.max(loop.leaving, cost);
+      }
+    };
+    const arrive = (target: number, cost: number, loop: Loop | null): void => {
+      leave(loop, target, cost);
+      const join = joins.find(
+        each => each.target === target && each.loop === loop,
+      );
+      if (join) {
+        join.cost = Math.max(join.cost, cost);
+      } else if (joins.length === MAX_JOINS) {
+        tooManyJoins = true;
+      } else {
+        joins.push({target, cost, loop});
+      }
+    };
+    // Every instruction once for each pass of the loops around it.
+    let sum = 0;
+    // The most any path has run on reaching the instruction, from the start of the pass of the loop around it.
+    let path = 0;
+    // Whether any path reaches the instruction: none does after a JMP, RET or TRAP, until a branch arrives.
+    let reached = true;
+    let worst = 0;
     for (
       let at = 0;
       at < code.length;
@@ -131,12 +194,65 @@ export function worstCases(program: Program): number[] {
       } else if (opcode === OP.BUILD.code) {
         step += program.templates[low16(code[at + 1])].nodes.length;
       }
+      step = saturated(step);
       const times = loops
-        .filter(loop => at >= loop.start && at <= loop.end)
+        .filter(loop => inside(loop, at))
         .reduce((passes, loop) => saturated(passes * loop.bound), 1);
-      cost = saturated(cost + saturated(saturated(step) * times));
+      sum = saturated(sum + saturated(step * times));
+
+      for (let index = joins.length - 1; index >= 0; index--) {
+        if (joins[index].target === at) {
+          path = reached
+            ? Math.max(path, joins[index].cost)
+            : joins[index].cost;
+          reached = true;
+          joins.splice(index, 1);
+        }
+      }
+      // A loop that starts here, the outer one first: a pass is counted from its start.
+      for (let index = loops.length - 1; index >= 0; index--) {
+        if (loops[index].start === at) {
+          loops[index].entry = path;
+          loops[index].leaving = 0;
+          path = 0;
+        }
+      }
+      const loop = loopAt(at);
+      // Code no path reaches costs nothing.
+      if (reached) {
+        path = saturated(path + step);
+        if (opcode === OP.JMP.code || TESTS.has(opcode)) {
+          const next = at + OP_WORDS.get(opcode)!;
+          arrive(next + ((code[at] >> 16) | 0), path, loop);
+          reached = opcode !== OP.JMP.code;
+        } else if (opcode === OP.RET.code || opcode === OP.TRAP.code) {
+          if (loop) {
+            loop.leaving = Math.max(loop.leaving, path);
+          } else {
+            worst = Math.max(worst, path);
+          }
+          reached = false;
+        }
+      }
+      if (opcode === OP.LOOP.code && loop?.end === at) {
+        // Every pass at its costliest, whether it loops again or leaves.
+        const total = saturated(
+          loop.entry + saturated(Math.max(path, loop.leaving) * loop.bound),
+        );
+        const outer =
+          loops.find(each => each.end > loop.end && inside(each, at)) ?? null;
+        // What left the loop arrives having run no more than the whole loop.
+        for (const left of joins.filter(each => each.loop === loop)) {
+          joins.splice(joins.indexOf(left), 1);
+          arrive(left.target, total, outer);
+        }
+        path = total;
+      }
+      if (!reached) {
+        path = 0;
+      }
     }
-    return cost;
+    return tooManyJoins ? sum : Math.max(worst, path);
   };
   return program.functions.map((_, index) => costOf(index));
 }
