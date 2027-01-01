@@ -16,8 +16,8 @@
 
 // pack-split — build the vendor/app SPLIT of a Flow A app, for incremental hot reload.
 //
-// The monolithic packer (pack-app.mts) inlines react + react-reconciler + the embedded-react library
-// together with the user's source into one ~1 MB bytecode blob. But the framework half never changes
+// Built as one piece, an app inlines react + react-reconciler + the embedded-react library together
+// with the user's source into one ~1 MB bytecode blob. But the framework half never changes
 // when you edit your app, so re-shipping and re-parsing it on every save is pure waste. pack-split cuts
 // the bundle along the one seam that matters:
 //
@@ -38,6 +38,7 @@ import {pathToFileURL} from 'node:url';
 import {basename, dirname, resolve, relative} from 'node:path';
 import {existsSync, statSync} from 'node:fs';
 import type {BuildOptions, Plugin} from 'esbuild';
+import type {Locate} from '../assets/bundle-positions.mts';
 import type {AssetsReference} from '../assets/emit-container.mts';
 import type {AssetsConfig} from '../assets/font-config.mts';
 
@@ -66,10 +67,6 @@ export interface PackAppOptions extends PackVendorOptions {
   /** Apply the useState→persist transform (dev hot reload preserves state). */
   persist?: boolean;
 }
-
-// QuickJS release the bytecode container targets — MUST match cli.mts's QJS_TAG, pack-app.mts, and the
-// device loader.
-const QJS_TAG = 'v0.15.0';
 
 // The shared deps the app chunk resolve through the vendor registry instead of inlining.
 export const VENDOR_EXTERNALS = [
@@ -137,7 +134,7 @@ export async function bundleVendorSource({
 }
 
 /**
- * Build an asset-discovering esbuild plugin shared with the monolithic packer's behavior: image/font/svg
+ * Build an asset-discovering esbuild plugin: image/font/svg
  * imports become bare string names (the bytes live in the ERPK pack). The app's own source gives its native modules
  * their signatures and, when persist is on, gets the useState→persist transform so state survives a live reload.
  */
@@ -222,7 +219,11 @@ export async function bundleAppSource({
   source: string;
   images: AssetPaths;
   fonts: AssetPaths;
+  /** Names the app's own file and line a position in the source came from. */
+  locate: Locate;
 }> {
+  const {POSITION_MAP, bundleLocator} =
+    await import('../assets/bundle-positions.mts');
   const esbuild = loadEsbuild();
   const images: AssetPaths = new Map();
   const fonts: AssetPaths = new Map();
@@ -232,8 +233,17 @@ export async function bundleAppSource({
     entryPoints: [entry],
     external: VENDOR_EXTERNALS,
     plugins: [makeAssetPlugin({images, fonts, persist, projectRoot})],
+    outfile: resolve(projectRoot, 'app.bundle.js'), // nothing is written; the map's paths are relative to it
+    ...POSITION_MAP,
   });
-  return {source: result.outputFiles[0].text, images, fonts};
+  const output = (suffix: string) =>
+    result.outputFiles.find(file => file.path.endsWith(suffix))!.text;
+  return {
+    source: output('.js'),
+    images,
+    fonts,
+    locate: bundleLocator(output('.map'), projectRoot),
+  };
 }
 
 /** Bake the discovered images/fonts into an ERPK asset pack (or null if there are none). */
@@ -241,22 +251,26 @@ async function bakeAssets({
   images,
   fonts,
   source,
+  locate,
   projectRoot,
 }: {
   images: AssetPaths;
   fonts: AssetPaths;
   source: string;
+  locate: Locate;
   projectRoot: string;
 }): Promise<Buffer | null> {
-  const {bakeImage} = await import('../assets/bake-image.mts');
+  const {bakeImages} = await import('../assets/bake-image.mts');
   const {bakeFont} = await import('../assets/bake-font.mts');
-  const {resolveFontJobs} = await import('../assets/font-config.mts');
+  const {resolveBuiltinSizes, resolveFontJobs} =
+    await import('../assets/font-config.mts');
   const {analyzeFontSizes, warnFontSizes} =
     await import('../assets/font-sizes.mts');
-  const {warnMissingGlyphs} = await import('../assets/glyph-coverage.mts');
+  const {textCodepoints, warnMissingGlyphs} =
+    await import('../assets/glyph-coverage.mts');
   const {emitAssetPack} = await import('../assets/emit-pack.mts');
 
-  const usedSizes = analyzeFontSizes(source);
+  const usedSizes = analyzeFontSizes(source, locate);
 
   let config: AssetsConfig = {};
   const configPath = resolve(projectRoot, 'assets.config.js');
@@ -268,18 +282,24 @@ async function bakeAssets({
         )
       ).default || {};
   const fontConfig = config.fonts || {};
+  const builtinSizes = resolveBuiltinSizes(config);
   const imageConfig = config.images || {};
 
-  const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
+  const fontJobs = resolveFontJobs(
+    fonts,
+    fontConfig,
+    usedSizes.sizes,
+    textCodepoints(source),
+  );
   const imageJobs = [...images.entries()].map(([name, path]) => ({
     path,
     name,
     format: imageConfig[name]?.format,
   }));
-  const bakedImages = imageJobs.map(bakeImage);
+  const bakedImages = bakeImages(imageJobs);
   const bakedFonts = fontJobs.map(bakeFont);
   warnMissingGlyphs({source, fonts: bakedFonts});
-  warnFontSizes({used: usedSizes, fonts: bakedFonts});
+  warnFontSizes({used: usedSizes, fonts: bakedFonts, builtinSizes});
   return bakedImages.length || bakedFonts.length
     ? emitAssetPack({images: bakedImages, fonts: bakedFonts})
     : null;
@@ -319,14 +339,20 @@ export async function packApp({
   assetsLen: number;
 }> {
   const {compileToBytecode} = await import('../qjsc-wasm.mts');
-  const {source, images, fonts} = await bundleAppSource({
+  const {source, images, fonts, locate} = await bundleAppSource({
     entry,
     projectRoot,
     nodePaths,
     persist,
   });
   const bytecode = await compileToBytecode(source, simDir, {strip});
-  const assetPack = await bakeAssets({images, fonts, source, projectRoot});
+  const assetPack = await bakeAssets({
+    images,
+    fonts,
+    source,
+    locate,
+    projectRoot,
+  });
   return {
     bytecode,
     assetPack,
@@ -376,8 +402,7 @@ async function emit(options: {
   assetPack?: Uint8Array | null;
   assetsReference?: AssetsReference | null;
 }): Promise<Buffer> {
-  const {emitContainer} = await import('../assets/emit-container.mts');
-  return emitContainer({...options, qjsTag: QJS_TAG});
+  const {emitContainer, QUICKJS_TAG} =
+    await import('../assets/emit-container.mts');
+  return emitContainer({...options, qjsTag: QUICKJS_TAG});
 }
-
-export {QJS_TAG};

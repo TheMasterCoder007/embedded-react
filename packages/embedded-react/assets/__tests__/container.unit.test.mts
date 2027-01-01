@@ -25,6 +25,10 @@ import {
   SECTION_BYTECODE,
   SECTION_ASSET_PACK,
   SECTION_VENDOR_BYTECODE,
+  SECTION_SIGNATURE,
+  attachSignature,
+  emitPackageContainer,
+  signaturePayload,
 } from '../emit-container.mts';
 
 const MAGIC_BYTES = 4;
@@ -61,7 +65,7 @@ function parseContainer(bytes) {
   return {magic, formatVersion, storedCrc, qjsTag, sections, end: offset};
 }
 
-/** The sections a loader acts on — type-0 padding is skipped exactly like any unknown type. */
+/** The sections a loader acts on: all but the type-0 padding. */
 const realSections = parsed =>
   parsed.sections.filter(section => section.type !== SECTION_PAD);
 
@@ -168,5 +172,74 @@ describe('emitContainer', () => {
   it('rejects missing bytecode or tag', () => {
     expect(() => emitContainer({qjsTag: 'v0.15.0'})).toThrow();
     expect(() => emitContainer({bytecode})).toThrow();
+  });
+});
+
+describe('signing', () => {
+  const SECTION_HEADER_BYTES = 8;
+  const signature = Buffer.from('a signature, by any scheme', 'ascii');
+  const containers = {
+    'a Flow A container': emitContainer({
+      bytecode: Buffer.from([1, 2, 3, 4, 5]),
+      qjsTag: 'v0.15.0',
+    }),
+    'a Flow B package': emitPackageContainer({
+      program: Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]),
+      debug: Buffer.from([9, 9, 9]),
+    }).bytes,
+  };
+
+  /** What the firmware's hook is given: the bytes from the tag to the signature section's header. */
+  const signedBytes = container => {
+    const last = parseContainer(container).sections.at(-1);
+    return container.subarray(12, last.dataOffset - SECTION_HEADER_BYTES);
+  };
+
+  for (const [name, container] of Object.entries(containers)) {
+    it(`signs ${name} over the bytes the firmware checks`, () => {
+      const signed = attachSignature(container, signature);
+      const parsed = parseContainer(signed);
+      expect(parsed.end).toBe(signed.length);
+      expect(parsed.storedCrc).toBe(crc32(signed.subarray(12)));
+      const last = parsed.sections.at(-1);
+      expect(last.type).toBe(SECTION_SIGNATURE);
+      expect(Buffer.compare(last.data, signature)).toBe(0);
+      expect(last.dataOffset % 4).toBe(0);
+      expect(
+        Buffer.compare(signedBytes(signed), signaturePayload(container)),
+      ).toBe(0);
+      // The sections before it are the container's own, where they were.
+      expect(
+        realSections(parsed)
+          .slice(0, -1)
+          .map(section => [section.type, section.dataOffset]),
+      ).toEqual(
+        realSections(parseContainer(container)).map(section => [
+          section.type,
+          section.dataOffset,
+        ]),
+      );
+    });
+
+    it(`signs ${name} again in place of the signature it has`, () => {
+      const signed = attachSignature(container, signature);
+      const other = Buffer.from('another', 'ascii');
+      expect(
+        Buffer.compare(signaturePayload(signed), signaturePayload(container)),
+      ).toBe(0);
+      expect(
+        Buffer.compare(
+          attachSignature(signed, other),
+          attachSignature(container, other),
+        ),
+      ).toBe(0);
+    });
+  }
+
+  it('refuses what is not a container, and an empty signature', () => {
+    const container = containers['a Flow B package'];
+    expect(() => signaturePayload(Buffer.from('nope'))).toThrow();
+    expect(() => signaturePayload(container.subarray(0, 40))).toThrow();
+    expect(() => attachSignature(container, Buffer.alloc(0))).toThrow();
   });
 });

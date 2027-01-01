@@ -24,9 +24,9 @@
  - Includes
  ---------------------------------------------------------------------------------------------------------------------*/
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +44,17 @@
 static void null_fill(uint32_t argb, int x, int y, int width, int height, void* ctx)
 {
     (void)argb;
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+    (void)ctx;
+}
+
+static void null_copy(const void* source, int stride, int x, int y, int width, int height, void* ctx)
+{
+    (void)source;
+    (void)stride;
     (void)x;
     (void)y;
     (void)width;
@@ -110,10 +121,11 @@ static int check_order(const int16_t* z_indexes, int count)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = null_fill;
-    embedded_renderer_set_backend(&backend);
+    backend.copy_rect = null_copy;
+    er_set_backend(&backend);
 
     int failures = 0;
 

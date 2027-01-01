@@ -128,9 +128,9 @@ void er_fault_record_registers(ERFaultRecord* record,
 
 void er_fault_record_stack(ERFaultRecord* record, const uint32_t* words, unsigned count, bool callers)
 {
-    if (count > ER_FAULT_STACK_WORDS)
+    if (count > ERUI_FAULT_STACK_WORDS)
     {
-        count = ER_FAULT_STACK_WORDS;
+        count = ERUI_FAULT_STACK_WORDS;
     }
     /* One word at a time, with the record whole after each: reading the next may be what faults. */
     record->stack_count = 0u;

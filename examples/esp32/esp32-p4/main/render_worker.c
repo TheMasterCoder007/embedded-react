@@ -16,7 +16,7 @@
 
 #include "render_worker.h"
 
-#include "native_renderer.h"
+#include "er_host.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -98,7 +98,7 @@ static int worker_id()
 
 bool render_worker_init()
 {
-    static const EmbeddedRenderWorkers workers = {
+    static const ERWorkers workers = {
         .count = RENDER_WORKER_COUNT,
         .dispatch = worker_dispatch,
         .sync = worker_sync,
@@ -125,6 +125,6 @@ bool render_worker_init()
         return false;
     }
 
-    embedded_renderer_set_workers(&workers);
+    er_set_workers(&workers);
     return true;
 }

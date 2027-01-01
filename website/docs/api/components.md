@@ -14,7 +14,7 @@ Every host component accepts these, on top of its own.
 | ------------------------------------------------------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `style`                                                      | style object or array | See [Styles](./styles.md). Arrays and falsy entries are flattened, as in React Native                                                                                                        |
 | `visible`                                                    | `boolean`             | `false` prunes the subtree from layout, rendering and hit-testing without unmounting it; the nodes and their React state stay. A `display` in `style` wins over it                           |
-| `ref`                                                        | `Ref<NodeHandle>`     | Receives the engine node handle, for [`updateVector`, `updateText` and `scrollTo`](#imperative-updates)                                                                                      |
+| `ref`                                                        | `Ref<NodeHandle>`     | Receives the engine node handle, for [`updateVector`, `updateText`, `scrollTo` and `focus`](#imperative-updates)                                                                             |
 | `onLayout`                                                   | `(e) => void`         | `e.nativeEvent.layout` (also `e.layout`) is `{x, y, width, height}` relative to the parent, before any scroll offset or transform, after the commit that laid it out                         |
 | `onTouchStart`, `onTouchMove`, `onTouchEnd`, `onTouchCancel` | `(e) => void`         | Raw touches. They bubble from the node that was hit up through its ancestors, whatever the responder system decides. `onTouchCancel` fires when a sequence is abandoned rather than finished |
 
@@ -51,14 +51,22 @@ The building block: a box with flexbox layout, background, borders, shadow, and 
 </Text>
 ```
 
-| Prop            | Type                                     | Notes                                                                                          |
-| --------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `numberOfLines` | `number`                                 | Truncate past this many lines; `0` (default) does not truncate                                 |
-| `ellipsizeMode` | `'head' \| 'middle' \| 'tail' \| 'clip'` | How truncated text is cut. `tail` and `clip` are implemented; `head` and `middle` are deferred |
+| Prop            | Type               | Notes                                                                                       |
+| --------------- | ------------------ | ------------------------------------------------------------------------------------------- |
+| `numberOfLines` | `number`           | Truncate past this many lines; `0` (default) does not truncate                              |
+| `ellipsizeMode` | `'tail' \| 'clip'` | How truncated text is cut: `tail` (default) ends the last line with `…`, `clip` cuts it off |
 
 Children may be a string, an interpolation (`Hi {name}`), or nested `<Text>` runs with their own
 style, which become inline spans on one engine node (up to 4 spans). Text draws with the built-in
 font unless a baked `fontFamily` is set; see [Assets](../concepts/assets.md) for sizes and glyphs.
+
+Lines break at spaces and between Chinese, Japanese and Korean characters. A line does not start with closing
+punctuation such as `。` `、` `）`, or end with an opening bracket. A run with neither kind of break point breaks at
+the character that overflows.
+
+Text is drawn left to right, one glyph per character. Right-to-left scripts, scripts that need shaping
+(Arabic, the Indic scripts), kerning, ligatures and `textAlign: 'justify'` are not supported; the
+[roadmap](/roadmap) lists them as non-goals.
 
 **Flow B:** one level of nested spans; a span cannot carry a state-driven style; a `<Text>` compiles
 to a single formatted string, so a ternary in text cannot mix a string branch with a numeric one.
@@ -93,11 +101,11 @@ picture inward without moving the corners.
 </Pressable>
 ```
 
-| Prop                                                | Type          | Notes                                                                                                                                   |
-| --------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `onPress`, `onPressIn`, `onPressOut`, `onLongPress` | `(e) => void` | The press family. A press looks for the nearest ancestor carrying one of these, so wrapping a subtree in a single `Pressable` is enough |
-| `delayLongPress`                                    | `number`      | Milliseconds before `onLongPress` fires                                                                                                 |
-| `disabled`                                          | `boolean`     |                                                                                                                                         |
+| Prop                                                | Type          | Notes                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onPress`, `onPressIn`, `onPressOut`, `onLongPress` | `(e) => void` | The press family. A press looks for the nearest ancestor carrying one of these, so wrapping a subtree in a single `Pressable` is enough. `e.nativeEvent` has `locationX` and `locationY`, the point on the pressed element, and `pageX` and `pageY`, the point on the screen |
+| `delayLongPress`                                    | `number`      | Milliseconds before `onLongPress` fires                                                                                                                                                                                                                                      |
+| `disabled`                                          | `boolean`     |                                                                                                                                                                                                                                                                              |
 
 ## TouchableOpacity
 
@@ -136,6 +144,8 @@ screen.
 `onScroll` fires on every step of a drag, fling or settle, and when `scrollTo` moves the content, so keep its
 handler small. `onMomentumScrollEnd` fires once after a released drag stops moving and after an animated
 `scrollTo` arrives. A scroll with neither handler runs no app code.
+
+A touch on coasting content stops it, and doesn't press what is under the finger.
 
 **Flow B:** a scroll handler reads `e.scrollX` and `e.scrollY` only, and a `useCallback` works as one.
 `horizontal` must be a literal or a constant. `pagingEnabled` and `snapToInterval` can come from state.
@@ -256,7 +266,7 @@ React Native's pre-styled button: a `Pressable` around one centred `Text`, two n
 | `color`    | colour        | Fill colour, replacing the default blue |
 | `disabled` | `boolean`     | Greys it out and detaches `onPress`     |
 
-Accessibility, TV-focus, and `testID` props are accepted and ignored. Flow B needs `disabled` to be a
+It takes the [focus props](#focus). Accessibility, `nextFocus*` and `testID` props are accepted and ignored. Flow B needs `disabled` to be a
 constant.
 
 `Button`, `ImageBackground` and `SectionList` are JavaScript over the primitives, as in React Native,
@@ -287,18 +297,30 @@ it takes no children.
 />
 ```
 
-| Prop                                           | Type             | Notes                                                                                    |
-| ---------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
-| `value`, `placeholder`, `placeholderTextColor` |                  |                                                                                          |
-| `editable`                                     | `boolean`        |                                                                                          |
-| `secureTextEntry`                              | `boolean`        | Draws a dot per character                                                                |
-| `keyboardType`                                 | `string`         | The keyboard layout the input brings up: `default`, `numeric`, or a named one. See below |
-| `maxLength`                                    | `number`         | The most characters the keyboard may type into it                                        |
-| `returnKeyType`                                | `string`         | What the keyboard's done key reads: `default`, `done`, `go`, `next`, `search` or `send`  |
-| `multiline`                                    | `boolean`        | Wraps the text and takes line breaks. See below                                          |
-| `submitBehavior`                               | `string`         | What the done key does: `submit`, `blurAndSubmit` or `newline`                           |
-| `onChangeText`                                 | `(text) => void` |                                                                                          |
-| `onSubmitEditing`, `onFocus`, `onBlur`         | `(e) => void`    |                                                                                          |
+| Prop                                   | Type             | Notes                                                                                    |
+| -------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
+| `value`                                | `string`         | The input's text. With it the input is controlled. See below                             |
+| `defaultValue`                         | `string`         | The text an input with no `value` starts with                                            |
+| `placeholder`, `placeholderTextColor`  |                  |                                                                                          |
+| `editable`                             | `boolean`        |                                                                                          |
+| `secureTextEntry`                      | `boolean`        | Draws a dot per character                                                                |
+| `keyboardType`                         | `string`         | The keyboard layout the input brings up: `default`, `numeric`, or a named one. See below |
+| `maxLength`                            | `number`         | The most characters the keyboard may type into it                                        |
+| `returnKeyType`                        | `string`         | What the keyboard's done key reads: `default`, `done`, `go`, `next`, `search` or `send`  |
+| `multiline`                            | `boolean`        | Wraps the text and takes line breaks. See below                                          |
+| `submitBehavior`                       | `string`         | What the done key does: `submit`, `blurAndSubmit` or `newline`                           |
+| `onChangeText`                         | `(text) => void` |                                                                                          |
+| `onSubmitEditing`, `onFocus`, `onBlur` | `(e) => void`    |                                                                                          |
+
+An input with a `value` is controlled, as in React Native: it shows that text, and `value=""` clears it. Typing
+calls `onChangeText` with the text as edited, and the edit stays only if the handler sets `value` to it, or to
+something else, before it returns. An edit the handler leaves alone is undone, so a handler can refuse a
+character or cap what is typed, and a `value` with no `onChangeText` cannot be typed into. An input with no
+`value` keeps what is typed itself; `defaultValue` gives it a text to start with, and is not read again.
+
+```jsx
+<TextInput value={code} onChangeText={next => setCode(next.toUpperCase())} />
+```
 
 The input has a cursor, which starts at the end of the text when the input takes the focus. Typing and backspace
 act at the cursor, and a tap in the text moves it to the nearest character.
@@ -399,6 +421,11 @@ the engine lays a modal out as an ordinary flex child, so without one the sheet 
 than centred on screen. The AOT honours the same style. **Flow B:** `visible` is required, and
 `animationType` can only be `'none'`.
 
+A modal that sets no `backdropColor` dims the screen with 60% black. `backdropColor="transparent"`, or any
+colour whose alpha is 0, draws no backdrop: the screen stays as it is around the modal. There is no
+`transparent` prop. React Native's switches between an opaque white fill and none, and
+`backdropColor` says the same thing with one prop; Flow A ignores `transparent` and Flow B refuses it.
+
 ## Alert
 
 ```jsx
@@ -463,6 +490,57 @@ always `false`; `dismiss()` still takes the focus away.
 **Flow B:** `Keyboard.dismiss()` only. To follow the keyboard, set state in the input's `onFocus` and
 `onBlur`. See [Handlers](../guides/aot-subset.md#handlers).
 
+## Focus
+
+```jsx
+import {Pressable, Switch, Dial, focus} from 'embedded-react';
+
+<Pressable ref={save} autoFocus onPress={store} onFocus={() => setHint('Save')}>
+  <Text>Save</Text>
+</Pressable>
+<Switch value={muted} onValueChange={value => setMuted(value)} />
+<Dial value={level} adjustable onChange={value => setLevel(value)} />
+// later, from a handler: focus(save.current);
+```
+
+A device with keys or a rotary encoder instead of a touchscreen moves a focus through the app. The
+firmware turns its keys into [`er_focus_move()` and `er_focus_activate()`](./c-engine.md#events-and-input);
+the app needs no code for the common case.
+
+**What takes the focus.** A node with a press handler (`Pressable`, `TouchableOpacity`, `Button`, or a
+`View` with `onPress`), a `Switch`, an editable `TextInput` and an `adjustable` `Dial`. A `ScrollView`
+takes it only with `focusable`. A disabled `Pressable`, a hidden node and anything behind an open
+`Modal` are passed over.
+
+**Order.** Next and previous follow the order the nodes are written in, and wrap at the ends. Up, down,
+left and right pick the nearest focusable node that way on screen, and stay put when there is none.
+
+**Activate.** Presses the focused node, as a tap would (`onPressIn`, `onPressOut`, `onPress`), and flips a
+`Switch`. On a `Dial` or a focusable `ScrollView` it starts editing: the moves then turn the dial by its
+`step`, or scroll, and a second activate leaves. A `range` dial edits its start, then its end.
+
+**The ring.** The focused node is outlined, twice as wide while it is edited. The ring shows once a key
+moves the focus and hides again at a touch, which also takes the focus from anything but a `TextInput`.
+The firmware sets its colour and width with `er_focus_set_ring()`. A focused node scrolls into view.
+
+These props are on `View`, `Pressable`, `TouchableOpacity`, `Button`, `ScrollView`, `Switch`, `TextInput`
+and `Dial`:
+
+| Prop        | Type         | Notes                                                                                         |
+| ----------- | ------------ | --------------------------------------------------------------------------------------------- |
+| `focusable` | `boolean`    | `true` lets any of them take the focus, `false` passes it over. Left out, the rules above say |
+| `focusRing` | `boolean`    | `false` draws no ring on this node, for one that shows its focus with its own style           |
+| `autoFocus` | `boolean`    | Takes the focus when the node is first shown. The last one built wins                         |
+| `onFocus`   | `() => void` | The node took the focus                                                                       |
+| `onBlur`    | `() => void` | The focus left it                                                                             |
+
+To style a focused node yourself, set state in `onFocus` and `onBlur` and turn the ring off with
+`focusRing={false}`.
+
+[`focus(handle)` and `blur()`](#imperative-updates) move and drop the focus from code.
+
+**Flow B:** `autoFocus` is a constant. `focusable` and `focusRing` can follow state.
+
 ## Dial
 
 The engine's native arc widget: dials, gauges, and progress rings as one node, drawn analytically,
@@ -495,7 +573,7 @@ Angles are degrees clockwise from 3 o'clock; the default is a 270° sweep starti
 | `step`                                                                     | `number`                                                 | Drag quantisation, default 1                                                                                                                                |
 | `thickness`                                                                | `number`                                                 | Track and indicator thickness in px; default a tenth of the smaller side                                                                                    |
 | `bandThickness`, `bandColor`                                               |                                                          | An optional wider backing band behind the track                                                                                                             |
-| `trackColor`, `indicatorColor`                                             | colour                                                   |                                                                                                                                                             |
+| `trackColor`, `indicatorColor`                                             | colour                                                   | `trackColor="transparent"` draws no track                                                                                                                   |
 | `indicatorGradient`                                                        | `{type: 'conic' \| 'radial', stops: [{color, offset?}]}` | Replaces `indicatorColor`. Conic sweeps the stops along the angle, radial across the thickness                                                              |
 | `cap`                                                                      | `'butt' \| 'round'`                                      |                                                                                                                                                             |
 | `segments`, `gapAngle`                                                     | `number`                                                 | Split the arc into N segments separated by `gapAngle` degrees (default 2)                                                                                   |
@@ -565,7 +643,7 @@ its own, so shapes that overlap in a faded `<G>` show through one another. Color
 | `<LinearGradient>`, `<RadialGradient>`, `<Stop>` | Gradients a `fill` or `stroke` names. See [Gradients](#gradients)                                                                                                                                      |
 | `<Defs>`                                         | Holds gradients, clips and masks; nothing in it is drawn                                                                                                                                               |
 
-Limits: 16 shapes per `<Svg>` and 8 vector nodes at once, by default (`ERUI_VECTOR_PAINTS_MAX`,
+Limits: 16 shapes per `<Svg>` and 8 vector nodes at once, by default (`ERUI_MAX_VECTOR_PAINTS`,
 `ERUI_MAX_VECTOR_NODES`). Combine many tick marks into one `<Path>` with several subpaths.
 
 **Flow B:** a state-driven `<Svg>` uses absolute pixels (no `viewBox`, no `<G>`) and literal shape
@@ -806,8 +884,8 @@ is applied; ligatures are not. A file with `<textPath>`, per-glyph positions, `r
 `textLength` falls back to a raster. The raster is drawn with the same font files, never the build machine's fonts.
 
 Outlines are large: a glyph takes roughly 40 to 250 of the 1024 tape values an `<Svg>` holds by default
-(`ERUI_VECTOR_TAPE_MAX`), so a dial's cardinal letters fit and a sentence does not. In Flow B a drawing over the
-limit fails the build; set `ER_AOT_VECTOR_TAPE_MAX` to match a board that changes it.
+(`ERUI_MAX_VECTOR_TAPE`), so a dial's cardinal letters fit and a sentence does not. In Flow B a drawing over the
+limit fails the build; set `ER_AOT_MAX_VECTOR_TAPE` to match a board that changes it.
 
 ### In an `.svg` file
 
@@ -870,9 +948,8 @@ Two related notes:
 
 - **`Platform.OS` is `'embedded'`.** There is no `'ios'` or `'android'` branch to take; write
   `Platform.select({embedded: …, default: …})`.
-- **Absent-but-planned is a different list.** Gaps that will close (backends, AOT subset limits,
-  open API decisions) are in the [roadmap](/roadmap); the permanent scope calls live in its
-  non-goals section.
+- **Absent-but-planned is a different list.** Gaps that will close (backends, AOT subset limits)
+  are in the [roadmap](/roadmap); the permanent scope calls live in its non-goals section.
 
 ## PanResponder
 
@@ -937,6 +1014,10 @@ updateVector(
   it arrives.
   **Flow B:** pass the ref's `.current` and an object literal, with `animated` a literal `true` or `false`, and
   keep the position in a `const` before reading it.
+- **`focus(handle)`** gives a node the [focus](#focus), calling the `onBlur` of the node that had it and the
+  node's own `onFocus`. A `TextInput` brings up the keyboard. **`blur()`** takes the focus from whichever node
+  has it.
+  **Flow B:** pass the ref's `.current`. The ref can't be on a node in a conditional or a list row.
 - **`setKeyboardConfig(config?)`** replaces the on-screen keyboard's layout and colours
   (`panelColor`, `keyColor`, `keyActiveColor`, `keyPressedColor`, `labelColor`, `fontSize`, `rowHeight`, `keyGap`,
   `keyRadius`, `gridColumns`, and `layers` as rows of keys with `char`, `label`, `layer`, `backspace`,

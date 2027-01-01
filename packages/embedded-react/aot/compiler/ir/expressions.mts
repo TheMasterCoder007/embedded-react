@@ -80,6 +80,8 @@ export type EventField =
   | 'vy'
   | 'scrollX'
   | 'scrollY'
+  | 'locationX'
+  | 'locationY'
   | 'value'
   | 'value_start'
   | 'changed_text';
@@ -181,6 +183,29 @@ export interface IrLayout extends IrTyped {
 export interface IrClock extends IrTyped {
   kind: 'clock';
   clock: 'Date' | 'performance';
+}
+
+/** `Math.random()`: a float from 0 up to 1, new each time it is read. */
+export interface IrRandom extends IrTyped {
+  kind: 'random';
+}
+
+/** The Date getters that read one part of a date. */
+export type DatePartName =
+  | 'getHours'
+  | 'getMinutes'
+  | 'getSeconds'
+  | 'getDay'
+  | 'getDate'
+  | 'getMonth'
+  | 'getFullYear';
+
+/** A getter of a Date: one part of the local date at a time. */
+export interface IrDatePart extends IrTyped {
+  kind: 'datePart';
+  part: DatePartName;
+  /** The time in 64-bit whole milliseconds, or an int to widen. */
+  time: IrExpr;
 }
 
 /** `Math.PI`. */
@@ -299,6 +324,33 @@ export interface IrStringIncludes extends IrTyped {
   needle: IrExpr;
 }
 
+/** A string's `length`, as JS counts it. */
+export interface IrStringLength extends IrTyped {
+  kind: 'stringLength';
+  text: IrExpr;
+}
+
+/** `text.startsWith(search)` or `text.endsWith(search)`, yielding a boolean, or `text.indexOf(search)`. */
+export interface IrStringSearch extends IrTyped {
+  kind: 'stringSearch';
+  method: 'startsWith' | 'endsWith' | 'indexOf';
+  text: IrExpr;
+  search: IrExpr;
+}
+
+/** The number a string spells, as `Number`, `parseInt(text, 10)` or `parseFloat` reads it: a float, or NaN. */
+export interface IrStringNumber extends IrTyped {
+  kind: 'stringNumber';
+  reader: 'Number' | 'parseInt' | 'parseFloat';
+  text: IrExpr;
+}
+
+/** `Number.isNaN(operand)`, yielding a boolean. */
+export interface IrIsNaN extends IrTyped {
+  kind: 'isNaN';
+  operand: IrExpr;
+}
+
 /** `&&` / `||` over truth values, yielding their truth. */
 export interface IrLogical extends IrTyped {
   kind: 'logical';
@@ -407,6 +459,12 @@ export type IrExpr =
   | IrStringEquals
   | IrStringOrder
   | IrStringIncludes
+  | IrRandom
+  | IrDatePart
+  | IrStringLength
+  | IrStringSearch
+  | IrStringNumber
+  | IrIsNaN
   | IrLogical
   | IrPick
   | IrConditional

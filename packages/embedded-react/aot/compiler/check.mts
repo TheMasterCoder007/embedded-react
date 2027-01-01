@@ -178,7 +178,7 @@ export function checkProblem(subject: IrCheckSubject): AotError | null {
         ? aotError(
             `AOT: an <Svg> draws ${subject.count} tape values but the engine holds at most ${subject.max}`,
             'simplify the drawing, or split it over several <Svg>s; outlined text is the costly part. If ' +
-              'your engine build raised ERUI_VECTOR_TAPE_MAX, set ER_AOT_VECTOR_TAPE_MAX to match when ' +
+              'your engine build raised ERUI_MAX_VECTOR_TAPE, set ER_AOT_MAX_VECTOR_TAPE to match when ' +
               'running the AOT.',
           )
         : null;

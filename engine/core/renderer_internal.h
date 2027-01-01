@@ -17,8 +17,8 @@
 #ifndef EMBEDDED_REACT_RENDERER_INTERNAL_H
 #define EMBEDDED_REACT_RENDERER_INTERNAL_H
 
+#include "er_host.h"
 #include "er_scene.h" /* ER_DEG2RAD / ER_RAD2DEG — the ABI's angle units */
-#include "native_renderer.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -152,7 +152,7 @@ static inline float er_fast_atan2(float y, float x)
  *
  * Single-worker builds (the default) always return 0 — a compile-time constant, so per-worker
  * context lookups cost nothing. Multi-worker builds resolve it through the host-installed
- * worker_id hook (see EmbeddedRenderWorkers); with no workers installed it is still 0.
+ * worker_id hook (see ERWorkers); with no workers installed it is still 0.
  */
 #if ERUI_RENDER_WORKERS > 1
 int er_render_worker_id(void);
@@ -202,9 +202,9 @@ uint32_t er_parallel_frames(void);
 /**
  * @brief Returns the currently active render backend.
  *
- * @return Pointer to the active EmbeddedRenderBackend, or NULL if none has been set.
+ * @return Pointer to the active ERBackend, or NULL if none has been set.
  */
-const EmbeddedRenderBackend* er_backend(void);
+const ERBackend* er_backend(void);
 
 /**
  * @brief Pushes a new clip rectangle, intersected with any currently active clip.
@@ -220,6 +220,47 @@ const EmbeddedRenderBackend* er_backend(void);
  * @param[in] height  Height of the clip rectangle in pixels.
  */
 void er_push_clip_rect(int x, int y, int width, int height);
+
+/**
+ * @brief Pushes a clip rectangle with rounded corners, intersected with any currently active clip.
+ *
+ * As er_push_clip_rect(), and blits are also cut at each corner arc, with the anti-aliased edge a rounded
+ * fill of the same box and radii has.  Balance with er_pop_clip_rect().  A capture begun with
+ * er_push_clip_reset() leaves the corners out along with the rect, until it is popped.
+ *
+ * @param[in] x                    Left edge of the clip rectangle.
+ * @param[in] y                    Top edge of the clip rectangle.
+ * @param[in] width                Width of the clip rectangle in pixels.
+ * @param[in] height               Height of the clip rectangle in pixels.
+ * @param[in] radius_top_left      Top-left corner radius; clamped as er_rrect_clamp_radii() does.
+ * @param[in] radius_top_right     Top-right corner radius.
+ * @param[in] radius_bottom_right  Bottom-right corner radius.
+ * @param[in] radius_bottom_left   Bottom-left corner radius.
+ */
+void er_push_clip_rounded(int x,
+                          int y,
+                          int width,
+                          int height,
+                          int radius_top_left,
+                          int radius_top_right,
+                          int radius_bottom_right,
+                          int radius_bottom_left);
+
+/**
+ * @brief Narrows a rect to its rows that no rounded corner of the clips in effect cuts.
+ *
+ * On the rows left the clip is a plain rect, so a pixel is either drawn or not.  On the rows taken away a
+ * corner blends its edge pixels, and what is painted under them shows through: nothing there hides
+ * another paint whole.
+ *
+ * @param[in]     x       Rect left edge; the rect lies inside the clip.
+ * @param[in,out] y       Rect top edge.
+ * @param[in]     width   Rect width.
+ * @param[in,out] height  Rect height; 0 when no row is left.
+ *
+ * @return false when no corner reaches the rect, which is left as it was.
+ */
+bool er_clip_square_rows(int x, int* y, int width, int* height);
 
 /**
  * @brief Pops the most recently pushed clip rectangle.
@@ -260,7 +301,7 @@ void er_set_band(int origin_y, int height);
  *
  * @return true when damage rects are drawn through strips of their own.
  */
-static inline bool er_backend_bands_by_pixels(const EmbeddedRenderBackend* backend)
+static inline bool er_backend_bands_by_pixels(const ERBackend* backend)
 {
     return backend && backend->band_pixels > 0 && backend->band_begin && backend->band_flush;
 }
@@ -410,7 +451,7 @@ void er_blit_perf_reset(void);
  * @brief Sums every worker's backend-blit accounting since the last er_blit_perf_reset().
  *
  * Reports the time spent inside backend blit callbacks (CPU time, summed across workers) and the
- * pixels handed to them (each call's final post-clip width * height). Both read 0 when ER_PERF_STATS is
+ * pixels handed to them (each call's final post-clip width * height). Both read 0 when ERUI_PERF_STATS is
  * compiled out, and the time alone reads 0 when no er_perf clock is installed.
  *
  * Call only from the commit thread after the render passes have joined.
@@ -458,14 +499,22 @@ void er_scratch_begin(uint32_t* buffer, int width, int height, int origin_x, int
 void er_scratch_end(void);
 
 /**
+ * @brief Whether blits are being captured into a scratch buffer (between er_scratch_begin and er_scratch_end).
+ *
+ * A capture composites with its own rounding, so a primitive that swaps one kind of blit for another to
+ * save backend calls keeps its plain path while this holds.
+ */
+bool er_scratch_active(void);
+
+/**
  * @brief Advances the renderer's internal time counter by delta_ms milliseconds.
  *
- * Called from embedded_renderer_tick() on each frame. The accumulated value is
+ * Called from er_tick() on each frame. The accumulated value is
  * returned by er_now_ms().
  *
  * @param[in] delta_ms  Milliseconds elapsed since the last tick.
  */
-void er_tick(uint32_t delta_ms);
+void er_clock_tick(uint32_t delta_ms);
 
 /**
  * @brief Advances active native animations by delta_ms milliseconds.
@@ -473,6 +522,12 @@ void er_tick(uint32_t delta_ms);
  * @param[in] delta_ms  Milliseconds elapsed since the last tick.
  */
 void er_animation_tick(uint32_t delta_ms);
+
+/**
+ * @brief Time until a native animation next moves: 0 while one runs, the shortest delay left while all of them
+ *        wait, ER_NEXT_FRAME_NEVER with none.
+ */
+uint32_t er_animation_next_frame_ms(void);
 
 /**
  * @brief Clears all native animations, animation groups, and Animated.Values back to empty.
@@ -573,6 +628,18 @@ void er_input_forget_node(uint16_t tag);
 void er_input_tick(uint32_t delta_ms);
 
 /**
+ * @brief Time until the input needs a tick: 0 with a move parked or a ScrollView coasting or easing, the time
+ *        left before a held press becomes a long press, ER_NEXT_FRAME_NEVER otherwise.
+ */
+uint32_t er_input_next_frame_ms(void);
+
+/**
+ * @brief Time until the scene needs a commit: 0 with a change waiting to be painted or the keyboard sliding, the
+ *        time left before the text cursor blinks or a held key repeats, ER_NEXT_FRAME_NEVER otherwise.
+ */
+uint32_t er_scene_next_frame_ms(void);
+
+/**
  * @brief Dispatches a touch event into the scene event subsystem.
  *
  * @param[in] finger_id  Finger index (0 for single-touch devices).
@@ -585,7 +652,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y);
 /**
  * @brief Accepts a touch event from the host, coalescing moves to one dispatch per frame.
  *
- * The entry point behind embedded_renderer_touch(). Down, up and cancel go straight through to
+ * The entry point behind er_touch(). Down, up and cancel go straight through to
  * er_dispatch_touch(); a move is parked (replacing any earlier parked move for that finger) and
  * dispatched by the next er_input_flush_moves().
  *
@@ -639,7 +706,7 @@ void er_input_set_move_coalescing(bool enabled);
 /**
  * @brief Delivers a keyboard event to the currently focused TextInput node.
  *
- * Called by embedded_renderer_key(). Inserts utf8_char into the focused node's text
+ * Called by er_key(). Inserts utf8_char into the focused node's text
  * buffer, or processes control codes such as ER_KEY_BACKSPACE and ER_KEY_RETURN.
  *
  * @param[in] keycode    Control key code (ER_KEY_BACKSPACE, ER_KEY_RETURN, …), or 0.
@@ -665,6 +732,49 @@ void er_text_input_set_cursor_at(ERNode* node, int x, int y);
  * @return true when the input took the move: it has more lines than it shows and the finger has moved far enough.
  */
 bool er_text_input_drag(ERNode* node, int delta_y);
+
+/**
+ * @brief Presses a node as a tap at its centre would: press in, press out, a Switch's toggle, press.
+ *
+ * @param[in] node  Node to press.
+ */
+void er_input_click(ERNode* node);
+
+/** @brief The TextInput that has the keyboard focus, or NULL. */
+ERNode* er_text_input_focused(void);
+
+/** @brief er_focus_move() behind the error screen check. */
+bool er_focus_nav_move(int move);
+
+/** @brief er_focus_activate() behind the error screen check. */
+bool er_focus_nav_activate(void);
+
+/** @brief Takes the focus from a node that is not a TextInput, firing its blur. A TextInput keeps its own. */
+void er_focus_release(void);
+
+/** @brief A touch came down: the ring hides and a focused node that is not a TextInput loses the focus. */
+void er_focus_touched(void);
+
+/** @brief Remembers a node whose auto_focus prop was just set, for the next commit to focus. */
+void er_focus_request(ERNode* node);
+
+/** @brief Per-commit focus work, after layout: drops a focus that can no longer be held, gives a requested
+ *         one, and scrolls the focused node into view. */
+void er_focus_commit(void);
+
+/**
+ * @brief The ring to draw on a node, if it has the focus and its ring shows.
+ *
+ * @param[in]  node   Node being painted.
+ * @param[out] color  Ring colour.
+ * @param[out] width  Ring width in pixels.
+ *
+ * @return true when the node gets a ring.
+ */
+bool er_focus_ring(const ERNode* node, uint32_t* color, int* width);
+
+/** @brief Forgets the focus. Part of er_reset(). */
+void er_focus_reset(void);
 
 /** @brief Fingers tracked at once. */
 #define ER_MAX_TOUCHES 5U

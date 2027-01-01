@@ -25,11 +25,11 @@
  - Versions and container
  ---------------------------------------------------------------------------------------------------------------------*/
 
-export const FORMAT_MAJOR = 1;
-export const FORMAT_MINOR = 33;
+export const FORMAT_MAJOR = 2;
+export const FORMAT_MINOR = 0;
 
 /** The engine ABI level the package is built against (er_scene.h's ER_ABI). */
-export const ENGINE_ABI = 12;
+export const ENGINE_ABI = 15;
 
 export const PACKAGE_TAG = 'erb';
 
@@ -71,7 +71,7 @@ export const TAPE_HEADER_SIZE = 16;
 export const PAINT_SIZE = 24;
 export const GRADIENT_SIZE = 24;
 export const STOP_SIZE = 8;
-export const KEYBOARD_HEADER_SIZE = 44;
+export const KEYBOARD_HEADER_SIZE = 48;
 export const KEYBOARD_GROUP_SIZE = 4;
 export const KEYBOARD_KEY_SIZE = 20;
 
@@ -85,6 +85,12 @@ export const Resource = {
   fonts: 6,
   valueBindings: 7,
   textInputs: 8,
+  opacityDepth: 9,
+  transformWidth: 10,
+  transformHeight: 11,
+  vectorTape: 12,
+  vectorPaints: 13,
+  vectorGradients: 14,
 } as const;
 
 /** Table ids. */
@@ -270,6 +276,8 @@ export const EventField = {
   valueStart: 13,
   finished: 14,
   touches: 15,
+  locationX: 16,
+  locationY: 17,
 } as const;
 
 /** FMATH and DMATH functions. */
@@ -287,6 +295,31 @@ export const MathFn = {
   atan2: 10,
   pow: 11,
   mod: 12,
+} as const;
+
+/** How SNUM reads a string, by the JS function that reads it so. */
+export const NumberReader = {
+  Number: 0,
+  parseInt: 1,
+  parseFloat: 2,
+} as const;
+
+/** The part of a date DATEPART reads, by the Date getter that reads it. */
+export const DatePart = {
+  getHours: 0,
+  getMinutes: 1,
+  getSeconds: 2,
+  getDay: 3,
+  getDate: 4,
+  getMonth: 5,
+  getFullYear: 6,
+} as const;
+
+/** The ends FMTTRIM trims. */
+export const TrimEnds = {
+  start: 1,
+  end: 2,
+  both: 3,
 } as const;
 
 /** Template kinds. */
@@ -520,6 +553,15 @@ export const OPCODES: readonly OpcodeInfo[] = [
   ['LOADFN', 'abx', 2],
   ['CALLI', 'abc', 2],
   ['TSTOP', 'abx', 1],
+  ['SLEN', 'abc', 1],
+  ['SSTART', 'abc', 1],
+  ['SEND', 'abc', 1],
+  ['SFIND', 'abc', 1],
+  ['SNUM', 'abc', 1],
+  ['FMTLOWER', 'abc', 1],
+  ['FMTTRIM', 'abc', 1],
+  ['RANDOM', 'abc', 1],
+  ['DATEPART', 'abc', 1],
 ];
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -611,7 +653,7 @@ const PROPS_IN_ORDER: [field: string, kind: PropKindName, max?: number][] = [
   ['text', 'string'],
   ['font_family', 'string'],
   ['color', 'color'],
-  ['font_size', 'u8'],
+  ['font_size', 'u16'],
   ['font_weight', 'enum', 1],
   ['font_style', 'enum', 1],
   ['text_align', 'enum', 2],
@@ -702,10 +744,19 @@ export const SPAN_PROP_FIRST = 160;
 export const SPAN_STRIDE = 8;
 export const MAX_SPANS = 4;
 
+/** The props added once the ids before the spans ran out, from the first id past them. */
+const PROPS_PAST_SPANS_FIRST = SPAN_PROP_FIRST + MAX_SPANS * SPAN_STRIDE;
+const PROPS_PAST_SPANS: [field: string, kind: PropKindName, max?: number][] = [
+  ['text_is_default', 'bool'],
+  ['focusable', 'enum', 2],
+  ['focus_ring_off', 'bool'],
+  ['auto_focus', 'bool'],
+];
+
 /** A span's fields, in its ids. */
 const SPAN_FIELDS: [field: string, kind: PropKindName][] = [
   ['color', 'color'],
-  ['font_size', 'u8'],
+  ['font_size', 'u16'],
   ['font_weight', 'u8'],
   ['font_style', 'u8'],
   ['text_decoration', 'u8'],
@@ -724,6 +775,12 @@ export const ABI_PROPS: ReadonlyMap<string, AbiProp> = new Map([
       {id: SPAN_PROP_FIRST + span * SPAN_STRIDE + fieldIndex, kind},
     ]),
   ).flat(),
+  ...PROPS_PAST_SPANS.map(([field, kind, max], index): [string, AbiProp] => [
+    field,
+    max === undefined
+      ? {id: PROPS_PAST_SPANS_FIRST + index, kind}
+      : {id: PROPS_PAST_SPANS_FIRST + index, kind, max},
+  ]),
 ]);
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -792,8 +849,6 @@ export const ENGINE_VALUES: ReadonlyMap<string, number> = new Map([
   ['ER_TEXT_ALIGN_CENTER', 1],
   ['ER_TEXT_ALIGN_RIGHT', 2],
   ['ER_TEXT_ELLIPSIZE_TAIL', 0],
-  ['ER_TEXT_ELLIPSIZE_HEAD', 1],
-  ['ER_TEXT_ELLIPSIZE_MIDDLE', 2],
   ['ER_TEXT_ELLIPSIZE_CLIP', 3],
   ['ER_TEXT_DECORATION_NONE', 0],
   ['ER_TEXT_DECORATION_UNDERLINE', 1],

@@ -15,7 +15,7 @@
  */
 
 #include "text_renderer.h"
-#include "font_bitmap.h"
+#include "er_font.h"
 #include "font_registry.h"
 #include "renderer_internal.h"
 #include <limits.h>
@@ -30,11 +30,17 @@
 /** @brief Maximum line count tracked per er_text_render() call. */
 #define TEXT_MAX_LINES 64
 
+/** @brief Long texts crossing one band strip whose line breaks are remembered for the strip below. */
+#define TEXT_RESUME_SLOTS 4
+
 /** @brief Per-row italic shear factor.  Each row shifts right by (g->height - 1 - row) * this value. */
 #define ITALIC_SLOPE 0.2f
 
 /** @brief Pixels per er_blit_copy() call in draw_glyph_aa(); sizes its row buffer on the stack. */
 #define GLYPH_ROW_CHUNK 64
+
+/** @brief Shortest run of empty pixels that is skipped, or of solid ones filled, rather than blended with the rest. */
+#define GLYPH_RUN_MIN 16
 
 /** @brief Capacity of the buffer that span mode merges every span's text into. */
 #define SPAN_MERGED_MAX (ER_TEXT_MAX_SPANS * (ER_SPAN_TEXT_MAX + 1))
@@ -80,6 +86,26 @@
 #define LINE_THROUGH_NUMERATOR 2
 #define LINE_THROUGH_DENOMINATOR 3
 
+/* Blocks whose characters take a line break on either side: CJK radicals through Yi (kana, bopomofo and the
+ * unified ideographs sit between them), hangul syllables, compatibility ideographs and forms, and the
+ * fullwidth and halfwidth forms. */
+#define CJK_BLOCKS_FIRST 0x2E80U
+#define CJK_BLOCKS_LAST 0xA4CFU
+#define HANGUL_SYLLABLES_FIRST 0xAC00U
+#define HANGUL_SYLLABLES_LAST 0xD7A3U
+#define CJK_COMPAT_IDEOGRAPHS_FIRST 0xF900U
+#define CJK_COMPAT_IDEOGRAPHS_LAST 0xFAFFU
+#define CJK_COMPAT_FORMS_FIRST 0xFE30U
+#define CJK_COMPAT_FORMS_LAST 0xFE4FU
+#define FULLWIDTH_FORMS_FIRST 0xFF01U
+#define HALFWIDTH_KATAKANA_LAST 0xFF9FU
+#define FULLWIDTH_SIGNS_FIRST 0xFFE0U
+#define FULLWIDTH_SIGNS_LAST 0xFFE6U
+
+/* Fullwidth ASCII: U+FF01 to U+FF5E are '!' to '~', this far up. */
+#define FULLWIDTH_ASCII_LAST 0xFF5EU
+#define FULLWIDTH_ASCII_OFFSET 0xFEE0U
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Types: Private
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -100,7 +126,7 @@ typedef struct
 typedef struct
 {
     const char* cursor;       /**< First byte not yet assigned to a line. */
-    const BitmapFont* font;   /**< Font used to measure glyph advances. */
+    const ERBitmapFont* font;   /**< Font used to measure glyph advances. */
     int max_width;            /**< Maximum pixel width per line; 0 = no horizontal limit. */
     int letter_spacing;       /**< Base extra pixels added to each glyph advance. */
     bool bold;                /**< Base faux bold: each glyph is drawn one pixel wider. */
@@ -113,6 +139,50 @@ typedef struct
     uint8_t span_count;       /**< Number of entries in spans and span_end. */
 } LineBreaker;
 
+/**
+ * @brief Where the line breaking of a text got to in the last band strip that drew it.
+ *
+ * The next strip down picks the breaking up at this line in place of the text's first.
+ */
+typedef struct
+{
+    const void* content;      /**< The text, or the span array in span mode; NULL for an empty slot. */
+    const ERBitmapFont* font; /**< Font the lines were broken with. */
+    ERRect clip;              /**< Layout rect the lines were broken in. */
+    int16_t letter_spacing;   /**< Base letter spacing. */
+    int16_t line_height;      /**< Line height asked for. */
+    uint8_t font_weight;      /**< Base weight. */
+    uint8_t number_of_lines;  /**< Line cap. */
+    uint8_t span_count;       /**< Spans in span mode. */
+    uint8_t line_index;       /**< The line the strip drew first. */
+    uint32_t offset;          /**< Byte in the text where that line's breaking starts. */
+    int16_t strip_top;        /**< First row of the strip that stored this. */
+    int16_t strip_bottom;     /**< Row after that strip's last. */
+} TextResume;
+
+/**
+ * @brief Where a glyph row is being read: one token of an ER_GLYPH_RLE row, or a raw row as a single one.
+ */
+typedef struct
+{
+    const uint8_t* next;   /**< The token after this one. */
+    const uint8_t* pixels; /**< The token's packed pixels, or NULL for a run. */
+    int column;            /**< The token's first column. */
+    int column_end;        /**< The column past its last. */
+    bool solid;            /**< A run's pixels are solid, not empty. */
+} GlyphToken;
+
+/**
+ * @brief The text color, ready to be drawn at any coverage.
+ */
+typedef struct
+{
+    uint32_t color;                              /**< Straight-alpha ARGB8888. */
+    uint32_t solid_pixel;                        /**< Premultiplied, at full coverage. */
+    uint32_t level_pixels[COVERAGE_LEVELS_4BIT]; /**< Premultiplied, at each level of 2- or 4-bit coverage. */
+    uint8_t bits_per_pixel;                      /**< Bits per pixel of the font bitmap (2, 4, or 8). */
+} GlyphPaint;
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -122,6 +192,9 @@ typedef struct
  * tests) can confirm the layout pass's measure_content() cache is actually skipping redundant
  * remeasurement. */
 static uint32_t s_text_measure_count = 0;
+
+/* Line breaks carried between band strips, dropped at each commit. Strips are drawn on one thread. */
+static TextResume s_text_resume[TEXT_RESUME_SLOTS];
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
@@ -195,15 +268,79 @@ static uint32_t utf8_next(const char** cursor)
 /**
  * @brief Returns the pixel advance for a codepoint including letter_spacing.
  *
- * @param[in] font            BitmapFont to look up the glyph in.
+ * @param[in] font            ERBitmapFont to look up the glyph in.
  * @param[in] codepoint       Unicode codepoint.
  * @param[in] letter_spacing  Extra pixels added to the glyph's natural advance.
  *
  * @return Total cursor advance in pixels.
  */
-static int glyph_adv(const BitmapFont* font, uint32_t codepoint, int letter_spacing)
+static int glyph_adv(const ERBitmapFont* font, uint32_t codepoint, int letter_spacing)
 {
-    return (int)font_glyph(font, codepoint)->advance + letter_spacing;
+    return (int)er_font_glyph(font, codepoint)->advance + letter_spacing;
+}
+
+/** @brief Bytes a raw glyph row of @p width pixels takes. */
+static inline int glyph_row_bytes(int width, int bits_per_pixel)
+{
+    return (width * bits_per_pixel + 7) >> 3;
+}
+
+/**
+ * @brief Points a token at the start of a glyph row.
+ *
+ * @param[in] glyph           Glyph to read.
+ * @param[in] glyph_bytes     The glyph's first byte.
+ * @param[in] bits_per_pixel  Bits per pixel of the font bitmap (1, 2, 4, or 8).
+ * @param[in] row             Row of the glyph.
+ *
+ * @return A raw row's only token, or an empty one before an ER_GLYPH_RLE row's first.
+ */
+static inline GlyphToken
+start_glyph_row(const ERGlyphInfo* glyph, const uint8_t* glyph_bytes, int bits_per_pixel, int row)
+{
+    GlyphToken token = {0};
+    if (glyph->encoding == ER_GLYPH_RLE)
+    {
+        const uint8_t* row_offset = glyph_bytes + (size_t)row * ER_GLYPH_ROW_OFFSET_BYTES;
+        token.next = glyph_bytes + (row_offset[0] | ((size_t)row_offset[1] << 8));
+    }
+    else
+    {
+        token.pixels = glyph_bytes + (size_t)row * (size_t)glyph_row_bytes(glyph->width, bits_per_pixel);
+        token.column_end = glyph->width;
+    }
+    return token;
+}
+
+/**
+ * @brief Moves to the token holding a column. Tokens are read left to right only.
+ *
+ * @param[in,out] token           Token of the row, at or before the column.
+ * @param[in]     bits_per_pixel  Bits per pixel of the font bitmap (1, 2, 4, or 8).
+ * @param[in]     column          Column inside the glyph.
+ */
+static inline void seek_glyph_token(GlyphToken* token, int bits_per_pixel, int column)
+{
+    while (column >= token->column_end)
+    {
+        const uint8_t control = *token->next++;
+        const uint32_t kind = control & ER_GLYPH_TOKEN_KIND_MASK;
+        int length = (int)(control & ER_GLYPH_TOKEN_LENGTH_MASK) + 1;
+        token->pixels = NULL;
+        token->solid = kind == ER_GLYPH_TOKEN_SOLID;
+        if (kind == ER_GLYPH_TOKEN_PIXELS)
+        {
+            token->pixels = token->next;
+            token->next += glyph_row_bytes(length, bits_per_pixel);
+        }
+        else if (kind == ER_GLYPH_TOKEN_LONG)
+        {
+            token->solid = (control & ER_GLYPH_TOKEN_LONG_SOLID) != 0U;
+            length = (int)(((control & ER_GLYPH_TOKEN_LONG_LENGTH_MASK) << 8) | *token->next++) + 1;
+        }
+        token->column = token->column_end;
+        token->column_end += length;
+    }
 }
 
 /**
@@ -213,15 +350,15 @@ static int glyph_adv(const BitmapFont* font, uint32_t codepoint, int letter_spac
  * output is clipped to the supplied clip rectangle.  When italic is true each row
  * is shifted right by (height - 1 - row) * ITALIC_SLOPE pixels producing a shear slant.
  *
- * @param[in] glyph     GlyphInfo describing the glyph dimensions and bitmap offset.
- * @param[in] bitmap    Pointer to the font's packed 1-bit-per-pixel bitmap data.
+ * @param[in] glyph     ERGlyphInfo describing the glyph dimensions and bitmap offset.
+ * @param[in] bitmap    Pointer to the font's 1-bit-per-pixel bitmap data.
  * @param[in] cursor_x  Cursor X origin (left of the advance box) in framebuffer pixels.
  * @param[in] cursor_y  Cursor Y origin (top of the line box) in framebuffer pixels.
  * @param[in] clip      Clipping rectangle; no pixels are drawn outside this area.
  * @param[in] color     Text color as straight-alpha ARGB8888.
  * @param[in] italic    When true, apply a synthetic italic shear to each row.
  */
-static void draw_glyph(const GlyphInfo* glyph,
+static void draw_glyph(const ERGlyphInfo* glyph,
                        const uint8_t* bitmap,
                        int cursor_x,
                        int cursor_y,
@@ -233,7 +370,6 @@ static void draw_glyph(const GlyphInfo* glyph,
         return;
 
     const uint8_t* glyph_bitmap = bitmap + glyph->bitmap_offset;
-    const int row_bytes = (glyph->width + 7) >> 3;
 
     const int clip_left = clip->x;
     const int clip_top = clip->y;
@@ -252,33 +388,37 @@ static void draw_glyph(const GlyphInfo* glyph,
         const int italic_shift = italic ? (int)((float)(glyph->height - 1 - row) * ITALIC_SLOPE) : 0;
         const int origin_x = base_origin_x + italic_shift;
 
-        const uint8_t* source_row = glyph_bitmap + (size_t)row * (size_t)row_bytes;
+        const int column_start = (clip_left > origin_x) ? clip_left - origin_x : 0;
+        const int column_end = (clip_right < origin_x + glyph->width) ? clip_right - origin_x : glyph->width;
+        GlyphToken token = start_glyph_row(glyph, glyph_bitmap, ER_FONT_FORMAT_1BIT, row);
         int run_start = -1;
 
-        for (int column = 0; column < glyph->width; column++)
+        for (int column = column_start; column < column_end;)
         {
-            const int pixel_x = origin_x + column;
-            const int in_clip_x = (pixel_x >= clip_left && pixel_x < clip_right);
-            const uint8_t pixel_set = source_row[column >> 3] & (uint8_t)(0x80U >> (column & 7));
-
-            if (pixel_set && in_clip_x)
+            seek_glyph_token(&token, ER_FONT_FORMAT_1BIT, column);
+            const int token_end = (token.column_end < column_end) ? token.column_end : column_end;
+            const uint8_t* const packed = token.pixels;
+            const int token_column = token.column;
+            /* A run is taken whole, packed pixels one at a time. */
+            for (; column < token_end; column = packed ? column + 1 : token_end)
             {
-                if (run_start < 0)
-                    run_start = pixel_x;
-            }
-            else if (run_start >= 0)
-            {
-                er_blit_fill(color, run_start, pixel_y, pixel_x - run_start, 1);
-                run_start = -1;
+                const int pixel = column - token_column;
+                const bool pixel_set = packed ? (packed[pixel >> 3] & (0x80U >> (pixel & 7))) != 0U : token.solid;
+                if (pixel_set)
+                {
+                    if (run_start < 0)
+                        run_start = column;
+                }
+                else if (run_start >= 0)
+                {
+                    er_blit_fill(color, origin_x + run_start, pixel_y, column - run_start, 1);
+                    run_start = -1;
+                }
             }
         }
 
         if (run_start >= 0)
-        {
-            const int run_end = origin_x + glyph->width;
-            const int clipped_end = (run_end < clip_right) ? run_end : clip_right;
-            er_blit_fill(color, run_start, pixel_y, clipped_end - run_start, 1);
-        }
+            er_blit_fill(color, origin_x + run_start, pixel_y, column_end - run_start, 1);
     }
 }
 
@@ -354,11 +494,239 @@ static inline uint32_t premul_cov(uint32_t alpha, uint32_t red, uint32_t green, 
 }
 
 /**
+ * @brief Reads a stretch of a glyph row's coverage, scaled to 0-255.
+ *
+ * @param[in,out] token           Token of the row, at or before first_column.
+ * @param[in]     bits_per_pixel  Bits per pixel of the font bitmap (2, 4, or 8).
+ * @param[in]     first_column    First column to read.
+ * @param[in]     column_count    Number of columns, all inside the glyph.
+ * @param[out]    coverage        Receives column_count coverage values.
+ */
+static void read_cov(GlyphToken* token, uint8_t bits_per_pixel, int first_column, int column_count, uint8_t* coverage)
+{
+    const int column_end = first_column + column_count;
+    for (int column = first_column; column < column_end;)
+    {
+        seek_glyph_token(token, bits_per_pixel, column);
+        const int count = ((token->column_end < column_end) ? token->column_end : column_end) - column;
+        if (token->pixels)
+            unpack_cov(token->pixels, bits_per_pixel, column - token->column, count, coverage);
+        else
+            memset(coverage, token->solid ? ER_CHANNEL_MAX : 0, (size_t)count);
+        coverage += count;
+        column += count;
+    }
+}
+
+/**
+ * @brief Prepares a color for drawing glyphs of one bitmap format.
+ *
+ * @param[in] color           Straight-alpha ARGB8888.
+ * @param[in] bits_per_pixel  Bits per pixel of the font bitmap (2, 4, or 8).
+ *
+ * @return The paint.
+ */
+static inline GlyphPaint glyph_paint(uint32_t color, uint8_t bits_per_pixel)
+{
+    GlyphPaint paint;
+    const uint8_t alpha = (uint8_t)(color >> 24);
+    const uint8_t red = (uint8_t)(color >> 16);
+    const uint8_t green = (uint8_t)(color >> 8);
+    const uint8_t blue = (uint8_t)color;
+    paint.color = color;
+    paint.bits_per_pixel = bits_per_pixel;
+    paint.solid_pixel = premul_cov(alpha, red, green, blue, ER_CHANNEL_MAX);
+    /* 2- and 4-bit coverage has only 4 or 16 levels, so each level is premultiplied once per glyph. */
+    if (bits_per_pixel != 8)
+    {
+        const int levels = (bits_per_pixel == 4) ? COVERAGE_LEVELS_4BIT : COVERAGE_LEVELS_2BIT;
+        const uint32_t scale = (bits_per_pixel == 4) ? COVERAGE_SCALE_4BIT : COVERAGE_SCALE_2BIT;
+        for (int level = 0; level < levels; level++)
+            paint.level_pixels[level] = premul_cov(alpha, red, green, blue, (uint32_t)level * scale);
+    }
+    return paint;
+}
+
+/**
+ * @brief Turns packed glyph pixels into premultiplied ARGB8888. There must be at least one.
+ *
+ * @param[in]  paint         Color, and the pixels' format.
+ * @param[in]  packed        Packed pixels.
+ * @param[in]  first_pixel   First of the packed pixels to turn.
+ * @param[in]  pixel_count   Number of pixels.
+ * @param[out] pixels        Receives pixel_count pixels.
+ */
+static inline void
+paint_pixels(const GlyphPaint* paint, const uint8_t* packed, int first_pixel, int pixel_count, uint32_t* pixels)
+{
+    if (paint->bits_per_pixel == 8)
+    {
+        const uint8_t alpha = (uint8_t)(paint->color >> 24);
+        const uint8_t red = (uint8_t)(paint->color >> 16);
+        const uint8_t green = (uint8_t)(paint->color >> 8);
+        const uint8_t blue = (uint8_t)paint->color;
+        for (int offset = 0; offset < pixel_count; offset++)
+        {
+            const uint8_t coverage = packed[first_pixel + offset];
+            if (coverage == 0U)
+                pixels[offset] = 0U;
+            else if (coverage == ER_CHANNEL_MAX)
+                pixels[offset] = paint->solid_pixel;
+            else
+                pixels[offset] = premul_cov(alpha, red, green, blue, coverage);
+        }
+    }
+    else if (paint->bits_per_pixel == 4)
+    {
+        /* Whole bytes are read once for both of their pixels. */
+        const uint32_t* const level_pixels = paint->level_pixels;
+        const uint8_t* source = packed + (first_pixel >> 1);
+        int offset = 0;
+        if (first_pixel & 1)
+            pixels[offset++] = level_pixels[*source++ & 0x0FU];
+        for (; offset + 1 < pixel_count; offset += 2)
+        {
+            const uint8_t pair = *source++;
+            pixels[offset] = level_pixels[pair >> 4];
+            pixels[offset + 1] = level_pixels[pair & 0x0FU];
+        }
+        if (offset < pixel_count)
+            pixels[offset] = level_pixels[*source >> 4];
+    }
+    else
+    {
+        const uint32_t* const level_pixels = paint->level_pixels;
+        const int pixel_end = first_pixel + pixel_count;
+        for (int pixel = first_pixel; pixel < pixel_end;)
+        {
+            const uint8_t quad = packed[pixel >> 2];
+            if ((pixel & 3) == 0 && pixel_end - pixel >= 4)
+            {
+                pixels[0] = level_pixels[quad >> 6];
+                pixels[1] = level_pixels[(quad >> 4) & 0x03U];
+                pixels[2] = level_pixels[(quad >> 2) & 0x03U];
+                pixels[3] = level_pixels[quad & 0x03U];
+                pixels += 4;
+                pixel += 4;
+            }
+            else
+            {
+                *pixels++ = level_pixels[(quad >> (6U - ((uint32_t)pixel & 3U) * 2U)) & 0x03U];
+                pixel++;
+            }
+        }
+    }
+}
+
+/**
+ * @brief Draws one upright row of an ER_GLYPH_RLE glyph.
+ *
+ * A long run of empty pixels is skipped, and one of solid pixels in an opaque color is a fill. Everything
+ * else is gathered in row_pixels and blended.
+ *
+ * @param[in] token         Start of the row.
+ * @param[in] paint         Color, and the glyph's format.
+ * @param[in] row_pixels    Scratch for GLYPH_ROW_CHUNK pixels.
+ * @param[in] origin_x      The glyph's left edge in framebuffer pixels.
+ * @param[in] pixel_y       The row in framebuffer pixels.
+ * @param[in] column_start  First column to draw.
+ * @param[in] column_end    Column past the last to draw.
+ */
+static void draw_run_row(GlyphToken token,
+                         const GlyphPaint* paint,
+                         uint32_t* row_pixels,
+                         int origin_x,
+                         int pixel_y,
+                         int column_start,
+                         int column_end)
+{
+    const bool opaque = (paint->color >> 24) == ER_ALPHA_OPAQUE;
+    int gathered = 0; /* pixels in row_pixels, the ones left of column */
+    for (int column = column_start; column < column_end;)
+    {
+        seek_glyph_token(&token, paint->bits_per_pixel, column);
+        int count = ((token.column_end < column_end) ? token.column_end : column_end) - column;
+        const bool alone = !token.pixels && count >= GLYPH_RUN_MIN && (opaque || !token.solid);
+        if (gathered > 0 && (alone || gathered == GLYPH_ROW_CHUNK))
+        {
+            er_blit_copy(
+                row_pixels, gathered * (int)sizeof(uint32_t), origin_x + column - gathered, pixel_y, gathered, 1);
+            gathered = 0;
+        }
+        if (alone)
+        {
+            if (token.solid)
+                er_blit_fill(paint->color, origin_x + column, pixel_y, count, 1);
+            column += count;
+            continue;
+        }
+        if (count > GLYPH_ROW_CHUNK - gathered)
+            count = GLYPH_ROW_CHUNK - gathered;
+        if (token.pixels)
+        {
+            paint_pixels(paint, token.pixels, column - token.column, count, row_pixels + gathered);
+        }
+        else
+        {
+            const uint32_t pixel = token.solid ? paint->solid_pixel : 0U;
+            for (int offset = 0; offset < count; offset++)
+                row_pixels[gathered + offset] = pixel;
+        }
+        gathered += count;
+        column += count;
+    }
+    if (gathered > 0)
+        er_blit_copy(
+            row_pixels, gathered * (int)sizeof(uint32_t), origin_x + column_end - gathered, pixel_y, gathered, 1);
+}
+
+/** @brief Pixels of glyph rows that go to the backend in one call; sizes a buffer on the stack. */
+#if defined(ERUI_PROFILE_MCU)
+#define GLYPH_BLOCK_PIXELS 128
+#else
+#define GLYPH_BLOCK_PIXELS 512
+#endif
+
+/** @brief A glyph too big for one block goes as several when each holds at least this many rows. */
+#define GLYPH_BLOCK_ROWS_MIN 8
+
+/**
+ * @brief Fills columns of a run-length glyph row with their pixels, the empty ones included.
+ *
+ * @param[in]  token         The row, as start_glyph_row() returns it.
+ * @param[in]  paint         The text color.
+ * @param[in]  column_start  First column to fill.
+ * @param[in]  column_end    The column past the last.
+ * @param[out] pixels        Receives column_end - column_start pixels.
+ */
+static void fill_run_row(GlyphToken token, const GlyphPaint* paint, int column_start, int column_end, uint32_t* pixels)
+{
+    for (int column = column_start; column < column_end;)
+    {
+        seek_glyph_token(&token, paint->bits_per_pixel, column);
+        const int count = ((token.column_end < column_end) ? token.column_end : column_end) - column;
+        uint32_t* target = pixels + (column - column_start);
+        if (token.pixels)
+        {
+            paint_pixels(paint, token.pixels, column - token.column, count, target);
+        }
+        else
+        {
+            const uint32_t pixel = token.solid ? paint->solid_pixel : 0U;
+            for (int offset = 0; offset < count; offset++)
+                target[offset] = pixel;
+        }
+        column += count;
+    }
+}
+
+/**
  * @brief Draws a single anti-aliased glyph using grayscale coverage at any supported BPP (2, 4, or 8).
  *
- * Unpacks grayscale coverage values from the packed bitmap and scales them to 0-255:
+ * Reads grayscale coverage values from the glyph's bitmap and scales them to 0-255:
  * 2-bit (0-3 × 85), 4-bit (0-15 × 17), 8-bit (identity). Builds a premultiplied
- * ARGB8888 row buffer and composites it via er_blit_copy.
+ * ARGB8888 row buffer and composites it via er_blit_copy; draw_run_row() does so for
+ * an upright row of runs.
  * Output is clipped to the supplied clip rectangle.
  *
  * When italic is true, a bilinear subpixel shear is applied per row: source pixel at
@@ -366,8 +734,8 @@ static inline uint32_t premul_cov(uint32_t alpha, uint32_t red, uint32_t green, 
  * (s + shift_int + 1), where shift = (height − 1 − row) × ITALIC_SLOPE.  This
  * eliminates the staircase edge artefact produced by integer-only shifts.
  *
- * @param[in] glyph           GlyphInfo describing the glyph dimensions and bitmap offset.
- * @param[in] bitmap          Pointer to the font's packed grayscale bitmap data.
+ * @param[in] glyph           ERGlyphInfo describing the glyph dimensions and bitmap offset.
+ * @param[in] bitmap          Pointer to the font's grayscale bitmap data.
  * @param[in] bits_per_pixel  Bits per pixel of the font bitmap (2, 4, or 8).
  * @param[in] cursor_x        Cursor X origin (left of the advance box) in framebuffer pixels.
  * @param[in] cursor_y        Cursor Y origin (top of the line box) in framebuffer pixels.
@@ -375,7 +743,7 @@ static inline uint32_t premul_cov(uint32_t alpha, uint32_t red, uint32_t green, 
  * @param[in] color           Text color as straight-alpha ARGB8888.
  * @param[in] italic          When true, apply a smooth subpixel italic shear to each row.
  */
-static void draw_glyph_aa(const GlyphInfo* glyph,
+static void draw_glyph_aa(const ERGlyphInfo* glyph,
                           const uint8_t* bitmap,
                           uint8_t bits_per_pixel,
                           int cursor_x,
@@ -401,20 +769,60 @@ static void draw_glyph_aa(const GlyphInfo* glyph,
     const int origin_y = cursor_y + glyph->y_offset;
 
     const int width = (int)glyph->width;
-    const int row_stride = (bits_per_pixel == 8) ? width : (bits_per_pixel == 4) ? (width + 1) / 2 : (width + 3) / 4;
+    const int row_bytes = glyph_row_bytes(width, bits_per_pixel);
 
     /* Per-chunk scratch: italic coverage (coverage[0] is the column before the chunk) and premultiplied ARGB. */
     uint8_t coverage[GLYPH_ROW_CHUNK + 1];
     uint32_t row_pixels[GLYPH_ROW_CHUNK];
 
-    /* 2- and 4-bit coverage has only 4 or 16 levels, so each level is premultiplied once per glyph. */
-    uint32_t level_pixels[COVERAGE_LEVELS_4BIT];
-    if (bits_per_pixel != 8)
+    const GlyphPaint paint = glyph_paint(color, bits_per_pixel);
+
+    /* An upright glyph goes to the backend a block of rows at a time, not a call per row: on a framebuffer
+     * in slow memory the fixed cost of a call is more than the pixels of a glyph row. Empty pixels are in
+     * the block as alpha 0, which a copy leaves alone. A glyph too wide for blocks of several rows keeps
+     * the row path, which skips its long empty runs and fills its solid ones. Under an inherited alpha a
+     * copy becomes a blend, which need not round as the row path's fills do, so that keeps the row path too. */
+    if (!italic && er_get_draw_alpha() == ER_ALPHA_OPAQUE)
     {
-        const int levels = (bits_per_pixel == 4) ? COVERAGE_LEVELS_4BIT : COVERAGE_LEVELS_2BIT;
-        const uint32_t scale = (bits_per_pixel == 4) ? COVERAGE_SCALE_4BIT : COVERAGE_SCALE_2BIT;
-        for (int level = 0; level < levels; level++)
-            level_pixels[level] = premul_cov(color_alpha, color_red, color_green, color_blue, (uint32_t)level * scale);
+        const int row_start = (clip_top > origin_y) ? clip_top - origin_y : 0;
+        const int row_end = (clip_bottom < origin_y + (int)glyph->height) ? clip_bottom - origin_y : (int)glyph->height;
+        const int column_start = (clip_left > base_origin_x) ? clip_left - base_origin_x : 0;
+        const int column_end = (clip_right < base_origin_x + width) ? clip_right - base_origin_x : width;
+        if (row_start >= row_end || column_start >= column_end)
+            return;
+        const int block_width = column_end - column_start;
+        const int block_rows = GLYPH_BLOCK_PIXELS / block_width;
+        if (block_rows >= row_end - row_start || block_rows >= GLYPH_BLOCK_ROWS_MIN)
+        {
+            uint32_t block[GLYPH_BLOCK_PIXELS];
+            for (int block_start = row_start; block_start < row_end; block_start += block_rows)
+            {
+                const int block_end = (row_end - block_start < block_rows) ? row_end : block_start + block_rows;
+                for (int row = block_start; row < block_end; row++)
+                {
+                    uint32_t* block_row = block + (size_t)(row - block_start) * (size_t)block_width;
+                    if (glyph->encoding != ER_GLYPH_RLE)
+                        paint_pixels(&paint,
+                                     glyph_bitmap + (size_t)row * (size_t)row_bytes,
+                                     column_start,
+                                     block_width,
+                                     block_row);
+                    else
+                        fill_run_row(start_glyph_row(glyph, glyph_bitmap, bits_per_pixel, row),
+                                     &paint,
+                                     column_start,
+                                     column_end,
+                                     block_row);
+                }
+                er_blit_copy(block,
+                             block_width * (int)sizeof(uint32_t),
+                             base_origin_x + column_start,
+                             origin_y + block_start,
+                             block_width,
+                             block_end - block_start);
+            }
+            return;
+        }
     }
 
     for (int row = 0; row < (int)glyph->height; row++)
@@ -446,61 +854,51 @@ static void draw_glyph_aa(const GlyphInfo* glyph,
         if (column_start >= column_end)
             continue;
 
-        /* Coverage is unpacked only for the visible columns. coverage[0] is the column before the chunk. */
-        const uint8_t* source_row = glyph_bitmap + (size_t)row * (size_t)row_stride;
+        if (!blend && glyph->encoding != ER_GLYPH_RLE)
+        {
+            const uint8_t* packed = glyph_bitmap + (size_t)row * (size_t)row_bytes;
+            for (int chunk = column_start; chunk < column_end; chunk += GLYPH_ROW_CHUNK)
+            {
+                const int count = (column_end - chunk < GLYPH_ROW_CHUNK) ? column_end - chunk : GLYPH_ROW_CHUNK;
+                paint_pixels(&paint, packed, chunk, count, row_pixels);
+                er_blit_copy(row_pixels, count * (int)sizeof(uint32_t), origin_x + chunk, pixel_y, count, 1);
+            }
+            continue;
+        }
+
+        GlyphToken token = start_glyph_row(glyph, glyph_bitmap, bits_per_pixel, row);
+        if (!blend)
+        {
+            draw_run_row(token, &paint, row_pixels, origin_x, pixel_y, column_start, column_end);
+            continue;
+        }
+
+        /* Coverage is read only for the visible columns. coverage[0] is the column before the chunk. */
         coverage[0] = 0U;
-        if (blend && column_start > 0)
-            unpack_cov(source_row, bits_per_pixel, column_start - 1, 1, coverage);
+        if (column_start > 0)
+            read_cov(&token, bits_per_pixel, column_start - 1, 1, coverage);
 
         for (int chunk = column_start; chunk < column_end; chunk += GLYPH_ROW_CHUNK)
         {
             const int chunk_columns = (column_end - chunk < GLYPH_ROW_CHUNK) ? column_end - chunk : GLYPH_ROW_CHUNK;
 
-            if (blend)
+            /* Only the blend's tail column lies past the glyph, and it has no coverage of its own. */
+            const int source_columns = (chunk + chunk_columns > width) ? width - chunk : chunk_columns;
+            read_cov(&token, bits_per_pixel, chunk, source_columns, coverage + 1);
+            for (int offset = source_columns; offset < chunk_columns; offset++)
+                coverage[offset + 1] = 0U;
+            for (int offset = 0; offset < chunk_columns; offset++)
             {
-                /* Only the blend's tail column lies past the glyph, and it has no coverage of its own. */
-                const int source_columns = (chunk + chunk_columns > width) ? width - chunk : chunk_columns;
-                unpack_cov(source_row, bits_per_pixel, chunk, source_columns, coverage + 1);
-                for (int offset = source_columns; offset < chunk_columns; offset++)
-                    coverage[offset + 1] = 0U;
-                for (int offset = 0; offset < chunk_columns; offset++)
-                {
-                    const float previous_coverage = (float)coverage[offset];
-                    const float current_coverage = (float)coverage[offset + 1];
-                    row_pixels[offset] = premul_cov(color_alpha,
-                                                    color_red,
-                                                    color_green,
-                                                    color_blue,
-                                                    (uint8_t)(current_coverage * (1.0f - shift_fraction)
-                                                              + previous_coverage * shift_fraction + 0.5f));
-                }
-                coverage[0] = coverage[chunk_columns];
+                const float previous_coverage = (float)coverage[offset];
+                const float current_coverage = (float)coverage[offset + 1];
+                row_pixels[offset] = premul_cov(
+                    color_alpha,
+                    color_red,
+                    color_green,
+                    color_blue,
+                    (uint8_t)(current_coverage * (1.0f - shift_fraction) + previous_coverage * shift_fraction + 0.5f));
             }
-            else if (bits_per_pixel == 8)
-            {
-                const uint8_t* source_coverage = source_row + chunk;
-                for (int offset = 0; offset < chunk_columns; offset++)
-                    row_pixels[offset] =
-                        premul_cov(color_alpha, color_red, color_green, color_blue, source_coverage[offset]);
-            }
-            else if (bits_per_pixel == 4)
-            {
-                for (int offset = 0; offset < chunk_columns; offset++)
-                {
-                    const int column = chunk + offset;
-                    row_pixels[offset] =
-                        level_pixels[(column & 1) ? source_row[column >> 1] & 0x0FU : source_row[column >> 1] >> 4];
-                }
-            }
-            else
-            {
-                for (int offset = 0; offset < chunk_columns; offset++)
-                {
-                    const int column = chunk + offset;
-                    row_pixels[offset] =
-                        level_pixels[(source_row[column >> 2] >> (6U - ((uint8_t)column & 3U) * 2U)) & 0x03U];
-                }
-            }
+            coverage[0] = coverage[chunk_columns];
             er_blit_copy(
                 row_pixels, chunk_columns * (int)sizeof(uint32_t), origin_x + chunk, pixel_y, chunk_columns, 1);
         }
@@ -510,7 +908,7 @@ static void draw_glyph_aa(const GlyphInfo* glyph,
 /**
  * @brief Draws a single codepoint glyph choosing between 1-bit and anti-aliased paths.
  *
- * @param[in] font       BitmapFont to look up the glyph in.
+ * @param[in] font       ERBitmapFont to look up the glyph in.
  * @param[in] codepoint  Unicode codepoint to render.
  * @param[in] cursor_x   Cursor X origin in framebuffer pixels.
  * @param[in] cursor_y   Cursor Y origin (top of line box) in framebuffer pixels.
@@ -518,7 +916,7 @@ static void draw_glyph_aa(const GlyphInfo* glyph,
  * @param[in] color      Straight-alpha ARGB8888 text color.
  * @param[in] italic     When true, apply a synthetic italic shear.
  */
-static void draw_cp(const BitmapFont* font,
+static void draw_cp(const ERBitmapFont* font,
                     uint32_t codepoint,
                     int cursor_x,
                     int cursor_y,
@@ -526,7 +924,7 @@ static void draw_cp(const BitmapFont* font,
                     uint32_t color,
                     bool italic)
 {
-    const GlyphInfo* glyph = font_glyph(font, codepoint);
+    const ERGlyphInfo* glyph = er_font_glyph(font, codepoint);
     /* A glyph wholly outside the clip draws nothing. An italic one leans right by up to its height. */
     const int glyph_left = cursor_x + glyph->x_offset;
     const int glyph_top = cursor_y + glyph->y_offset;
@@ -535,7 +933,7 @@ static void draw_cp(const BitmapFont* font,
     if (glyph_left >= clip->x + clip->width || glyph_right <= clip->x || glyph_top >= clip->y + clip->height
         || glyph_bottom <= clip->y)
         return;
-    if (font->format != ERUI_FONT_FORMAT_1BIT)
+    if (font->format > ER_FONT_FORMAT_1BIT)
         draw_glyph_aa(glyph, font->bitmap, font->format, cursor_x, cursor_y, clip, color, italic);
     else
         draw_glyph(glyph, font->bitmap, cursor_x, cursor_y, clip, color, italic);
@@ -572,11 +970,134 @@ static int drawn_adv(const LineBreaker* breaker, const char* position, uint32_t 
     return glyph_adv(breaker->font, codepoint, letter_spacing) + (bold ? 1 : 0);
 }
 
+/** @brief Whether a line may break on either side of a codepoint: a CJK ideograph, kana or hangul syllable. */
+static bool is_cjk(uint32_t codepoint)
+{
+    if (codepoint < CJK_BLOCKS_FIRST)
+        return false;
+    return codepoint <= CJK_BLOCKS_LAST || (codepoint >= HANGUL_SYLLABLES_FIRST && codepoint <= HANGUL_SYLLABLES_LAST)
+           || (codepoint >= CJK_COMPAT_IDEOGRAPHS_FIRST && codepoint <= CJK_COMPAT_IDEOGRAPHS_LAST)
+           || (codepoint >= CJK_COMPAT_FORMS_FIRST && codepoint <= CJK_COMPAT_FORMS_LAST)
+           || (codepoint >= FULLWIDTH_FORMS_FIRST && codepoint <= HALFWIDTH_KATAKANA_LAST)
+           || (codepoint >= FULLWIDTH_SIGNS_FIRST && codepoint <= FULLWIDTH_SIGNS_LAST);
+}
+
+/** @brief Maps a fullwidth ASCII character to its ASCII one, so both share a case below. */
+static uint32_t fold_fullwidth(uint32_t codepoint)
+{
+    if (codepoint >= FULLWIDTH_FORMS_FIRST && codepoint <= FULLWIDTH_ASCII_LAST)
+        return codepoint - FULLWIDTH_ASCII_OFFSET;
+    return codepoint;
+}
+
+/**
+ * @brief Whether a codepoint must not start a line: closing punctuation, closing brackets, iteration marks and
+ *        the ideographic space, which stays at the end of the line before it.
+ */
+static bool no_line_start(uint32_t codepoint)
+{
+    switch (fold_fullwidth(codepoint))
+    {
+        case '!':
+        case '"':
+        case '\'':
+        case ')':
+        case ',':
+        case '.':
+        case ':':
+        case ';':
+        case '?':
+        case ']':
+        case '}':
+        case 0x2019U: /* ’ */
+        case 0x201DU: /* ” */
+        case 0x2025U: /* ‥ */
+        case 0x2026U: /* … */
+        case 0x3000U: /* ideographic space */
+        case 0x3001U: /* 、 */
+        case 0x3002U: /* 。 */
+        case 0x3005U: /* 々 */
+        case 0x3009U: /* 〉 */
+        case 0x300BU: /* 》 */
+        case 0x300DU: /* 」 */
+        case 0x300FU: /* 』 */
+        case 0x3011U: /* 】 */
+        case 0x3015U: /* 〕 */
+        case 0x3017U: /* 〗 */
+        case 0x3019U: /* 〙 */
+        case 0x301BU: /* 〛 */
+        case 0x301EU: /* 〞 */
+        case 0x301FU: /* 〟 */
+        case 0x303BU: /* 〻 */
+        case 0x309BU: /* ゛ */
+        case 0x309CU: /* ゜ */
+        case 0x309DU: /* ゝ */
+        case 0x309EU: /* ゞ */
+        case 0x30FBU: /* ・ */
+        case 0x30FDU: /* ヽ */
+        case 0x30FEU: /* ヾ */
+        case 0xFF60U: /* ｠ */
+        case 0xFF61U: /* ｡ */
+        case 0xFF63U: /* ｣ */
+        case 0xFF64U: /* ､ */
+        case 0xFF65U: /* ･ */
+            return true;
+        default:
+            return false;
+    }
+}
+
+/** @brief Whether a codepoint must not end a line: an opening bracket or quote. */
+static bool no_line_end(uint32_t codepoint)
+{
+    switch (fold_fullwidth(codepoint))
+    {
+        case '"':
+        case '\'':
+        case '(':
+        case '[':
+        case '{':
+        case 0x2018U: /* ‘ */
+        case 0x201CU: /* “ */
+        case 0x3008U: /* 〈 */
+        case 0x300AU: /* 《 */
+        case 0x300CU: /* 「 */
+        case 0x300EU: /* 『 */
+        case 0x3010U: /* 【 */
+        case 0x3014U: /* 〔 */
+        case 0x3016U: /* 〖 */
+        case 0x3018U: /* 〘 */
+        case 0x301AU: /* 〚 */
+        case 0x301DU: /* 〝 */
+        case 0xFF5FU: /* ｟ */
+        case 0xFF62U: /* ｢ */
+            return true;
+        default:
+            return false;
+    }
+}
+
+/**
+ * @brief Whether a line may break between two adjacent codepoints with no whitespace between them.
+ *
+ * @param[in] before  The codepoint that would end the line.
+ * @param[in] after   The codepoint that would start the next one.
+ *
+ * @return true when either is CJK, before may end a line and after may start one.
+ */
+static bool can_break_between(uint32_t before, uint32_t after)
+{
+    if (!is_cjk(before) && !is_cjk(after))
+        return false;
+    return !no_line_end(before) && !no_line_start(after);
+}
+
 /**
  * @brief Produces the next line of a UTF-8 string that fits within the breaker's max_width pixels.
  *
- * Wraps on word boundaries (spaces/tabs). Falls back to character-boundary wrapping
- * when a single word exceeds max_width. Explicit newlines always end a line. Leading
+ * Wraps on word boundaries (spaces/tabs) and between CJK characters, where a line never starts with
+ * closing punctuation or ends with an opening bracket. Falls back to character-boundary wrapping
+ * when a run with no such boundary exceeds max_width. Explicit newlines always end a line. Leading
  * whitespace at the start of each wrapped line is consumed silently. At most
  * TEXT_MAX_LINES lines are produced.
  *
@@ -623,7 +1144,8 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
     const char* next_word = cursor; /* start of next word after whitespace */
     int word_end_width = 0;
     int line_width = 0;
-    bool saw_whitespace = false;           /* line has seen any whitespace (governs wrap break) */
+    bool has_break = false;                /* line has a break point: whitespace or a CJK boundary */
+    uint32_t previous_codepoint = 0;       /* last word character; 0 at the line start and after whitespace */
     bool ends_with_whitespace = false;     /* most recent chars consumed were whitespace */
     const char* whitespace_start = cursor; /* position of the last run of trailing whitespace */
     int whitespace_start_width = 0;        /* line width up to whitespace_start */
@@ -654,9 +1176,8 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
 
         if (*cursor == ' ' || *cursor == '\t')
         {
-            /* Record end of the current word before consuming whitespace. */
-            word_end = cursor;
-            word_end_width = line_width;
+            const char* current_word_end = cursor;
+            const int current_word_width = line_width;
             if (!ends_with_whitespace)
             {
                 whitespace_start = cursor;
@@ -668,9 +1189,19 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
                 uint32_t codepoint = utf8_next(&cursor);
                 line_width += drawn_adv(breaker, whitespace_position, codepoint);
             }
-            next_word = cursor;
-            saw_whitespace = true;
+            /* The whitespace is a break point, unless a CJK closing mark follows it and the line has an
+             * earlier one to break at instead. */
+            const char* after_whitespace = cursor;
+            const uint32_t following_codepoint = utf8_next(&after_whitespace);
+            if (!has_break || !is_cjk(following_codepoint) || !no_line_start(following_codepoint))
+            {
+                word_end = current_word_end;
+                word_end_width = current_word_width;
+                next_word = cursor;
+                has_break = true;
+            }
             ends_with_whitespace = true;
+            previous_codepoint = 0;
             continue;
         }
 
@@ -679,11 +1210,20 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
         uint32_t codepoint = utf8_next(&cursor);
         const int advance = drawn_adv(breaker, codepoint_start, codepoint);
 
+        if (previous_codepoint != 0U && can_break_between(previous_codepoint, codepoint))
+        {
+            /* A CJK boundary: the line can end here and the next one start at this character. */
+            word_end = codepoint_start;
+            word_end_width = line_width;
+            next_word = codepoint_start;
+            has_break = true;
+        }
+
         if (max_width > 0 && line_width + advance > max_width && codepoint_start > line_start)
         {
-            if (saw_whitespace)
+            if (has_break)
             {
-                /* Break at the last word boundary. */
+                /* Break at the last word or CJK boundary. */
                 *out = (LineSpan){line_start, (int)(word_end - line_start), word_end_width};
                 cursor = next_word;
             }
@@ -698,11 +1238,96 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
 
         line_width += advance;
         ends_with_whitespace = false;
+        previous_codepoint = codepoint;
     }
 
     breaker->cursor = cursor;
     breaker->count++;
     return true;
+}
+
+/**
+ * @brief Reports whether a resume slot was left by the same text, laid out the same way.
+ *
+ * @param[in] slot    Slot to check.
+ * @param[in] params  Render parameters of the text being drawn.
+ * @param[in] font    Font resolved from params.
+ *
+ * @return true when the slot's line breaks are this text's.
+ */
+static bool resume_matches(const TextResume* slot, const ERTextRenderParams* params, const ERBitmapFont* font)
+{
+    const void* content = (const void*)params->text;
+    if (params->span_count > 0U && params->spans)
+        content = (const void*)params->spans;
+    return slot->content == content && slot->font == font && slot->clip.x == params->clip.x
+           && slot->clip.y == params->clip.y && slot->clip.width == params->clip.width
+           && slot->clip.height == params->clip.height && slot->letter_spacing == params->letter_spacing
+           && slot->line_height == params->line_height && slot->font_weight == params->font_weight
+           && slot->number_of_lines == params->number_of_lines && slot->span_count == params->span_count;
+}
+
+/**
+ * @brief Finds the resume slot a text left in an earlier strip of this commit.
+ *
+ * @param[in] params  Render parameters of the text being drawn.
+ * @param[in] font    Font resolved from params.
+ *
+ * @return The slot, or NULL when the text has none.
+ */
+static TextResume* resume_find(const ERTextRenderParams* params, const ERBitmapFont* font)
+{
+    for (int slot_index = 0; slot_index < TEXT_RESUME_SLOTS; slot_index++)
+        if (s_text_resume[slot_index].content && resume_matches(&s_text_resume[slot_index], params, font))
+            return &s_text_resume[slot_index];
+    return NULL;
+}
+
+/**
+ * @brief Records the line a strip drew first, so the next strip starts its line breaking there.
+ *
+ * A text with no slot takes one that is empty, or whose text ended above this strip, or that neither this
+ * strip nor the one above it stored. With every slot in use the text goes without, and the texts that hold
+ * the slots keep them.
+ *
+ * @param[in] slot          The text's slot from resume_find(), or NULL to take a free one.
+ * @param[in] params        Render parameters of the text being drawn.
+ * @param[in] font          Font resolved from params.
+ * @param[in] line_index    The line drawn first.
+ * @param[in] offset        Byte in the text where that line's breaking starts.
+ * @param[in] strip_top     First row of the strip being drawn.
+ * @param[in] strip_bottom  Row after the strip's last.
+ */
+static void resume_store(TextResume* slot,
+                         const ERTextRenderParams* params,
+                         const ERBitmapFont* font,
+                         int line_index,
+                         size_t offset,
+                         int strip_top,
+                         int strip_bottom)
+{
+    for (int slot_index = 0; !slot && slot_index < TEXT_RESUME_SLOTS; slot_index++)
+    {
+        const TextResume* candidate = &s_text_resume[slot_index];
+        const bool ended = candidate->clip.y + candidate->clip.height <= strip_top;
+        const bool stale = candidate->strip_top != strip_top && candidate->strip_bottom != strip_top;
+        if (!candidate->content || ended || stale)
+            slot = &s_text_resume[slot_index];
+    }
+    if (!slot)
+        return;
+    slot->content = params->span_count > 0U && params->spans ? (const void*)params->spans : (const void*)params->text;
+    slot->font = font;
+    slot->clip = params->clip;
+    slot->letter_spacing = params->letter_spacing;
+    slot->line_height = params->line_height;
+    slot->font_weight = params->font_weight;
+    slot->number_of_lines = params->number_of_lines;
+    slot->span_count = params->span_count;
+    slot->line_index = (uint8_t)line_index;
+    slot->offset = (uint32_t)offset;
+    slot->strip_top = (int16_t)strip_top;
+    slot->strip_bottom = (int16_t)strip_bottom;
 }
 
 /**
@@ -718,7 +1343,7 @@ static bool next_line(LineBreaker* breaker, LineSpan* out)
  * @param[in] span_count  Number of entries in span_end.
  */
 static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
-                                     const BitmapFont* font,
+                                     const ERBitmapFont* font,
                                      const char* text,
                                      const uint16_t* span_end,
                                      uint8_t span_count)
@@ -744,6 +1369,20 @@ static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
             return;
         draw_clip = (ERRect){left, top, right - left, bottom - top};
     }
+    /* A band strip takes only its own rows. */
+    int band_top, band_bottom;
+    if (er_band_emit_rows(&band_top, &band_bottom))
+    {
+        const int top = draw_clip.y > band_top ? draw_clip.y : band_top;
+        const int bottom = draw_clip.y + draw_clip.height < band_bottom ? draw_clip.y + draw_clip.height : band_bottom;
+        if (bottom <= top)
+            return;
+        draw_clip.y = top;
+        draw_clip.height = bottom - top;
+    }
+    /* A glyph can reach past its line box, by less than the font's size. */
+    const int line_reach = (int)font->pixel_size;
+    const int line_extent = (line_height > (int)font->line_height ? line_height : (int)font->line_height) + line_reach;
 
     /* Lines break at the advance each glyph is drawn with, span styles and faux bold included. */
     LineBreaker breaker = {text,
@@ -758,31 +1397,59 @@ static ER_NOINLINE void render_lines(const ERTextRenderParams* params,
                            params->spans,
                            span_end,
                            span_count};
+    /* Strips come top to bottom, so the line the last one drew first is where this one starts breaking. It is
+     * taken only when every line before it ends above the rows being drawn. */
+    int strip_top = 0;
+    int strip_height = 0;
+    const bool banded = er_band_active(&strip_top, &strip_height);
+    TextResume* resume = banded ? resume_find(params, font) : NULL;
+    int first_line = 0;
+    if (resume && params->clip.y + ((int)resume->line_index - 1) * line_height + line_extent <= draw_clip.y)
+    {
+        first_line = (int)resume->line_index;
+        breaker.cursor = text + resume->offset;
+        breaker.count = first_line;
+    }
+    bool resume_stored = !banded;
+
     LineSpan line;
     LineSpan next;
+    const char* next_from = breaker.cursor; /* where the breaking of `next` started */
     bool have_next = next_line(&breaker, &next);
 
     /* ---- Render each line. ---- */
-    for (int line_index = 0; have_next; line_index++)
+    for (int line_index = first_line; have_next; line_index++)
     {
         line = next;
+        const char* line_from = next_from;
         const int cursor_y = params->clip.y + line_index * line_height;
-        if (cursor_y >= params->clip.y + params->clip.height)
+        if (cursor_y >= params->clip.y + params->clip.height || cursor_y - line_reach >= draw_clip.y + draw_clip.height)
             break;
 
+        next_from = breaker.cursor;
         have_next = next_line(&breaker, &next);
+        /* A line above the rows being drawn is broken and no more. */
+        if (cursor_y + line_extent <= draw_clip.y)
+            continue;
+        if (!resume_stored)
+        {
+            resume_stored = true;
+            if (line_index > 0 && line_index <= UINT8_MAX)
+                resume_store(
+                    resume, params, font, line_index, (size_t)(line_from - text), strip_top, strip_top + strip_height);
+        }
         const bool is_last = !have_next;
         const bool apply_ellipsis = is_last && breaker.truncated && (params->ellipsize_mode != ER_TEXT_ELLIPSIZE_CLIP);
 
         /* Ellipsis glyph for TAIL mode. */
         int ellipsis_width = 0;
         uint32_t ellipsis_codepoint = 0;
-        const GlyphInfo* ellipsis_glyph = NULL;
+        const ERGlyphInfo* ellipsis_glyph = NULL;
         if (apply_ellipsis)
         {
             const char* ellipsis_text = ELLIPSIS_UTF8;
             ellipsis_codepoint = utf8_next(&ellipsis_text);
-            ellipsis_glyph = font_glyph(font, ellipsis_codepoint);
+            ellipsis_glyph = er_font_glyph(font, ellipsis_codepoint);
             ellipsis_width = (int)ellipsis_glyph->advance + letter_spacing + (bold ? 1 : 0);
         }
 
@@ -973,7 +1640,7 @@ static uint8_t merge_spans(const ERTextRenderParams* params, char* merged, uint1
  * @param[in] params  Render parameters; spans[] provides the content (at most ER_TEXT_MAX_SPANS are drawn).
  * @param[in] font    Font resolved from params.
  */
-static ER_NOINLINE void render_span_text(const ERTextRenderParams* params, const BitmapFont* font)
+static ER_NOINLINE void render_span_text(const ERTextRenderParams* params, const ERBitmapFont* font)
 {
     char merged[SPAN_MERGED_MAX + 1];
     uint16_t span_end[ER_TEXT_MAX_SPANS];
@@ -996,7 +1663,7 @@ static ER_NOINLINE void render_span_text(const ERTextRenderParams* params, const
  * @param[out] out_lines   Receives the number of lines.
  */
 static void break_lines(const ERTextRenderParams* params,
-                        const BitmapFont* font,
+                        const ERBitmapFont* font,
                         const char* text,
                         const uint16_t* span_end,
                         uint8_t span_count,
@@ -1041,7 +1708,7 @@ static void break_lines(const ERTextRenderParams* params,
  * @param[out] out_lines  Receives the number of lines.
  */
 static ER_NOINLINE void
-break_span_text(const ERTextRenderParams* params, const BitmapFont* font, int max_width, int* out_width, int* out_lines)
+break_span_text(const ERTextRenderParams* params, const ERBitmapFont* font, int max_width, int* out_width, int* out_lines)
 {
     char merged[SPAN_MERGED_MAX + 1];
     uint16_t span_end[ER_TEXT_MAX_SPANS];
@@ -1066,9 +1733,9 @@ void er_text_render(const ERTextRenderParams* params)
     if (!span_mode && !params->text)
         return;
 
-    const uint8_t clamped_size = er_text_clamp_font_size(params->font_size);
+    const uint16_t clamped_size = er_text_clamp_font_size(params->font_size);
 
-    const BitmapFont* font = font_registry_get(params->font_family, clamped_size);
+    const ERBitmapFont* font = er_font_registry_get(params->font_family, clamped_size);
     if (!font)
         return;
 
@@ -1079,7 +1746,7 @@ void er_text_render(const ERTextRenderParams* params)
 }
 
 void er_text_measure(const char* text,
-                     uint8_t font_size,
+                     uint16_t font_size,
                      const char* font_family,
                      int16_t letter_spacing,
                      uint8_t font_weight,
@@ -1090,7 +1757,7 @@ void er_text_measure(const char* text,
 
     font_size = er_text_clamp_font_size(font_size);
 
-    const BitmapFont* font = font_registry_get(font_family, font_size);
+    const ERBitmapFont* font = er_font_registry_get(font_family, font_size);
     if (!font)
     {
         if (out_width)
@@ -1126,7 +1793,7 @@ void er_text_measure(const char* text,
 
 void er_text_measure_spans(const ERTextSpan* spans,
                            uint8_t span_count,
-                           uint8_t font_size,
+                           uint16_t font_size,
                            const char* font_family,
                            int16_t base_letter_spacing,
                            uint8_t base_font_weight,
@@ -1137,7 +1804,7 @@ void er_text_measure_spans(const ERTextSpan* spans,
 
     font_size = er_text_clamp_font_size(font_size);
 
-    const BitmapFont* font = font_registry_get(font_family, font_size);
+    const ERBitmapFont* font = er_font_registry_get(font_family, font_size);
     if (!font || !spans || span_count == 0U)
     {
         if (out_width)
@@ -1187,7 +1854,7 @@ void er_text_measure_lines(const ERTextRenderParams* params, int max_width, int*
     if (!span_mode && !params->text)
         return;
 
-    const BitmapFont* font = font_registry_get(params->font_family, er_text_clamp_font_size(params->font_size));
+    const ERBitmapFont* font = er_font_registry_get(params->font_family, er_text_clamp_font_size(params->font_size));
     if (!font)
         return;
 
@@ -1202,7 +1869,7 @@ void er_text_measure_lines(const ERTextRenderParams* params, int max_width, int*
 const char* er_text_next_line(
     const ERTextRenderParams* params, int max_width, const char* text, const char** out_start, int* out_length)
 {
-    const BitmapFont* font = font_registry_get(params->font_family, er_text_clamp_font_size(params->font_size));
+    const ERBitmapFont* font = er_font_registry_get(params->font_family, er_text_clamp_font_size(params->font_size));
     if (!font || !text)
         return NULL;
 
@@ -1224,6 +1891,11 @@ const char* er_text_next_line(
     *out_start = line.start;
     *out_length = line.byte_length;
     return breaker.cursor;
+}
+
+void er_text_resume_reset(void)
+{
+    memset(s_text_resume, 0, sizeof(s_text_resume));
 }
 
 uint32_t er_text_measure_count(void)

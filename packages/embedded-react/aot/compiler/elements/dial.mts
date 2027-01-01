@@ -35,8 +35,19 @@ import {
 } from '../style-text.mts';
 import {lowerValueHandler} from '../handlers.mts';
 import {emitChildren} from '../control-flow.mts';
-import {checkInterpolations, lowerRefBinds} from '../nodes.mts';
-import {at, elementSpec} from './props.mts';
+import {
+  checkInterpolations,
+  lowerEventHandler,
+  lowerRefBinds,
+} from '../nodes.mts';
+import {
+  at,
+  elementSpec,
+  EVENT_TYPES,
+  FOCUS_EVENTS,
+  FOCUS_PROPS,
+} from './props.mts';
+import {lowerFocusProps} from './focus.mts';
 import {imageNameFromSource} from './image.mts';
 import {FLOAT} from '../ir/types.mts';
 import type * as t from '@babel/types';
@@ -222,6 +233,7 @@ export function emitDial(
     // skip non-props
     const name = (attribute.name as t.JSXIdentifier).name;
     if (name === 'style' || name === 'ref' || name === 'key') continue;
+    if (FOCUS_PROPS.includes(name) || FOCUS_EVENTS.includes(name)) continue;
 
     // process props
     const node = attrExpr(attribute);
@@ -399,6 +411,15 @@ export function emitDial(
     }
   }
 
+  lowerFocusProps(
+    element.openingElement,
+    'Dial',
+    staticAssigns,
+    dynamicAssigns,
+    scope,
+    environment,
+  );
+
   // Animated bindings: style props plus an animated `value` (ER_PROP_ARC_VALUE).
   const node: IrNode = {
     id: nodeID,
@@ -454,6 +475,21 @@ export function emitDial(
       kind: 'event',
       event: 'ER_EVENT_VALUE_CHANGE',
       handler: handlerName,
+    });
+  }
+
+  for (const attribute of element.openingElement.attributes) {
+    const name = (attribute as t.JSXAttribute).name.name as string;
+    if (!FOCUS_EVENTS.includes(name)) continue;
+    node.wiring.push({
+      kind: 'event',
+      event: EVENT_TYPES[name],
+      handler: lowerEventHandler(
+        attribute as t.JSXAttribute,
+        output,
+        environment,
+        state,
+      ),
     });
   }
 

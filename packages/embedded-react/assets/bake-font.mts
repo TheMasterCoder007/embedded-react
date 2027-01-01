@@ -14,18 +14,17 @@
  * limitations under the License.
  */
 
-// Build-time font baker: TrueType/OpenType → the engine's BitmapFont glyph data, at the exact pixel
+// Build-time font baker: TrueType/OpenType → the engine's ERBitmapFont glyph data, at the exact pixel
 // sizes the app uses. Pure JS (opentype.js + the local rasterizer) — no native deps, no Python.
 //
-// The output is consumed zero-copy by er_font_register() (the BitmapFont is a flash-resident const),
-// so there is no runtime rasterizer and no font pool. Per-pixel coverage is packed to the requested
-// bits-per-pixel exactly as engine/text/text_renderer.c decodes it:
-//   bpp 1 → 1 bit/px, MSB = leftmost, set when coverage >= 128
-//   bpp 2 → 4 px/byte, value = round(cov*3/255)   (decoded as value*85)
-//   bpp 4 → 2 px/byte, high nibble = left, value = round(cov*15/255)   (decoded as value*17)
-//   bpp 8 → 1 byte/px, raw coverage
+// The output is consumed zero-copy by er_font_register() (the ERBitmapFont is a flash-resident const),
+// so there is no runtime rasterizer and no font pool. glyph-encoding.mts packs the coverage to the
+// requested bits-per-pixel, as runs where that is smaller.
 import fs from 'node:fs';
 import opentype from 'opentype.js';
+import {FONT_SIZE_MAX} from './font-limits.mts';
+import {encodeGlyph, GLYPH_RAW} from './glyph-encoding.mts';
+import type {EncodedGlyph} from './glyph-encoding.mts';
 import {rasterize} from './rasterize.mts';
 
 /** Codepoints as a config spells them: a number, the characters themselves, or a list of either. */
@@ -45,9 +44,11 @@ export interface FontJob {
   glyphs?: string | readonly (number | string)[];
   /** Per-app additions on top of `glyphs`. */
   extraGlyphs?: GlyphSpec;
+  /** Codepoints the app's own text uses, found by the build's scan. */
+  textGlyphs?: readonly number[];
 }
 
-/** One glyph, as the engine's GlyphInfo. */
+/** One glyph, as the engine's ERGlyphInfo. */
 export interface GlyphInfo {
   bitmapOffset: number;
   width: number;
@@ -55,6 +56,8 @@ export interface GlyphInfo {
   xOffset: number;
   yOffset: number;
   advance: number;
+  /** GLYPH_RAW or GLYPH_RLE. */
+  encoding: number;
 }
 
 /** A glyph outside the dense range. */
@@ -63,7 +66,7 @@ export interface ExtraGlyph {
   info: GlyphInfo;
 }
 
-/** A font at one pixel size, as the engine's BitmapFont. */
+/** A font at one pixel size, as the engine's ERBitmapFont. */
 export interface BakedFontSize {
   pixelSize: number;
   lineHeight: number;
@@ -74,7 +77,7 @@ export interface BakedFontSize {
   bpp: number;
   dense: GlyphInfo[];
   extras: ExtraGlyph[];
-  bitmap: number[];
+  bitmap: Uint8Array;
 }
 
 /** A baked font, ready for the emitters. */
@@ -90,12 +93,11 @@ export const ASCII_LAST = 0x7e;
 
 const SPACE_CODEPOINT = 0x20;
 const MAX_CODEPOINT = 0x10ffff;
+/** A size's extras count is a u16 in the pack and in ERBitmapFont. */
+const MAX_EXTRAS = 0xffff;
 const SUPPORTED_BPP = [1, 2, 4, 8];
 const DEFAULT_BPP = 4;
 const BITS_PER_BYTE = 8;
-const UINT8_MAX = 255;
-const COVERAGE_MAX = 255;
-const COVERAGE_THRESHOLD_1BPP = 128;
 const SUPERSAMPLE = 4;
 const SUPERSAMPLE_8BPP = 8;
 const MIN_CURVE_STEPS = 6;
@@ -143,12 +145,17 @@ export const BUILTIN_EXTRAS = Object.freeze([
 ]);
 
 /**
- * Pixel sizes the engine's built-in font is baked at (engine/font/font_data.c). Like BUILTIN_EXTRAS
- * this is the single source of truth: build-builtin-font.mts bakes from it and the build-time size
- * check reports against it, so an app rendering at some other size is told what it will snap to.
- * Changing it changes the engine's fallback font; re-run `npm run build:builtin-font` if you do.
+ * Pixel sizes the engine's built-in font is baked at (engine/font/font_data.c). Each is in the firmware
+ * only when its ERUI_FONT_INTER_<size> flag is on. Like BUILTIN_EXTRAS this is the single source of truth:
+ * re-run `npm run build:builtin-font` after changing it, and match the list in engine/CMakeLists.txt.
  */
-export const BUILTIN_SIZES = Object.freeze([10, 12, 16, 20, 24, 32, 48]);
+export const BUILTIN_SIZES: readonly number[] = Object.freeze([
+  8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46,
+  48,
+]);
+
+/** The built-in sizes a firmware has when its build sets none of the flags. */
+export const BUILTIN_DEFAULT_SIZES: readonly number[] = Object.freeze([16]);
 
 /**
  * Normalizes one codepoint list: numbers are codepoints, a string contributes every character in
@@ -187,14 +194,17 @@ function toCodepoints(
  *
  * `glyphs` picks the baseline: 'ascii' (none), a named set, or an explicit list. `extraGlyphs` adds
  * the per-app characters no named set can cover, as codepoints or as the characters themselves.
+ * `textGlyphs` adds the characters the build found in the app's text.
  *
  * @param glyphs       'ascii', a named set, or explicit codepoints.
  * @param extraGlyphs  Per-app additions, on top of `glyphs`.
+ * @param textGlyphs   Codepoints the app's text uses.
  * @returns Sorted extra codepoints outside the dense ASCII range.
  */
 export function resolveExtras(
   glyphs: FontJob['glyphs'],
   extraGlyphs?: GlyphSpec,
+  textGlyphs: readonly number[] = [],
 ): number[] {
   let codepoints: number[];
   if (!glyphs || glyphs === 'ascii') codepoints = [];
@@ -213,6 +223,7 @@ export function resolveExtras(
       `extraGlyphs: "${extraGlyphs}" is a named glyph set — put it in \`glyphs\` (extraGlyphs takes the characters themselves)`,
     );
   codepoints.push(...toCodepoints(extraGlyphs, 'extraGlyphs'));
+  for (const codepoint of textGlyphs) codepoints.push(codepoint);
 
   return [...new Set(codepoints)]
     .filter(codepoint => codepoint < ASCII_FIRST || codepoint > ASCII_LAST)
@@ -239,51 +250,6 @@ export function loadGlyphProbe(path: string): (codepoint: number) => boolean {
 }
 
 /**
- * Packs an 8-bit coverage bitmap (one byte per pixel) into the engine's per-row bpp layout.
- *
- * @param coverage  Row-major coverage, width*height bytes.
- * @param width     Glyph width in pixels.
- * @param height    Glyph height in pixels.
- * @param bpp       Bits per pixel (1, 2, 4, or 8).
- * @returns Packed bytes (row-major, each row padded to a whole byte).
- */
-function packCoverage(
-  coverage: Uint8Array,
-  width: number,
-  height: number,
-  bpp: number,
-): number[] {
-  const packed: number[] = [];
-  if (bpp === BITS_PER_BYTE) {
-    for (let pixel = 0; pixel < width * height; pixel++)
-      packed.push(coverage[pixel]);
-    return packed;
-  }
-  const maxLevel = (1 << bpp) - 1;
-  const pixelsPerByte = BITS_PER_BYTE / bpp;
-  const rowBytes = Math.ceil(width / pixelsPerByte);
-  for (let row = 0; row < height; row++) {
-    for (let byteIndex = 0; byteIndex < rowBytes; byteIndex++) {
-      let byte = 0;
-      for (let slot = 0; slot < pixelsPerByte; slot++) {
-        const column = byteIndex * pixelsPerByte + slot;
-        if (column >= width) continue;
-        const sample = coverage[row * width + column];
-        const level =
-          bpp === 1
-            ? sample >= COVERAGE_THRESHOLD_1BPP
-              ? 1
-              : 0
-            : Math.round((sample * maxLevel) / COVERAGE_MAX);
-        byte |= level << (BITS_PER_BYTE - bpp - slot * bpp); // first pixel in the high bits
-      }
-      packed.push(byte);
-    }
-  }
-  return packed;
-}
-
-/**
  * Rasterizes a single codepoint into a glyph record + appended bitmap bytes.
  *
  * @returns null when the font has no glyph for the codepoint.
@@ -295,7 +261,7 @@ function bakeGlyph(
   baseline: number,
   scale: number,
   bpp: number,
-): {glyph: GlyphInfo; bytes: number[]} | null {
+): {glyph: GlyphInfo; bytes: Uint8Array} | null {
   if (
     font.charToGlyphIndex(String.fromCodePoint(codepoint)) === 0 &&
     codepoint !== SPACE_CODEPOINT
@@ -313,28 +279,24 @@ function bakeGlyph(
     steps,
   });
 
-  if (raster.width > UINT8_MAX || raster.height > UINT8_MAX) {
-    throw new Error(
-      `glyph U+${codepoint.toString(16)} is ${raster.width}x${raster.height}px — exceeds the uint8 glyph limit`,
-    );
-  }
+  const encoded: EncodedGlyph =
+    raster.width > 0 && raster.height > 0
+      ? encodeGlyph(raster.coverage, raster.width, raster.height, bpp)
+      : {encoding: GLYPH_RAW, bytes: new Uint8Array(0)};
   const glyphRecord: GlyphInfo = {
     bitmapOffset: 0, // filled in by the caller once the running offset is known
     width: raster.width,
     height: raster.height,
     xOffset: raster.xOffset,
     yOffset: raster.yOffset,
-    advance: Math.min(advance, UINT8_MAX),
+    advance,
+    encoding: encoded.encoding,
   };
-  const bytes =
-    raster.width > 0 && raster.height > 0
-      ? packCoverage(raster.coverage, raster.width, raster.height, bpp)
-      : [];
-  return {glyph: glyphRecord, bytes};
+  return {glyph: glyphRecord, bytes: encoded.bytes};
 }
 
 /**
- * Bakes one font into per-size BitmapFont data.
+ * Bakes one font into per-size ERBitmapFont data.
  *
  * @returns Baked data ready for the emitters. Extras the font file has no glyph for are silently absent
  *          from each size's `extras`.
@@ -346,11 +308,23 @@ export function bakeFont({
   bpp = DEFAULT_BPP,
   glyphs = 'ascii',
   extraGlyphs,
+  textGlyphs,
 }: FontJob): BakedFont {
   if (!SUPPORTED_BPP.includes(bpp))
     throw new Error(`bpp must be 1, 2, 4, or 8 (got ${bpp})`);
+  const oversized = sizes.find(size => size > FONT_SIZE_MAX);
+  if (oversized !== undefined)
+    throw new Error(
+      `font "${family}" can't be baked at ${oversized}px: the largest font size is ${FONT_SIZE_MAX}px`,
+    );
   const font = opentype.parse(fs.readFileSync(path).buffer);
-  const extraCodepoints = resolveExtras(glyphs, extraGlyphs);
+  const extraCodepoints = resolveExtras(glyphs, extraGlyphs, textGlyphs).filter(
+    codepoint => font.charToGlyphIndex(String.fromCodePoint(codepoint)) !== 0,
+  );
+  if (extraCodepoints.length > MAX_EXTRAS)
+    throw new Error(
+      `font "${family}" can't bake ${extraCodepoints.length} glyphs beyond ASCII: a font holds ${MAX_EXTRAS}`,
+    );
 
   const bakedSizes: BakedFontSize[] = [];
   for (const pixelSize of sizes) {
@@ -358,7 +332,15 @@ export function bakeFont({
     const baseline = Math.round(font.ascender * scale);
     const lineHeight = baseline + Math.round(-font.descender * scale);
 
-    const bitmap: number[] = [];
+    const bitmaps: Uint8Array[] = [];
+    let bitmapLength = 0;
+    /** Adds a glyph's bytes to the bitmap and points the glyph at them. */
+    const append = (glyph: GlyphInfo, bytes: Uint8Array): GlyphInfo => {
+      glyph.bitmapOffset = bytes.length > 0 ? bitmapLength : 0;
+      bitmaps.push(bytes);
+      bitmapLength += bytes.length;
+      return glyph;
+    };
     const dense: GlyphInfo[] = [];
     for (let codepoint = ASCII_FIRST; codepoint <= ASCII_LAST; codepoint++) {
       const bakedGlyph = bakeGlyph(
@@ -376,13 +358,11 @@ export function bakeFont({
           xOffset: 0,
           yOffset: 0,
           advance: Math.round(pixelSize / 2),
+          encoding: GLYPH_RAW,
         },
-        bytes: [],
+        bytes: new Uint8Array(0),
       };
-      bakedGlyph.glyph.bitmapOffset =
-        bakedGlyph.bytes.length > 0 ? bitmap.length : 0;
-      bitmap.push(...bakedGlyph.bytes);
-      dense.push(bakedGlyph.glyph);
+      dense.push(append(bakedGlyph.glyph, bakedGlyph.bytes));
     }
 
     const extras: ExtraGlyph[] = [];
@@ -395,23 +375,23 @@ export function bakeFont({
         scale,
         bpp,
       );
-      if (!bakedGlyph) continue; // font has no such glyph
-      bakedGlyph.glyph.bitmapOffset =
-        bakedGlyph.bytes.length > 0 ? bitmap.length : 0;
-      bitmap.push(...bakedGlyph.bytes);
-      extras.push({codepoint, info: bakedGlyph.glyph});
+      if (!bakedGlyph) continue;
+      extras.push({
+        codepoint,
+        info: append(bakedGlyph.glyph, bakedGlyph.bytes),
+      });
     }
 
     bakedSizes.push({
       pixelSize,
-      lineHeight: Math.min(lineHeight, UINT8_MAX),
-      baseline: Math.min(baseline, UINT8_MAX),
+      lineHeight,
+      baseline,
       first: ASCII_FIRST,
       last: ASCII_LAST,
       bpp,
       dense,
       extras,
-      bitmap,
+      bitmap: Buffer.concat(bitmaps),
     });
   }
   return {family, path, sizes: bakedSizes};

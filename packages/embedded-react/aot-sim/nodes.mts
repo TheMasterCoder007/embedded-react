@@ -25,7 +25,7 @@ import type {
 import {App, DebugError, Target} from './values.mts';
 
 const ER_DEBUG_MAGIC = 0x45445245;
-const ER_DEBUG_VERSION = 5;
+const ER_DEBUG_VERSION = 6;
 const POINTER_BYTES = 4;
 const POOL_COUNT = 8;
 const TEXT_INPUTS_POOL = 7;
@@ -62,6 +62,7 @@ type PropKind =
   | 'i16'
   | 'i16z'
   | 'u8z'
+  | 'u16z'
   | 'bool'
   | 'opacity'
   | 'color'
@@ -195,7 +196,7 @@ export const NODE_PROPS: [string, string, PropKind, string][] = [
   ['TEXT_TEXT', 'text', 'string', 'text'],
   ['TEXT_COLOR', 'color', 'color', 'text'],
   ['TEXT_FONT_FAMILY', 'fontFamily', 'string', 'text'],
-  ['TEXT_FONT_SIZE', 'fontSize', 'u8z', 'text'],
+  ['TEXT_FONT_SIZE', 'fontSize', 'u16z', 'text'],
   ['TEXT_FONT_WEIGHT', 'fontWeight', [null, 'bold'], 'text'],
   ['TEXT_FONT_STYLE', 'fontStyle', [null, 'italic'], 'text'],
   ['TEXT_TEXT_ALIGN', 'textAlign', [null, 'center', 'right'], 'text'],
@@ -222,7 +223,7 @@ export const NODE_PROPS: [string, string, PropKind, string][] = [
   ['INPUT_PLACEHOLDER', 'placeholder', 'text', 'text_input'],
   ['INPUT_COLOR', 'color', 'color', 'text_input'],
   ['INPUT_FONT_FAMILY', 'fontFamily', 'text', 'text_input'],
-  ['INPUT_FONT_SIZE', 'fontSize', 'u8z', 'text_input'],
+  ['INPUT_FONT_SIZE', 'fontSize', 'u16z', 'text_input'],
   ['INPUT_BACKGROUND_COLOR', 'backgroundColor', 'color', 'text_input'],
   ['INPUT_BORDER_COLOR', 'borderColor', 'color', 'text_input'],
   ['INPUT_BORDER_WIDTH', 'borderWidth', 'i16z', 'text_input'],
@@ -330,8 +331,10 @@ function propText(
       return value === 255 ? null : String(Math.round(value / 2.55) / 100);
     }
     case 'u8z':
+    case 'u16z':
     case 'bool': {
-      const value = record.getUint8(at);
+      const value =
+        kind === 'u16z' ? record.getUint16(at, true) : record.getUint8(at);
       if (value === 0) {
         return null;
       }

@@ -48,6 +48,11 @@ extern "C"
     bool er_scratch_avail(void);
 
     /**
+     * @brief Returns how many slots one render pass can hold at once: the deepest translucent groups nest.
+     */
+    int er_scratch_depth(void);
+
+    /**
      * @brief Allocates a scratch slot and begins routing blit calls into it.
      *
      * All er_blit_fill / er_blit_copy / er_blit_blend calls made after this return write into

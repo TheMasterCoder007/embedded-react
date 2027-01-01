@@ -70,19 +70,41 @@
  * er_perf_overlay_lines() formats the whole thing into short text lines ready to hand to
  * er_perf_overlay_draw(), so a host gets the panel without writing any snprintf of its own.
  *
- * Toggle with ER_PERF_STATS: 0 = compiled out (every entry point becomes a no-op, the getters report
- * false, and no state is linked in), 1 = enabled. It defaults to ER_PERF_OVERLAY, so turning the
+ * Toggle with ERUI_PERF_STATS: 0 = compiled out (every entry point becomes a no-op, the getters report
+ * false, and no state is linked in), 1 = enabled. It defaults to ERUI_PERF_OVERLAY, so turning the
  * overlay on turns the instrumentation on with it; set it explicitly to collect the numbers without
  * drawing a panel (e.g. to log them, or to ship them over a debug link).
  */
 
-#include "perf_overlay.h" /* ER_PERF_OVERLAY — the default for ER_PERF_STATS below */
+#include "er_scene.h" /* ERRect */
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#ifndef ER_PERF_STATS
-#define ER_PERF_STATS ER_PERF_OVERLAY
+/*
+ * Built-in performance overlay. A small metrics panel — FPS, CPU load, free memory —
+ * drawn in the bottom-right corner of the framebuffer, on top of the app.
+ *
+ * Toggle with the ERUI_PERF_OVERLAY preprocessor define: 0 = compiled out (zero cost), 1 = enabled.
+ * Override it from the build (e.g. -DERUI_PERF_OVERLAY=1, or a component compile definition) or by
+ * editing the default below. The metrics themselves are platform-specific, so the host gathers them
+ * (frame timing, heap stats) and feeds formatted lines to er_perf_overlay_draw(); the engine only
+ * renders the panel via its font + the active render backend.
+ */
+#ifndef ERUI_PERF_OVERLAY
+#define ERUI_PERF_OVERLAY 0
+#endif
+
+#ifndef ERUI_PERF_STATS
+#define ERUI_PERF_STATS ERUI_PERF_OVERLAY
+#endif
+
+/*
+ * Times every backend draw call for raster_us[ER_PERF_RASTER_BLIT]: two clock reads a call, which adds up on
+ * a frame of many small blits. 0 leaves that time in ER_PERF_RASTER_RENDER and still counts blit_pixels.
+ */
+#ifndef ERUI_PERF_BLIT_TIME
+#define ERUI_PERF_BLIT_TIME ERUI_PERF_STATS
 #endif
 
 /**
@@ -92,7 +114,7 @@
  * even a call to a stub is worth avoiding on an MCU. Every other entry point here can be called
  * unconditionally; these two get macros.
  */
-#if ER_PERF_STATS
+#if ERUI_PERF_STATS
 #define ER_PERF_JS_BEGIN(subphase) er_perf_js_begin(subphase)
 #define ER_PERF_JS_END(subphase) er_perf_js_end(subphase)
 #else
@@ -111,7 +133,7 @@
 #define ER_PERF_LINE_MAX 64U
 
 /** @brief Number of lines er_perf_overlay_lines() can produce. */
-#define ER_PERF_OVERLAY_LINES 9
+#define ER_PERF_OVERLAY_LINES 10
 
 #ifdef __cplusplus
 extern "C"
@@ -237,10 +259,12 @@ extern "C"
         uint16_t vector_slots_used;       /**< Vector (Svg) storage slots holding geometry. */
         uint16_t vector_slots_total;      /**< ERUI_MAX_VECTOR_NODES. */
         uint16_t image_slots_used;        /**< Image registry slots holding a registered asset. */
-        uint16_t image_slots_total;       /**< ERUI_IMAGE_REGISTRY_MAX. */
+        uint16_t image_slots_total;       /**< ERUI_MAX_IMAGE_REGISTRY. */
         bool vector_slots_overflow;       /**< A vector node was denied a slot since the last er_reset(): it
                                                holds no geometry and draws NOTHING. Sticky, not per-frame —
                                                the store fails at commit time but the blank node persists. */
+        /** er_limit_hits() for each pool and buffer, as the frame ended. */
+        uint16_t limit_hits[ER_LIMIT_COUNT];
         uint32_t index;                   /**< Monotonic frame number since the last er_perf_reset(). */
     } ERPerfFrame;
 
@@ -427,6 +451,8 @@ extern "C"
      *                            and the commit the pump drove — the line that says whether a slow
      *                            frame is React's render or the bridge shovelling props
      *     PKJ D3 R40 M12 C31     the WORST frame's JS split (pairs with PK)
+     *     LIM NODE 3 XFRM 12     pools and buffers that turned a request away, and how often (ERLimit);
+     *                            `LIM OK` when none has, `+2` when two more did not fit on the line
      *
      * The VEC field gains a `!FULL` marker (`VEC 8/8!FULL`) once a vector node has been denied a
      * storage slot, because a full pool and a pool that has already turned a node away look the same
@@ -438,6 +464,39 @@ extern "C"
      * @return Number of lines written (0 when instrumentation is compiled out).
      */
     int er_perf_overlay_lines(const char** lines, int max_lines);
+
+    /**
+     * @brief Draws the performance overlay panel in the bottom-right of the framebuffer.
+     *
+     * Renders an opaque box plus the given text lines using the engine's built-in font, blitting
+     * through the active render backend. Call it AFTER er_commit(), so it lands on top of the app. The
+     * lines are caller-owned, formatted however the host likes (e.g. "FPS 50", "CPU 55%").
+     *
+     * Only what changed is drawn: the whole panel the first time, after er_perf_overlay_reset(), or
+     * when the panel's size changes, and otherwise just the lines whose text changed. The rest of the
+     * panel must still be in the framebuffer from the last call.
+     *
+     * Compiles to a no-op when ERUI_PERF_OVERLAY == 0.
+     *
+     * @param[in]  screen_width   Framebuffer width in pixels.
+     * @param[in]  screen_height  Framebuffer height in pixels.
+     * @param[in]  lines          Array of null-terminated text lines, drawn top to bottom.
+     * @param[in]  line_count     Number of lines in @p lines.
+     * @param[out] out_panel      Receives the panel's rect; width 0 when there is no panel. May be NULL.
+     * @param[out] out_drawn      Receives the rect this call drew, inside the panel; width 0 when nothing
+     *                            changed. May be NULL.
+     */
+    void er_perf_overlay_draw(int screen_width,
+                              int screen_height,
+                              const char* const* lines,
+                              int line_count,
+                              ERRect* out_panel,
+                              ERRect* out_drawn);
+
+    /**
+     * @brief Makes the next er_perf_overlay_draw() draw the whole panel, for a framebuffer that lost it.
+     */
+    void er_perf_overlay_reset(void);
 
 #ifdef __cplusplus
 }

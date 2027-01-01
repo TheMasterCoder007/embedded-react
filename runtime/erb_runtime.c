@@ -26,6 +26,7 @@
  */
 
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "erb_debug.h"
 #include "erb_internal.h"
 #include "erb_props.h"
@@ -60,6 +61,14 @@
 /** @brief An amount's digits are grouped in threes. */
 #define AMOUNT_GROUP_DIGITS 3u
 
+/* The parts of a float's bits, and the bits in the magnitude of an int16. */
+#define FLOAT_SIGN_SHIFT 31u
+#define FLOAT_FRACTION_BITS 23
+#define FLOAT_FRACTION_MASK 0x7FFFFFu
+#define FLOAT_EXPONENT_MASK 0xFFu
+#define FLOAT_EXPONENT_BIAS 127
+#define INT16_MAGNITUDE_BITS 15
+
 /*----------------------------------------------------------------------------------------------------------------------
  - State
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -81,8 +90,8 @@ ErbRuntime g_erb;
 ERProps g_erb_props;
 
 static ErbProgram s_candidate;
-static ERVectorPaint s_paints[ERUI_VECTOR_PAINTS_MAX];
-static ERVectorGradient s_gradients[ERUI_VECTOR_GRADIENTS_MAX];
+static ERVectorPaint s_paints[ERUI_MAX_VECTOR_PAINTS];
+static ERVectorGradient s_gradients[ERUI_MAX_VECTOR_GRADIENTS];
 #if ERUI_ONSCREEN_KEYBOARD
 static ERKeyboardKey s_keyboard_keys[ERB_MAX_KEYBOARD_KEYS];
 static ERKeyboardRow s_keyboard_rows[ERB_MAX_KEYBOARD_ROWS];
@@ -257,6 +266,7 @@ const char* const erb_status_reasons[ERB_STATUS_COUNT_] = {
     [ERB_ERROR_OUT_OF_NODES] = "out of nodes",
     [ERB_ERROR_OTHER_ASSETS] = "built against an asset pack this firmware doesn't keep",
     [ERB_ERROR_NO_FUNCTION] = "called a function that isn't set",
+    [ERB_ERROR_SIGNATURE] = "not signed for this firmware",
 };
 
 const char* erb_status_name(ErbStatus status)
@@ -279,21 +289,33 @@ static const char* resource_name(uint16_t resource)
         case ERB_RESOURCE_NATIVE_EVENTS:
             return "native events (ERB_MAX_NATIVE_EVENTS)";
         case ERB_RESOURCE_VECTOR_NODES:
-            return "vector nodes";
+            return "vector nodes (ERUI_MAX_VECTOR_NODES)";
         case ERB_RESOURCE_ANIMATION_VALUES:
-            return "animated values";
+            return "animated values (ERUI_MAX_ANIMATION_VALUES)";
         case ERB_RESOURCE_ANIMATIONS:
-            return "animations";
+            return "animations (ERUI_MAX_ANIMATIONS)";
         case ERB_RESOURCE_ANIMATION_GROUPS:
-            return "animation groups";
+            return "animation groups (ERUI_MAX_ANIMATION_GROUPS)";
         case ERB_RESOURCE_IMAGES:
-            return "images";
+            return "images (ERUI_MAX_IMAGE_REGISTRY)";
         case ERB_RESOURCE_FONTS:
             return "fonts";
         case ERB_RESOURCE_VALUE_BINDINGS:
-            return "bindings on one animated value";
+            return "bindings on one animated value (ERUI_MAX_VALUE_BINDINGS)";
         case ERB_RESOURCE_TEXT_INPUTS:
-            return "text inputs";
+            return "text inputs (ERUI_MAX_TEXT_INPUTS)";
+        case ERB_RESOURCE_OPACITY_DEPTH:
+            return "translucent groups one inside another (ERUI_MAX_OPACITY_DEPTH)";
+        case ERB_RESOURCE_TRANSFORM_WIDTH:
+            return "width of a rotated or scaled node (ERUI_TRANSFORM_WIDTH)";
+        case ERB_RESOURCE_TRANSFORM_HEIGHT:
+            return "height of a rotated or scaled node (ERUI_TRANSFORM_HEIGHT)";
+        case ERB_RESOURCE_VECTOR_TAPE:
+            return "values in one drawing (ERUI_MAX_VECTOR_TAPE)";
+        case ERB_RESOURCE_VECTOR_PAINTS:
+            return "shapes in one drawing (ERUI_MAX_VECTOR_PAINTS)";
+        case ERB_RESOURCE_VECTOR_GRADIENTS:
+            return "gradients in one drawing (ERUI_MAX_VECTOR_GRADIENTS)";
         default:
             return "an unknown resource";
     }
@@ -681,6 +703,16 @@ void erb_rt_report(const char* what, uint16_t function, uint32_t offset)
     debug_log(what, ERB_DEBUG_LOG_REPORT, function, offset);
 }
 
+/** @brief Passes an engine warning to the firmware's log function. */
+static void engine_log(const char* line, void* context)
+{
+    (void)context;
+    if (g_erb.config.log)
+    {
+        g_erb.config.log(line, g_erb.config.context);
+    }
+}
+
 void erb_rt_log(const char* line)
 {
     if (g_erb.config.log)
@@ -818,24 +850,42 @@ void erb_rt_pset_int(uint16_t prop, int32_t value)
     }
 }
 
-/** @brief A dimension as app_round_dim snaps it: halves up, clamped to int16, NaN as 0. */
+/** @brief A dimension as app_round_dim snaps it: halves up, clamped to int16, NaN as 0. Works on the float's bits,
+ * so it costs no float routine on a chip without an FPU. */
 static int32_t round_dim(float value)
 {
-    if (value != value)
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    const bool negative = (bits >> FLOAT_SIGN_SHIFT) != 0u;
+    const int32_t exponent = (int32_t)((bits >> FLOAT_FRACTION_BITS) & FLOAT_EXPONENT_MASK) - FLOAT_EXPONENT_BIAS;
+    const uint32_t fraction = bits & FLOAT_FRACTION_MASK;
+    if (exponent > FLOAT_EXPONENT_BIAS)
     {
-        return 0;
+        if (fraction != 0u)
+        {
+            return 0; /* NaN */
+        }
+        return negative ? INT16_MIN : INT16_MAX;
     }
-    if (value < (float)INT16_MIN)
+    if (exponent >= INT16_MAGNITUDE_BITS)
     {
-        return INT16_MIN;
+        return negative ? INT16_MIN : INT16_MAX;
     }
-    if (value > (float)INT16_MAX)
+    if (exponent < -1)
     {
-        return INT16_MAX;
+        return 0; /* under a half either way */
     }
-    const double rounded = (double)value + 0.5;
-    const int32_t truncated = (int32_t)rounded;
-    return ((double)truncated > rounded) ? truncated - 1 : truncated;
+    /* The magnitude in fixed point: `shift` bits after the point, 9 to 24 of them. */
+    const uint32_t magnitude = fraction | (1u << FLOAT_FRACTION_BITS);
+    const uint32_t shift = (uint32_t)(FLOAT_FRACTION_BITS - exponent);
+    const uint32_t half = 1u << (shift - 1u);
+    if (negative)
+    {
+        /* floor(half - magnitude): the magnitude is at least a half here. */
+        return -(int32_t)((magnitude - half + ((1u << shift) - 1u)) >> shift);
+    }
+    const int32_t rounded = (int32_t)((magnitude + half) >> shift);
+    return rounded > INT16_MAX ? INT16_MAX : rounded;
 }
 
 void erb_rt_pset_float(uint16_t prop, float value)
@@ -935,6 +985,55 @@ static bool queue_replace_scroll(const ErbEvent* event)
     return false;
 }
 
+static ERNodeRef s_focus_given;   /**< The node a focus() gave the focus, until its handler hears of it. */
+static ERNodeRef s_focus_waiting; /**< The node of the focus event that waits in the queue. */
+
+static bool is_focus_call(const ErbEvent* event)
+{
+    return event->kind == ERB_EVENT_CALL
+           && erb_function(&g_erb.program, event->function)[ERB_FUNCTION_KIND_AT] == ER_EVENT_FOCUS;
+}
+
+/**
+ * @brief Decides whether a node's focus or blur event goes on to its handler. A function that moves the focus
+ * many times queues only what changed by its end: one blur, of the node that had the focus before, and one
+ * focus, of the last node to take it. So a loop of focus() calls needs two places in the queue.
+ *
+ * @param[in] node     The node that gained or lost the focus.
+ * @param[in] focused  true for a focus event, false for a blur.
+ *
+ * @return false for an event to drop.
+ */
+static bool focus_event_passes(const ERNode* node, bool focused)
+{
+    if (!g_erb.in_vm)
+    {
+        return true;
+    }
+    /* A focus that waits was lost again, or is replaced by this one. */
+    for (uint32_t index = s_queue_effects; index < s_queue_count;)
+    {
+        if (!is_focus_call(queue_record(index)))
+        {
+            index++;
+            continue;
+        }
+        for (uint32_t later = index; later + 1u < s_queue_count; later++)
+        {
+            *queue_record(later) = *queue_record(later + 1u);
+        }
+        s_queue_count--;
+    }
+    s_focus_waiting = er_node_ref(focused ? node : NULL);
+    /* A node that gained the focus in this run and lost it again has nothing to hear. */
+    return focused || er_node_deref(s_focus_given) != node;
+}
+
+void erb_rt_focus_given(const ERNode* node)
+{
+    s_focus_given = er_node_ref(node);
+}
+
 static void queue_pop(ErbEvent* event)
 {
     *event = *queue_record(0);
@@ -964,6 +1063,11 @@ ErbStatus erb_rt_queue_effect(uint16_t function)
 /** @brief Runs one function with the VM, as one run with its own budget. */
 static ErbStatus run(uint16_t function, int32_t instance, int32_t* result)
 {
+    /* With no event waiting, nothing is left of the focus calls of the runs before. */
+    if (s_queue_count == s_queue_effects)
+    {
+        s_focus_given = er_node_ref(NULL);
+    }
     g_erb.in_vm = true;
     const ErbStatus status = erb_vm_run(function, &instance, result);
     g_erb.in_vm = false;
@@ -1070,6 +1174,17 @@ static ErbStatus run_event(const ErbEvent* event)
     }
 #endif
     ErbStatus status = ERB_OK;
+    if (is_focus_call(event) && er_node_deref(s_focus_waiting))
+    {
+        /* A focus that waited is told only if its node still has it. */
+        const ERNode* waited = er_node_deref(s_focus_waiting);
+        s_focus_waiting = er_node_ref(NULL);
+        if (waited != er_focus_get())
+        {
+            return ERB_OK;
+        }
+        s_focus_given = er_node_ref(NULL);
+    }
     if (event->kind != ERB_EVENT_UPDATE)
     {
         g_erb.event = *event;
@@ -1109,7 +1224,6 @@ static void dispatch(const ErbEvent* event)
 
 static void on_event(ERNode* node, const EREventData* data, void* user_data)
 {
-    (void)node;
     if (!g_erb.loaded || g_erb.faulted)
     {
         return;
@@ -1121,6 +1235,10 @@ static void on_event(ERNode* node, const EREventData* data, void* user_data)
     event.instance = ERB_HIGH16(packed);
     event.kind = ERB_EVENT_CALL;
     const uint8_t kind = erb_function(&g_erb.program, event.function)[ERB_FUNCTION_KIND_AT];
+    if ((kind == ER_EVENT_FOCUS || kind == ER_EVENT_BLUR) && !focus_event_passes(node, kind == ER_EVENT_FOCUS))
+    {
+        return;
+    }
     if (kind == ER_EVENT_LAYOUT)
     {
         event.x = (int16_t)data->layout_rect.x;
@@ -1138,8 +1256,10 @@ static void on_event(ERNode* node, const EREventData* data, void* user_data)
     const bool scrolled = kind == ER_EVENT_SCROLL || kind == ER_EVENT_MOMENTUM_SCROLL_END;
     event.motion_x = scrolled ? data->scroll_x : data->vx;
     event.motion_y = scrolled ? data->scroll_y : data->vy;
-    event.value = data->value;
-    event.value_start = data->value_start;
+    const bool pressed = kind == ER_EVENT_PRESS || kind == ER_EVENT_LONG_PRESS || kind == ER_EVENT_PRESS_IN
+                         || kind == ER_EVENT_PRESS_OUT;
+    event.value = pressed ? (float)data->location_x : data->value;
+    event.value_start = pressed ? (float)data->location_y : data->value_start;
     event.touches = (uint16_t)er_touch_active_count();
     dispatch(&event);
 }
@@ -2053,16 +2173,11 @@ static void apply_keyboard(void)
     {
         return;
     }
-    const ErbKeyboardTable keyboard = erb_keyboard_table(program, table);
-    const bool has_key_pressed = program->format_minor >= ERB_FORMAT_MINOR_KEY_PRESSED;
-    const bool has_key_repeat = program->format_minor >= ERB_FORMAT_MINOR_KEY_REPEAT;
-    const bool has_key_look = program->format_minor >= ERB_FORMAT_MINOR_KEY_LOOK;
-    const bool has_one_shot = program->format_minor >= ERB_FORMAT_MINOR_KEY_ONE_SHOT;
-    const bool has_slide = program->format_minor >= ERB_FORMAT_MINOR_KEYBOARD_SLIDE;
-    const uint16_t font_family = has_key_look ? erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT) : ERB_NONE;
+    const ErbKeyboardTable keyboard = erb_keyboard_table(table);
+    const uint16_t font_family = erb_u16(table + ERB_KEYBOARD_FONT_FAMILY_AT);
     for (uint32_t index = 0; index < keyboard.keys; index++)
     {
-        const uint8_t* key = keyboard.key_records + index * keyboard.key_size;
+        const uint8_t* key = keyboard.key_records + index * ERB_KEYBOARD_KEY_SIZE;
         const uint16_t label = erb_u16(key + ERB_KEY_LABEL_AT);
         const uint16_t text = erb_u16(key + ERB_KEY_TEXT_AT);
         s_keyboard_keys[index] = (ERKeyboardKey){
@@ -2072,10 +2187,10 @@ static void apply_keyboard(void)
             .layer = key[ERB_KEY_LAYER_AT],
             .span = key[ERB_KEY_SPAN_AT],
             .highlight_layer = key[ERB_KEY_HIGHLIGHT_AT],
-            .icon = has_key_look ? key[ERB_KEY_ICON_AT] : (uint8_t)ER_KEYBOARD_ICON_NONE,
-            .one_shot = has_one_shot ? key[ERB_KEY_ONE_SHOT_AT] : 0u,
-            .fill_color = has_key_look ? erb_u32(key + ERB_KEY_FILL_COLOR_AT) : 0u,
-            .label_color = has_key_look ? erb_u32(key + ERB_KEY_LABEL_COLOR_AT) : 0u,
+            .icon = key[ERB_KEY_ICON_AT],
+            .one_shot = key[ERB_KEY_ONE_SHOT_AT],
+            .fill_color = erb_u32(key + ERB_KEY_FILL_COLOR_AT),
+            .label_color = erb_u32(key + ERB_KEY_LABEL_COLOR_AT),
         };
     }
     for (uint32_t index = 0; index < keyboard.rows; index++)
@@ -2105,16 +2220,16 @@ static void apply_keyboard(void)
         .row_height_px = erb_u16(table + ERB_KEYBOARD_ROW_HEIGHT_AT),
         .key_gap_px = table[ERB_KEYBOARD_KEY_GAP_AT],
         .key_radius_px = table[ERB_KEYBOARD_KEY_RADIUS_AT],
-        .font_size_px = table[ERB_KEYBOARD_FONT_SIZE_AT],
+        .font_size_px = erb_u16(table + ERB_KEYBOARD_FONT_SIZE_AT),
         .panel_color = erb_u32(table + ERB_KEYBOARD_PANEL_COLOR_AT),
         .key_color = erb_u32(table + ERB_KEYBOARD_KEY_COLOR_AT),
         .key_active_color = erb_u32(table + ERB_KEYBOARD_KEY_ACTIVE_COLOR_AT),
         .label_color = erb_u32(table + ERB_KEYBOARD_LABEL_COLOR_AT),
-        .key_pressed_color = has_key_pressed ? erb_u32(table + ERB_KEYBOARD_KEY_PRESSED_COLOR_AT) : 0u,
-        .key_repeat_delay_ms = has_key_repeat ? erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_DELAY_AT) : 0u,
-        .key_repeat_interval_ms = has_key_repeat ? erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_INTERVAL_AT) : 0u,
+        .key_pressed_color = erb_u32(table + ERB_KEYBOARD_KEY_PRESSED_COLOR_AT),
+        .key_repeat_delay_ms = erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_DELAY_AT),
+        .key_repeat_interval_ms = erb_u16(table + ERB_KEYBOARD_KEY_REPEAT_INTERVAL_AT),
         .font_family = font_family == ERB_NONE ? NULL : erb_string(program, font_family),
-        .slide_duration_ms = has_slide ? erb_u16(table + ERB_KEYBOARD_SLIDE_DURATION_AT) : 0u,
+        .slide_duration_ms = erb_u16(table + ERB_KEYBOARD_SLIDE_DURATION_AT),
     };
     er_keyboard_set_config(&s_keyboard);
 #endif
@@ -2140,11 +2255,13 @@ static void teardown(void)
     s_queue_head = 0;
     s_queue_count = 0;
     s_queue_effects = 0;
+    s_focus_given = er_node_ref(NULL);
+    s_focus_waiting = er_node_ref(NULL);
     g_erb.in_vm = false;
 }
 
 /** @brief Stops the app after a fault: tears it down and shows the error (or hands it to the firmware). */
-static void handle_fault(void)
+static void stop_faulted(void)
 {
     s_fault_pending = false;
     teardown();
@@ -2156,6 +2273,19 @@ static void handle_fault(void)
     {
         erb_show_error(&g_erb.error);
     }
+}
+
+/** @brief stop_faulted() for a fault in the running app, which no caller is handed: it is logged first. */
+static void handle_fault(void)
+{
+    if (g_erb.config.log)
+    {
+        char line[REPORT_LINE_SIZE];
+        const int prefix = snprintf(line, sizeof(line), "ERB: fault: ");
+        erb_error_message(&g_erb.error, line + prefix, sizeof(line) - (size_t)prefix);
+        g_erb.config.log(line, g_erb.config.context);
+    }
+    stop_faulted();
 }
 
 /** @brief Step 8: the arena zeroed, each slot's initial value written, animated values created. */
@@ -2216,6 +2346,7 @@ static ErbStatus start(const ErbConfig* config)
     teardown();
     g_erb.program = s_candidate;
     g_erb.config = *config;
+    er_set_log(config->log ? engine_log : NULL, NULL);
     g_erb.arena = (uint8_t*)config->arena;
     g_erb.budget = config->budget ? config->budget : ERB_EVENT_BUDGET;
     g_erb.faulted = false;
@@ -2297,11 +2428,14 @@ static ErbStatus start(const ErbConfig* config)
     return g_erb.faulted ? g_erb.error.status : ERB_OK;
 }
 
-bool erb_package_assets(const void* package, size_t package_bytes, const void** assets, uint32_t* assets_bytes)
+bool erb_package_assets(
+    const void* package, size_t package_bytes, const ErbConfig* config, const void** assets, uint32_t* assets_bytes)
 {
     ErContainer container;
     if (!package || !erb_aligned4((uintptr_t)package)
         || er_container_read(package, package_bytes, &container) != ER_CONTAINER_OK
+        || er_container_verify(package, &container, config ? config->verify : NULL, config ? config->context : NULL)
+               != ER_CONTAINER_OK
         || container.tag_length != sizeof(ERB_TAG) - 1u || memcmp(container.tag, ERB_TAG, sizeof(ERB_TAG) - 1u) != 0)
     {
         return false;
@@ -2361,7 +2495,7 @@ bool erb_load(const void* package, size_t package_bytes, const ErbConfig* config
     if (start(config) != ERB_OK)
     {
         *out = g_erb.error;
-        handle_fault();
+        stop_faulted();
         return false;
     }
     return true;
@@ -2412,6 +2546,72 @@ void erb_tick(uint32_t elapsed_ms)
     }
 }
 
+uint32_t erb_next_frame_ms(void)
+{
+    if (s_fault_pending)
+    {
+        return 0u;
+    }
+    uint32_t wait_ms = er_next_frame_ms();
+    if (!g_erb.loaded || g_erb.faulted)
+    {
+        return wait_ms;
+    }
+    if (s_debug_update)
+    {
+        return 0u;
+    }
+
+    const uint32_t timer_count = g_erb.program.regions[ERB_REGION_TIMERS].count;
+    const ErbTimer* timer_table = timers();
+    for (uint32_t index = 0; index < timer_count; index++)
+    {
+        const ErbTimer* timer = &timer_table[index];
+        if (!timer->active)
+        {
+            continue;
+        }
+        if (timer->remaining_ms <= 0)
+        {
+            return 0u;
+        }
+        if ((uint32_t)timer->remaining_ms < wait_ms)
+        {
+            wait_ms = (uint32_t)timer->remaining_ms;
+        }
+    }
+
+    const uint32_t entry_count = g_erb.program.regions[ERB_REGION_ANIMATIONS].count;
+    const ErbAnimEntry* entries = anim_entries();
+    for (uint32_t index = 0; index < entry_count; index++)
+    {
+        const ErbAnimEntry* entry = &entries[index];
+        if (entry->state == ANIM_DELAY_DUE || entry->state == ANIM_WAIT_DUE)
+        {
+            return 0u;
+        }
+        if (entry->state != ANIM_DELAY && entry->state != ANIM_WAIT)
+        {
+            continue;
+        }
+        if (entry->value <= 0.0f)
+        {
+            return 0u;
+        }
+        /* Rounded up: a tick a fraction of a millisecond short would leave the wait unfinished. */
+        uint32_t entry_wait_ms = (uint32_t)entry->value;
+        if ((float)entry_wait_ms < entry->value)
+        {
+            entry_wait_ms++;
+        }
+        if (entry_wait_ms < wait_ms)
+        {
+            wait_ms = entry_wait_ms;
+        }
+    }
+    return wait_ms;
+}
+
 bool erb_set_screen_size(int width, int height)
 {
     if (width <= 0 || height <= 0)
@@ -2438,8 +2638,7 @@ bool erb_set_screen_size(int width, int height)
     {
         return true;
     }
-    if (g_erb.program.format_minor < ERB_FORMAT_MINOR_RESIZE
-        || !erb_verify_same_panel(&g_erb.program, (uint16_t)width, (uint16_t)height))
+    if (!erb_verify_same_panel(&g_erb.program, (uint16_t)width, (uint16_t)height))
     {
         return false;
     }
@@ -2705,10 +2904,9 @@ bool erb_native_post(int native, const int32_t* arguments)
     return posted;
 }
 
-void erb_set_wall_clock(int64_t epoch_ms)
+/** @brief Works out everything the date reaches again, after the clock or the time zone moved. */
+static void update_for_date(void)
 {
-    g_erb.wall_clock_base = epoch_ms;
-    g_erb.wall_clock_set_ms = er_now_ms64();
     if (!erb_running())
     {
         return;
@@ -2723,6 +2921,29 @@ void erb_set_wall_clock(int64_t epoch_ms)
     {
         handle_fault();
     }
+}
+
+void erb_set_wall_clock(int64_t epoch_ms)
+{
+    g_erb.wall_clock_base = epoch_ms;
+    g_erb.wall_clock_set_ms = er_now_ms64();
+    update_for_date();
+}
+
+void erb_set_time_zone(int32_t offset_minutes)
+{
+    if (offset_minutes == g_erb.time_zone_minutes)
+    {
+        return;
+    }
+    g_erb.time_zone_minutes = offset_minutes;
+    update_for_date();
+}
+
+void erb_seed_random(uint32_t seed)
+{
+    /* The generator would stay at 0, so a 0 seed becomes 1. */
+    g_erb.random_state = seed ? seed : 1u;
 }
 
 /*----------------------------------------------------------------------------------------------------------------------

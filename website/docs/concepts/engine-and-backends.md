@@ -38,7 +38,7 @@ Two design rules run through all of it:
 - **Everything is a compile-time flag.** Shadows, 3D transforms, bilinear scaling and gradients
   are `ERUI_*` CMake options that default off, so a board opts into what it uses. The node pool and
   scratch buffer sizes are `ERUI_*` CMake values, and the damage-rectangle budget is the
-  `ER_DAMAGE_RECTS_MAX` define. The RP2040 example runs the same engine as the 800×480 ESP32-S3,
+  `ERUI_MAX_DAMAGE_RECTS` define. The RP2040 example runs the same engine as the 800×480 ESP32-S3,
   with smaller numbers. [Memory](../guides/memory.md) walks through sizing them.
 
 ## Pixels
@@ -58,24 +58,24 @@ uses `dma2d`; any board driving an SPI panel from an RP2040 uses `pico-spi-lcd`.
 is portable, backends are deliberately not: they are where the SDK calls and the DMA descriptors
 live.
 
-| Backend                 | Hardware                                                                                                   | Status           |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------- |
-| `esp32-dsi`             | ESP32-P4 MIPI-DSI panels: RGB888 drawn straight into the panel's framebuffers in PSRAM                     | Runs on hardware |
-| `esp32-lcd`             | ESP32-S3 RGB-parallel and ESP32-P4 MIPI-DSI panels, RGB565 or RGB888, framebuffer in PSRAM                 | Runs on hardware |
-| `esp32-spi-lcd`         | SPI panels on an ESP32 with no PSRAM: two band buffers (`ER_LCD_BANDED=1`) or one internal-RAM framebuffer | Runs on hardware |
-| `pico-spi-lcd`          | SPI panels on the RP2040: one RGB565 framebuffer, dirty-rect flush                                         | Runs on hardware |
-| `dma2d`                 | STM32 Chrom-ART hardware blitter                                                                           | Runs on hardware |
-| `sdl`                   | SDL2 window: the desktop host and the test target                                                          | Working          |
-| `software` + `web`      | A CPU compositor and the WebAssembly present layer behind the browser simulator                            | Working          |
-| `framebuffer`, `opengl` | Linux `/dev/fb0`, OpenGL ES                                                                                | Planned          |
+| Backend                 | Hardware                                                                                                       | Status           |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `esp32-dsi`             | ESP32-P4 MIPI-DSI panels: RGB888 drawn straight into the panel's framebuffers in PSRAM                         | Runs on hardware |
+| `esp32-lcd`             | ESP32-S3 RGB-parallel and ESP32-P4 MIPI-DSI panels, RGB565 or RGB888, framebuffer in PSRAM                     | Runs on hardware |
+| `esp32-spi-lcd`         | SPI panels on an ESP32 with no PSRAM: two band buffers (`ER_BACKEND_BANDED=1`) or one internal-RAM framebuffer | Runs on hardware |
+| `pico-spi-lcd`          | SPI panels on the RP2040: one band buffer (`ER_BACKEND_BANDED=1`) or one RGB565 framebuffer, dirty-rect flush  | Runs on hardware |
+| `dma2d`                 | STM32 Chrom-ART hardware blitter                                                                               | Runs on hardware |
+| `sdl`                   | SDL2 window: the desktop host and the test target                                                              | Working          |
+| `software` + `web`      | A CPU compositor and the WebAssembly present layer behind the browser simulator                                | Working          |
+| `framebuffer`, `opengl` | Linux `/dev/fb0`, OpenGL ES                                                                                    | Planned          |
 
 ### The interface
 
-A backend fills in `EmbeddedRenderBackend` from `native_renderer.h`: five callbacks plus an
+A backend fills in `ERBackend` from `er_host.h`: five callbacks plus an
 opaque context pointer.
 
 ```c
-#include "native_renderer.h"
+#include "er_host.h"
 
 static void fill (uint32_t argb, int x, int y, int w, int h, void *ctx) { /* solid rectangle */ }
 static void copy (const void *src, int stride, int x, int y, int w, int h, void *ctx) { /* premultiplied pixels, source-over */ }
@@ -84,8 +84,8 @@ static void wait_fn(void *ctx) { /* block until the panel has taken the last fra
 static void on_frame(void *ctx) { /* a frame is ready; may be NULL */ }
 
 void my_backend_init(void) {
-    static const EmbeddedRenderBackend b = {fill, copy, blend, wait_fn, on_frame, NULL};
-    embedded_renderer_set_backend(&b);
+    static const ERBackend b = {fill, copy, blend, wait_fn, on_frame, NULL};
+    er_set_backend(&b);
 }
 ```
 
@@ -98,6 +98,10 @@ void my_backend_init(void) {
   stubs it out loses every one of them.
 - `wait` blocks until the hardware has finished with the previous frame, for DMA-driven panels.
 - `frame_ready` says a frame is complete and can be presented.
+
+`fill_rect` and `copy_rect` are required: `er_set_backend()` refuses a backend without them and logs
+which one is missing (a build with `ERUI_DIAGNOSTICS=0` refuses it without the log line). The other
+three may be NULL.
 
 Three optional extensions cover hardware that the basic contract would waste:
 
@@ -115,6 +119,8 @@ Three optional extensions cover hardware that the basic contract would waste:
   rotates through, and the engine replays each frame's damage into every buffer so none is left
   stale. A backend that can read its buffers provides `buffer_sync`, and the engine has it copy what
   a buffer missed from the one shown last, so a change is rendered once.
+- **Scroll by moving pixels.** A backend that provides `buffer_scroll` has a scroll drawn as a copy
+  of the last frame, moved, plus the strip that came into view.
 
 [Writing a backend](../internals/writing-a-backend.md) covers the conventions in detail, including
 the one that bites most often: dirty rectangles use an inclusive minimum corner and an exclusive

@@ -49,6 +49,15 @@ extern "C"
      */
     void er_shadow_render(const ERViewProps* view_props, int x, int y, int width, int height);
 
+    /**
+     * @brief How far a view's shadow paints past its box, on any side.
+     *
+     * @param[in] view_props  View props carrying the shadow props and elevation.
+     *
+     * @return Reach in pixels; 0 when the view casts no shadow or ERUI_SHADOWS is 0.
+     */
+    int er_shadow_reach(const ERViewProps* view_props);
+
 #ifdef __cplusplus
 }
 #endif

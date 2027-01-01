@@ -21,12 +21,13 @@ Everything the library calls, grouped:
 | Tree             | `createNode(type)`, `destroyNode(h)`, `setRoot(h)`, `appendChild(parent, child)`, `insertBefore(parent, child, before)`, `removeChild(parent, child)`                                                                                                                                                                                                     |
 | Props            | `setProps(h, props)`, `setTextSpans(h, spans)`, `setVectorOps(h, ops, paints, gradients, dirtyRect)`, `setEvent(h, name, handler)`                                                                                                                                                                                                                        |
 | Scroll           | `scrollTo(h, x, y, animated)`: scrolls a ScrollView and returns `{x, y, maxX, maxY}` after clamping; an axis left out stays put, so `scrollTo(h)` only reads; `animated` eases there and returns where it started                                                                                                                                         |
+| Focus            | `focus(h)`: gives a node the focus; with no handle, takes it from the node that has it                                                                                                                                                                                                                                                                    |
 | Frame            | `commit()`, `tick(dtMs)`, `now()`, `setBatcher(fn)`                                                                                                                                                                                                                                                                                                       |
 | Animation        | `animValueCreate`, `animValueDestroy`, `animValueSet`, `animValueGet`, `animValueAnimate`, `animValueBind`, `animValueBindInterpolated`, `animUnbind`, `animStop`                                                                                                                                                                                         |
 | Layout animation | `configureNextLayoutAnimation(config)`, `hasPendingLayoutAnimation()`                                                                                                                                                                                                                                                                                     |
 | Keyboard         | `setKeyboardConfig(config)`, `dismissKeyboard()`, `setKeyboardListener(fn)`: `fn(shown)` runs when the on-screen keyboard shows or hides, `keyboardFrame()`: its `{x, y, width, height}` while it shows; `setScreenListener(fn, followed)`: `fn()` runs after the host changes the `screen` size, and `followed` says the app lays out again when it does |
 | Limits           | `maxVectorOps`, `maxVectorPaints`, `maxVectorGrads`: the engine's compiled-in vector pool sizes, so the library can warn before the engine refuses                                                                                                                                                                                                        |
-| Instrumentation  | `perfCallbackBegin/End`, `perfRenderBegin/End`, `perfMarshalBegin/End`: the marks behind the JS sub-split in the [perf overlay](../guides/performance.md#measuring-on-the-device), present only in an `ER_PERF_STATS` build                                                                                                                               |
+| Instrumentation  | `perfCallbackBegin/End`, `perfRenderBegin/End`, `perfMarshalBegin/End`: the marks behind the JS sub-split in the [perf overlay](../guides/performance.md#measuring-on-the-device), present only in an `ERUI_PERF_STATS` build                                                                                                                             |
 
 `setProps` takes the flattened style plus top-level props as one bag. The bridge interns prop names
 and caches the last parsed string per enum and colour prop, and hashes the bag to skip an unchanged
@@ -60,10 +61,10 @@ er_runtime_init(&cfg);
 er_runtime_load_container(bytes, len);  /* app.erpkg: verifies CRC + QuickJS version, registers assets */
 
 for (;;) {
-    poll_touch();                        /* embedded_renderer_touch(...) */
+    poll_touch();                        /* er_touch(...) */
     er_runtime_pump();                   /* timers, promises, effects, React's render → er_commit() */
     present();                           /* backend flush of the dirty region */
-    embedded_renderer_tick(dt_ms);       /* advance the engine clock */
+    er_tick(dt_ms);       /* advance the engine clock */
 }
 ```
 
@@ -81,6 +82,7 @@ for (;;) {
 | `er_runtime_clear_persist()`                                                           | Forgets the persisted-state store                                                                                                                                                              |
 | `er_runtime_set_screen_size(width, height)`                                            | Gives the running app a new `screen` size with its state kept, for a live rotation; 0 takes `er_get_display_size()`                                                                            |
 | `er_runtime_set_wall_clock(ms)`                                                        | Sets what `Date.now()` returns, from an RTC or NTP                                                                                                                                             |
+| `er_runtime_set_time_zone(minutes)`                                                    | Sets the time zone the `Date` getters read in, as the minutes local time is ahead of UTC                                                                                                       |
 | `er_runtime_show_error()`, `er_runtime_last_error()`                                   | Show the error screen for the last JavaScript error; return its message and stack                                                                                                              |
 | `er_runtime_show_message(title, body, hint)`                                           | The same error screen with your own text, e.g. for a config that failed to load                                                                                                                |
 | `er_runtime_run_gc()`, `er_runtime_gc_threshold()`, `er_runtime_gc_accounting_ok()`    | Collect on demand, read the live threshold, and check that the allocator's size accounting works                                                                                               |
@@ -109,7 +111,9 @@ The runtime creates its context with only the intrinsics React needs: base objec
 `JSON`, `Map`/`Set`, `Promise`, plus `performance.now()` and `Date.now()` on the engine clock. The
 same set runs on the device, the desktop, the simulator, and the test harnesses, so development and
 hardware expose one JavaScript surface. `Date.now()` counts from boot until the host passes the real
-time to `er_runtime_set_wall_clock()`, from an RTC or an SNTP sync. Extras (full `Date` objects,
+time to `er_runtime_set_wall_clock()`, from an RTC or an SNTP sync. `new Date()` and `new Date(ms)` give an
+object with `getHours`, `getMinutes`, `getSeconds`, `getDay`, `getDate`, `getMonth` and `getFullYear`, read in
+the time zone passed to `er_runtime_set_time_zone()`. Extras (full `Date` objects,
 `Proxy`, typed arrays, `WeakRef`, `BigInt`, and `eval`/`Function` in a build with the parser) are
 opt-in per host through `ErRuntimeConfig.extra_intrinsics` (`ER_JS_INTRINSIC_DATE`, `_PROXY`,
 `_TYPED_ARRAYS`, `_WEAK_REF`, `_BIGINT`, `_EVAL`).

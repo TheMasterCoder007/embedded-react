@@ -43,9 +43,9 @@
  * Requires ERUI_TRANSFORMS=FULL — without the capture path there is no inverse map to fail.
  */
 
+#include "er_host.h"
 #include "er_node_internal.h" /* last_paint_untransformed — asserts the fallback paint really happened */
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint — the reference frame */
 #include "transform.h"         /* er_transform_is_invertible / _source_fits — asserts the path taken */
 
@@ -402,8 +402,8 @@ static int check_singular_crossing(const Scenario* scenario)
 
     er_commit(); /* the damage-clipped commit under test */
 
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     const bool painted_raw = node->last_paint_untransformed;
 
     static uint32_t incremental[FRAMEBUFFER_PIXELS];
@@ -466,11 +466,11 @@ static int check_singular_crossing(const Scenario* scenario)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
 #if ERUI_TRANSFORMS_FULL
     /* Vacuous unless the node really takes the capture path when its matrix does invert. */

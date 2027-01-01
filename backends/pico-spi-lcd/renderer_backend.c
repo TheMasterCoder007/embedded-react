@@ -15,20 +15,26 @@
  */
 
 /*
- * SPI-LCD render backend for small MCUs (RP2040-class) — single RGB565 framebuffer, dirty-rect flush.
+ * SPI-LCD render backend for small MCUs (RP2040-class) — an RGB565 framebuffer with a dirty-rect flush, or
+ * a band of rows.
  *
- * The pico-sdk counterpart of backends/esp32-spi-lcd, stripped further: no RTOS, no DMA bounce, no
- * banding — a 240x240 RGB565 framebuffer is only 112.5 KB, which the RP2040's 264 KB SRAM holds with
- * room for the engine's pools. The engine hands ARGB8888 sources (straight-alpha fills, premultiplied
- * copy/blend); fill/copy/blend composite over the framebuffer at full 8-bit precision, then present()
- * streams the dirty bounding box to the panel through two board-supplied callbacks (set_window +
- * write_pixels — see pico_spi_lcd_backend.h). Pixels are STORED byte-swapped (big-endian RGB565, the
- * MSB-first order SPI panels take), so rows go from framebuffer to wire untouched.
+ * The pico-sdk counterpart of backends/esp32-spi-lcd, stripped further: no RTOS, no DMA bounce. The engine
+ * hands ARGB8888 sources (straight-alpha fills, premultiplied copy/blend); fill/copy/blend composite at full
+ * 8-bit precision. Pixels are STORED byte-swapped (big-endian RGB565, the MSB-first order SPI panels take),
+ * so rows go to the wire untouched, through two board-supplied callbacks (set_window + write_pixels — see
+ * pico_spi_lcd_backend.h).
+ *
+ * Framebuffer (ER_BACKEND_BANDED=0, the default): one framebuffer for the whole screen, 131 KB at 240x280,
+ * and present() streams the dirty bounding box.
+ *
+ * Banded (ER_BACKEND_BANDED=1): the panel's own memory keeps the frame. The engine draws each change in
+ * strips as wide as the change, through a band of ER_BACKEND_BANDED_ROWS screen rows, and each finished
+ * strip is sent as its own window. A scroll is repainted: the panel's memory is not read back.
  *
  * No rotation (the panel's MADCTL handles orientation), no double-buffer, no overlay.
  */
 
-#include "native_renderer.h"
+#include "er_host.h"
 #include "pico_spi_lcd_backend.h"
 
 #include <stdlib.h>
@@ -50,11 +56,25 @@
  * @brief 1 = ordered dither where ARGB8888 is reduced to RGB565, so a slow colour change shows no steps.
  * 0 = truncate.
  */
-#ifndef ER_LCD_DITHER
-#define ER_LCD_DITHER 0
+#ifndef ER_BACKEND_DITHER
+#define ER_BACKEND_DITHER 0
 #endif
 
-#define LCD_DITHER_ACTIVE ER_LCD_DITHER
+#define LCD_DITHER_ACTIVE ER_BACKEND_DITHER
+
+/** @brief 1 = draw through a band of rows and send each strip to the panel; 0 = keep a framebuffer. */
+#ifndef ER_BACKEND_BANDED
+#define ER_BACKEND_BANDED 0
+#endif
+
+/** @brief Screen rows the band holds when ER_BACKEND_BANDED is on (RAM = screen width x rows x 2 bytes). */
+#ifndef ER_BACKEND_BANDED_ROWS
+#define ER_BACKEND_BANDED_ROWS 40
+#endif
+
+#if ER_BACKEND_BANDED && ER_BACKEND_BANDED_ROWS < 1
+#error "ER_BACKEND_BANDED_ROWS must be at least 1"
+#endif
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Pixel helpers (full-precision compositing; pack to / unpack from the panel's byte order)
@@ -166,7 +186,10 @@ typedef struct
     ErPicoLcdPanelOps ops;
     int width;
     int height;
-    uint16_t* framebuffer;  /**< Canonical framebuffer, panel byte order. */
+    uint16_t* framebuffer;  /**< The framebuffer, or the band when banded; panel byte order. */
+    int surface_width;      /**< Width and row pitch of what is drawn into: the screen, or the open strip. */
+    int surface_height;     /**< Its rows. */
+    int origin_x, origin_y; /**< Where the surface sits on the screen: the open strip's corner, or 0. */
     int dirty_x0, dirty_y0; /**< Dirty box, inclusive min corner. */
     int dirty_x_end,
         dirty_y_end;    /**< Dirty box, EXCLUSIVE max corner (matches ERRect); dirty_x_end <= dirty_x0 means empty. */
@@ -175,7 +198,7 @@ typedef struct
 
 static ErPicoLcdBackend s_lcd;
 
-/** @brief Clamps a rect to the framebuffer; returns false if fully off-screen. */
+/** @brief Clamps a rect to the surface; returns false if nothing of it is left. */
 static bool clip_rect(int* x, int* y, int* width, int* height)
 {
     if (*x < 0)
@@ -188,20 +211,26 @@ static bool clip_rect(int* x, int* y, int* width, int* height)
         *height += *y;
         *y = 0;
     }
-    if (*x + *width > s_lcd.width)
+    if (*x + *width > s_lcd.surface_width)
     {
-        *width = s_lcd.width - *x;
+        *width = s_lcd.surface_width - *x;
     }
-    if (*y + *height > s_lcd.height)
+    if (*y + *height > s_lcd.surface_height)
     {
-        *height = s_lcd.height - *y;
+        *height = s_lcd.surface_height - *y;
     }
     return (*width > 0 && *height > 0);
 }
 
-/** @brief Grows the dirty box to include an (already-clipped) rect. */
+/** @brief Grows the dirty box to include an (already-clipped) rect. Banded, a strip is sent whole instead. */
 static void mark_dirty(int x, int y, int width, int height)
 {
+#if ER_BACKEND_BANDED
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+#else
     if (x < s_lcd.dirty_x0)
         s_lcd.dirty_x0 = x;
     if (y < s_lcd.dirty_y0)
@@ -210,6 +239,7 @@ static void mark_dirty(int x, int y, int width, int height)
         s_lcd.dirty_x_end = x + width;
     if (y + height > s_lcd.dirty_y_end)
         s_lcd.dirty_y_end = y + height;
+#endif
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -224,6 +254,8 @@ static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ct
     {
         return;
     }
+    const int screen_x = s_lcd.origin_x + x;
+    const int screen_y = s_lcd.origin_y + y;
     const uint32_t alpha = argb >> 24;
     const uint32_t premultiplied_red = (((argb >> 16) & 0xFFU) * alpha + CHANNEL_ROUND) / CHANNEL_MAX;
     const uint32_t premultiplied_green = (((argb >> 8) & 0xFFU) * alpha + CHANNEL_ROUND) / CHANNEL_MAX;
@@ -237,11 +269,11 @@ static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ct
     {
         for (int row = 0; row < height; row++)
         {
-            uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
+            uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.surface_width + x;
             uint16_t pattern[DITHER_SIZE]; /* the row's four pixels, starting at x */
             for (int phase = 0; phase < DITHER_SIZE; phase++)
             {
-                pattern[phase] = fb_store(dither_argb(argb, x + phase, y + row));
+                pattern[phase] = fb_store(dither_argb(argb, screen_x + phase, screen_y + row));
             }
             int column = 0;
             for (; column + DITHER_SIZE <= width; column += DITHER_SIZE)
@@ -265,7 +297,7 @@ static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ct
 
     for (int row = 0; row < height; row++)
     {
-        uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
+        uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.surface_width + x;
         if (alpha == ALPHA_OPAQUE)
         {
             for (int column = 0; column < width; column++)
@@ -277,8 +309,8 @@ static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ct
         {
             for (int column = 0; column < width; column++)
             {
-                destination_row[column] = fb_store(
-                    dither_argb(over_premul(fb_load(destination_row[column]), source_pixel), x + column, y + row));
+                destination_row[column] = fb_store(dither_argb(
+                    over_premul(fb_load(destination_row[column]), source_pixel), screen_x + column, screen_y + row));
             }
         }
     }
@@ -296,15 +328,17 @@ static void copy_cb(const void* source, int source_stride_bytes, int x, int y, i
     }
     const int skip_x = x - original_x;
     const int skip_y = y - original_y;
+    const int screen_x = s_lcd.origin_x + x;
+    const int screen_y = s_lcd.origin_y + y;
     for (int row = 0; row < height; row++)
     {
         const uint32_t* source_row =
             (const uint32_t*)((const uint8_t*)source + (size_t)(skip_y + row) * source_stride_bytes) + skip_x;
-        uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
+        uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.surface_width + x;
         for (int column = 0; column < width; column++)
         {
-            destination_row[column] = fb_store(
-                dither_argb(over_premul(fb_load(destination_row[column]), source_row[column]), x + column, y + row));
+            destination_row[column] = fb_store(dither_argb(
+                over_premul(fb_load(destination_row[column]), source_row[column]), screen_x + column, screen_y + row));
         }
     }
     mark_dirty(x, y, width, height);
@@ -328,13 +362,15 @@ static void copy_fmt_cb(
     }
     const int skip_x = x - original_x;
     const int skip_y = y - original_y;
+    const int screen_x = s_lcd.origin_x + x;
+    const int screen_y = s_lcd.origin_y + y;
     if (format == ER_IMAGE_RGB565)
     {
         for (int row = 0; row < height; row++)
         {
             const uint16_t* source_row =
                 (const uint16_t*)((const uint8_t*)source + (size_t)(skip_y + row) * source_stride_bytes) + skip_x;
-            uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
+            uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.surface_width + x;
             for (int column = 0; column < width; column++)
             {
                 destination_row[column] = (uint16_t)__builtin_bswap16(source_row[column]);
@@ -347,11 +383,11 @@ static void copy_fmt_cb(
         {
             const uint32_t* source_row =
                 (const uint32_t*)((const uint8_t*)source + (size_t)(skip_y + row) * source_stride_bytes) + skip_x;
-            uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
+            uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.surface_width + x;
             for (int column = 0; column < width; column++)
             {
                 /* opaque contract: no alpha inspection */
-                destination_row[column] = fb_store(dither_argb(source_row[column], x + column, y + row));
+                destination_row[column] = fb_store(dither_argb(source_row[column], screen_x + column, screen_y + row));
             }
         }
     }
@@ -374,12 +410,14 @@ blend_cb(const void* source, int source_stride_bytes, uint8_t alpha, int x, int 
     }
     const int skip_x = x - original_x;
     const int skip_y = y - original_y;
+    const int screen_x = s_lcd.origin_x + x;
+    const int screen_y = s_lcd.origin_y + y;
     const uint32_t global_alpha = alpha;
     for (int row = 0; row < height; row++)
     {
         const uint32_t* source_row =
             (const uint32_t*)((const uint8_t*)source + (size_t)(skip_y + row) * source_stride_bytes) + skip_x;
-        uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.width + x;
+        uint16_t* destination_row = s_lcd.framebuffer + (size_t)(y + row) * s_lcd.surface_width + x;
         if (global_alpha == ALPHA_OPAQUE)
         {
             /* Scaling by 255/255 is the identity, so take the row as it stands. Worth its own loop
@@ -395,7 +433,7 @@ blend_cb(const void* source, int source_stride_bytes, uint8_t alpha, int x, int 
                 const uint32_t blended = (source_alpha == ALPHA_OPAQUE)
                                              ? source_pixel
                                              : over_premul(fb_load(destination_row[column]), source_pixel);
-                destination_row[column] = fb_store(dither_argb(blended, x + column, y + row));
+                destination_row[column] = fb_store(dither_argb(blended, screen_x + column, screen_y + row));
             }
             continue;
         }
@@ -409,12 +447,43 @@ blend_cb(const void* source, int source_stride_bytes, uint8_t alpha, int x, int 
             destination_row[column] = fb_store(
                 dither_argb(over_premul(fb_load(destination_row[column]),
                                         (source_alpha << 24) | (source_red << 16) | (source_green << 8) | source_blue),
-                            x + column,
-                            y + row));
+                            screen_x + column,
+                            screen_y + row));
         }
     }
     mark_dirty(x, y, width, height);
 }
+
+#if ER_BACKEND_BANDED
+/**
+ * @brief Starts a strip: the draws that follow are local to it, into the band.
+ *
+ * The engine draws every pixel of a strip, so the band is not cleared.
+ */
+static void band_begin_cb(int x, int y, int width, int height, void* ctx)
+{
+    (void)ctx;
+    s_lcd.origin_x = x;
+    s_lcd.origin_y = y;
+    s_lcd.surface_width = width;
+    s_lcd.surface_height = height;
+}
+
+/** @brief Sends the finished strip to the panel as one window. */
+static void band_flush_cb(void* ctx)
+{
+    (void)ctx;
+    if (s_lcd.surface_width <= 0 || s_lcd.surface_height <= 0)
+    {
+        return;
+    }
+    s_lcd.ops.set_window(s_lcd.origin_x,
+                         s_lcd.origin_y,
+                         s_lcd.origin_x + s_lcd.surface_width - 1,
+                         s_lcd.origin_y + s_lcd.surface_height - 1);
+    s_lcd.ops.write_pixels(s_lcd.framebuffer, (size_t)s_lcd.surface_width * (size_t)s_lcd.surface_height);
+}
+#endif
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Present + init
@@ -422,6 +491,7 @@ blend_cb(const void* source, int source_stride_bytes, uint8_t alpha, int x, int 
 
 void er_pico_spi_lcd_present(void)
 {
+#if !ER_BACKEND_BANDED
     int x0, y0, x1, y1;
     if (s_lcd.first_present)
     {
@@ -463,6 +533,7 @@ void er_pico_spi_lcd_present(void)
     s_lcd.dirty_y0 = s_lcd.height;
     s_lcd.dirty_x_end = 0;
     s_lcd.dirty_y_end = 0;
+#endif /* banded: each strip went to the panel as it was finished */
 }
 
 bool er_pico_spi_lcd_backend_init(const ErPicoLcdPanelOps* ops, int width, int height)
@@ -479,8 +550,16 @@ bool er_pico_spi_lcd_backend_init(const ErPicoLcdPanelOps* ops, int width, int h
     s_lcd.dirty_x_end = 0;
     s_lcd.dirty_y_end = 0;
     s_lcd.first_present = true;
+    s_lcd.origin_x = 0;
+    s_lcd.origin_y = 0;
+    s_lcd.surface_width = width;
 
-    const size_t bytes = (size_t)width * (size_t)height * sizeof(uint16_t);
+#if ER_BACKEND_BANDED
+    s_lcd.surface_height = ER_BACKEND_BANDED_ROWS < height ? ER_BACKEND_BANDED_ROWS : height;
+#else
+    s_lcd.surface_height = height;
+#endif
+    const size_t bytes = (size_t)width * (size_t)s_lcd.surface_height * sizeof(uint16_t);
     s_lcd.framebuffer = (uint16_t*)malloc(bytes);
     if (!s_lcd.framebuffer)
     {
@@ -488,7 +567,7 @@ bool er_pico_spi_lcd_backend_init(const ErPicoLcdPanelOps* ops, int width, int h
     }
     memset(s_lcd.framebuffer, 0, bytes); /* opaque black (0x0000 byte-swapped is still 0) */
 
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
@@ -497,6 +576,11 @@ bool er_pico_spi_lcd_backend_init(const ErPicoLcdPanelOps* ops, int width, int h
     backend.wait = NULL;
     backend.frame_ready = NULL;
     backend.context = NULL;
-    embedded_renderer_set_backend(&backend);
+#if ER_BACKEND_BANDED
+    backend.band_pixels = width * s_lcd.surface_height;
+    backend.band_begin = band_begin_cb;
+    backend.band_flush = band_flush_cb;
+#endif
+    er_set_backend(&backend);
     return true;
 }

@@ -11,7 +11,185 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ## [Unreleased]
 
+### Added
+
+- Focus navigation for devices with keys or an encoder and no touchscreen, in both flows. The firmware calls
+  `er_focus_move()` and `er_focus_activate()`; an encoder edits a focused `Dial` or `ScrollView`.
+- `focusable`, `focusRing`, `autoFocus`, `onFocus` and `onBlur` on `View`, `Pressable`, `TouchableOpacity`,
+  `Button`, `ScrollView`, `Switch` and `Dial`, and `focus(handle)` and `blur()` to move the focus from code.
+- `er_focus_set_ring()` sets the focus ring's colour and width.
+- The simulators move the focus with Tab, the arrows and Enter.
+- `embedded-react flash` and `pack` work with a board that has no example: describe it with `--chip`, or declare
+  it in the project's `boards.config.js`.
+- The build warns about an opaque image left at the default ARGB8888 format, which a 16-bit panel draws slower
+  than an RGB565 bake.
+- Flow B: the `textAlign` style on `Text`.
+- Flow B: a style array entry a condition switches on: `style={[styles.row, selected && styles.rowSelected]}`.
+- Flow B: `length`, `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `startsWith`, `endsWith` and `indexOf` on a
+  string, `toString()` on a number, and `Number`, `parseInt` and `parseFloat` on text, tested with `Number.isNaN`.
+- Flow B: `some`, `every`, `find`, `findIndex` and `reduce` on a list.
+- A press handler reads where the press landed in both flows: `event.nativeEvent.locationX`, `locationY`, `pageX` and
+  `pageY`.
+- Flow B: `Math.random()` in a handler, an effect and a timer. `erb_seed_random()` seeds it.
+- `new Date()` and `new Date(ms)` read through `getHours`, `getMinutes`, `getSeconds`, `getDay`, `getDate`,
+  `getMonth` and `getFullYear` in both flows. `erb_set_time_zone()` and `er_runtime_set_time_zone()` set their
+  time zone.
+- The ESP32 examples log where each drawn frame's time went, built with `-DER_BOARD_FRAME_LOG=1`.
+- `er_next_frame_ms()` tells a firmware how long it may sleep before the next frame. `erb_next_frame_ms()` and
+  `er_runtime_next_frame_ms()` add the app's timers. The S3, P4, CYD and RP2040 examples skip commits with
+  nothing to draw.
+- The engine warns the first time the transform buffer, a nested fade, a shadow, the clip stack, the node pool, an
+  animation pool or the font registry turns something away, naming the flag to raise. `er_limit_hits()` and the
+  perf overlay's `LIM` line count them.
+- `er_set_log()` sends the engine's warnings to the firmware's log. Both runtimes set it from their `log` function.
+- `embedded-react build --aot` prints what the app needs of each firmware limit and writes it to
+  `app.needs.json`. `--flags` prints the flags that fit.
+- `build --aot` warns when a handler, effect, timer or update can run past the firmware's instruction budget.
+- `build --aot --limits <file>` fails when the app needs more than the firmware has. `erb_write_limits()` in
+  `runtime/erb_limits.cmake` writes the firmware's limits to that file.
+- `embedded-react build` ends with a green "Build succeeded" or a red "Build failed".
+- `ERUI_MAX_FONT_FAMILIES`, `ERUI_MAX_FONT_SIZES` and `ERUI_MAX_CLIP_DEPTH` size the font registry and the clip stack.
+- An imported font bakes the characters the app's strings use, with no `extraGlyphs` list.
+- Text breaks lines between Chinese, Japanese and Korean characters, and keeps closing punctuation off the start of a
+  line and opening brackets off the end.
+- Text draws at sizes up to 500 px in both flows, from an imported font.
+- The build warns about a font size past 500 px, with the file and line.
+- The built-in font comes in every even size from 8 to 48 px, with a build flag for each: `ERUI_FONT_INTER_24=1`.
+- `assets.config.js` takes `builtinFont: {sizes: [...]}`, the built-in sizes your firmware has, for the build's font size
+  warning.
+- A firmware can check who a package comes from: `ErbConfig::verify` (`ErRuntimeConfig::verify` in Flow A) is called
+  with the package's signature before it loads. `embedded-react sign` adds a signature your own tool makes.
+- `TextInput` takes `defaultValue`, the text an input with no `value` starts with.
+- A stability policy: what 1.0 freezes, and what a major, minor and patch release may change.
+- Flow B: a package states how deep its translucent groups nest, its largest rotated or scaled node and its largest
+  drawing, and the firmware refuses one past `ERUI_MAX_OPACITY_DEPTH`, the transform source or the vector limits.
+- Flow B: a refusal over an engine limit names the build flag, both amounts and the source line.
+- `er_pool_limits()` reports the opacity depth, the transform source's size and the vector limits.
+- A scroll moves the pixels already on screen and draws only what came into view, on a backend with the new
+  `buffer_scroll` hook. `esp32-lcd` has it in direct mode; `ER_BACKEND_BUFFER_SCROLL=0` turns it off.
+- A `ScrollView` with a border of its own scrolls by moving pixels too, unless its corners are rounded past the border.
+- The ESP32-S3 examples can move the engine's hot pools to PSRAM to free internal RAM: `ER_BOARD_PSRAM_SCRATCH`,
+  `ER_BOARD_PSRAM_VECTOR` and `ER_BOARD_PSRAM_ARC`. The memory guide has what each frees and costs.
+- `esp32-lcd`: a banded mode for a panel with one framebuffer, `ER_BACKEND_BANDED=1`. The engine draws through a
+  band in internal RAM (`ER_BACKEND_BANDED_ROWS`) and each strip is copied into the framebuffer. It can tear.
+- A backend that bands into a framebuffer can set `buffer_scroll`, so a scroll moves pixels there too.
+- `pico-spi-lcd`: a banded mode, `ER_BACKEND_BANDED=1`. The engine draws through a band of
+  `ER_BACKEND_BANDED_ROWS` rows and each strip goes straight to the panel, in place of a framebuffer.
+
+### Changed
+
+- Flow B: each large page, popup and branch has its own update function, so an app with many pages fits the
+  firmware's function size limit. A branch that isn't shown is skipped with one test.
+- Flow B: the instruction budget's worst case follows the longest path through a function, so only the largest
+  of the pages or branches a test picks between counts. The firmware and the build work it out the same way.
+- The website, the README, and the docs lead with Flow B for microcontrollers, and say when to pick Flow A.
+- Every template has `npm run dev:aot` and `npm run build:aot`.
+- A view moved by `translateX` or `translateY` is skipped when a repaint does not reach it.
+- A banded backend draws only the lines of a text that reach each strip, and an opacity layer once across the
+  strips it crosses, not once for each.
+- A rounded box, a dial, a gradient, and a scaled image work out only the rows the clip or the strip shows.
+- The RP2040 example is banded, with 80 rows in 38 KB where the framebuffer took 131 KB, and holds 168 nodes
+  where it held 84. `-DER_BACKEND_BANDED=0` builds it with the framebuffer.
+- **Breaking:** a border takes room in layout, as in React Native. The children of a `View`, `Pressable`, `ScrollView`
+  or `FlatList` sit inside its border, and a `ScrollView` scrolls by the box inside it.
+- **Breaking:** a backend must set `fill_rect` and `copy_rect`. `er_set_backend()` refuses one that leaves either NULL
+  and logs which.
+- A background is painted around the opaque boxes on top of it, not under them.
+- An opaque image hides what is under it, as an opaque background does, and so does a box or image moved by a
+  translate. Opaque tiles that cover the screen between them hide the background behind them.
+- A `resizeMode: 'repeat'` image copies only the tiles a repaint shows, a few rows at a time across its width.
+- Upright text reaches the backend a block of glyph rows at a time, not a row at a time.
+- Opaque rounded rects send each corner to the backend as a block, and skip the corners a repaint leaves out.
+- A change on a node that is out of view is settled once, not measured again on every frame.
+- A change lays out only the nearest box around it whose size stays the same, not the whole page.
+- Build flags follow one naming scheme, with no aliases for the old names: `ERUI_` for the engine, `ERB_` for the Flow B
+  runtime, `ER_BACKEND_` for backends, `ER_BRIDGE_` for the QuickJS bridge, `ER_BOARD_` for the examples and `ER_AOT_`
+  for the compiler. `MAX` comes first in a name that has it, and every firmware flag is a CMake option, in the
+  examples too. The renamed flags:
+  - `ER_DAMAGE_RECTS_MAX` is `ERUI_MAX_DAMAGE_RECTS`, `ER_DISPLAY_BUFFERS_MAX` is `ERUI_MAX_DISPLAY_BUFFERS`, and
+    `ER_PERF_OVERLAY`, `ER_PERF_STATS`, `ER_FAULT_STACK_WORDS` and `ER_CORTEX_M_FAULT_STACK_BYTES` take `ERUI_`.
+  - `ERUI_VECTOR_PAINTS_MAX`, `_GRADIENTS_MAX` and `_TAPE_MAX` are `ERUI_MAX_VECTOR_PAINTS`, `_GRADIENTS` and `_TAPE`;
+    `ERUI_VECTOR_MAX_POINTS`, `_SUBPATHS`, `_EDGES` and `_ROW` are `ERUI_MAX_VECTOR_POINTS` and so on;
+    `ERUI_IMAGE_REGISTRY_MAX` is `ERUI_MAX_IMAGE_REGISTRY` and `ERUI_ARC_MAX_RADIUS` is `ERUI_MAX_ARC_RADIUS`.
+  - `ER_LCD_*`, `ER_SPI_LCD_*` and `ER_DSI_*` are `ER_BACKEND_*`: `ER_LCD_DITHER` is `ER_BACKEND_DITHER`.
+  - `ER_AOT_VECTOR_TAPE_MAX` is `ER_AOT_MAX_VECTOR_TAPE`, and `ER_RUNTIME_TESTS` is `ERB_TESTS`.
+  - In the examples, `ER_HOTRELOAD` is `ER_BOARD_HOTRELOAD`, `ER_PERF_DETAIL` is `ER_BOARD_PERF_DETAIL`,
+    `ER_DISPLAY_ROTATION` is `ER_BOARD_ROTATION`, and `ERB_ARENA_BYTES` and `ERB_FONT_COUNT` are `ER_BOARD_ARENA_BYTES`
+    and `ER_BOARD_FONT_COUNT`.
+- The engine's C API has one prefix and a fixed set of headers, with no aliases for the old names:
+  - `embedded_renderer_set_backend`, `_set_workers`, `_tick`, `_touch`, `_key`, `_flush_touch`, `_has_pending_touch` and
+    `_set_touch_coalescing` are `er_set_backend`, `er_set_workers`, `er_tick`, `er_touch`, `er_key`, `er_flush_touch`,
+    `er_has_pending_touch` and `er_set_touch_coalescing`.
+  - `EmbeddedRenderBackend` and `EmbeddedRenderWorkers` are `ERBackend` and `ERWorkers`.
+  - `native_renderer.h` is `er_host.h`, `font_bitmap.h` is `er_font.h`, and `perf_overlay.h` is part of `er_perf.h`.
+  - `BitmapFont`, `GlyphInfo` and `ExtraGlyph` take `ER`, and `font_glyph`, `font_row_bytes` and `font_glyph_fits` take
+    `er_`. `ERUI_FONT_FORMAT_*` and `ERUI_GLYPH_*` are `ER_FONT_FORMAT_*` and `ER_GLYPH_*`. Bake your fonts again.
+- `ellipsizeMode` is `'tail'` or `'clip'`. `'head'` and `'middle'` are gone from the type and from `ERTextEllipsize`;
+  they were drawn as `'tail'`.
+- The ESP32-P4 example's package slots grow from 4 MB to 13.9 MB each. Flash the whole firmware again to use them.
+- Firmware has the built-in font at 16 px only, unless its build turns on more sizes. Text at another size draws at the
+  nearest one built.
+- Fonts are stored compressed: Inter at 250 px takes 149 KB instead of 867 KB, and large text draws faster.
+- The asset pack, font blob and package formats changed to hold large and compressed glyphs, so firmware and apps need
+  rebuilding together.
+- A `TextInput` with a `value` is controlled in both flows: it shows the value, `value=""` clears it, and typing
+  stays only when `onChangeText` sets the value. Flow A used to ignore `value`.
+- A `Modal` with `backdropColor="transparent"` draws no backdrop. In C, `backdrop_color` 0 now means none, and
+  `er_props_default()` sets the default dim.
+- The engine ABI is 15. Rebuild firmware and Flow B apps together.
+- The Flow B package format is 2.0, the format 1.0 freezes. Firmware no longer loads packages from older builds, and
+  refuses a package with a section it doesn't know. Rebuild firmware and apps together.
+- Dials and `<Svg>` arcs draw faster, with the same pixels. The ESP32-S3 example sets `ERUI_ARC_SPAN_CACHE=16`.
+- A cached `<Svg>` repaints and moves faster, most of all one with a top-to-bottom gradient, with the same pixels.
+- A static `<Svg>` is cached while the screen is idle, so a page slides in without building its drawings on the way.
+- The `esp32-lcd` backend takes no lock per blit, which saves about 0.9 µs a blit on the ESP32-S3.
+- A `Dial` whose angles change, or whose band moves at both ends, repaints only the ends that moved.
+  The ESP32-S3 example sets `ERUI_MAX_VECTOR_ROW=1536` and `ERUI_VECTOR_CACHE_NODES=12`.
+- A translucent border or rounded box draws its straight sides in fewer calls, with the same pixels.
+- `dev --device` starts with a shorter banner. `--verbose` prints the rest.
+- `dev --device` prints a load that worked in green and one that failed in red.
+- The ESP32-S3 example logs its `alive:` line only when built with `ER_BOARD_PERF_DETAIL=1`.
+- **Breaking:** the ESP32-S3 example is two projects, `examples/esp32/esp32-s3b` for Flow B and
+  `examples/esp32/esp32-s3a` for Flow A. Both start Wi-Fi by default, and their package slots grew to about 6.5 MB,
+  so flash the firmware and the app again.
+
+### Removed
+
+- The placeholder examples that held only a README, and the Raspberry Pi guide.
+
+### Fixed
+
+- The RP2040 example frees its touch and motion sensor bus after a transfer times out, where touch stopped for good.
+- Flow B: a fault that stops the running app is logged, with its source line.
+- Flow B: every `Easing` token runs its own curve, and an easing the engine does not have fails the build.
+- ESP32-S3: the panel gets its full 10-line bounce buffer in Flow B. The Flow B arena moved to PSRAM, which frees
+  32 KB of internal RAM.
+- A change of `opacity` repaints the children a view draws outside its own box.
+- A `ScrollView` or an `overflow: 'hidden'` view cuts its children at the inside of its border.
+- A `ScrollView` or an `overflow: 'hidden'` view with `borderRadius` no longer shows its children in its corners.
+- A touch on the border, in a rounded corner or in the `hitSlop` of a `ScrollView` or an `overflow: 'hidden'` view
+  no longer reaches a child hidden under it.
+- A translated or rotated box inside a parent with `opacity` is no longer cut off at the parent's edge.
+- A translated box no longer leaves pixels behind when its parent moves and starts clipping in the same update.
+- `embedded-react flash` no longer leaves the ESP32-P4 hung after writing a package.
+- `er_font_load()` refuses a damaged font instead of reading past it when text is drawn.
+- A view given a `transform` in a re-render draws its children where they land.
+- A `Dial` that moves and changes value in the same update reports its whole box as repainted.
+- A view given a new `zIndex` redraws its children that paint outside its box.
+- A `Dial` whose look and value change in the same update repaints fully.
+- A `Dial` that turns into a range shows the band its props ask for.
+- A `Dial` with a very thin indicator or segment gap no longer leaves a faint line on the opposite side of the ring.
+- A `Dial` with `trackColor="transparent"` draws no track. In C, `arc_track_color` with no alpha means none, and
+  `er_props_default()` sets the default grey.
+- A `ScrollView` or `FlatList` keeps its fling when the release is reported a frame after the last move.
+- A `ScrollView` or `FlatList` no longer slides on under a finger that stops moving but stays down.
+- A touch on a coasting `ScrollView` or `FlatList` stops it, without pressing what is under the finger.
+- An `Svg` repainted from its cache matches its first draw exactly, also when part of it is left of the screen.
+- A stroked circle in an `Svg` no longer gets a stray corner at its seam at some positions.
+- A round line join where a path doubles straight back always rounds the tip.
+
 ## [0.31.0] - 2026-12-21
+
 ### Changed
 
 - The engine no longer paints a background that opaque views drawn over it cover, such as the root background under
@@ -19,6 +197,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A view with a border and an opaque background is painted in one pass instead of two.
 
 ## [0.30.0] - 2026-12-21
+
 ### Added
 
 - Flow B calls function props and context functions from a handler, an effect, or a timer, with arguments, and
@@ -67,6 +246,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
   `NAMES.push('c');` at module level or in a component's body, instead of dropping it.
 
 ## [0.29.0] - 2026-12-15
+
 ### Added
 
 - Flow B compiles classes whose instances are made at module level: fields, methods, getters, setters, statics

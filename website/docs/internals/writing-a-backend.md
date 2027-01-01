@@ -11,7 +11,7 @@ your display; a new board is usually a new `board.c` in an example, not a new ba
 ## The contract
 
 ```c
-#include "native_renderer.h"
+#include "er_host.h"
 
 static void fill (uint32_t argb, int x, int y, int w, int h, void *ctx);
 static void copy (const void *src, int stride, int x, int y, int w, int h, void *ctx);
@@ -19,17 +19,17 @@ static void blend(const void *src, int stride, uint8_t alpha, int x, int y, int 
 static void wait_fn(void *ctx);        /* may be NULL */
 static void on_frame(void *ctx);       /* may be NULL */
 
-static const EmbeddedRenderBackend backend = {fill, copy, blend, wait_fn, on_frame, &my_state};
-embedded_renderer_set_backend(&backend);
+static const ERBackend backend = {fill, copy, blend, wait_fn, on_frame, &my_state};
+er_set_backend(&backend);
 ```
 
-- **`fill_rect`** paints a solid rectangle. The colour is straight-alpha `0xAARRGGBB`, and an alpha
+- **`fill_rect`** (required) paints a solid rectangle. The colour is straight-alpha `0xAARRGGBB`, and an alpha
   below 255 means blend, not replace (anti-aliased rounded corners arrive this way). 1-bit glyphs
   arrive as runs of fills.
-- **`copy_rect`** composites a premultiplied ARGB8888 buffer source-over: a pixel with alpha 255
+- **`copy_rect`** (required) composites a premultiplied ARGB8888 buffer source-over: a pixel with alpha 255
   replaces, a lower alpha blends, 0 leaves the destination alone. `stride` is the source row stride
-  in bytes. Images and anti-aliased glyph rows arrive here, so a backend that copies the bytes
-  verbatim draws text in black boxes.
+  in bytes. Images, anti-aliased glyphs and rounded corners arrive here, so a backend that copies
+  the bytes verbatim draws text in black boxes.
 - **`blend_rect`** composites a premultiplied ARGB8888 buffer at a global `alpha`: scale every source
   channel, alpha included, by `alpha / 255`, then source-over, `out = src + dst * (1 - srcA / 255)`.
   Vector and arc anti-aliasing, gradients, shadows, transformed content and translucent groups
@@ -37,6 +37,10 @@ embedded_renderer_set_backend(&backend);
 - **`wait`** blocks until the hardware has finished consuming the previous frame's pixels, for
   DMA-driven panels. NULL for a synchronous backend.
 - **`frame_ready`** says a frame is complete. NULL if you present from your own loop.
+
+`er_set_backend()` refuses a backend that leaves `fill_rect` or `copy_rect` NULL. It logs which one
+is missing through the function `er_set_log()` set, and the engine draws nothing until a complete
+backend is set. A build with `ERUI_DIAGNOSTICS=0` has no logging, so there the refusal is silent.
 
 Coordinates are in framebuffer pixels, already clipped to the screen. The backend converts to the
 panel's format (RGB565, RGB888, BGR) inside the callbacks; the engine never knows.
@@ -127,6 +131,24 @@ and then repainted.
 
 Without the hook the engine re-renders the debt, as above.
 
+**Scroll by moving pixels.** A scroll or a page slide leaves most of the viewport as it was, a few
+pixels over. A backend that can read the last frame provides `buffer_scroll(area, dx, dy, ctx)`:
+every pixel of `area` whose source, `(dx, dy)` back, is also in `area` takes that pixel of the last
+frame. The engine then draws only the strip the move exposed and whatever changed in its own right.
+
+- With one buffer the source is the buffer itself, so copy in an order that is safe for the overlap.
+  With page flipping it is the buffer presented last, as for `buffer_sync`, which must be set too.
+- Leave the exposed strip alone. The engine draws it after the call.
+- Count the area as painted. Unlike `buffer_sync`, the move changes what is on screen.
+  `er_get_dirty_rect()` and `er_get_dirty_rects()` report it with the commit's damage.
+- The area can take in the rect left to the host with `er_set_reserved_rect()`. Put the host's pixels
+  back after the move. The engine repaints wherever the move carried them.
+- The engine asks only when one ScrollView's offset is all that moved its content and the move is
+  safe: the area sits on a flat opaque background with no border, rounded corner or gradient reaching
+  into it, nothing above it has a transform or a group opacity, no modal, keyboard or layout animation
+  is on screen, and what floats over the list covers under a quarter of it. A banded backend is never
+  asked. Any other scroll is repainted.
+
 **A panel mounted against its scan direction.** `er_set_display_rotation(ER_ROTATION_90, panel_w,
 panel_h)` at init, before the backend comes up, runs the app in the turned (logical) size: a 480×1280
 panel at 90 runs a 1280×480 app, and `er_get_display_size()` gives the size to hand the app. The
@@ -134,7 +156,7 @@ engine still draws in logical coordinates, so render into a buffer of the logica
 each dirty rect with `er_rotate_copy()`, which copies it into the panel's buffer turned, in strips
 that keep both buffers in cache. `er_get_dirty_rects()` reports panel coordinates, so the same rects
 feed the copy and the flush. A backend that keeps its own logical damage box turns it with
-`er_display_rect_to_panel()`. `embedded_renderer_touch()` takes panel coordinates too, so the touch
+`er_display_rect_to_panel()`. `er_touch()` takes panel coordinates too, so the touch
 driver passes points through as it reads them. 180 keeps the panel's shape and stride. An SPI
 controller that can turn its own address window (MADCTL) needs none of this.
 
@@ -174,7 +196,7 @@ target_link_libraries(my_firmware PRIVATE er-backend-dma2d)
 ```
 
 On ESP-IDF the examples wrap each backend as a component whose `CMakeLists.txt` compiles the
-fetched sources. Keep the backend free of the engine's internals: `native_renderer.h` and
+fetched sources. Keep the backend free of the engine's internals: `er_host.h` and
 `er_scene.h` are the only headers it should need.
 
 ## Testing a backend
@@ -184,5 +206,4 @@ yours. For a backend, the useful checks are: a solid `fill_rect` of the whole sc
 (byte order and inversion), a `copy_rect` of a baked image (stride and format), text and a
 translucent `blend_rect` over a color (premultiplied maths), and a dirty-rect flush of a
 one-pixel-wide change at each screen edge (the inclusive/exclusive convention). Then compile the engine and your host with
-the C define `ER_PERF_OVERLAY=1` (not a CMake option of the engine's; it turns on `ER_PERF_STATS`
-too), mark the present phase, and the perf overlay shows what present costs per frame.
+`ERUI_PERF_OVERLAY=1` (it turns on `ERUI_PERF_STATS` too), mark the present phase, and the perf overlay shows what present costs per frame.

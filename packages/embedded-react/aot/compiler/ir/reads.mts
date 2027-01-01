@@ -268,8 +268,12 @@ function readExpr(expression: IrExpr, found: ReadsFound): void {
     case 'itemPresent':
       readLocal(expression.item, found);
       return;
+    case 'datePart':
+      readExpr(expression.time, found);
+      return;
     case 'ref':
     case 'clock':
+    case 'random':
     case 'event':
     case 'layout':
     case 'gesture':
@@ -309,6 +313,17 @@ function readExpr(expression: IrExpr, found: ReadsFound): void {
     case 'stringIncludes':
       readExpr(expression.haystack, found);
       readExpr(expression.needle, found);
+      return;
+    case 'stringLength':
+    case 'stringNumber':
+      readExpr(expression.text, found);
+      return;
+    case 'stringSearch':
+      readExpr(expression.text, found);
+      readExpr(expression.search, found);
+      return;
+    case 'isNaN':
+      readExpr(expression.operand, found);
       return;
     case 'conditional':
       readExpr(expression.test, found);

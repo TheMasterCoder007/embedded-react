@@ -31,10 +31,10 @@
  */
 
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_hotreload.h"
 #include "er_runtime.h"
 #include "host_harness.h"
-#include "native_renderer.h"
 #include "quickjs.h"
 
 #include <stdint.h>
@@ -105,8 +105,8 @@ int main(int argc, char** argv)
         return 2;
     }
 
-    static const EmbeddedRenderBackend backend = ER_HOST_NOOP_BACKEND;
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = ER_HOST_NOOP_BACKEND;
+    er_set_backend(&backend);
 
     ErRuntimeConfig config = {0};
     config.screen_width = ST_SCREEN_WIDTH;

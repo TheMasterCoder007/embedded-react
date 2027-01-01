@@ -34,9 +34,9 @@
 
 #include "arc.h"
 #include "arc_widget.h" /* er_arc_apply_value_start — drive one end the way a drag does */
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint — the reference frame for pixel equivalence */
 #include "vector.h"            /* er_vector_analytic_arc_count — which route a shape took */
 
@@ -337,6 +337,41 @@ static void test_segments(void)
     CHECK(near_color(polar_px(120, 120, 92.0f, 240.0f), 0x00A0FFU, 2), "segment after the gap painted");
 }
 
+/** @brief A track is grey until it is set, and a clear one leaves what is under it. */
+static void test_clear_track(void)
+{
+    const uint32_t under_color = 0x206080U;
+
+    reset_scene();
+    ERNode* root = make_root(0xFF000000U | under_color);
+    ERNode* arc = er_node_create(ER_NODE_ARC);
+    ERProps props;
+    er_props_default(&props);
+    props.width = 200;
+    props.height = 200;
+    props.margin_left = 20;
+    props.margin_top = 20;
+    props.arc_width = 16;
+    props.arc_value = 25.0f;
+    props.arc_max = 100.0f;
+    props.arc_indicator_color = 0xFF00A0FFU;
+    er_node_set_props(arc, &props);
+    er_tree_append_child(root, arc);
+    er_commit();
+    CHECK(near_color(polar_px(120, 120, 92.0f, 300.0f), 0x3A3A3CU, 2), "an unset track is the default grey");
+
+    props.arc_track_color = 0x00000000U;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(near_color(polar_px(120, 120, 92.0f, 300.0f), under_color, 0), "a clear track draws nothing");
+    CHECK(near_color(polar_px(120, 120, 92.0f, 150.0f), 0x00A0FFU, 2), "the indicator still draws over a clear track");
+
+    props.arc_track_color = 0x00FFFFFFU;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(near_color(polar_px(120, 120, 92.0f, 300.0f), under_color, 0), "any colour with no alpha draws nothing");
+}
+
 /** @brief A value change damages a sliver and the incremental frame equals a full repaint. */
 static void test_value_damage(void)
 {
@@ -438,6 +473,245 @@ static void test_value_damage(void)
           "track recolour repaints the whole box");
 }
 
+/** @brief Counts the pixels the backend wrote since s_touched was last cleared. */
+static int touched_count(void)
+{
+    int count = 0;
+    for (int index = 0; index < SCREEN * SCREEN; index++)
+        count += s_touched[index] ? 1 : 0;
+    return count;
+}
+
+/** @brief Checks the framebuffer against a forced full repaint of the same scene. */
+static bool matches_full_repaint(void)
+{
+    static uint32_t incremental[SCREEN * SCREEN];
+    memcpy(incremental, s_framebuffer, sizeof(incremental));
+    memset(s_framebuffer, 0, sizeof(s_framebuffer));
+    er_force_full_repaint();
+    er_commit();
+    return memcmp(incremental, s_framebuffer, sizeof(incremental)) == 0;
+}
+
+static uint32_t s_random_state = 0x2545F491U;
+
+/** @brief A repeatable random number in [0, limit). */
+static uint32_t random_below(uint32_t limit)
+{
+    s_random_state = s_random_state * 1664525U + 1013904223U;
+    return (s_random_state >> 8) % limit;
+}
+
+/** @brief An angle change repaints the slivers at the ends, and a band's two ends keep a rect each. */
+static void test_angle_damage(void)
+{
+    const int box_area = 200 * 200;
+    ERRect dirty;
+
+    /* A longer sweep moves the far end and the value's angle; the start stays put. */
+    reset_scene();
+    ERNode* root = make_root(0xFF202020U);
+    ERNode* arc = er_node_create(ER_NODE_ARC);
+    ERProps props = arc_props();
+    props.arc_start_angle = 135.0f;
+    props.arc_sweep_angle = 200.0f;
+    er_node_set_props(arc, &props);
+    er_tree_append_child(root, arc);
+    er_commit();
+    memset(s_touched, 0, sizeof(s_touched));
+    props.arc_sweep_angle = 220.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(touched_count() < box_area / 4, "a sweep change repaints the ends, not the box");
+    CHECK(matches_full_repaint(), "a sweep change matches a full repaint");
+
+    memset(s_touched, 0, sizeof(s_touched));
+    props.arc_start_angle = 150.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(touched_count() < box_area / 4, "a start change repaints the ends, not the box");
+    CHECK(matches_full_repaint(), "a start change matches a full repaint");
+
+    /* Shapes the slivers cannot bound repaint whole. */
+    props.arc_segments = 6;
+    er_node_set_props(arc, &props);
+    er_commit();
+    props.arc_sweep_angle = 240.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(er_get_dirty_rect(&dirty) && dirty.width >= 200 && dirty.height >= 200,
+          "a segmented dial repaints whole on an angle change");
+    CHECK(matches_full_repaint(), "a segmented angle change matches a full repaint");
+    props.arc_segments = 0;
+    props.arc_sweep_angle = 170.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(er_get_dirty_rect(&dirty) && dirty.width >= 200 && dirty.height >= 200,
+          "a sweep crossing a half turn repaints whole");
+    CHECK(matches_full_repaint(), "a sweep crossing a half turn matches a full repaint");
+
+    /* A band whose two ends move in one commit: the ends sit across the ring from each other. */
+    reset_scene();
+    root = make_root(0xFF202020U);
+    arc = er_node_create(ER_NODE_ARC);
+    props = arc_props();
+    props.arc_range = 1;
+    props.arc_value_start = 20.0f;
+    props.arc_value = 70.0f;
+    er_node_set_props(arc, &props);
+    er_tree_append_child(root, arc);
+    er_commit();
+    memset(s_touched, 0, sizeof(s_touched));
+    props.arc_value_start = 25.0f;
+    props.arc_value = 75.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(touched_count() < box_area / 8, "a band's two ends repaint a rect each");
+    CHECK(matches_full_repaint(), "a band with both ends moved matches a full repaint");
+
+    /* A dial that becomes a band shows the band its props ask for, whatever its low end was before. */
+    reset_scene();
+    root = make_root(0xFF202020U);
+    arc = er_node_create(ER_NODE_ARC);
+    props = arc_props();
+    props.arc_range = 1;
+    props.arc_value_start = 60.0f;
+    props.arc_value = 90.0f;
+    er_node_set_props(arc, &props);
+    er_tree_append_child(root, arc);
+    er_commit();
+    props.arc_range = 0;
+    props.arc_value = 30.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    props.arc_range = 1;
+    props.arc_value_start = 10.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(arc->arc_value_start == 10.0f && arc->arc_value == 30.0f, "a new band takes both ends from its props");
+    CHECK(matches_full_repaint(), "a new band matches a full repaint");
+
+    /* The same props again move an end back from where a drag left it, and that is painted. */
+    CHECK(er_arc_apply_value(arc, 50.0f), "high end moved as a drag moves it");
+    er_mark_dirty_upward(arc);
+    er_commit();
+    er_node_set_props(arc, &props);
+    er_commit();
+    CHECK(arc->arc_value == 30.0f, "the same props put the end back");
+    CHECK(matches_full_repaint(), "an end put back by the same props is repainted");
+
+    /* Random updates, each checked against a full repaint: a single-ended dial, then a band.
+     * ER_ARC_RANDOM_COMMITS runs more of them. */
+    static const float sweep_choices[] = {
+        1.0f, 20.0f, 90.0f, 170.0f, 179.0f, 180.0f, 181.0f, 200.0f, 270.0f, 340.0f, 358.0f, 359.5f, 360.0f};
+    const int sweep_choice_count = (int)(sizeof(sweep_choices) / sizeof(sweep_choices[0]));
+    const char* const commits_text = getenv("ER_ARC_RANDOM_COMMITS");
+    const int commit_count = commits_text ? atoi(commits_text) : 3000;
+    int mismatch_count = 0;
+    for (int commit_index = 0; commit_index < commit_count && mismatch_count < 5; commit_index++)
+    {
+        if (commit_index == 0 || commit_index == commit_count / 2)
+        {
+            reset_scene();
+            root = make_root(0xFF202020U);
+            arc = er_node_create(ER_NODE_ARC);
+            props = arc_props();
+            props.arc_start_angle = 135.0f;
+            props.arc_sweep_angle = 270.0f;
+            props.arc_range = (commit_index == 0) ? 0 : 1;
+            props.arc_value_start = 10.0f;
+            er_node_set_props(arc, &props);
+            er_tree_append_child(root, arc);
+            er_commit();
+        }
+        const int update_count = 1 + (int)random_below(2U); /* sometimes two updates before one commit */
+        for (int update_index = 0; update_index < update_count; update_index++)
+        {
+            const uint32_t change = random_below(16U);
+            if (change < 4U)
+                props.arc_start_angle += (float)random_below(400U) * 0.1f - 20.0f;
+            else if (change < 7U)
+                props.arc_sweep_angle += (float)random_below(400U) * 0.1f - 20.0f;
+            else if (change == 7U)
+                props.arc_sweep_angle = sweep_choices[random_below((uint32_t)sweep_choice_count)];
+            else if (change < 11U)
+                props.arc_value = (float)random_below(1001U) * 0.1f;
+            else if (change < 13U)
+            {
+                /* Both ends of a band at once. */
+                props.arc_value_start = (float)random_below(1001U) * 0.1f;
+                props.arc_value = (float)random_below(1001U) * 0.1f;
+            }
+            else if (change == 13U)
+                props.arc_range = (uint8_t)random_below(2U);
+            else if (change == 14U)
+                props.arc_cap = (random_below(2U) != 0U) ? ER_ARC_CAP_ROUND : ER_ARC_CAP_BUTT;
+            else
+                props.arc_width = (int16_t)(2U + random_below(99U)); /* up to a pie */
+            if (props.arc_value_start > props.arc_value)
+            {
+                const float low_value = props.arc_value;
+                props.arc_value = props.arc_value_start;
+                props.arc_value_start = low_value;
+            }
+            if (props.arc_sweep_angle < 0.5f)
+                props.arc_sweep_angle = 0.5f;
+            if (props.arc_sweep_angle > 360.0f)
+                props.arc_sweep_angle = 360.0f;
+            if (props.arc_start_angle < -720.0f || props.arc_start_angle > 720.0f)
+                props.arc_start_angle = 0.0f;
+            er_node_set_props(arc, &props);
+        }
+        er_commit();
+        if (!matches_full_repaint())
+        {
+            mismatch_count++;
+            fprintf(stderr,
+                    "  commit %d: start %.1f sweep %.1f value %.1f..%.1f range %d cap %d width %d\n",
+                    commit_index,
+                    (double)props.arc_start_angle,
+                    (double)props.arc_sweep_angle,
+                    (double)props.arc_value_start,
+                    (double)props.arc_value,
+                    (int)props.arc_range,
+                    (int)props.arc_cap,
+                    (int)props.arc_width);
+        }
+    }
+    CHECK(mismatch_count == 0, "random dial updates match a full repaint");
+}
+
+/** @brief A value change after a shape change in the same commit still repaints the whole dial. */
+static void test_shape_then_value_damage(void)
+{
+    reset_scene();
+    ERNode* root = make_root(0xFF202020U);
+    ERNode* arc = er_node_create(ER_NODE_ARC);
+    ERProps props = arc_props();
+    er_node_set_props(arc, &props);
+    er_tree_append_child(root, arc);
+    er_commit();
+
+    props.arc_track_color = 0xFF808080U;
+    er_node_set_props(arc, &props);
+    props.arc_value = 30.0f;
+    er_node_set_props(arc, &props);
+    er_commit();
+    ERRect dirty;
+    CHECK(er_get_dirty_rect(&dirty) && dirty.width >= 200 && dirty.height >= 200,
+          "a value change keeps the whole-box repaint a shape change asked for");
+    /* The track at 300°, far from the value's 202.5° → 216° sliver. */
+    CHECK(near_color(polar_px(120.0f, 120.0f, 92.0f, 300.0f), 0x808080U, 2), "the track shows its new colour");
+
+    uint32_t snapshot[SCREEN * SCREEN];
+    memcpy(snapshot, s_framebuffer, sizeof(snapshot));
+    memset(s_framebuffer, 0, sizeof(s_framebuffer));
+    er_force_full_repaint();
+    er_commit();
+    CHECK(memcmp(snapshot, s_framebuffer, sizeof(snapshot)) == 0,
+          "shape then value in one commit is byte-identical to a full repaint");
+}
+
 /** @brief ER_PROP_ARC_VALUE animates natively and each tick damages only the moved sliver. */
 static void test_native_animation(void)
 {
@@ -459,7 +733,7 @@ static void test_native_animation(void)
     float last = 0.0f;
     for (int tick_index = 0; tick_index < 10; tick_index++)
     {
-        embedded_renderer_tick(40U); /* advances the animation clock */
+        er_tick(40U); /* advances the animation clock */
         er_commit();
         ERRect dirty;
         if (er_get_dirty_rect(&dirty))
@@ -525,7 +799,7 @@ static void test_drag(void)
 
     /* Touch on the ring at 270° (top) → (270 - 135) / 270 = 50%. */
     const int touch_x = 120, touch_y = 120 - 92;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, touch_x, touch_y);
+    er_touch(0, ER_TOUCH_DOWN, touch_x, touch_y);
     CHECK(s_change_count == 1, "touch-down on the ring fires one value change");
     CHECK(s_change_last == 50.0f, "touch at the top of the dial = 50%%");
     CHECK(arc->arc_value == 50.0f, "node value updated natively");
@@ -533,8 +807,7 @@ static void test_drag(void)
     /* Move to 315° → 66.67% → quantized to 65. */
     {
         const float angle = 315.0f * ER_DEG2RAD;
-        embedded_renderer_touch(
-            0, ER_TOUCH_MOVE, (int)(120.0f + 92.0f * cosf(angle)), (int)(120.0f + 92.0f * sinf(angle)));
+        er_touch(0, ER_TOUCH_MOVE, (int)(120.0f + 92.0f * cosf(angle)), (int)(120.0f + 92.0f * sinf(angle)));
         er_input_flush_moves();
         CHECK(s_change_last == 65.0f, "move quantizes to the 5-step grid");
     }
@@ -545,13 +818,13 @@ static void test_drag(void)
     CHECK(near_color(polar_px(120, 120, 92.0f, 300.0f), 0x00A0FFU, 2), "indicator follows the finger");
 
     /* Drag on past the max end into the unswept gap: pins at max, and crossing to the min side does not wrap. */
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 120 + 30, 120 + 92); /* ~72°: in the gap, nearer 45° (max) */
+    er_touch(0, ER_TOUCH_MOVE, 120 + 30, 120 + 92); /* ~72°: in the gap, nearer 45° (max) */
     er_input_flush_moves();
     CHECK(s_change_last == 100.0f, "past the end pins at max");
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 120 - 30, 120 + 92); /* ~108°: gap, nearer 135° (min) */
+    er_touch(0, ER_TOUCH_MOVE, 120 - 30, 120 + 92); /* ~108°: gap, nearer 135° (min) */
     er_input_flush_moves();
     CHECK(arc->arc_value == 100.0f, "crossing the gap does not wrap to min");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120 - 30, 120 + 92);
+    er_touch(0, ER_TOUCH_UP, 120 - 30, 120 + 92);
     CHECK(arc->arc_drag_finger < 0, "drag released");
 
     /* After release, props own the value again. */
@@ -575,12 +848,12 @@ static void test_drag(void)
         er_tree_append_child(arc, readout);
         er_commit();
         s_change_count = 0;
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, touch_x, touch_y); /* on the ring, over nothing */
+        er_touch(0, ER_TOUCH_DOWN, touch_x, touch_y); /* on the ring, over nothing */
         CHECK(s_change_count == 1, "a dial with a centre readout still drags from the ring");
-        embedded_renderer_touch(0, ER_TOUCH_UP, touch_x, touch_y);
+        er_touch(0, ER_TOUCH_UP, touch_x, touch_y);
         s_change_count = 0;
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120); /* on the readout, in the hole */
-        embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120);
+        er_touch(0, ER_TOUCH_DOWN, 120, 120); /* on the readout, in the hole */
+        er_touch(0, ER_TOUCH_UP, 120, 120);
         CHECK(s_change_count == 0, "touching the readout in the hole does not drag");
         er_tree_remove_child(arc, readout);
         er_node_destroy(readout);
@@ -590,38 +863,38 @@ static void test_drag(void)
     /* Multi-touch: a dial has ONE value, so the first finger down owns it. A second finger must not
      * re-latch the end, and lifting it must not end the first finger's drag. */
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, touch_x, touch_y); /* finger 0 grabs the ring */
+    er_touch(0, ER_TOUCH_DOWN, touch_x, touch_y); /* finger 0 grabs the ring */
     CHECK(arc->arc_drag_finger == 0, "finger 0 owns the drag");
     {
         const float angle = 200.0f * ER_DEG2RAD; /* a different point on the ring */
         const int pixel_x = (int)(120.0f + 92.0f * cosf(angle)), pixel_y = (int)(120.0f + 92.0f * sinf(angle));
-        embedded_renderer_touch(1, ER_TOUCH_DOWN, pixel_x, pixel_y); /* finger 1 lands on the same dial */
+        er_touch(1, ER_TOUCH_DOWN, pixel_x, pixel_y); /* finger 1 lands on the same dial */
         CHECK(arc->arc_drag_finger == 0, "a second finger does not take over the drag");
-        embedded_renderer_touch(1, ER_TOUCH_UP, pixel_x, pixel_y);
+        er_touch(1, ER_TOUCH_UP, pixel_x, pixel_y);
         CHECK(arc->arc_drag_finger == 0, "lifting the second finger does not end the first's drag");
     }
-    embedded_renderer_touch(0, ER_TOUCH_UP, touch_x, touch_y);
+    er_touch(0, ER_TOUCH_UP, touch_x, touch_y);
     CHECK(arc->arc_drag_finger < 0, "the owning finger ends it");
 
     /* The hole is transparent: a tap at the centre reaches the Pressable behind the ring. */
     s_press_count = 0;
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120);
+    er_touch(0, ER_TOUCH_DOWN, 120, 120);
+    er_touch(0, ER_TOUCH_UP, 120, 120);
     CHECK(s_press_count == 1, "tap in the hole hits the child Pressable");
     CHECK(s_change_count == 0, "tap in the hole does not change the value");
 
     /* The unswept gap is transparent too. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120 + 92);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120 + 92);
+    er_touch(0, ER_TOUCH_DOWN, 120, 120 + 92);
+    er_touch(0, ER_TOUCH_UP, 120, 120 + 92);
     CHECK(s_change_count == 0, "tap in the unswept gap does not change the value");
 
     /* Not adjustable: touches on the ring do nothing. */
     props.arc_adjustable = 0;
     er_node_set_props(arc, &props);
     er_commit();
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, touch_x, touch_y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, touch_x, touch_y);
+    er_touch(0, ER_TOUCH_DOWN, touch_x, touch_y);
+    er_touch(0, ER_TOUCH_UP, touch_x, touch_y);
     CHECK(s_change_count == 0, "non-adjustable arc ignores ring touches");
 }
 
@@ -642,17 +915,17 @@ static void test_drag_pointer_events_and_transform(void)
     er_event_set(arc, ER_EVENT_VALUE_CHANGE, on_change, NULL);
     er_commit();
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120 - 92);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120 - 92);
+    er_touch(0, ER_TOUCH_DOWN, 120, 120 - 92);
+    er_touch(0, ER_TOUCH_UP, 120, 120 - 92);
     CHECK(s_change_count == 0, "a box-none arc does not take the gesture");
 
     props.pointer_events = ER_POINTER_EVENTS_AUTO;
     er_node_set_props(arc, &props);
     er_commit();
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120 - 92);
+    er_touch(0, ER_TOUCH_DOWN, 120, 120 - 92);
     CHECK(s_change_count == 1, "the same arc drags once pointer-events allows it");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120 - 92);
+    er_touch(0, ER_TOUCH_UP, 120, 120 - 92);
 
     /* A TRANSLATED arc: the ordinary hit test inverse-maps the transform, so the native drag has to use
      * the same conversion or the dial is visibly under the finger and never becomes the drag target. */
@@ -671,15 +944,15 @@ static void test_drag_pointer_events_and_transform(void)
     er_commit();
 
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 120, 120 - 92); /* where it WOULD be untransformed */
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120 - 92);
+    er_touch(0, ER_TOUCH_DOWN, 120, 120 - 92); /* where it WOULD be untransformed */
+    er_touch(0, ER_TOUCH_UP, 120, 120 - 92);
     CHECK(s_change_count == 0, "a translated arc ignores a touch at its untransformed position");
 
     s_change_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 190, 120 - 92); /* where it is actually drawn */
+    er_touch(0, ER_TOUCH_DOWN, 190, 120 - 92); /* where it is actually drawn */
     CHECK(s_change_count == 1, "a translated arc drags from where it is drawn");
     CHECK(s_change_last == 50.0f, "and resolves the same value as an untransformed one");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 190, 120 - 92);
+    er_touch(0, ER_TOUCH_UP, 190, 120 - 92);
 }
 
 /** @brief ER_ARC_KNOB_CHILD: the first child is centred on the value point, and follows the value. */
@@ -823,9 +1096,9 @@ static void test_span_cache(void)
           "cached half-chord is exact to 1/256");
     CHECK(er_arc_half_chord(50.0f, 50.5f) < 0.0f, "rows past the radius miss the circle");
 
-    /* A radius past ERUI_ARC_MAX_RADIUS is not cacheable and falls back to an exact per-row sqrt —
+    /* A radius past ERUI_MAX_ARC_RADIUS is not cacheable and falls back to an exact per-row sqrt —
      * reachable on a big panel (a full-width dial on an 800 px screen), so it must still be right. */
-    const float big = (float)ERUI_ARC_MAX_RADIUS + 40.0f;
+    const float big = (float)ERUI_MAX_ARC_RADIUS + 40.0f;
     const uint32_t misses_after = er_arc_span_cache_misses();
     CHECK(fabsf(er_arc_half_chord(big, 10.5f) - sqrtf(big * big - 10.5f * 10.5f)) < 0.01f,
           "an uncacheable radius still returns the exact half-chord");
@@ -884,6 +1157,145 @@ static void test_row_fills(void)
         if (ring < 5)
             CHECK(s_fill_calls > 0, "an opaque ring fills its covered runs");
     }
+}
+
+/** @brief Draws one opaque sector over a cleared screen, plain or as a conic ramp of its one colour. */
+static void
+draw_sector(const float* shape, bool round_caps, bool as_ramp, int clip_x0, int clip_y0, int clip_x1, int clip_y1)
+{
+    static const ERGradientStop stops[2] = {{0xFF3070C0U, 0.0f}, {0xFF3070C0U, 1.0f}};
+    for (int index = 0; index < SCREEN * SCREEN; index++)
+        s_framebuffer[index] = 0xFF102030U;
+    ERArcSector sector;
+    memset(&sector, 0, sizeof(sector));
+    sector.center_x = shape[0];
+    sector.center_y = shape[1];
+    sector.inner_radius = shape[2];
+    sector.outer_radius = shape[3];
+    sector.start_deg = shape[4];
+    sector.end_deg = shape[5];
+    sector.cap = (uint8_t)(round_caps ? ER_ARC_CAP_ROUND : ER_ARC_CAP_BUTT);
+    sector.color = 0xFF3070C0U;
+    if (as_ramp)
+    {
+        sector.gradient_type = ER_GRADIENT_CONIC;
+        sector.gradient_stops = stops;
+        sector.gradient_stop_count = 2U;
+    }
+    sector.clip_x0 = clip_x0;
+    sector.clip_y0 = clip_y0;
+    sector.clip_x1 = clip_x1;
+    sector.clip_y1 = clip_y1;
+    er_arc_fill_sector(&sector);
+}
+
+/** @brief A sector's filled runs and its clipped rows paint what the per-pixel rows of the whole sector paint. */
+static void test_sector_runs(void)
+{
+    /* centre x, centre y, inner radius, outer radius, start, end */
+    static const float shapes[][6] = {
+        {120.0f, 120.0f, 0.0f, 100.0f, 20.0f, 110.0f},   /* pie slice */
+        {120.0f, 120.0f, 40.0f, 100.0f, 135.0f, 405.0f}, /* dial track, past half a turn */
+        {120.5f, 119.5f, 50.0f, 100.5f, -90.0f, 90.0f},  /* exactly half a turn, between pixels */
+        {117.3f, 122.8f, 40.4f, 99.7f, 200.0f, 340.0f},  /* off the pixel grid */
+        {120.0f, 120.0f, 40.0f, 100.0f, 0.0f, 90.0f},    /* both rays level with a row or a column */
+        {120.0f, 120.0f, 40.0f, 100.0f, 10.0f, 359.0f},  /* a one-degree opening */
+        {120.0f, 120.0f, 0.0f, 100.0f, 250.0f, 250.75f}, /* a sliver */
+    };
+    static const int clips[][4] = {
+        {90, 30, 200, 60}, {0, 150, 70, 151}, {119, 0, 121, SCREEN}, {180, 180, SCREEN, SCREEN}};
+    for (size_t shape = 0; shape < sizeof(shapes) / sizeof(shapes[0]); shape++)
+        for (int round_caps = 0; round_caps < 2; round_caps++)
+        {
+            s_fill_calls = 0;
+            draw_sector(shapes[shape], round_caps != 0, true, 0, 0, SCREEN, SCREEN);
+            CHECK(s_fill_calls == 0, "a ramp paints every row per pixel");
+            memcpy(s_snapshot_a, s_framebuffer, sizeof(s_snapshot_a));
+            draw_sector(shapes[shape], round_caps != 0, false, 0, 0, SCREEN, SCREEN);
+            CHECK(memcmp(s_snapshot_a, s_framebuffer, sizeof(s_snapshot_a)) == 0,
+                  "a sector's filled runs paint the same pixels as per-pixel rows");
+            if (shape < 6)
+                CHECK(s_fill_calls > 0, "an opaque sector fills its covered runs");
+
+            for (size_t clip = 0; clip < sizeof(clips) / sizeof(clips[0]); clip++)
+            {
+                draw_sector(shapes[shape],
+                            round_caps != 0,
+                            false,
+                            clips[clip][0],
+                            clips[clip][1],
+                            clips[clip][2],
+                            clips[clip][3]);
+                bool same = true;
+                for (int y = 0; y < SCREEN; y++)
+                    for (int x = 0; x < SCREEN; x++)
+                    {
+                        const bool inside =
+                            x >= clips[clip][0] && x < clips[clip][2] && y >= clips[clip][1] && y < clips[clip][3];
+                        if (s_framebuffer[y * SCREEN + x] != (inside ? s_snapshot_a[y * SCREEN + x] : 0xFF102030U))
+                            same = false;
+                    }
+                CHECK(same, "a clipped sector paints the whole sector's pixels inside the clip and none outside");
+            }
+        }
+}
+
+/** @brief Draws one opaque 60..100 ring sector around (120,120) over a cleared screen. */
+static void draw_thin_sector(float start_degrees, float end_degrees, uint32_t segments, float gap_degrees)
+{
+    for (int index = 0; index < SCREEN * SCREEN; index++)
+        s_framebuffer[index] = 0xFF102030U;
+    ERArcSector sector;
+    memset(&sector, 0, sizeof(sector));
+    sector.center_x = 120.0f;
+    sector.center_y = 120.0f;
+    sector.inner_radius = 60.0f;
+    sector.outer_radius = 100.0f;
+    sector.start_deg = start_degrees;
+    sector.end_deg = end_degrees;
+    sector.segments = segments;
+    sector.gap_deg = gap_degrees;
+    sector.segment_start_deg = start_degrees;
+    sector.segment_end_deg = end_degrees;
+    sector.color = 0xFF3070C0U;
+    sector.clip_x1 = SCREEN;
+    sector.clip_y1 = SCREEN;
+    er_arc_fill_sector(&sector);
+}
+
+/** @brief A sweep or gap a fraction of a degree wide leaves the far side of the ring alone. */
+static void test_thin_sweep_far_side(void)
+{
+    static const float directions[] = {0.0f, 37.0f, 90.0f, 180.0f, 251.5f};
+    static const float widths[] = {0.05f, 0.2f, 1.0f};
+    for (size_t direction_index = 0; direction_index < sizeof(directions) / sizeof(directions[0]); direction_index++)
+    {
+        for (size_t width_index = 0; width_index < sizeof(widths) / sizeof(widths[0]); width_index++)
+        {
+            const float middle = directions[direction_index], half_width = widths[width_index] * 0.5f;
+            int stray = 0, cut = 0, gap_cut = 0;
+
+            draw_thin_sector(middle - half_width, middle + half_width, 0U, 0.0f);
+            for (float radius = 62.0f; radius <= 98.0f; radius += 1.0f)
+                stray += polar_px(120.0f, 120.0f, radius, middle + 180.0f) != 0x102030U;
+            CHECK(stray == 0, "nothing is painted across the centre from a thin sweep");
+
+            draw_thin_sector(middle + half_width, middle + 360.0f - half_width, 0U, 0.0f);
+            for (float radius = 62.0f; radius <= 98.0f; radius += 1.0f)
+                cut += polar_px(120.0f, 120.0f, radius, middle + 180.0f) != 0x3070C0U;
+            CHECK(cut == 0, "nothing is cut across the centre from a thin opening");
+
+            /* Two segments over a full turn: the one gap sits at middle. */
+            draw_thin_sector(middle - 180.0f, middle + 180.0f, 2U, widths[width_index]);
+            for (float radius = 62.0f; radius <= 98.0f; radius += 1.0f)
+                gap_cut += polar_px(120.0f, 120.0f, radius, middle + 180.0f) != 0x3070C0U;
+            CHECK(gap_cut == 0, "nothing is cut across the centre from a thin segment gap");
+        }
+    }
+    draw_thin_sector(-0.5f, 0.5f, 0U, 0.0f);
+    CHECK(px(200, 120) != 0x102030U, "the thin sweep itself still paints");
+    draw_thin_sector(-180.0f, 180.0f, 2U, 1.0f);
+    CHECK(px(200, 120) != 0x3070C0U, "the thin gap itself is still cut");
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -1196,11 +1608,10 @@ static void test_range(void)
     s_change_count = 0;
     {
         const float low_angle = 210.0f * ER_DEG2RAD;
-        embedded_renderer_touch(
-            0, ER_TOUCH_DOWN, (int)(120.0f + 92.0f * cosf(low_angle)), (int)(120.0f + 92.0f * sinf(low_angle)));
+        er_touch(0, ER_TOUCH_DOWN, (int)(120.0f + 92.0f * cosf(low_angle)), (int)(120.0f + 92.0f * sinf(low_angle)));
         CHECK(arc->arc_drag_low, "a touch near the low end latches the low end");
         const float dragged_angle = 240.0f * ER_DEG2RAD; /* (240-135)/270 = 38.9% -> step 5 -> 40 */
-        embedded_renderer_touch(
+        er_touch(
             0, ER_TOUCH_MOVE, (int)(120.0f + 92.0f * cosf(dragged_angle)), (int)(120.0f + 92.0f * sinf(dragged_angle)));
         er_input_flush_moves();
         CHECK(arc->arc_value_start == 40.0f, "dragging the low end moves value_start");
@@ -1210,16 +1621,16 @@ static void test_range(void)
     /* Dragging the low end PAST the high end clamps instead of inverting the band. */
     {
         const float past_high_angle = 380.0f * ER_DEG2RAD;
-        embedded_renderer_touch(0,
-                                ER_TOUCH_MOVE,
-                                (int)(120.0f + 92.0f * cosf(past_high_angle)),
-                                (int)(120.0f + 92.0f * sinf(past_high_angle)));
+        er_touch(0,
+                 ER_TOUCH_MOVE,
+                 (int)(120.0f + 92.0f * cosf(past_high_angle)),
+                 (int)(120.0f + 92.0f * sinf(past_high_angle)));
         er_input_flush_moves();
         CHECK(arc->arc_value_start == 75.0f, "the low end clamps at the high end (no inverted band)");
         CHECK(arc->arc_value == 75.0f, "the high end still did not move");
         CHECK(arc->arc_drag_low, "the latch holds even when the ends meet");
     }
-    embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120);
+    er_touch(0, ER_TOUCH_UP, 120, 120);
     CHECK(!arc->arc_drag_low, "the latch clears on release");
 
     /* Grab nearer the HIGH end: only value moves. */
@@ -1228,11 +1639,10 @@ static void test_range(void)
     er_commit();
     {
         const float high_angle = 330.0f * ER_DEG2RAD;
-        embedded_renderer_touch(
-            0, ER_TOUCH_DOWN, (int)(120.0f + 92.0f * cosf(high_angle)), (int)(120.0f + 92.0f * sinf(high_angle)));
+        er_touch(0, ER_TOUCH_DOWN, (int)(120.0f + 92.0f * cosf(high_angle)), (int)(120.0f + 92.0f * sinf(high_angle)));
         CHECK(!arc->arc_drag_low, "a touch near the high end latches the high end");
         CHECK(arc->arc_value_start == 25.0f, "the low end is untouched by a high-end drag");
-        embedded_renderer_touch(0, ER_TOUCH_UP, 120, 120);
+        er_touch(0, ER_TOUCH_UP, 120, 120);
     }
 
     /* A range value change still damages only a sliver. */
@@ -1284,7 +1694,7 @@ static void test_range_conic_damage(void)
     er_tree_append_child(root, arc);
     er_commit();
 
-    /* Move ONLY the low end, the way a drag does (the props path would repaint the whole box). */
+    /* Move ONLY the low end, the way a drag does. */
     static uint32_t incremental[SCREEN * SCREEN];
     CHECK(er_arc_apply_value_start(arc, 45.0f), "low end moved");
     er_mark_dirty_upward(arc);
@@ -1516,18 +1926,18 @@ static void test_grid_damage(void)
         }
     er_commit();
 
-    /* ER_DAMAGE_RECTS_MAX is a build-time budget constrained targets legitimately lower (the CYD and
+    /* ERUI_MAX_DAMAGE_RECTS is a build-time budget constrained targets legitimately lower (the CYD and
      * RP2040 examples pin it to 4). Under one rect per dial the engine is SUPPOSED to saturate and
      * merge, so the per-dial claims below are gated on a full budget; the coverage and full-repaint
      * equivalence checks run at any budget. */
-    const bool full_budget = (ER_DAMAGE_RECTS_MAX >= GRID * GRID);
+    const bool full_budget = (ERUI_MAX_DAMAGE_RECTS >= GRID * GRID);
 
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     if (full_budget)
         CHECK(rect_count == GRID * GRID, "every dial in the grid keeps its own damage rect");
     else
-        CHECK(rect_count >= 1 && rect_count <= ER_DAMAGE_RECTS_MAX,
+        CHECK(rect_count >= 1 && rect_count <= ERUI_MAX_DAMAGE_RECTS,
               "the saturated grid stays within the configured budget");
     uint32_t damage = 0U;
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
@@ -1542,7 +1952,7 @@ static void test_grid_damage(void)
         fprintf(stderr,
                 "grid: %d rects (budget %d), damage %u px, touched %u px\n",
                 rect_count,
-                (int)ER_DAMAGE_RECTS_MAX,
+                (int)ERUI_MAX_DAMAGE_RECTS,
                 damage,
                 touched);
     if (full_budget)
@@ -1561,17 +1971,20 @@ static void test_grid_damage(void)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = fb_fill;
     backend.copy_rect = fb_copy;
     backend.blend_rect = fb_blend;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     test_geometry();
     test_showcase();
     test_segments();
+    test_clear_track();
     test_value_damage();
+    test_angle_damage();
+    test_shape_then_value_damage();
     test_grid_damage();
     test_native_animation();
     test_drag();
@@ -1580,6 +1993,8 @@ int main(void)
     test_overhang();
     test_span_cache();
     test_row_fills();
+    test_sector_runs();
+    test_thin_sweep_far_side();
     test_svg_native_parity();
     test_svg_circle_route();
     test_svg_fallbacks();

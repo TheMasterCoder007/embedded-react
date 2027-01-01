@@ -14,14 +14,17 @@
  * limitations under the License.
  */
 
-#include "native_renderer.h"
+#include "er_diagnostics.h"
 #include "er_error_screen.h"
-#include "er_perf.h" /* per-blit accounting (compiled to nothing when ER_PERF_STATS == 0) */
+#include "er_host.h"
+#include "er_perf.h" /* per-blit accounting (compiled to nothing when ERUI_PERF_STATS == 0) */
 #include "er_scene.h"
 #include "font_blob.h"
 #include "font_registry.h"
 #include "image_registry.h"
+#include "layout_anim.h"
 #include "renderer_internal.h"
+#include "rrect.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -30,7 +33,10 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /** @brief Maximum depth of the scissor clip rectangle stack. */
-#define ER_CLIP_STACK_DEPTH 8
+#ifndef ERUI_MAX_CLIP_DEPTH
+#define ERUI_MAX_CLIP_DEPTH 8
+#endif
+#define ER_CLIP_STACK_DEPTH ERUI_MAX_CLIP_DEPTH
 
 /** @brief Origin and size of the full-extent clip er_push_clip_reset() pushes: far past any panel. */
 #define ER_CLIP_RESET_ORIGIN (-(1 << 20))
@@ -53,13 +59,54 @@ typedef struct
     int y;      /**< Top edge. */
     int width;  /**< Width in pixels. */
     int height; /**< Height in pixels. */
+    /* The rounded clips in effect under this entry: rounded_clips[rounded_first .. rounded_count). */
+    int rounded_first;
+    int rounded_count;
 } ClipEntry;
+
+/**
+ * @brief A clip whose corners are rounded: what its rect lets through is cut again at each corner arc.
+ *
+ * The radii are already clamped by er_rrect_clamp_radii(), so the edge is the one a rounded fill of the
+ * same box and radii paints.
+ */
+typedef struct
+{
+    int x;                   /**< Left edge. */
+    int y;                   /**< Top edge. */
+    int width;               /**< Width in pixels. */
+    int height;              /**< Height in pixels. */
+    int radius_top_left;     /**< Top-left corner radius. */
+    int radius_top_right;    /**< Top-right corner radius. */
+    int radius_bottom_right; /**< Bottom-right corner radius. */
+    int radius_bottom_left;  /**< Bottom-left corner radius. */
+} RoundedClip;
+
+/** @brief What a blit draws. */
+typedef enum
+{
+    BLIT_FILL, /**< A flat colour. */
+    BLIT_COPY, /**< Source pixels, composited source-over. */
+    BLIT_BLEND /**< Source pixels at a global alpha. */
+} BlitKind;
+
+/** @brief A blit already cut to the clip rect, for drawing in pieces. */
+typedef struct
+{
+    BlitKind kind;      /**< Which blit this is. */
+    uint32_t argb;      /**< Fill colour (BLIT_FILL). */
+    const void* source; /**< Pixels for the blit's top-left corner (BLIT_COPY, BLIT_BLEND). */
+    int stride;         /**< Source row stride in bytes. */
+    uint8_t alpha;      /**< Global alpha (BLIT_BLEND). */
+    int x;              /**< Left edge. */
+    int y;              /**< Top edge. */
+} ClippedBlit;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
  ---------------------------------------------------------------------------------------------------------------------*/
 
-static const EmbeddedRenderBackend* g_backend = NULL;
+static const ERBackend* g_backend = NULL;
 
 /* Row chunk used to emit fills through the blend path while draw_alpha < 255: backend
  * fill_rect semantics for translucent colors vary (some overwrite), blend_rect is uniform. */
@@ -81,6 +128,8 @@ typedef struct
      * clip_depth, so a dropped push's matching pop never removes an outer clip still in use. Content
      * under a dropped clip is clipped only by the deepest entry that fit. */
     int clip_overflow;
+    /* Rounded clips, a stack beside the rect one: each needs a rect entry, so it is never the fuller. */
+    RoundedClip rounded_clips[ER_CLIP_STACK_DEPTH];
 
     /* Banded rendering. The strip currently being rendered occupies screen rows [band_origin_y, band_origin_y +
      * band_height). This is applied at the BACKEND-EMIT boundary only — NOT via the clip stack — so it
@@ -116,12 +165,12 @@ typedef struct
      * the pixels they were handed. Per-worker because blits run on render-worker threads, where the
      * shared er_perf frame state must not be touched; the compositor resets them at raster begin and
      * collects the sums on the commit thread (er_blit_perf_reset / er_blit_perf_collect). Only ever
-     * written when ER_PERF_STATS is on — otherwise they just sit at zero. */
+     * written when ERUI_PERF_STATS is on — otherwise they just sit at zero. */
     uint32_t perf_blit_us;
     uint32_t perf_blit_pixels;
 } NRCtx;
 
-/* Zero-initialized; draw_alpha is set to 255 for every worker in embedded_renderer_set_backend
+/* Zero-initialized; draw_alpha is set to 255 for every worker in er_set_backend
  * (always called before the first render). */
 static NRCtx s_worker_contexts[ERUI_RENDER_WORKERS];
 
@@ -135,8 +184,9 @@ static inline NRCtx* rc(void)
  * clamping), so what accumulates is the backend's own pixel-write time and the final pixel count —
  * not the engine-side routing around it. Scratch-buffer writes deliberately do NOT pass through
  * here: they are compositing work and belong to the composite bucket. Two clock reads per backend
- * call when enabled; compiled to nothing when ER_PERF_STATS == 0. */
-#if ER_PERF_STATS
+ * call with ERUI_PERF_BLIT_TIME, the pixel count alone without it; compiled to nothing when
+ * ERUI_PERF_STATS == 0. */
+#if ERUI_PERF_STATS && ERUI_PERF_BLIT_TIME
 #define ER_BLIT_PERF_BEGIN() const uint32_t blit_start_us = er_perf_now_us()
 #define ER_BLIT_PERF_END(width, height)                                                                                \
     do                                                                                                                 \
@@ -145,6 +195,9 @@ static inline NRCtx* rc(void)
         worker_context->perf_blit_us += er_perf_now_us() - blit_start_us;                                              \
         worker_context->perf_blit_pixels += (uint32_t)(width) * (uint32_t)(height);                                    \
     } while (0)
+#elif ERUI_PERF_STATS
+#define ER_BLIT_PERF_BEGIN() ((void)0)
+#define ER_BLIT_PERF_END(width, height) rc()->perf_blit_pixels += (uint32_t)(width) * (uint32_t)(height)
 #else
 #define ER_BLIT_PERF_BEGIN() ((void)0)
 #define ER_BLIT_PERF_END(width, height) ((void)0)
@@ -187,6 +240,44 @@ static bool apply_clip(int* x, int* y, int* width, int* height)
     *width = clipped_right - clipped_left;
     *height = clipped_bottom - clipped_top;
     return *width > 0 && *height > 0;
+}
+
+/**
+ * @brief Whether a rect inside a rounded clip's box reaches into one of its corner squares.
+ *
+ * @param[in] clip    Rounded clip.
+ * @param[in] x       Rect left edge, in screen space.
+ * @param[in] y       Rect top edge.
+ * @param[in] width   Rect width.
+ * @param[in] height  Rect height.
+ *
+ * @return false when the clip's rect alone cuts the rect right.
+ */
+static bool rounded_clip_cuts(const RoundedClip* clip, int x, int y, int width, int height)
+{
+    if (width <= 0 || height <= 0)
+        return false;
+    const int left = x - clip->x;
+    const int top = y - clip->y;
+    const int right = left + width;
+    const int bottom = top + height;
+    return (left < clip->radius_top_left && top < clip->radius_top_left)
+           || (right > clip->width - clip->radius_top_right && top < clip->radius_top_right)
+           || (right > clip->width - clip->radius_bottom_right && bottom > clip->height - clip->radius_bottom_right)
+           || (left < clip->radius_bottom_left && bottom > clip->height - clip->radius_bottom_left);
+}
+
+/** @brief Whether a blit, already cut to the clip rect, reaches a corner that a rounded clip cuts away. */
+static inline bool rounded_cuts(int x, int y, int width, int height)
+{
+    const NRCtx* context = rc();
+    if (context->clip_depth == 0)
+        return false;
+    const ClipEntry* top = &context->clip_stack[context->clip_depth - 1];
+    for (int index = top->rounded_first; index < top->rounded_count; index++)
+        if (rounded_clip_cuts(&context->rounded_clips[index], x, y, width, height))
+            return true;
+    return false;
 }
 
 /**
@@ -380,9 +471,14 @@ static void scratch_do_copy(const void* source, int stride, int local_x, int loc
     }
 }
 
-const EmbeddedRenderBackend* er_backend(void)
+const ERBackend* er_backend(void)
 {
     return g_backend;
+}
+
+bool er_scratch_active(void)
+{
+    return rc()->scratch_buffer != NULL;
 }
 
 void er_scratch_begin(uint32_t* buffer, int width, int height, int origin_x, int origin_y)
@@ -403,15 +499,25 @@ void er_scratch_end(void)
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
+/** @brief Counts a clip the stack had no room for, and warns the first time. */
+static void note_clip_overflow(void)
+{
+    ERUI_LIMIT_HIT(ER_LIMIT_CLIP_DEPTH,
+                   "embedded-react: clips nested more than ERUI_MAX_CLIP_DEPTH (%d) deep - the inner one is not "
+                   "applied, so its content can draw outside it; raise it.",
+                   (int)ER_CLIP_STACK_DEPTH);
+}
+
 void er_push_clip_rect(int x, int y, int width, int height)
 {
     if (rc()->clip_depth >= ER_CLIP_STACK_DEPTH)
     {
         rc()->clip_overflow++;
+        note_clip_overflow();
         return;
     }
 
-    ClipEntry entry = {x, y, width, height};
+    ClipEntry entry = {x, y, width, height, 0, 0};
 
     if (rc()->clip_depth > 0)
     {
@@ -432,9 +538,36 @@ void er_push_clip_rect(int x, int y, int width, int height)
             entry.width = 0;
         if (entry.height < 0)
             entry.height = 0;
+        entry.rounded_first = top->rounded_first;
+        entry.rounded_count = top->rounded_count;
     }
 
     rc()->clip_stack[rc()->clip_depth++] = entry;
+}
+
+void er_push_clip_rounded(int x,
+                          int y,
+                          int width,
+                          int height,
+                          int radius_top_left,
+                          int radius_top_right,
+                          int radius_bottom_right,
+                          int radius_bottom_left)
+{
+    NRCtx* context = rc();
+    const int depth_before = context->clip_depth;
+    er_push_clip_rect(x, y, width, height);
+    if (context->clip_depth == depth_before)
+        return; /* the stack is full: counted, not applied */
+
+    er_rrect_clamp_radii(width, height, &radius_top_left, &radius_top_right, &radius_bottom_right, &radius_bottom_left);
+    const RoundedClip rounded = {
+        x, y, width, height, radius_top_left, radius_top_right, radius_bottom_right, radius_bottom_left};
+    /* Square corners, or a clip already in effect that keeps every blit clear of them: the rect is enough. */
+    ClipEntry* entry = &context->clip_stack[context->clip_depth - 1];
+    if (!rounded_clip_cuts(&rounded, entry->x, entry->y, entry->width, entry->height))
+        return;
+    context->rounded_clips[entry->rounded_count++] = rounded;
 }
 
 void er_pop_clip_rect(void)
@@ -450,12 +583,16 @@ void er_push_clip_reset(void)
     if (rc()->clip_depth >= ER_CLIP_STACK_DEPTH)
     {
         rc()->clip_overflow++;
+        note_clip_overflow();
         return;
     }
     /* Full-extent entry pushed WITHOUT intersecting the current top: used by offscreen source
      * captures (transform subtree render) that must see the whole subtree regardless of outer
      * scissors — the captured OUTPUT is clipped by the restored stack when it is blended out. */
-    ClipEntry entry = {ER_CLIP_RESET_ORIGIN, ER_CLIP_RESET_ORIGIN, ER_CLIP_RESET_SIZE, ER_CLIP_RESET_SIZE};
+    ClipEntry entry = {ER_CLIP_RESET_ORIGIN, ER_CLIP_RESET_ORIGIN, ER_CLIP_RESET_SIZE, ER_CLIP_RESET_SIZE, 0, 0};
+    /* Rounded clips outside the capture are left out with the rects, and kept for when it is popped. */
+    if (rc()->clip_depth > 0)
+        entry.rounded_first = entry.rounded_count = rc()->clip_stack[rc()->clip_depth - 1].rounded_count;
     rc()->clip_stack[rc()->clip_depth++] = entry;
 }
 
@@ -525,6 +662,225 @@ static inline bool band_clamp(int* x, int* y, int* width, int* height, int* skip
     return true;
 }
 
+/** @brief Draws a fill that is already cut to the clip: into the scratch capture, or through the backend. */
+static void emit_fill(uint32_t argb, int x, int y, int width, int height)
+{
+    if (rc()->scratch_buffer)
+    {
+        scratch_do_fill(argb, x - rc()->scratch_origin_x, y - rc()->scratch_origin_y, width, height);
+        return;
+    }
+    if (g_backend)
+    {
+        if (!band_clamp(&x, &y, &width, &height, NULL, NULL))
+            return;
+        ER_BLIT_PERF_BEGIN();
+        g_backend->fill_rect(argb, x, y, width, height, g_backend->context);
+        ER_BLIT_PERF_END(width, height);
+    }
+}
+
+/** @brief Draws a copy that is already cut to the clip. */
+static void emit_copy(const void* source, int stride, int x, int y, int width, int height)
+{
+    if (rc()->scratch_buffer)
+    {
+        scratch_do_copy(source, stride, x - rc()->scratch_origin_x, y - rc()->scratch_origin_y, width, height);
+        return;
+    }
+    if (g_backend)
+    {
+        int skipped_columns = 0;
+        int skipped_rows = 0;
+        if (!band_clamp(&x, &y, &width, &height, &skipped_columns, &skipped_rows))
+            return;
+        source = (const uint8_t*)source + (size_t)skipped_rows * (size_t)stride
+                 + (size_t)skipped_columns * ER_ARGB8888_PIXEL_BYTES;
+        ER_BLIT_PERF_BEGIN();
+        g_backend->copy_rect(source, stride, x, y, width, height, g_backend->context);
+        ER_BLIT_PERF_END(width, height);
+    }
+}
+
+/** @brief Draws a blend that is already cut to the clip. */
+static void emit_blend(const void* source, int stride, uint8_t alpha, int x, int y, int width, int height)
+{
+    if (rc()->scratch_buffer)
+    {
+        scratch_do_blend(source, stride, alpha, x - rc()->scratch_origin_x, y - rc()->scratch_origin_y, width, height);
+        return;
+    }
+    if (g_backend && g_backend->blend_rect)
+    {
+        int skipped_columns = 0;
+        int skipped_rows = 0;
+        if (!band_clamp(&x, &y, &width, &height, &skipped_columns, &skipped_rows))
+            return;
+        source = (const uint8_t*)source + (size_t)skipped_rows * (size_t)stride
+                 + (size_t)skipped_columns * ER_ARGB8888_PIXEL_BYTES;
+        ER_BLIT_PERF_BEGIN();
+        g_backend->blend_rect(source, stride, alpha, x, y, width, height, g_backend->context);
+        ER_BLIT_PERF_END(width, height);
+    }
+}
+
+/**
+ * @brief Draws one piece of a blit at a coverage.
+ *
+ * @param[in] blit      The blit the piece is cut from.
+ * @param[in] x         Piece left edge.
+ * @param[in] y         Piece top edge.
+ * @param[in] width     Piece width.
+ * @param[in] height    Piece height.
+ * @param[in] coverage  255 draws the piece as the blit would; less blends it in at that share.
+ */
+static void emit_part(const ClippedBlit* blit, int x, int y, int width, int height, uint8_t coverage)
+{
+    const void* source = NULL;
+    if (blit->kind != BLIT_FILL)
+        source = (const uint8_t*)blit->source + (size_t)(y - blit->y) * (size_t)blit->stride
+                 + (size_t)(x - blit->x) * ER_ARGB8888_PIXEL_BYTES;
+    switch (blit->kind)
+    {
+        case BLIT_FILL:
+        {
+            /* A fill below full alpha blends, as the fringe of a rounded fill relies on. */
+            const uint32_t alpha = coverage == ER_ALPHA_OPAQUE
+                                       ? (blit->argb >> 24)
+                                       : ((blit->argb >> 24) * coverage + ER_CHANNEL_MAX / 2U) / ER_CHANNEL_MAX;
+            if (alpha != 0U)
+                emit_fill((blit->argb & 0x00FFFFFFU) | (alpha << 24), x, y, width, height);
+            break;
+        }
+        case BLIT_COPY:
+            if (coverage == ER_ALPHA_OPAQUE)
+                emit_copy(source, blit->stride, x, y, width, height);
+            else
+                emit_blend(source, blit->stride, coverage, x, y, width, height);
+            break;
+        case BLIT_BLEND:
+        {
+            const uint32_t alpha = coverage == ER_ALPHA_OPAQUE
+                                       ? blit->alpha
+                                       : ((uint32_t)blit->alpha * coverage + ER_CHANNEL_MAX / 2U) / ER_CHANNEL_MAX;
+            if (alpha != 0U)
+                emit_blend(source, blit->stride, (uint8_t)alpha, x, y, width, height);
+            break;
+        }
+    }
+}
+
+/**
+ * @brief How much of a pixel a rounded clip lets through on one row.
+ *
+ * @param[in] clip    Rounded clip.
+ * @param[in] span    The clip's span on the pixel's row, from er_rrect_row().
+ * @param[in] column  Pixel column, in screen space.
+ *
+ * @return 255 inside the clip, 0 outside, and the edge's coverage on the fringe between.
+ */
+static uint8_t rounded_clip_coverage(const RoundedClip* clip, const ERRRectRow* span, int column)
+{
+    const int local = column - clip->x;
+    if (local >= span->x0 && local < span->x1)
+        return ER_ALPHA_OPAQUE;
+#if ERUI_BORDER_AA
+    float coverage;
+    if (local < span->x0)
+    {
+        const int step = span->x0 - 1 - local;
+        if (step >= er_rrect_fringe_max(span->left_radius))
+            return 0U;
+        coverage = er_rrect_fringe_cov(span->left_radius, span->left_half_width, span->left_row_distance, step);
+    }
+    else
+    {
+        const int step = local - span->x1;
+        if (step >= er_rrect_fringe_max(span->right_radius))
+            return 0U;
+        coverage = er_rrect_fringe_cov(span->right_radius, span->right_half_width, span->right_row_distance, step);
+    }
+    if (coverage <= 0.0f)
+        return 0U;
+    if (coverage >= 1.0f)
+        return ER_ALPHA_OPAQUE;
+    return (uint8_t)(coverage * ER_CHANNEL_MAX_FLOAT + 0.5f);
+#else
+    return 0U;
+#endif
+}
+
+/**
+ * @brief Draws a blit through the rounded clips in effect.
+ *
+ * Rows clear of every corner are drawn together as they are. A row a corner cuts is drawn as the span
+ * every clip lets through whole, then the pixels either side of it one at a time at the edge's coverage.
+ *
+ * @param[in] blit    The blit, already cut to the clip rect.
+ * @param[in] width   Its width.
+ * @param[in] height  Its height.
+ */
+static void emit_rounded(const ClippedBlit* blit, int width, int height)
+{
+    const NRCtx* context = rc();
+    const ClipEntry* top = &context->clip_stack[context->clip_depth - 1];
+    const int first = top->rounded_first;
+    const int count = top->rounded_count - first;
+    const int blit_right = blit->x + width;
+    const int blit_bottom = blit->y + height;
+
+    int whole_top = blit->y; /* the rows since this one are clear of every corner */
+    for (int row = blit->y; row < blit_bottom; row++)
+    {
+        ERRRectRow spans[ER_CLIP_STACK_DEPTH];
+        int solid_left = blit->x;
+        int solid_right = blit_right;
+        for (int index = 0; index < count; index++)
+        {
+            const RoundedClip* clip = &context->rounded_clips[first + index];
+            er_rrect_row(clip->width,
+                         clip->height,
+                         clip->radius_top_left,
+                         clip->radius_top_right,
+                         clip->radius_bottom_right,
+                         clip->radius_bottom_left,
+                         row - clip->y,
+                         &spans[index]);
+            if (clip->x + spans[index].x0 > solid_left)
+                solid_left = clip->x + spans[index].x0;
+            if (clip->x + spans[index].x1 < solid_right)
+                solid_right = clip->x + spans[index].x1;
+        }
+        if (solid_left == blit->x && solid_right == blit_right)
+            continue;
+
+        if (row > whole_top)
+            emit_part(blit, blit->x, whole_top, width, row - whole_top, ER_ALPHA_OPAQUE);
+        whole_top = row + 1;
+
+        const int left_end = solid_left < blit_right ? solid_left : blit_right;
+        const int right_start = solid_right > left_end ? solid_right : left_end;
+        if (solid_right > left_end)
+            emit_part(blit, left_end, row, solid_right - left_end, 1, ER_ALPHA_OPAQUE);
+        for (int side = 0; side < 2; side++)
+        {
+            const int side_end = side == 0 ? left_end : blit_right;
+            for (int column = side == 0 ? blit->x : right_start; column < side_end; column++)
+            {
+                uint32_t coverage = ER_ALPHA_OPAQUE;
+                for (int index = 0; index < count && coverage != 0U; index++)
+                    coverage = coverage
+                               * rounded_clip_coverage(&context->rounded_clips[first + index], &spans[index], column)
+                               / ER_CHANNEL_MAX;
+                if (coverage != 0U)
+                    emit_part(blit, column, row, 1, 1, (uint8_t)coverage);
+            }
+        }
+    }
+    if (blit_bottom > whole_top)
+        emit_part(blit, blit->x, whole_top, width, blit_bottom - whole_top, ER_ALPHA_OPAQUE);
+}
+
 bool er_band_active(int* origin_y, int* height)
 {
     if (origin_y)
@@ -556,6 +912,41 @@ bool er_get_clip_rect(int* x, int* y, int* width, int* height)
         *width = clip->width;
     if (height)
         *height = clip->height;
+    return true;
+}
+
+bool er_clip_square_rows(int x, int* y, int width, int* height)
+{
+    const NRCtx* context = rc();
+    if (context->clip_depth == 0)
+        return false;
+    const ClipEntry* entry = &context->clip_stack[context->clip_depth - 1];
+    if (entry->rounded_first == entry->rounded_count || width <= 0 || *height <= 0)
+        return false;
+
+    int top = *y;
+    int bottom = *y + *height;
+    for (int index = entry->rounded_first; index < entry->rounded_count; index++)
+    {
+        const RoundedClip* clip = &context->rounded_clips[index];
+        const int left = x - clip->x;
+        const int right = left + width;
+        /* Only a corner the rect's columns reach takes rows from it. */
+        const int top_left = left < clip->radius_top_left ? clip->radius_top_left : 0;
+        const int top_right = right > clip->width - clip->radius_top_right ? clip->radius_top_right : 0;
+        const int top_radius = top_left > top_right ? top_left : top_right;
+        if (top < clip->y + top_radius)
+            top = clip->y + top_radius;
+        const int bottom_left = left < clip->radius_bottom_left ? clip->radius_bottom_left : 0;
+        const int bottom_right = right > clip->width - clip->radius_bottom_right ? clip->radius_bottom_right : 0;
+        const int bottom_radius = bottom_left > bottom_right ? bottom_left : bottom_right;
+        if (bottom > clip->y + clip->height - bottom_radius)
+            bottom = clip->y + clip->height - bottom_radius;
+    }
+    if (top == *y && bottom == *y + *height)
+        return false;
+    *y = top;
+    *height = bottom > top ? bottom - top : 0;
     return true;
 }
 
@@ -605,19 +996,13 @@ void er_blit_fill(uint32_t argb, int x, int y, int width, int height)
     }
     if (!apply_clip(&x, &y, &width, &height))
         return;
-    if (rc()->scratch_buffer)
+    if (rounded_cuts(x, y, width, height))
     {
-        scratch_do_fill(argb, x - rc()->scratch_origin_x, y - rc()->scratch_origin_y, width, height);
+        const ClippedBlit blit = {.kind = BLIT_FILL, .argb = argb, .x = x, .y = y};
+        emit_rounded(&blit, width, height);
         return;
     }
-    if (g_backend && g_backend->fill_rect)
-    {
-        if (!band_clamp(&x, &y, &width, &height, NULL, NULL))
-            return;
-        ER_BLIT_PERF_BEGIN();
-        g_backend->fill_rect(argb, x, y, width, height, g_backend->context);
-        ER_BLIT_PERF_END(width, height);
-    }
+    emit_fill(argb, x, y, width, height);
 }
 
 void er_blit_copy(const void* source, int stride, int x, int y, int width, int height)
@@ -638,23 +1023,13 @@ void er_blit_copy(const void* source, int stride, int x, int y, int width, int h
     const int clipped_rows = y - original_y;
     source = (const uint8_t*)source + (size_t)clipped_rows * (size_t)stride
              + (size_t)clipped_columns * ER_ARGB8888_PIXEL_BYTES;
-    if (rc()->scratch_buffer)
+    if (rounded_cuts(x, y, width, height))
     {
-        scratch_do_copy(source, stride, x - rc()->scratch_origin_x, y - rc()->scratch_origin_y, width, height);
+        const ClippedBlit blit = {.kind = BLIT_COPY, .source = source, .stride = stride, .x = x, .y = y};
+        emit_rounded(&blit, width, height);
         return;
     }
-    if (g_backend && g_backend->copy_rect)
-    {
-        int skipped_columns = 0;
-        int skipped_rows = 0;
-        if (!band_clamp(&x, &y, &width, &height, &skipped_columns, &skipped_rows))
-            return;
-        source = (const uint8_t*)source + (size_t)skipped_rows * (size_t)stride
-                 + (size_t)skipped_columns * ER_ARGB8888_PIXEL_BYTES;
-        ER_BLIT_PERF_BEGIN();
-        g_backend->copy_rect(source, stride, x, y, width, height, g_backend->context);
-        ER_BLIT_PERF_END(width, height);
-    }
+    emit_copy(source, stride, x, y, width, height);
 }
 
 bool er_blit_copy_fmt(const void* source, int stride, ERImageFormat format, int x, int y, int width, int height)
@@ -674,8 +1049,18 @@ bool er_blit_copy_fmt(const void* source, int stride, ERImageFormat format, int 
     const int bytes_per_pixel = (format == ER_IMAGE_RGB565) ? ER_RGB565_PIXEL_BYTES : ER_ARGB8888_PIXEL_BYTES;
     const int original_x = x;
     const int original_y = y;
+    const int original_width = width;
+    const int original_height = height;
     if (!apply_clip(&x, &y, &width, &height))
         return true; /* fully clipped: nothing to draw */
+    if (rounded_cuts(x, y, width, height))
+    {
+        /* A rounded clip cuts and blends pixel by pixel, which takes ARGB8888 rows. */
+        if (format != ER_IMAGE_ARGB8888)
+            return false;
+        er_blit_copy(source, stride, original_x, original_y, original_width, original_height);
+        return true;
+    }
     source = (const uint8_t*)source + (size_t)(y - original_y) * (size_t)stride
              + (size_t)(x - original_x) * (size_t)bytes_per_pixel;
     int skipped_columns = 0;
@@ -706,23 +1091,14 @@ void er_blit_blend(const void* source, int stride, uint8_t alpha, int x, int y, 
     const int clipped_rows = y - original_y;
     source = (const uint8_t*)source + (size_t)clipped_rows * (size_t)stride
              + (size_t)clipped_columns * ER_ARGB8888_PIXEL_BYTES;
-    if (rc()->scratch_buffer)
+    if (rounded_cuts(x, y, width, height))
     {
-        scratch_do_blend(source, stride, alpha, x - rc()->scratch_origin_x, y - rc()->scratch_origin_y, width, height);
+        const ClippedBlit blit = {
+            .kind = BLIT_BLEND, .source = source, .stride = stride, .alpha = alpha, .x = x, .y = y};
+        emit_rounded(&blit, width, height);
         return;
     }
-    if (g_backend && g_backend->blend_rect)
-    {
-        int skipped_columns = 0;
-        int skipped_rows = 0;
-        if (!band_clamp(&x, &y, &width, &height, &skipped_columns, &skipped_rows))
-            return;
-        source = (const uint8_t*)source + (size_t)skipped_rows * (size_t)stride
-                 + (size_t)skipped_columns * ER_ARGB8888_PIXEL_BYTES;
-        ER_BLIT_PERF_BEGIN();
-        g_backend->blend_rect(source, stride, alpha, x, y, width, height, g_backend->context);
-        ER_BLIT_PERF_END(width, height);
-    }
+    emit_blend(source, stride, alpha, x, y, width, height);
 }
 
 void er_blit_perf_reset(void)
@@ -753,8 +1129,17 @@ void er_blit_perf_collect(uint32_t* microseconds, uint32_t* pixels)
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-void embedded_renderer_set_backend(const EmbeddedRenderBackend* backend)
+void er_set_backend(const ERBackend* backend)
 {
+    /* A backend that cannot fill or copy would draw with holes: refuse it, so nothing is drawn at all. */
+    if (backend && (!backend->fill_rect || !backend->copy_rect))
+    {
+#if ERUI_DIAGNOSTICS >= 1
+        er_diagnostic_log("embedded-react: backend refused, %s is NULL - fill_rect and copy_rect are required",
+                          backend->fill_rect ? "copy_rect" : "fill_rect");
+#endif
+        backend = NULL;
+    }
     g_backend = backend;
     /* Reset every worker's blit-layer context to a fresh state (draw_alpha's non-zero default
      * lives here rather than in an initializer so a re-set backend also re-arms it). */
@@ -770,9 +1155,9 @@ void embedded_renderer_set_backend(const EmbeddedRenderBackend* backend)
         context->scratch_buffer = NULL;
         context->draw_alpha = ER_ALPHA_OPAQUE;
     }
-    font_registry_init();
-    font_blob_init(0);
-    image_registry_init();
+    er_font_registry_init();
+    er_font_blob_init(0);
+    er_image_registry_init();
     er_input_reset();
     er_force_full_repaint(); /* fresh framebuffer: first commit must fully repaint, not damage-clip */
 }
@@ -780,7 +1165,7 @@ void embedded_renderer_set_backend(const EmbeddedRenderBackend* backend)
 /** @brief Set by a debugger when the board halts (er_debug.halted): the time measured across it isn't the app's. */
 volatile bool er_debug_halted;
 
-void embedded_renderer_tick(uint32_t delta_ms)
+void er_tick(uint32_t delta_ms)
 {
     if (er_debug_halted)
     {
@@ -791,10 +1176,24 @@ void embedded_renderer_tick(uint32_t delta_ms)
     er_layout_animation_tick(delta_ms);
     er_input_tick(delta_ms);
     er_keyboard_tick(delta_ms);
-    er_tick(delta_ms);
+    er_clock_tick(delta_ms);
 }
 
-void embedded_renderer_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
+uint32_t er_next_frame_ms(void)
+{
+    if (er_layout_animation_has_pending() || er_layout_animation_is_active())
+        return 0U;
+    uint32_t wait_ms = er_scene_next_frame_ms();
+    const uint32_t animation_wait_ms = er_animation_next_frame_ms();
+    if (animation_wait_ms < wait_ms)
+        wait_ms = animation_wait_ms;
+    const uint32_t input_wait_ms = er_input_next_frame_ms();
+    if (input_wait_ms < wait_ms)
+        wait_ms = input_wait_ms;
+    return wait_ms;
+}
+
+void er_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 {
     /* The app under the error screen gets no input. */
     if (er_error_screen_active())
@@ -803,24 +1202,38 @@ void embedded_renderer_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y
     er_input_queue_touch(finger_id, phase, x, y);
 }
 
-void embedded_renderer_flush_touch(void)
+void er_flush_touch(void)
 {
     er_input_flush_moves();
 }
 
-bool embedded_renderer_has_pending_touch(void)
+bool er_has_pending_touch(void)
 {
     return er_input_has_pending_moves();
 }
 
-void embedded_renderer_set_touch_coalescing(bool enabled)
+void er_set_touch_coalescing(bool enabled)
 {
     er_input_set_move_coalescing(enabled);
 }
 
-void embedded_renderer_key(uint32_t keycode, const char* utf8_char)
+void er_key(uint32_t keycode, const char* utf8_char)
 {
     if (er_error_screen_active())
         return;
     er_text_input_key(keycode, utf8_char);
+}
+
+bool er_focus_move(ERFocusMove move)
+{
+    if (er_error_screen_active())
+        return false;
+    return er_focus_nav_move((int)move);
+}
+
+bool er_focus_activate(void)
+{
+    if (er_error_screen_active())
+        return false;
+    return er_focus_nav_activate();
 }

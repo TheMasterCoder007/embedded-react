@@ -24,14 +24,13 @@ export function App() {
       </View>
       <TextInput
         style={styles.input}
-        // @ts-expect-error The public types lack defaultValue.
         defaultValue="typed before"
+        // @ts-expect-error The public types take cursorColor in the style.
         cursorColor="#ff0000"
         onFocus={() => setLast('focus')}
         onBlur={() => setLast('blur')}
         onSubmitEditing={() => setSubmits(submits + 1)}
       />
-      {/* @ts-expect-error The public types lack defaultValue. */}
       <TextInput style={styles.input} defaultValue="secret" secureTextEntry />
       <TextInput style={styles.input} value="read only" editable={false} />
       <TextInput

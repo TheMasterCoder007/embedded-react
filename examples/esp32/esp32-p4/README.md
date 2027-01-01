@@ -15,14 +15,17 @@ build, hot reload, the backend, Wi-Fi and the `wifi` native module, the pinout, 
 
 ```
 CMakeLists.txt            top-level IDF project; uses the local checkout, or fetches embedded-react when copied out
-sdkconfig.defaults        ESP32-P4, PSRAM, 32 MB quad I/O flash, a 60 KB main task stack, DSI interrupts safe during flash writes
-partitions.csv            nvs, factory (4 MB) and the two package slots, erb_a and erb_b (4 MB each)
+sdkconfig.defaults        ESP32-P4, PSRAM, 32 MB quad I/O flash readable past 16 MB, a 60 KB main task stack, DSI interrupts safe during flash writes
+partitions.csv            nvs, factory (4 MB) and the two package slots, erb_a and erb_b (13.9 MB each)
 main/
   main.c                  host: rotation, panel, backend, touch, the package from its slot, Wi-Fi, frame loop
   display.c / display.h   the MIPI-DSI panel (EK79007) and its backlight
   touch.c / touch.h       the GT911 touch controller
   render_worker.c         the second core's render worker
-  native_modules.c        the `wifi` native module, over ../common/network.c
+  fault_screen.c          the error screen's hold
+  hot_reload.c            the USB receiver (built only with -DER_BOARD_HOTRELOAD=1)
+  native_modules.c        the native module table
+  native_wifi.c           the `wifi` module, over ../common/network.c
   Kconfig.projbuild       the NTP server
 components/               CMakeLists-only wrappers that compile the engine, the Flow B runtime and the esp32-dsi backend
 ```
@@ -44,8 +47,8 @@ npx embedded-react build --aot
 npx embedded-react flash --board esp32-p4 --port PORT
 ```
 
-After editing the JSX, repeat steps 2 and 3, or build the firmware with `idf.py -DER_HOTRELOAD=1 build flash` and let
-`npx embedded-react dev --device PORT --aot` send a package on every save. `-DER_DSI_PPA=0` keeps large fills
+After editing the JSX, repeat steps 2 and 3, or build the firmware with `idf.py -DER_BOARD_HOTRELOAD=1 build flash` and let
+`npx embedded-react dev --device PORT --aot` send a package on every save. `-DER_BACKEND_PPA=0` keeps large fills
 and framebuffer copies off the chip's PPA (on by default). The NTP server is
 `CONFIG_ER_SNTP_SERVER` in menuconfig, under **embedded-react: Wi-Fi**. The engine's pools are set in
-`components/engine/CMakeLists.txt`, and `ERB_ARENA_BYTES` is in `main/main.c`.
+`components/engine/CMakeLists.txt`, and `ER_BOARD_ARENA_BYTES` is in `main/main.c`.

@@ -22,16 +22,21 @@
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {bakeFont} from '../assets/bake-font.mts';
-import {bakeImage} from '../assets/bake-image.mts';
+import {bakeImages} from '../assets/bake-image.mts';
 import {emitAssetPack} from '../assets/emit-pack.mts';
-import {resolveFontJobs} from '../assets/font-config.mts';
+import {resolveBuiltinSizes, resolveFontJobs} from '../assets/font-config.mts';
 import {
   analyzeFontSizes,
   MAX_BAKED_SIZES,
   warnFontSizes,
 } from '../assets/font-sizes.mts';
-import {BUILTIN_FAMILY, warnMissingGlyphs} from '../assets/glyph-coverage.mts';
+import {
+  BUILTIN_FAMILY,
+  textCodepoints,
+  warnMissingGlyphs,
+} from '../assets/glyph-coverage.mts';
 import type {FontJob} from '../assets/bake-font.mts';
+import type {Locate} from '../assets/bundle-positions.mts';
 import type {ImageJob} from '../assets/bake-image.mts';
 import type {AssetsConfig} from '../assets/font-config.mts';
 import type {PackageResult} from './compiler/package/assemble.mts';
@@ -46,6 +51,8 @@ export interface PackageAssets {
   assetPack: Uint8Array | undefined;
   imageJobs: ImageJob[];
   fontJobs: FontJob[];
+  /** The sizes the app's text is drawn at in the built-in font. */
+  builtinSizes: number[];
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -67,6 +74,7 @@ const MAX_FAMILIES = 8;
  * @param source  The app's source, which the glyph check reads.
  * @param appDirectory  The directory the app's imports are relative to.
  * @param assetsConfig  The app's assets.config.js.
+ * @param locate  Names the file and line a position in `source` stands for.
  *
  * @returns The pack, and what went into it.
  */
@@ -75,6 +83,7 @@ export function bakePackageAssets(
   source: string,
   appDirectory: string,
   assetsConfig: AssetsConfig = {},
+  locate?: Locate,
 ): PackageAssets {
   const imageJobs: ImageJob[] = result.images.map(image => ({
     name: image.name,
@@ -90,8 +99,9 @@ export function bakePackageAssets(
   }
 
   // A size state drives isn't known to the compiler, so such a family takes every size the source names too.
-  const used = analyzeFontSizes(source);
+  const used = analyzeFontSizes(source, locate);
   const usedBy = new Map<string, number[]>();
+  const textGlyphs = textCodepoints(source, {jsx: true});
   const fontJobs: FontJob[] = [];
   for (const font of result.fonts) {
     const sizes = font.openSizes
@@ -113,6 +123,7 @@ export function bakePackageAssets(
       new Map([[font.family, path]]),
       assetsConfig.fonts,
       sizes,
+      textGlyphs,
     );
     if (job.sizes.length > MAX_BAKED_SIZES) {
       throw new Error(
@@ -138,20 +149,22 @@ export function bakePackageAssets(
     withBuiltin: usedBy.has(BUILTIN_FAMILY),
   });
   warnFontSizes({
-    used: {sizes: [], dynamic: used.dynamic},
+    used: {...used, sizes: []},
     fonts: bakedFonts,
     usedBy,
+    builtinSizes: resolveBuiltinSizes(assetsConfig),
   });
 
   return {
     assetPack:
       imageJobs.length || bakedFonts.length
         ? emitAssetPack({
-            images: imageJobs.map(job => bakeImage(job)),
+            images: bakeImages(imageJobs),
             fonts: bakedFonts,
           })
         : undefined,
     imageJobs,
     fontJobs,
+    builtinSizes: usedBy.get(BUILTIN_FAMILY) ?? [],
   };
 }

@@ -42,7 +42,7 @@
  * naming the macro to raise. One wording, one latch, one knob (ERUI_DIAGNOSTICS — see er_diagnostics.h). */
 #define ERUI_VECTOR_WARN_ONCE(macro_name, capacity)                                                                    \
     ERUI_WARN_ONCE(                                                                                                    \
-        "embedded-react vector: %s (%d) exhausted - shape truncated; raise it.\n", macro_name, (int)(capacity))
+        "embedded-react vector: %s (%d) exhausted - shape truncated; raise it.", macro_name, (int)(capacity))
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Edge cache (per-node cached rasterizer geometry; pool lives in vector_cache.c)
@@ -84,11 +84,27 @@ const ERVecCache* er_vector_cache_lookup(int slot, int detail);
  */
 ERVecCache* er_vector_cache_begin(int slot, int origin_x, int origin_y, int detail);
 
+/**
+ * @brief Claims a free entry to record an untransformed slot into before its node is first drawn.
+ *
+ * Skips the two-touch rule: the caller only asks for a node that is at rest. Returns NULL when the slot
+ * has an entry or is blocked, and when no entry is free: a drawing not yet seen never evicts one that
+ * is. The entry is the first to be evicted until a render uses it. A slot whose entry was dropped by a
+ * store before any render used it is refused until a render records it the usual way.
+ */
+ERVecCache* er_vector_cache_begin_ahead(int slot, int origin_x, int origin_y);
+
+/** @brief The valid untransformed entry of a slot, or NULL; unlike a lookup, it counts as no use. */
+ERVecCache* er_vector_cache_peek(int slot);
+
 /** @brief Ends a recording: success=true publishes the entry, success=false discards it and blocks the slot. */
 void er_vector_cache_finish(ERVecCache* entry, bool success);
 
 /** @brief Drops any cache entry (and pending promotion / block) for a storage slot. */
 void er_vector_cache_invalidate_slot(int slot);
+
+/** @brief Drops everything the cache holds about a storage slot that was freed. */
+void er_vector_cache_free_slot(int slot);
 
 /** @brief Drops every cache entry (part of er_vector_reset()). */
 void er_vector_cache_reset(void);
@@ -172,6 +188,22 @@ void er_vector_render(const float* ops,
 void er_vector_dash_offset(float offset);
 
 /**
+ * @brief Does one step of the work a stored drawing's first renders would do, and draws nothing.
+ *
+ * The first step records the drawing's edges into a free cache entry and the steps after it build its
+ * coverage runs, a few thousand pixels each, so a node brought into view later is painted from the cache
+ * from its first frame. A render that comes first builds the rest of the runs itself.
+ * A transformed node is not prepared: its entry depends on the transform it is drawn through.
+ *
+ * @param[in] slot      Storage slot of the drawing.
+ * @param[in] origin_x  Screen X the drawing would be drawn at.
+ * @param[in] origin_y  Screen Y the drawing would be drawn at.
+ *
+ * @return true when a step was done, false when there is nothing to do for this slot.
+ */
+bool er_vector_prepare_slot(int slot, int origin_x, int origin_y);
+
+/**
  * @brief Renders a storage slot's geometry at a node's box, through the edge cache when possible.
  *
  * The compositor's entry point for ER_NODE_VECTOR. Same painting contract as er_vector_render() with
@@ -179,6 +211,11 @@ void er_vector_dash_offset(float offset);
  * edge lists: a repaint of an unchanged node (same tape, same origin) replays the cached geometry
  * instead of re-flattening and re-stroking the tape. See ERUI_VECTOR_CACHE_NODES; with the cache
  * compiled out (or on a miss) this renders exactly like er_vector_render().
+ *
+ * A cached drawing painted at the origin it was recorded at matches the tape render pixel for pixel, under any
+ * clip. Painted at another origin it is the recording moved by whole pixels. A tape render at that origin builds
+ * its geometry again from there, in floats, so it can differ from the moved recording by a pixel's coverage
+ * rounding the other way, or by a curve flattened one step differently: under a pixel of edge, never a shape.
  *
  * With a transform the geometry is built in layout space and its edges take the matrix, so strokes and
  * gradients turn and scale with the shape, and nothing is captured into a buffer. The cache then keeps

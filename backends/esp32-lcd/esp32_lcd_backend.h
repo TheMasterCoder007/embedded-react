@@ -41,7 +41,7 @@ extern "C"
      * Board-agnostic: it keeps a persistent "canonical" framebuffer in PSRAM that the engine's
      * fill/copy/blend composite into, and on each frame flushes the changed (dirty) region to the
      * supplied esp_lcd panel via esp_lcd_panel_draw_bitmap. The canonical framebuffer's pixel format
-     * is selectable with ER_LCD_FB_RGB565 (default 1, 0 on the ESP32-P4): RGB565 makes present a plain
+     * is selectable with ER_BACKEND_FB_RGB565 (default 1, 0 on the ESP32-P4): RGB565 makes present a plain
      * 565→565 copy (no per-frame conversion, half the bandwidth/footprint) and needs an RGB565 panel;
      * ARGB8888 (0) keeps a full-precision buffer and converts to the panel's format at present. The
      * caller owns the panel (init it first — pins, timings, reset, backlight) and must keep it alive
@@ -50,6 +50,10 @@ extern "C"
      * The size and rotation come from the engine: call er_set_display_rotation() with the panel's size
      * first. The canonical framebuffer has the logical shape, and present turns it onto the panel with
      * er_rotate_copy(). Direct mode needs rotation 0 and RGB565 for both the canonical format and the panel.
+     *
+     * Built with ER_BACKEND_BANDED=1, and given an RGB565 panel with one framebuffer at rotation 0, it keeps no
+     * canonical framebuffer: the engine draws through a band in internal RAM and each strip is copied into the
+     * panel's framebuffer, where it is on screen.
      *
      * @param[in] panel         An initialised esp_lcd RGB panel handle (esp_lcd_new_rgb_panel).
      * @param[in] panel_format  The pixel format the panel's framebuffers hold. The driver has no call that
@@ -84,7 +88,7 @@ extern "C"
      * screen. An overlay goes until its next capture. In Flow A, call er_runtime_set_screen_size(0, 0) next so the
      * app lays out at its new size.
      *
-     * @return false before init, in direct mode, or when the panel size changed; the backend is then as it was, so
+     * @return false before init, in direct or banded mode, or when the panel size changed; the backend is then as it was, so
      *         put the old rotation back.
      */
     bool er_esp32_lcd_backend_rotation_changed(void);
@@ -105,7 +109,7 @@ extern "C"
     bool er_esp32_lcd_pie_enabled(void);
 
     /**
-     * @brief Returns true when any drawing goes through the ESP32-P4's PPA (built with ER_LCD_PPA=1, an
+     * @brief Returns true when any drawing goes through the ESP32-P4's PPA (built with ER_BACKEND_PPA=1, an
      *        ARGB8888 canonical framebuffer, and at least one operation passed the init-time self-test).
      */
     bool er_esp32_lcd_ppa_enabled(void);
@@ -118,7 +122,8 @@ extern "C"
      * app's flush.
      *
      * @return true when the framebuffer holds the overlay as last captured, so only its changes need
-     *         drawing; false when it must be drawn whole (er_perf_overlay_reset()).
+     *         drawing; false when it must be drawn whole (er_perf_overlay_reset()), as it always is in banded
+     *         mode.
      */
     bool er_esp32_lcd_overlay_begin(void);
 

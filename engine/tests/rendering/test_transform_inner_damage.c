@@ -38,8 +38,8 @@
  * direction, where the two wrong-but-equal rects cancel out.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint — the reference frame */
 #include "transform.h"         /* er_transform_source_fits — asserts the outer really captures */
 
@@ -364,8 +364,8 @@ static int check_inner_mutation(int outer_x, int outer_y, float rotation, Mutati
 
     er_commit(); /* the damage-clipped commit under test */
 
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
 
     static uint32_t incremental[FRAMEBUFFER_PIXELS];
     memcpy(incremental, s_framebuffer, sizeof(incremental));
@@ -498,8 +498,8 @@ static int check_noninvertible_outer(int screen)
     er_node_set_props(leaf, &leaf_props);
     er_commit();
 
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     static uint32_t incremental[FRAMEBUFFER_PIXELS];
     memcpy(incremental, s_framebuffer, sizeof(incremental));
 
@@ -537,11 +537,11 @@ static int check_noninvertible_outer(int screen)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
 #if ERUI_TRANSFORMS_FULL
     /* Vacuous unless the outer node really takes the capture path. */

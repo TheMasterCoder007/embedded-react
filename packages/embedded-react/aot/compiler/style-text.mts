@@ -594,8 +594,8 @@ function lowerDynamicStyleValue(
     throw aotError(
       `AOT: a state-driven value for style "${key}" is not supported (static only)`,
       `state-driven styles supported: colors, opacity, sizes/margins/padding, and the ` +
-        `layout enums (flexDirection, flexWrap, alignItems, alignSelf, justifyContent, position, ` +
-        `display). Make "${key}" static, or drive the change another way.`,
+        `enums (flexDirection, flexWrap, alignItems, alignSelf, justifyContent, position, ` +
+        `display, textAlign). Make "${key}" static, or drive the change another way.`,
     );
   }
 
@@ -877,23 +877,36 @@ function styleKeyOf(field: string): string {
  *
  * @param field  The key's ERProps field.
  * @param other  What the side without it sets.
+ * @param isSwitchedOn  Whether the style is one a condition switches on, with no other side.
  *
  * @returns The error.
  */
 function oneSidedStyle(
   field: string,
   other: ReadonlyMap<string, FieldWrite>,
+  isSwitchedOn = false,
 ): AotError {
   const key = styleKeyOf(field);
-  if (
-    [...other.keys()].some(
-      otherField =>
-        otherField === `${field}_percent` || `${otherField}_percent` === field,
-    )
-  ) {
+  const isOtherUnit = [...other.keys()].some(
+    otherField =>
+      otherField === `${field}_percent` || `${otherField}_percent` === field,
+  );
+  if (isOtherUnit) {
+    return isSwitchedOn
+      ? aotError(
+          `AOT: a style switched on by a condition sets "${key}" in pixels where the styles before it use a percentage, or the other way round`,
+          'use the same unit in both.',
+        )
+      : aotError(
+          `AOT: a style picked by state has "${key}" in pixels on one side and as a percentage on the other`,
+          'use the same unit on both sides.',
+        );
+  }
+  if (isSwitchedOn) {
     return aotError(
-      `AOT: a style picked by state has "${key}" in pixels on one side and as a percentage on the other`,
-      'use the same unit on both sides.',
+      `AOT: a style switched on by a condition sets "${key}", which has no value while the style is off`,
+      `set "${key}" in a style before this one: ` +
+        'style={[styles.row, selected && styles.rowSelected]}.',
     );
   }
   return aotError(
@@ -902,6 +915,18 @@ function oneSidedStyle(
       'style={[styles.card, dark ? styles.dark : styles.light]}.',
   );
 }
+
+/**
+ * Whether a style expression is written as no style: null, undefined or false.
+ *
+ * @param node  The expression.
+ *
+ * @returns Whether it is.
+ */
+const isNoStyle = (node: t.Node): boolean =>
+  node.type === 'NullLiteral' ||
+  (node.type === 'BooleanLiteral' && !node.value) ||
+  (node.type === 'Identifier' && node.name === 'undefined');
 
 /**
  * Collects an element's merged style into static field assigns and dynamic (state-driven) field assigns.
@@ -1144,6 +1169,7 @@ export function collectStyleAssigns(
     applyTrue: () => void,
     applyFalse: () => void,
     location: t.Node,
+    isSwitchedOn = false,
   ): void => {
     const fieldsBefore = new Map(fields);
     const fontBefore = fontFamily;
@@ -1179,7 +1205,7 @@ export function collectStyleAssigns(
       const falseWrite = whenFalse.fields.get(field);
       if (!trueWrite || !falseWrite) {
         const other = trueWrite ? whenFalse.fields : whenTrue.fields;
-        throw at(oneSidedStyle(field, other), location);
+        throw at(oneSidedStyle(field, other, isSwitchedOn), location);
       }
       fields.set(
         field,
@@ -1200,7 +1226,7 @@ export function collectStyleAssigns(
     const [trueFont, falseFont] = [whenTrue.fontFamily, whenFalse.fontFamily];
     if (trueFont === falseFont) return;
     if (trueFont === undefined || falseFont === undefined) {
-      throw at(oneSidedStyle('font_family', new Map()), location);
+      throw at(oneSidedStyle('font_family', new Map(), isSwitchedOn), location);
     }
     if (trueFont?.kind === 'value' || falseFont?.kind === 'value') {
       throw at(
@@ -1481,8 +1507,19 @@ export function collectStyleAssigns(
         applyStyle(lookup);
         return;
       }
-      if (expression.type === 'ConditionalExpression') {
-        const {test, consequent, alternate} = expression;
+      // `condition && style` is the style while the condition holds, and no style otherwise.
+      const choice =
+        expression.type === 'LogicalExpression' && expression.operator === '&&'
+          ? {
+              test: expression.left,
+              consequent: expression.right,
+              alternate: {type: 'NullLiteral'} as t.NullLiteral,
+            }
+          : expression.type === 'ConditionalExpression'
+            ? expression
+            : null;
+      if (choice) {
+        const {test, consequent, alternate} = choice;
         const known = knownTest(test, scope);
         if (known !== null) {
           applyStyle(known ? consequent : alternate);
@@ -1493,6 +1530,7 @@ export function collectStyleAssigns(
             () => applyStyle(consequent),
             () => applyStyle(alternate),
             expression,
+            isNoStyle(consequent) || isNoStyle(alternate),
           );
         }
         return;

@@ -18,9 +18,9 @@
  - Includes
  ---------------------------------------------------------------------------------------------------------------------*/
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -142,13 +142,13 @@ static const ERKeyboardConfig k_no_slide = {.slide_duration_ms = ER_KEYBOARD_NO_
  */
 static void init_backend(void)
 {
-    static const EmbeddedRenderBackend k_backend = {
+    static const ERBackend k_backend = {
         .fill_rect = fb_fill,
         .copy_rect = fb_copy,
         .blend_rect = fb_blend,
     };
     memset(s_framebuffer, 0, sizeof(s_framebuffer));
-    embedded_renderer_set_backend(&k_backend);
+    er_set_backend(&k_backend);
     er_keyboard_set_config(&k_no_slide);
 }
 
@@ -195,7 +195,7 @@ static void test_activity_indicator_renders(void)
     er_commit();
 
     /* Advance 500 ms — rotation should be at ~180 degrees (half of 1000 ms cycle). */
-    embedded_renderer_tick(500);
+    er_tick(500);
     er_commit();
 
     assert(activity_indicator->transform_rotate_z > 100.0f && activity_indicator->transform_rotate_z < 260.0f
@@ -210,7 +210,7 @@ static void test_activity_indicator_renders(void)
     props.animating = 0;
     er_node_set_props(activity_indicator, &props);
     const float stopped_angle = activity_indicator->transform_rotate_z;
-    embedded_renderer_tick(200);
+    er_tick(200);
     er_commit();
     assert(activity_indicator->transform_rotate_z == stopped_angle && "Spin angle must not change when animating=0");
 
@@ -266,7 +266,7 @@ static void test_switch_renders(void)
     er_node_set_props(switch_node, &props);
 
     /* After a 300 ms tick the animation should be complete (duration is 200 ms). */
-    embedded_renderer_tick(300);
+    er_tick(300);
     er_commit();
 
     assert(switch_node->switch_thumb_progress > 0.9f && "Switch thumb must reach on position after animation");
@@ -300,7 +300,7 @@ static void on_change_text(ERNode* node, const EREventData* data, void* user_dat
 /**
  * @brief TextInput accepts keyboard input and fires change-text events.
  *
- * Verifies that er_text_input_focus, embedded_renderer_key, and the
+ * Verifies that er_text_input_focus, er_key, and the
  * ER_EVENT_CHANGE_TEXT callback work correctly together.
  */
 static void test_text_input_keyboard(void)
@@ -346,14 +346,14 @@ static void test_text_input_keyboard(void)
     assert(text_input->is_focused && "TextInput must be focused after er_text_input_focus");
 
     /* Type 'H', 'i'. */
-    embedded_renderer_key(0, "H");
-    embedded_renderer_key(0, "i");
+    er_key(0, "H");
+    er_key(0, "i");
 
     assert(s_change_count == 2 && "Change event must fire for each key");
     assert(strcmp(er_text_input_get_text(text_input), "Hi") == 0 && "TextInput text must match typed keys");
 
     /* Backspace. */
-    embedded_renderer_key(ER_KEY_BACKSPACE, NULL);
+    er_key(ER_KEY_BACKSPACE, NULL);
     assert(strcmp(er_text_input_get_text(text_input), "H") == 0 && "Backspace must remove last character");
 
     /* Programmatic set. */
@@ -365,7 +365,7 @@ static void test_text_input_keyboard(void)
     assert(!text_input->is_focused && "TextInput must not be focused after blur");
 
     /* Key events should be ignored when unfocused. */
-    embedded_renderer_key(0, "X");
+    er_key(0, "X");
     assert(strcmp(er_text_input_get_text(text_input), "Hello") == 0 && "Unfocused input must not accept key events");
 
     printf("PASS: test_text_input_keyboard\n");
@@ -467,7 +467,7 @@ static void test_text_input_secure(void)
     er_text_input_focus(text_input);
     const uint32_t phase = (uint32_t)(er_now_ms64() % 1000U); /* the cursor shows for the first half of 1 s */
     if (phase >= 500U)
-        embedded_renderer_tick(1000U - phase);
+        er_tick(1000U - phase);
     er_commit();
     assert(max_runs_in_box(0xFFFFFFFFU, content_x, content_y, content_width, content_height) == 6
            && "A dot per character");
@@ -480,14 +480,15 @@ static void test_text_input_secure(void)
     assert(max_runs_in_box(0xFFFFFFFFU, content_x, content_y, content_width, content_height) != 6
            && "No dots once secureTextEntry is cleared");
 
-    /* A font size past the text renderer's range is clamped for the dots too: 2 dots at 96 px advance 60 each. */
+    /* The dots grow with a large font: 2 dots at 200 px advance 125 each. */
     props.secure_text_entry = 1;
     props.font_size = 200;
+    props.width = 300;
     er_node_set_props(text_input, &props);
     er_text_input_set_text(text_input, "ab");
     er_commit();
-    assert(first_col_in_box(0xFFFF0000U, content_x, content_y, content_width, content_height) == content_x + 2 * 60
-           && "Dots past 96 px must size as at 96 px");
+    assert(first_col_in_box(0xFFFF0000U, content_x, content_y, 300 - 8, content_height) == content_x + 2 * 125
+           && "Dots must size with a 200 px font");
 
     er_text_input_blur();
     printf("PASS: test_text_input_secure\n");
@@ -521,9 +522,9 @@ static void test_text_input_read_only(void)
     er_commit();
 
     er_text_input_focus(text_input);
-    embedded_renderer_key(0, "X");
+    er_key(0, "X");
     assert(strcmp(er_text_input_get_text(text_input), "Hi") == 0 && "A read-only input must ignore typing");
-    embedded_renderer_key(ER_KEY_BACKSPACE, NULL);
+    er_key(ER_KEY_BACKSPACE, NULL);
     assert(strcmp(er_text_input_get_text(text_input), "Hi") == 0 && "A read-only input must ignore backspace");
     assert(s_change_count == 0 && "A read-only input must not report a change");
 
@@ -531,7 +532,7 @@ static void test_text_input_read_only(void)
     props.width = 200;
     props.height = 36;
     er_node_set_props(text_input, &props);
-    embedded_renderer_key(0, "!");
+    er_key(0, "!");
     assert(strcmp(er_text_input_get_text(text_input), "Hi!") == 0 && "Default props must leave the input editable");
 
     er_text_input_blur();
@@ -617,7 +618,7 @@ static void test_text_input_destroyed_while_focused(void)
             }
             else
             {
-                embedded_renderer_key(0, "a");
+                er_key(0, "a");
                 assert(er_input_text(next)[0] == '\0' && s_change_count == 0
                        && "A node in a destroyed input's slot must not take its typing");
                 assert(focus_events == 0 && "A node in a destroyed input's slot must not be focused or blurred");
@@ -796,8 +797,8 @@ static void test_keyboard_done_submits(void)
     er_commit();
 
     /* The default layout's done key is in the bottom right corner. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 310, 235);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 310, 235);
+    er_touch(0, ER_TOUCH_DOWN, 310, 235);
+    er_touch(0, ER_TOUCH_UP, 310, 235);
 
     assert(s_submit_count == 1 && "The done key must submit once");
     assert(s_focused_at_submit && "The input must still be focused when it submits");
@@ -856,8 +857,8 @@ static void test_keyboard_done_keeps_a_new_focus(void)
     er_text_input_focus(text_input);
     er_commit();
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 310, 235);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 310, 235);
+    er_touch(0, ER_TOUCH_DOWN, 310, 235);
+    er_touch(0, ER_TOUCH_UP, 310, 235);
 
     assert(s_replacement && "The done key must submit");
     assert(s_replacement->tag == s_replaced_tag && "The new input must reuse the old one's tag");
@@ -898,8 +899,8 @@ static void commit_changes_only_key_q(const char* step)
             }
         }
     }
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     bool key_damaged = false;
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
     {
@@ -949,58 +950,58 @@ static void test_keyboard_pressed_key(void)
     assert(key_color != PRESSED_COLOR && s_framebuffer[KEY_W_PROBE] == key_color);
 
     /* Down and up. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
+    er_touch(0, ER_TOUCH_DOWN, 10, 150);
     commit_changes_only_key_q("press");
     assert(s_framebuffer[KEY_Q_PROBE] == PRESSED_COLOR && "The key under the finger must draw pressed");
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 12, 152);
+    er_touch(0, ER_TOUCH_MOVE, 12, 152);
     er_commit();
     assert(s_framebuffer[KEY_Q_PROBE] == PRESSED_COLOR && "A move inside the key must keep it pressed");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 12, 152);
+    er_touch(0, ER_TOUCH_UP, 12, 152);
     commit_changes_only_key_q("release");
     assert(s_framebuffer[KEY_Q_PROBE] == key_color && "A lifted key must draw as it did");
 
     /* Down, then onto the next key: no key is pressed, and nothing more is typed. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
+    er_touch(0, ER_TOUCH_DOWN, 10, 150);
     er_commit();
     assert(s_framebuffer[KEY_Q_PROBE] == PRESSED_COLOR);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 40, 150);
+    er_touch(0, ER_TOUCH_MOVE, 40, 150);
     commit_changes_only_key_q("move off");
     assert(s_framebuffer[KEY_Q_PROBE] == key_color && "A key the finger left must draw as it did");
     assert(s_framebuffer[KEY_W_PROBE] == key_color && "The key the finger moved onto must not draw pressed");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 40, 150);
+    er_touch(0, ER_TOUCH_UP, 40, 150);
     er_commit();
     assert(strcmp(er_input_text(text_input), "qq") == 0 && "Each press types once");
 
     /* Down, then off the keyboard. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
+    er_touch(0, ER_TOUCH_DOWN, 10, 150);
     er_commit();
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 10, 100);
+    er_touch(0, ER_TOUCH_MOVE, 10, 100);
     commit_changes_only_key_q("move off the keyboard");
     assert(s_framebuffer[KEY_Q_PROBE] == key_color && "A key the finger left must draw as it did");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 100);
+    er_touch(0, ER_TOUCH_UP, 10, 100);
 
     /* Another finger does not lift it. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
-    embedded_renderer_touch(1, ER_TOUCH_MOVE, 10, 100);
-    embedded_renderer_touch(1, ER_TOUCH_MOVE, 40, 150);
-    embedded_renderer_touch(1, ER_TOUCH_UP, 40, 150);
+    er_touch(0, ER_TOUCH_DOWN, 10, 150);
+    er_touch(1, ER_TOUCH_MOVE, 10, 100);
+    er_touch(1, ER_TOUCH_MOVE, 40, 150);
+    er_touch(1, ER_TOUCH_UP, 40, 150);
     er_commit();
     assert(s_framebuffer[KEY_Q_PROBE] == PRESSED_COLOR && "Another finger must not lift the key");
-    embedded_renderer_touch(0, ER_TOUCH_CANCEL, 10, 150);
+    er_touch(0, ER_TOUCH_CANCEL, 10, 150);
     er_commit();
     assert(s_framebuffer[KEY_Q_PROBE] == key_color && "A cancelled touch must lift the key");
 
     /* Two fingers on two keys: each key is pressed until its own finger lifts. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 150);
-    embedded_renderer_touch(1, ER_TOUCH_DOWN, 40, 150);
+    er_touch(0, ER_TOUCH_DOWN, 10, 150);
+    er_touch(1, ER_TOUCH_DOWN, 40, 150);
     er_commit();
     assert(s_framebuffer[KEY_Q_PROBE] == PRESSED_COLOR && "A second key down must not lift the first");
     assert(s_framebuffer[KEY_W_PROBE] == PRESSED_COLOR && "The second finger's key must draw pressed");
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 150);
+    er_touch(0, ER_TOUCH_UP, 10, 150);
     er_commit();
     assert(s_framebuffer[KEY_Q_PROBE] == key_color && "The first finger's key must lift with it");
     assert(s_framebuffer[KEY_W_PROBE] == PRESSED_COLOR && "The second finger's key must stay pressed");
-    embedded_renderer_touch(1, ER_TOUCH_UP, 40, 150);
+    er_touch(1, ER_TOUCH_UP, 40, 150);
     er_commit();
     assert(s_framebuffer[KEY_W_PROBE] == key_color && "The second finger's key must lift with it");
 
@@ -1024,7 +1025,7 @@ static void run_for(uint32_t duration_ms)
     for (uint32_t elapsed_ms = 0U; elapsed_ms < duration_ms; elapsed_ms += 10U)
     {
         er_commit();
-        embedded_renderer_tick(10U);
+        er_tick(10U);
     }
 }
 
@@ -1079,7 +1080,7 @@ static void test_keyboard_key_repeat(void)
     er_commit();
 
     /* Backspace: once on the press, once at the delay, then once per interval. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
     assert(strcmp(er_input_text(text_input), "012345678") == 0 && "The press must delete once");
     run_for(REPEAT_DELAY_MS - 10U);
     assert(strcmp(er_input_text(text_input), "012345678") == 0 && "No repeat before the delay");
@@ -1087,41 +1088,41 @@ static void test_keyboard_key_repeat(void)
     assert(strcmp(er_input_text(text_input), "01234567") == 0 && "The first repeat comes at the delay");
     run_for(3U * REPEAT_INTERVAL_MS);
     assert(strcmp(er_input_text(text_input), "01234") == 0 && "Then one delete per interval");
-    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
     run_for(1000U);
     assert(strcmp(er_input_text(text_input), "01234") == 0 && "A lifted key must stop repeating");
 
     /* A character key repeats too, until the finger leaves it. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
     run_for(REPEAT_DELAY_MS + REPEAT_INTERVAL_MS);
     assert(strcmp(er_input_text(text_input), "01234aaa") == 0 && "A held character key must repeat");
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_MOVE, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
     run_for(1000U);
     assert(strcmp(er_input_text(text_input), "01234aaa") == 0 && "A key the finger left must stop repeating");
-    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
 
     /* A frame much longer than the interval types a few repeats, not one per interval missed. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
-    embedded_renderer_tick(60000U);
+    er_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+    er_tick(60000U);
     assert(strcmp(er_input_text(text_input), "012") == 0 && "A long frame must not delete a burst");
-    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, REPEAT_KEY_BACKSPACE_X, REPEAT_KEY_Y);
 
     /* A held layer key switches once, and the "b" it puts under the finger is not typed. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_LAYER_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_LAYER_X, REPEAT_KEY_Y);
     run_for(1000U);
     assert(strcmp(er_input_text(text_input), "012") == 0 && "A held layer key must type nothing");
-    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_LAYER_X, REPEAT_KEY_Y);
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, REPEAT_KEY_LAYER_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, REPEAT_KEY_A_X, REPEAT_KEY_Y);
     assert(strcmp(er_input_text(text_input), "012b") == 0 && "The layer key must have switched the layer");
 
     /* A held done key submits once. */
     er_keyboard_set_config(&k_config); /* back to the first layer */
     s_submit_count = 0;
     er_event_set(text_input, ER_EVENT_SUBMIT_EDITING, on_count_submit, NULL);
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_DONE_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_DONE_X, REPEAT_KEY_Y);
     run_for(1000U);
-    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_DONE_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, REPEAT_KEY_DONE_X, REPEAT_KEY_Y);
     assert(s_submit_count == 1 && "A held done key must submit once");
     assert(strcmp(er_input_text(text_input), "012b") == 0);
 
@@ -1130,10 +1131,10 @@ static void test_keyboard_key_repeat(void)
     er_text_input_focus(text_input);
     er_commit();
     er_event_set(text_input, ER_EVENT_CHANGE_TEXT, change_focuses_other, next_input);
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, REPEAT_KEY_A_X, REPEAT_KEY_Y);
     assert(strcmp(er_input_text(text_input), "012ba") == 0 && next_input->is_focused);
     run_for(1000U);
-    embedded_renderer_touch(0, ER_TOUCH_UP, REPEAT_KEY_A_X, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, REPEAT_KEY_A_X, REPEAT_KEY_Y);
     assert(strcmp(er_input_text(next_input), "") == 0 && "A key must not repeat into a newly focused input");
 
     er_keyboard_set_config(&k_no_slide);
@@ -1151,8 +1152,8 @@ static void test_keyboard_key_repeat(void)
 /** @brief Presses and lifts the key at @p x of the one-shot layout. */
 static void tap_one_shot_key(int x)
 {
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, x, ONE_SHOT_KEY_Y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, x, ONE_SHOT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, x, ONE_SHOT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, x, ONE_SHOT_KEY_Y);
 }
 
 /** @brief A one-shot layer key switches for one character, then the keyboard returns to the layer it came from. */
@@ -1227,9 +1228,9 @@ static void test_keyboard_one_shot_layer(void)
 
     /* The character held does not repeat: the key under the finger is the first layer's now. */
     tap_one_shot_key(ONE_SHOT_KEY_ONCE_X);
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, ONE_SHOT_KEY_CHAR_X, ONE_SHOT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, ONE_SHOT_KEY_CHAR_X, ONE_SHOT_KEY_Y);
     run_for(1000U);
-    embedded_renderer_touch(0, ER_TOUCH_UP, ONE_SHOT_KEY_CHAR_X, ONE_SHOT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, ONE_SHOT_KEY_CHAR_X, ONE_SHOT_KEY_Y);
     assert(strcmp(er_input_text(text_input), "BaBBaBBB") == 0 && "The one-shot character must not repeat");
 
     /* A newly focused input starts over. */
@@ -1254,12 +1255,12 @@ static void test_keyboard_one_shot_layer(void)
     const int letter_b_x = 12 * column_width;
     const int row_1_y = strip.y + row_height + row_height / 2;
     const int row_2_y = strip.y + 2 * row_height + row_height / 2;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, shift_x, row_2_y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, shift_x, row_2_y);
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, letter_a_x, row_1_y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, letter_a_x, row_1_y);
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, letter_b_x, row_2_y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, letter_b_x, row_2_y);
+    er_touch(0, ER_TOUCH_DOWN, shift_x, row_2_y);
+    er_touch(0, ER_TOUCH_UP, shift_x, row_2_y);
+    er_touch(0, ER_TOUCH_DOWN, letter_a_x, row_1_y);
+    er_touch(0, ER_TOUCH_UP, letter_a_x, row_1_y);
+    er_touch(0, ER_TOUCH_DOWN, letter_b_x, row_2_y);
+    er_touch(0, ER_TOUCH_UP, letter_b_x, row_2_y);
     assert(strcmp(er_input_text(text_input), "Ab") == 0 && "The built-in shift must be upper case for one letter");
 
     printf("PASS: test_keyboard_one_shot_layer\n");
@@ -1347,14 +1348,14 @@ static void test_text_input_blur_reentrant(void)
 /** @brief Types @p character into the focused input. */
 static void type_character(const char* character)
 {
-    embedded_renderer_key(0, character);
+    er_key(0, character);
 }
 
 /** @brief Presses @p keycode @p count times. */
 static void press_key(uint32_t keycode, int count)
 {
     for (int press = 0; press < count; press++)
-        embedded_renderer_key(keycode, NULL);
+        er_key(keycode, NULL);
 }
 
 /** @brief A screen-sized root with one TextInput at its top left, focused. */
@@ -1543,11 +1544,147 @@ static void test_text_input_max_length(void)
     printf("PASS: test_text_input_max_length\n");
 }
 
+/** @brief The props a controlled input's handler gives it back, and what it does with an edit. */
+static ERProps s_controlled_props;
+static enum
+{
+    CONTROLLED_ACCEPT,
+    CONTROLLED_REFUSE,
+    CONTROLLED_REPLACE,
+    CONTROLLED_SAME,
+} s_controlled_answer;
+
+/** @brief ER_EVENT_CHANGE_TEXT callback for test_text_input_controlled: answers as s_controlled_answer says. */
+static void on_controlled_change(ERNode* node, const EREventData* data, void* user_data)
+{
+    /* The input the answer is given to: this one, or the one user_data names. */
+    ERNode* target = user_data ? (ERNode*)user_data : node;
+    static char accepted[ER_TEXT_MAX + 1];
+    if (s_controlled_answer == CONTROLLED_REFUSE)
+        return;
+    const char* answer = data->changed_text;
+    if (s_controlled_answer == CONTROLLED_REPLACE)
+        answer = "UP";
+    else if (s_controlled_answer == CONTROLLED_SAME)
+        answer = "ab";
+    strncpy(accepted, answer, ER_TEXT_MAX);
+    accepted[ER_TEXT_MAX] = '\0';
+    s_controlled_props.text = accepted;
+    er_node_set_props(target, &s_controlled_props);
+}
+
+/**
+ * @brief Props with a text own a TextInput's text: an edit stays only when the handler gives the input its
+ *        text again, and a starting text is applied once.
+ */
+static void test_text_input_controlled(void)
+{
+    ERNode* text_input = focused_text_input();
+    s_controlled_props = props_auto();
+    s_controlled_props.width = 200;
+    s_controlled_props.height = 36;
+    s_controlled_props.editable = 1;
+    s_controlled_props.text = "ab";
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(strcmp(er_input_text(text_input), "ab") == 0 && "Props with a text must set it");
+
+    /* With no handler nothing takes the edit up. */
+    press_key(ER_KEY_END, 1);
+    type_character("c");
+    assert(strcmp(er_input_text(text_input), "ab") == 0 && "An edit no handler takes up must be undone");
+
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, on_controlled_change, NULL);
+    s_controlled_answer = CONTROLLED_ACCEPT;
+    type_character("c");
+    assert(strcmp(er_input_text(text_input), "abc") == 0 && "An edit the handler sets must stay");
+
+    /* A refused character and a refused backspace leave the text and the cursor where they were. */
+    s_controlled_answer = CONTROLLED_REFUSE;
+    press_key(ER_KEY_LEFT, 1);
+    type_character("x");
+    assert(strcmp(er_input_text(text_input), "abc") == 0 && "A refused character must be undone");
+    press_key(ER_KEY_BACKSPACE, 1);
+    assert(strcmp(er_input_text(text_input), "abc") == 0 && "A refused backspace must be undone");
+    s_controlled_answer = CONTROLLED_ACCEPT;
+    type_character("-");
+    assert(strcmp(er_input_text(text_input), "ab-c") == 0 && "The cursor must stay where a refused edit left it");
+
+    /* The handler may set another text than the one typed. */
+    s_controlled_answer = CONTROLLED_REPLACE;
+    type_character("x");
+    assert(strcmp(er_input_text(text_input), "UP") == 0 && "The text the handler sets must win");
+
+    /* An empty text clears the input. */
+    s_controlled_props.text = "";
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(er_input_text(text_input)[0] == '\0' && "An empty text must clear the input");
+
+    /* Props with no text leave the input what is typed. */
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, NULL, NULL);
+    s_controlled_props.text = NULL;
+    er_node_set_props(text_input, &s_controlled_props);
+    type_character("k");
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(strcmp(er_input_text(text_input), "k") == 0 && "An input with no text in its props must keep typing");
+
+    /* A starting text is set by the first props that carry a text, and by no later ones. */
+    text_input = focused_text_input();
+    s_controlled_props.text = "start";
+    s_controlled_props.text_is_default = 1;
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(strcmp(er_input_text(text_input), "start") == 0 && "A starting text must be set");
+    type_character("!");
+    s_controlled_props.text = "again";
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(strcmp(er_input_text(text_input), "start!") == 0 && "A starting text must not be put back");
+
+    /* Nor does it replace a text the props owned before. */
+    s_controlled_props.text = "owned";
+    s_controlled_props.text_is_default = 0;
+    er_node_set_props(text_input, &s_controlled_props);
+    s_controlled_props.text = "start";
+    s_controlled_props.text_is_default = 1;
+    er_node_set_props(text_input, &s_controlled_props);
+    type_character("?");
+    assert(strcmp(er_input_text(text_input), "owned?") == 0 && "A starting text must not replace an owned one");
+
+    /* Nor what was typed into an input whose props had no text yet. */
+    text_input = focused_text_input();
+    type_character("t");
+    er_node_set_props(text_input, &s_controlled_props);
+    assert(strcmp(er_input_text(text_input), "t") == 0 && "A starting text must not replace typed text");
+
+    /* A handler that gives another input its text has not taken up this one's edit. */
+    ERNode* other = append_text_input(er_get_root_node());
+    s_controlled_props.text = "ab";
+    s_controlled_props.text_is_default = 0;
+    er_node_set_props(text_input, &s_controlled_props);
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, on_controlled_change, other);
+    s_controlled_answer = CONTROLLED_ACCEPT;
+    press_key(ER_KEY_END, 1);
+    type_character("c");
+    assert(strcmp(er_input_text(other), "abc") == 0 && "The handler must set the other input");
+    assert(strcmp(er_input_text(text_input), "ab") == 0 && "Text set on another input must not keep this edit");
+
+    /* A handler that gives the input the text it had refuses the edit too, and the cursor stays put. */
+    er_event_set(text_input, ER_EVENT_CHANGE_TEXT, on_controlled_change, NULL);
+    press_key(ER_KEY_HOME, 1);
+    press_key(ER_KEY_RIGHT, 1);
+    s_controlled_answer = CONTROLLED_SAME;
+    type_character("x");
+    assert(strcmp(er_input_text(text_input), "ab") == 0 && "The same value must undo the edit");
+    s_controlled_answer = CONTROLLED_ACCEPT;
+    type_character("y");
+    assert(strcmp(er_input_text(text_input), "ayb") == 0 && "A refused edit must leave the cursor where it was");
+
+    printf("PASS: test_text_input_controlled\n");
+}
+
 /** @brief Taps @p x on the input's row. */
 static void tap_input(int x)
 {
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, x, 18);
-    embedded_renderer_touch(0, ER_TOUCH_UP, x, 18);
+    er_touch(0, ER_TOUCH_DOWN, x, 18);
+    er_touch(0, ER_TOUCH_UP, x, 18);
 }
 
 /** @brief A tap in the text moves the cursor to the nearest character boundary. */
@@ -1605,8 +1742,8 @@ static void test_text_input_tap_moves_cursor(void)
 /** @brief Taps a point on the screen. */
 static void tap_at(int x, int y)
 {
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, x, y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, x, y);
+    er_touch(0, ER_TOUCH_DOWN, x, y);
+    er_touch(0, ER_TOUCH_UP, x, y);
 }
 
 /** @brief The multiline test's input, and the rows of the framebuffer it is compared over. */
@@ -1745,10 +1882,10 @@ static void test_text_input_multiline(void)
 
     /* A finger dragged up a line scrolls to the next line, and a tap then lands on it. */
     const int drag_from = one_line_height - 3;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 50, drag_from);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 50, drag_from - 2);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 50, drag_from - line_height);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 50, drag_from - line_height);
+    er_touch(0, ER_TOUCH_DOWN, 50, drag_from);
+    er_touch(0, ER_TOUCH_MOVE, 50, drag_from - 2);
+    er_touch(0, ER_TOUCH_MOVE, 50, drag_from - line_height);
+    er_touch(0, ER_TOUCH_UP, 50, drag_from - line_height);
     er_commit();
     tap_at(1, 5);
     type_character("X");
@@ -1757,9 +1894,9 @@ static void test_text_input_multiline(void)
 
     /* A drag that ends on the input scrolls it and is not a press. */
     press_count = 0;
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 50, drag_from);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 50, drag_from - 8);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 50, drag_from - 8);
+    er_touch(0, ER_TOUCH_DOWN, 50, drag_from);
+    er_touch(0, ER_TOUCH_MOVE, 50, drag_from - 8);
+    er_touch(0, ER_TOUCH_UP, 50, drag_from - 8);
     er_commit();
     assert(press_count == 0 && "A drag that scrolls the input must not press it");
     tap_at(50, 5);
@@ -1893,25 +2030,25 @@ static void test_keyboard_cursor_keys(void)
     const int key_left_x = 200;
     const int key_right_x = 280;
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_left_x, REPEAT_KEY_Y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, key_left_x, REPEAT_KEY_Y);
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_a_x, REPEAT_KEY_Y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, key_a_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, key_left_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, key_left_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, key_a_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, key_a_x, REPEAT_KEY_Y);
     assert(strcmp(er_input_text(text_input), "012345678a9") == 0 && "The left key must move the cursor");
     assert(text_input->is_focused && "A cursor key must leave the input focused");
 
     /* Held: once on the press, once at the delay, then once per interval. */
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_left_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, key_left_x, REPEAT_KEY_Y);
     run_for(REPEAT_DELAY_MS + 2U * REPEAT_INTERVAL_MS);
-    embedded_renderer_touch(0, ER_TOUCH_UP, key_left_x, REPEAT_KEY_Y);
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_backspace_x, REPEAT_KEY_Y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, key_backspace_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, key_left_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, key_backspace_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, key_backspace_x, REPEAT_KEY_Y);
     assert(strcmp(er_input_text(text_input), "01234678a9") == 0 && "A held cursor key must repeat");
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_right_x, REPEAT_KEY_Y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, key_right_x, REPEAT_KEY_Y);
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, key_a_x, REPEAT_KEY_Y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, key_a_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, key_right_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, key_right_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_DOWN, key_a_x, REPEAT_KEY_Y);
+    er_touch(0, ER_TOUCH_UP, key_a_x, REPEAT_KEY_Y);
     assert(strcmp(er_input_text(text_input), "012346a78a9") == 0 && "The right key must move the cursor");
 
     er_keyboard_set_config(&k_no_slide);
@@ -2010,8 +2147,8 @@ static void set_keyboard_type(ERNode* text_input, uint8_t keyboard_type)
 /** @brief Taps the on-screen keyboard. */
 static void tap_key(int x, int y)
 {
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, x, y);
-    embedded_renderer_touch(0, ER_TOUCH_UP, x, y);
+    er_touch(0, ER_TOUCH_DOWN, x, y);
+    er_touch(0, ER_TOUCH_UP, x, y);
 }
 
 /** @brief Commits, then checks the keyboard strip is @p row_count rows tall, with the scene showing above it. */
@@ -2123,7 +2260,8 @@ static void test_keyboard_layout_per_input(void)
 #define LOOK_LABEL_COLOR 0xFFFF0000U
 #define LOOK_KEY_WIDTH (SCREEN_WIDTH / 4)
 
-/** @brief blend_rect that composites, so labels and icons reach the framebuffer. */
+/** @brief blend_rect that composites, so labels and icons reach the framebuffer. It rounds, so a key's
+ *         corner pixels over a panel of the key's color come out as that color. */
 static void fb_blend_over(
     const void* source, int source_stride_bytes, uint8_t alpha, int x, int y, int width, int height, void* ctx)
 {
@@ -2136,12 +2274,12 @@ static void fb_blend_over(
             if (y + row < 0 || y + row >= SCREEN_HEIGHT || x + column < 0 || x + column >= SCREEN_WIDTH)
                 continue;
             uint32_t* target = &s_framebuffer[(y + row) * SCREEN_WIDTH + x + column];
-            const uint32_t source_alpha = (source_row[column] >> 24) * alpha / 255U;
+            const uint32_t source_alpha = ((source_row[column] >> 24) * alpha + 127U) / 255U;
             uint32_t blended = 0xFF000000U;
             for (int shift = 0; shift < 24; shift += 8)
             {
-                const uint32_t above = ((source_row[column] >> shift) & 0xFFU) * alpha / 255U;
-                const uint32_t below = ((*target >> shift) & 0xFFU) * (255U - source_alpha) / 255U;
+                const uint32_t above = (((source_row[column] >> shift) & 0xFFU) * alpha + 127U) / 255U;
+                const uint32_t below = (((*target >> shift) & 0xFFU) * (255U - source_alpha) + 127U) / 255U;
                 blended |= (above + below > 255U ? 255U : above + below) << shift;
             }
             *target = blended;
@@ -2184,12 +2322,12 @@ static int look_key_red_pixels(int key_index)
 static void test_keyboard_key_look(void)
 {
     init_backend();
-    static const EmbeddedRenderBackend k_blending_backend = {
+    static const ERBackend k_blending_backend = {
         .fill_rect = fb_fill,
         .copy_rect = fb_copy_over,
         .blend_rect = fb_blend_over,
     };
-    embedded_renderer_set_backend(&k_blending_backend);
+    er_set_backend(&k_blending_backend);
     er_reset();
     static const ERKeyboardKey k_keys[] = {
         {"a", "a", ER_KEYBOARD_KEY_CHAR, 0, 5, 0xFFU},
@@ -2231,22 +2369,22 @@ static void test_keyboard_key_look(void)
 
     /* A pressed icon key repaints whole. */
     const int icon_pixels = look_key_pixels(2, LOOK_LABEL_COLOR, false);
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 2 * LOOK_KEY_WIDTH + 10, SCREEN_HEIGHT - 20);
+    er_touch(0, ER_TOUCH_DOWN, 2 * LOOK_KEY_WIDTH + 10, SCREEN_HEIGHT - 20);
     er_commit();
-    embedded_renderer_touch(0, ER_TOUCH_UP, 2 * LOOK_KEY_WIDTH + 10, SCREEN_HEIGHT - 20);
+    er_touch(0, ER_TOUCH_UP, 2 * LOOK_KEY_WIDTH + 10, SCREEN_HEIGHT - 20);
     er_commit();
     assert(look_key_pixels(2, LOOK_LABEL_COLOR, false) == icon_pixels && "A released icon key must draw as it did");
 
     /* The labels take the config's font: one of empty glyphs draws none. The icon stays. */
     static const uint8_t k_blank_bitmap[1];
-    static const GlyphInfo k_blank_glyphs['~' - ' ' + 1];
-    static const BitmapFont blank_font = {.bitmap = k_blank_bitmap,
-                                          .glyphs = k_blank_glyphs,
-                                          .first = ' ',
-                                          .last = '~',
-                                          .pixel_size = 24U,
-                                          .line_height = 30U,
-                                          .format = 8U};
+    static const ERGlyphInfo k_blank_glyphs['~' - ' ' + 1];
+    static const ERBitmapFont blank_font = {.bitmap = k_blank_bitmap,
+                                            .glyphs = k_blank_glyphs,
+                                            .first = ' ',
+                                            .last = '~',
+                                            .pixel_size = 24U,
+                                            .line_height = 30U,
+                                            .format = 8U};
     er_font_register("Blank", &blank_font);
     config.font_family = "Blank";
     er_keyboard_set_config(&config);
@@ -2271,8 +2409,8 @@ static void test_keyboard_key_look(void)
 /** @brief The top and bottom rows of the last commit's damage. */
 static void damage_rows(int* top, int* bottom)
 {
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     *top = SCREEN_HEIGHT;
     *bottom = 0;
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
@@ -2310,19 +2448,19 @@ static void test_keyboard_slides(void)
 
     int top;
     int bottom;
-    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_tick(SLIDE_HALF_MS);
     er_commit();
     assert(s_framebuffer[(SLIDE_HALF_TOP - 1) * SCREEN_WIDTH] == SLIDE_BACKGROUND);
     assert(s_framebuffer[SLIDE_HALF_TOP * SCREEN_WIDTH] == SLIDE_PANEL_COLOR && "Halfway in time is 7/8 of the way up");
     /* The cursor's input, at the top of the screen, repaints as well. */
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
         assert((rects[rect_index].y + rects[rect_index].height <= KEYBOARD_TOP
                 || rects[rect_index].y >= SLIDE_HALF_TOP - DAMAGE_MARGIN)
                && "A slide frame must repaint the strip in view and no more");
 
-    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_tick(SLIDE_HALF_MS);
     er_commit();
     assert(s_framebuffer[KEYBOARD_TOP * SCREEN_WIDTH] == SLIDE_PANEL_COLOR && "The slide must end fully up");
     assert(s_framebuffer[(KEYBOARD_TOP - 1) * SCREEN_WIDTH] == SLIDE_BACKGROUND);
@@ -2334,13 +2472,13 @@ static void test_keyboard_slides(void)
     /* Away again: the scene under the strip comes back as it leaves. */
     er_text_input_blur();
     er_commit();
-    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_tick(SLIDE_HALF_MS);
     er_commit();
     assert(s_framebuffer[(SLIDE_HALF_TOP - 1) * SCREEN_WIDTH] == SLIDE_BACKGROUND && "The scene must be repainted");
     assert(s_framebuffer[SLIDE_HALF_TOP * SCREEN_WIDTH] == SLIDE_PANEL_COLOR);
     damage_rows(&top, &bottom);
     assert(top >= KEYBOARD_TOP - DAMAGE_MARGIN && bottom == SCREEN_HEIGHT);
-    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_tick(SLIDE_HALF_MS);
     er_commit();
     assert(s_framebuffer[(SCREEN_HEIGHT - 1) * SCREEN_WIDTH] == SLIDE_BACKGROUND && "The slide must end hidden");
     damage_rows(&top, &bottom);
@@ -2393,18 +2531,18 @@ static void test_keyboard_slide_shifts_scene(void)
     er_commit();
     assert(shift_marker_rows() == SHIFT_MARKER_HEIGHT && "The scene must not shift before the keyboard moves");
 
-    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_tick(SLIDE_HALF_MS);
     er_commit();
     assert(shift_marker_rows() == SHIFT_MARKER_HEIGHT - SHIFT_HALF && "The shift must keep pace with the keyboard");
-    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_tick(SLIDE_HALF_MS);
     er_commit();
     assert(shift_marker_rows() == SHIFT_MARKER_HEIGHT - SHIFT_FULL);
 
     er_text_input_blur();
-    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_tick(SLIDE_HALF_MS);
     er_commit();
     assert(shift_marker_rows() == SHIFT_MARKER_HEIGHT - SHIFT_HALF && "The shift must leave with the keyboard");
-    embedded_renderer_tick(SLIDE_HALF_MS);
+    er_tick(SLIDE_HALF_MS);
     er_commit();
     assert(shift_marker_rows() == SHIFT_MARKER_HEIGHT);
 
@@ -2463,14 +2601,14 @@ static void test_keyboard_layer_switch_damage(void)
 
     for (int layer_index = 1; layer_index >= 0; layer_index--)
     {
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, 2 * SWITCH_KEY_PITCH + SWITCH_KEY_PITCH / 2, SWITCH_KEY_Y + 10);
-        embedded_renderer_touch(0, ER_TOUCH_UP, 2 * SWITCH_KEY_PITCH + SWITCH_KEY_PITCH / 2, SWITCH_KEY_Y + 10);
+        er_touch(0, ER_TOUCH_DOWN, 2 * SWITCH_KEY_PITCH + SWITCH_KEY_PITCH / 2, SWITCH_KEY_Y + 10);
+        er_touch(0, ER_TOUCH_UP, 2 * SWITCH_KEY_PITCH + SWITCH_KEY_PITCH / 2, SWITCH_KEY_Y + 10);
         er_commit();
         assert(s_framebuffer[(SWITCH_KEY_Y + 10) * SCREEN_WIDTH + SWITCH_KEY_PITCH / 2]
                    == (layer_index ? SWITCH_UPPER_COLOR : SWITCH_LOWER_COLOR)
                && "The layer must have switched");
-        ERRect rects[ER_DAMAGE_RECTS_MAX];
-        const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+        ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+        const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
         bool damaged[4] = {false, false, false, false};
         for (int rect_index = 0; rect_index < rect_count; rect_index++)
         {
@@ -2516,8 +2654,8 @@ static void read_done_key(uint32_t* pixels)
 /** @brief Whether the last commit repainted the done key and left the character key alone. */
 static bool only_done_key_damaged(void)
 {
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
-    const int rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
+    const int rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     bool done_damaged = false;
     for (int rect_index = 0; rect_index < rect_count; rect_index++)
     {
@@ -2547,12 +2685,12 @@ static void test_keyboard_return_key(void)
 {
     init_backend();
     /* Labels and icons are anti-aliased: they need a backend that blends. */
-    static const EmbeddedRenderBackend k_blending_backend = {
+    static const ERBackend k_blending_backend = {
         .fill_rect = fb_fill,
         .copy_rect = fb_copy_over,
         .blend_rect = fb_blend_over,
     };
-    embedded_renderer_set_backend(&k_blending_backend);
+    er_set_backend(&k_blending_backend);
     er_reset();
     static const ERKeyboardKey k_keys[] = {
         {"a", "a", ER_KEYBOARD_KEY_CHAR, 0, 1, 0xFFU},
@@ -2628,12 +2766,12 @@ static void test_keyboard_done_adds_line(void)
 {
     init_backend();
     /* Labels and icons are anti-aliased: they need a backend that blends. */
-    static const EmbeddedRenderBackend k_blending_backend = {
+    static const ERBackend k_blending_backend = {
         .fill_rect = fb_fill,
         .copy_rect = fb_copy_over,
         .blend_rect = fb_blend_over,
     };
-    embedded_renderer_set_backend(&k_blending_backend);
+    er_set_backend(&k_blending_backend);
     er_reset();
     ERNode* root = er_node_create(ER_NODE_VIEW);
     ERProps props = props_auto();
@@ -2711,6 +2849,7 @@ int main(void)
     test_text_input_cursor();
     test_text_input_cursor_multibyte();
     test_text_input_max_length();
+    test_text_input_controlled();
     test_text_input_tap_moves_cursor();
     test_text_input_multiline();
 #if ERUI_TRANSFORMS_FULL

@@ -15,7 +15,7 @@
  */
 
 // Unit tests for the build-time asset bakers (images + fonts) and the C emitter. These lock the
-// output format the engine consumes (premultiplied ARGB8888 images, BitmapFont glyph data) and the
+// output format the engine consumes (premultiplied ARGB8888 images, ERBitmapFont glyph data) and the
 // er_register_assets() entry point. The font fixture is the repo's Inter-Regular.ttf.
 import {describe, it, expect} from 'vitest';
 import {PNG} from 'pngjs';
@@ -23,14 +23,16 @@ import os from 'node:os';
 import fs from 'node:fs';
 import {resolve, dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {GLYPH_RLE} from '../glyph-encoding.mts';
 import {rasterize} from '../rasterize.mts';
-import {bakeImage} from '../bake-image.mts';
+import {bakeImage, bakeImages} from '../bake-image.mts';
 import {
   bakeFont,
   resolveExtras,
   ASCII_FIRST,
   ASCII_LAST,
 } from '../bake-font.mts';
+import {FONT_SIZE_MAX} from '../font-limits.mts';
 import {emitAssetsC} from '../emit-c.mts';
 import {emitAssetPack} from '../emit-pack.mts';
 
@@ -131,6 +133,52 @@ describe('bakeImage', () => {
       bakeImage({path: 'x.png', name: 'x', format: 'rgb888'}),
     ).toThrow(/unknown format/);
   });
+
+  it('warns about an opaque image left at the default format', () => {
+    const opaque = new PNG({width: 2, height: 1});
+    opaque.data = Buffer.from([255, 0, 0, 255, 0, 255, 0, 255]);
+    const clear = new PNG({width: 2, height: 1});
+    clear.data = Buffer.from([255, 0, 0, 255, 0, 0, 255, 128]);
+    const opaquePath = join(os.tmpdir(), `er-bakewarn-${process.pid}.png`);
+    const clearPath = join(os.tmpdir(), `er-bakewarn-a-${process.pid}.png`);
+    fs.writeFileSync(opaquePath, PNG.sync.write(opaque));
+    fs.writeFileSync(clearPath, PNG.sync.write(clear));
+    try {
+      const warnings: string[] = [];
+      const log = (text: string) => warnings.push(text);
+      const jobs = [
+        {path: opaquePath, name: 'photo'},
+        {path: opaquePath, name: 'my-logo'},
+        {path: clearPath, name: 'icon'},
+        {path: opaquePath, name: 'kept', format: 'argb8888' as const},
+        {path: opaquePath, name: 'packed', format: 'rgb565' as const},
+      ];
+      expect(bakeImages(jobs, log).map(baked => baked.format)).toEqual([
+        'argb8888',
+        'argb8888',
+        'argb8888',
+        'argb8888',
+        'rgb565',
+      ]);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(/2 image\(s\)/);
+      expect(warnings[0]).toMatch(/- photo \(2x1\)/);
+      // Every image is in the suggested config, with a name that is not an identifier quoted.
+      expect(warnings[0]).toContain("    photo: {format: 'rgb565'},");
+      expect(warnings[0]).toContain(`    "my-logo": {format: 'rgb565'},`);
+      expect(warnings[0]).not.toMatch(/icon|kept|packed/);
+
+      // An unchanged warning is not repeated; a bake with nothing to report clears it.
+      bakeImages(jobs, log);
+      expect(warnings).toHaveLength(1);
+      bakeImages(jobs.slice(2), log);
+      bakeImages(jobs, log);
+      expect(warnings).toHaveLength(2);
+    } finally {
+      fs.rmSync(opaquePath, {force: true});
+      fs.rmSync(clearPath, {force: true});
+    }
+  });
 });
 
 describe('resolveExtras', () => {
@@ -210,6 +258,33 @@ describe('bakeFont', () => {
     }
   });
 
+  it('bakes up to the largest size the engine draws, and refuses one past it', () => {
+    const [size] = bakeFont({
+      path: INTER,
+      family: 'Inter',
+      sizes: [FONT_SIZE_MAX],
+      bpp: 4,
+    }).sizes;
+    expect(size.lineHeight).toBeGreaterThan(FONT_SIZE_MAX);
+    const wide = size.dense['W'.charCodeAt(0) - ASCII_FIRST];
+    expect(wide.width).toBeGreaterThan(255);
+    expect(wide.height).toBeGreaterThan(255);
+    expect(wide.advance).toBeGreaterThan(255);
+    // Large glyphs are mostly runs, so they take a small part of their raw size.
+    expect(wide.encoding).toBe(GLYPH_RLE);
+    const rawBytes = size.dense.reduce(
+      (total, glyph) => total + Math.ceil(glyph.width / 2) * glyph.height,
+      0,
+    );
+    expect(size.bitmap.length).toBeLessThan(rawBytes / 8);
+
+    expect(() =>
+      bakeFont({path: INTER, family: 'Inter', sizes: [FONT_SIZE_MAX + 1]}),
+    ).toThrow(
+      /"Inter" can't be baked at 501px: the largest font size is 500px/,
+    );
+  });
+
   it('includes extra glyphs when a symbol set is requested', () => {
     const baked = bakeFont({
       path: INTER,
@@ -235,12 +310,40 @@ describe('bakeFont', () => {
     expect(baked.path).toBe(INTER);
   });
 
+  it('bakes the text glyphs beside the configured ones, once each', () => {
+    const baked = bakeFont({
+      path: INTER,
+      family: 'Inter',
+      sizes: [16],
+      extraGlyphs: '°',
+      textGlyphs: [0x2318, 0x00b0, 0x41],
+    });
+    expect(baked.sizes[0].extras.map(extra => extra.codepoint)).toEqual([
+      0x00b0, 0x2318,
+    ]);
+  });
+
   it('skips an extra glyph the font file has no glyph for', () => {
     const baked = bakeFont({
       path: INTER,
       family: 'Inter',
       sizes: [16],
       extraGlyphs: '°漢',
+    });
+    expect(baked.sizes[0].extras.map(extra => extra.codepoint)).toEqual([
+      0x00b0,
+    ]);
+  });
+
+  it('counts only the glyphs the font has against the extras limit', () => {
+    const requested = [0x00b0];
+    for (let codepoint = 0x20000; codepoint < 0x20000 + 0x10000; codepoint++)
+      requested.push(codepoint); // none of these are in Inter
+    const baked = bakeFont({
+      path: INTER,
+      family: 'Inter',
+      sizes: [16],
+      textGlyphs: requested,
     });
     expect(baked.sizes[0].extras.map(extra => extra.codepoint)).toEqual([
       0x00b0,
@@ -258,7 +361,11 @@ describe('bakeFont', () => {
 function readPack(pack) {
   let offset = 0;
   const u8 = () => pack.readUInt8(offset++);
-  const i8 = () => pack.readInt8(offset++);
+  const i16 = () => {
+    const value = pack.readInt16LE(offset);
+    offset += 2;
+    return value;
+  };
   const u16 = () => {
     const value = pack.readUInt16LE(offset);
     offset += 2;
@@ -298,9 +405,9 @@ function readPack(pack) {
     const family = str();
     const font = {
       family,
-      pixel_size: u8(),
-      line_height: u8(),
-      baseline: u8(),
+      pixel_size: u16(),
+      line_height: u16(),
+      baseline: u16(),
       format: u8(),
     };
     font.first = u16();
@@ -310,16 +417,16 @@ function readPack(pack) {
     font.bitmapLength = u32();
     offset += (4 - (offset % 4)) % 4; // the glyph tables are read in place too
     font.glyphOffset = offset;
-    // A glyph is the engine's 12-byte GlyphInfo: its last 3 bytes are padding.
+    // A glyph is the engine's 16-byte ERGlyphInfo.
     const glyph = () => {
       const record = {
         bitmapOffset: u32(),
-        width: u8(),
-        height: u8(),
-        xOffset: i8(),
-        yOffset: i8(),
-        advance: u8(),
-        padding: [u8(), u8(), u8()],
+        width: u16(),
+        height: u16(),
+        xOffset: i16(),
+        yOffset: i16(),
+        advance: u16(),
+        encoding: u16(),
       };
       return record;
     };
@@ -356,7 +463,7 @@ describe('emitAssetPack', () => {
     const parsed = readPack(emitAssetPack({images: [image], fonts: [font]}));
 
     expect(parsed.magic).toBe('ERPK');
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe(5);
     expect(parsed.imageCount).toBe(1);
     expect(parsed.fontCount).toBe(1); // one font *size*
 
@@ -385,7 +492,7 @@ describe('emitAssetPack', () => {
       pixels: new Uint32Array([0xffffffff]),
     };
     const parsed = readPack(emitAssetPack({images: [image], fonts: []}));
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe(5);
   });
 
   it("4-aligns every image's pixels relative to the pack, whatever the name lengths", () => {
@@ -399,7 +506,7 @@ describe('emitAssetPack', () => {
     const images = ['a', 'bb', 'ccc', 'dddd', 'eeeee'].map(mk);
     const pack = emitAssetPack({images, fonts: []});
     const parsed = readPack(pack);
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe(5);
     for (const image of parsed.images) {
       expect(image.pixelOffset % 4).toBe(0);
     }
@@ -424,7 +531,7 @@ describe('emitAssetPack', () => {
       emitAssetPack({images: [background, icon], fonts: []}),
     );
 
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe(5);
     expect(parsed.images[0]).toMatchObject({
       name: 'bg',
       width: 3,
@@ -443,12 +550,12 @@ describe('emitAssetPack', () => {
   });
 
   it("writes glyph tables in the engine's layout, on a 4-byte boundary", () => {
-    // The engine reads the tables in place: a glyph is its 12-byte GlyphInfo, an extra its 16-byte ExtraGlyph.
+    // The engine reads the tables in place: a glyph is its 16-byte ERGlyphInfo, an extra its 20-byte ERExtraGlyph.
     for (const family of ['F', 'Fo', 'Fon', 'Font']) {
       const font = bakeFont({
         path: INTER,
         family,
-        sizes: [12, 20],
+        sizes: [12, 300],
         extraGlyphs: '°',
       });
       const pack = emitAssetPack({images: [], fonts: [font]});
@@ -457,12 +564,7 @@ describe('emitAssetPack', () => {
       parsed.fonts.forEach((packed, index) => {
         const baked = font.sizes[index];
         expect(packed.glyphOffset % 4).toBe(0);
-        expect(packed.glyphs.map(({padding, ...glyph}) => glyph)).toEqual(
-          baked.dense,
-        );
-        expect(
-          packed.glyphs.every(glyph => glyph.padding.join() === '0,0,0'),
-        ).toBe(true);
+        expect(packed.glyphs).toEqual(baked.dense);
         expect(packed.extras.map(extra => extra.codepoint)).toEqual(
           baked.extras.map(extra => extra.codepoint),
         );
@@ -520,8 +622,8 @@ describe('emitAssetsC', () => {
     expect(header).toContain('void er_register_assets(void);');
     expect(cSource).toContain('#include "er_scene.h"');
     expect(cSource).toContain('static const uint32_t logo_px[]');
-    expect(cSource).toContain('static const BitmapFont g_font_Inter_16');
-    expect(cSource).toContain('static const GlyphInfo s_Inter_16_glyphs');
+    expect(cSource).toContain('static const ERBitmapFont g_font_Inter_16');
+    expect(cSource).toContain('static const ERGlyphInfo s_Inter_16_glyphs');
     expect(cSource).toContain('.format       = 4,');
     expect(cSource).toContain('void er_register_assets(void)');
     expect(cSource).toContain('er_image_load("logo", logo_px, 1, 1);');

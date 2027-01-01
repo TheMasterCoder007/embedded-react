@@ -29,8 +29,8 @@
  *     sibling that overflows it. At every chain depth the sibling must be cut off at the outer box.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_push_clip_rect / er_pop_clip_rect / er_get_clip_rect */
 
 #include <stdbool.h>
@@ -340,11 +340,11 @@ static int check_scene(void)
 
 int main(void)
 {
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     if (check_api() != 0)
         return EXIT_FAILURE;

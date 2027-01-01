@@ -89,6 +89,21 @@ static int16_t s_line_cross[ERUI_MAX_NODES];
 
 static MeasureCacheEntry s_measure_cache[ERUI_MAX_NODES][MEASURE_CACHE_WAYS];
 static uint16_t s_measure_generation; /**< Current layout pass id; 0 means "no pass has run yet". */
+/** @brief Set for a node measured at more widths in its last pass than the cache keeps. */
+static uint8_t s_measure_evicted[ERUI_MAX_NODES];
+/** @brief Most nodes er_layout_settle_roots() looks at in one commit, over all its changes. */
+#define SETTLE_CHAIN_NODES ((ERUI_MAX_NODES) < 96 ? (ERUI_MAX_NODES) : 96)
+
+/** @brief A node between a change and its root, with what it measured before the commit. */
+typedef struct
+{
+    uint16_t tag;
+    uint8_t change; /**< Index into the roots er_layout_settle_roots() was given. */
+    bool comparable;
+    MeasureCacheEntry earlier[MEASURE_CACHE_WAYS];
+} SettleChainNode;
+/** @brief Kept off the stack: measuring recurses while the chain is in use. */
+static SettleChainNode s_settle_chain[SETTLE_CHAIN_NODES];
 
 /**
  * First s_scratch slot measure_content() has claimed. It takes its rows' items from the TOP of the
@@ -136,6 +151,29 @@ static int16_t clamp_size(int16_t value, const int16_t minimum, const int16_t ma
     if (value < 0)
         value = 0;
     return value;
+}
+
+/**
+ * @brief The room a node keeps between its box and its flow children: its border plus its padding.
+ *
+ * @param[in] node  Node to resolve.
+ *
+ * @return The four edges, each >= 0.
+ */
+static ERPadding content_insets(const ERNode* node)
+{
+    const ERPadding border = er_node_border_insets(node);
+    const ERPadding padding = er_layout_padding(&node->layout);
+    const int32_t edges[] = {(int32_t)border.left + padding.left,
+                             (int32_t)border.top + padding.top,
+                             (int32_t)border.right + padding.right,
+                             (int32_t)border.bottom + padding.bottom};
+    ERPadding insets;
+    insets.left = (int16_t)(edges[0] > INT16_MAX ? INT16_MAX : edges[0]);
+    insets.top = (int16_t)(edges[1] > INT16_MAX ? INT16_MAX : edges[1]);
+    insets.right = (int16_t)(edges[2] > INT16_MAX ? INT16_MAX : edges[2]);
+    insets.bottom = (int16_t)(edges[3] > INT16_MAX ? INT16_MAX : edges[3]);
+    return insets;
 }
 
 /**
@@ -839,6 +877,10 @@ static void cache_put(const uint16_t tag, const int16_t available_width, const i
     if (tag >= (uint16_t)ERUI_MAX_NODES)
         return;
     MeasureCacheEntry* ways = s_measure_cache[tag];
+    if (ways[0].generation != s_measure_generation)
+        s_measure_evicted[tag] = 0U; /* first measurement of a new pass */
+    else if (ways[MEASURE_CACHE_WAYS - 1].generation == s_measure_generation)
+        s_measure_evicted[tag] = 1U; /* one of this pass's own is about to go */
     memmove(&ways[1], &ways[0], sizeof(ways[0]) * (MEASURE_CACHE_WAYS - 1));
     ways[0] = (MeasureCacheEntry){width, height, available_width, s_measure_generation};
 }
@@ -1160,7 +1202,7 @@ static void measure_content(const uint16_t tag, const int16_t available_width, i
     }
 
     /* Container / leaf View: derive content size from in-flow children (only when an axis is auto). */
-    const ERPadding padding = er_layout_padding(spec);
+    const ERPadding padding = content_insets(node);
     int16_t content_width = 0, content_height = 0;
     if (node->first_child_tag != ER_INVALID_TAG
         && (explicit_width == ER_LAYOUT_AUTO || explicit_height == ER_LAYOUT_AUTO))
@@ -1325,8 +1367,8 @@ compute_layout(const uint16_t tag, const int16_t width, const int16_t height, co
 
     const ERLayoutSpec* spec = &node->layout;
 
-    /* Padding (per-edge wins over shorthand). */
-    const ERPadding padding = er_layout_padding(spec);
+    /* Flow children sit inside the border and the padding. */
+    const ERPadding padding = content_insets(node);
     const int16_t padding_left = padding.left;
     const int16_t padding_right = padding.right;
     const int16_t padding_top = padding.top;
@@ -1843,6 +1885,12 @@ compute_layout(const uint16_t tag, const int16_t width, const int16_t height, co
     /*--------------------------------------------------------------------------
      * Pass 7 — absolutely positioned children.
      *------------------------------------------------------------------------*/
+    const ERPadding border = er_node_border_insets(node);
+    const int16_t block_x = (int16_t)(x + border.left);
+    const int16_t block_y = (int16_t)(y + border.top);
+    const int16_t block_width = (int16_t)(width > border.left + border.right ? width - border.left - border.right : 0);
+    const int16_t block_height =
+        (int16_t)(height > border.top + border.bottom ? height - border.top - border.bottom : 0);
     for (uint16_t child_tag = node->first_child_tag; child_tag != ER_INVALID_TAG;)
     {
         ERNode* child = er_get_node(child_tag);
@@ -1856,12 +1904,11 @@ compute_layout(const uint16_t tag, const int16_t width, const int16_t height, co
             const int16_t margin_top = edge_or(child_spec->margin_top, child_spec->margin);
             const int16_t margin_bottom = edge_or(child_spec->margin_bottom, child_spec->margin);
 
-            /* The containing block is the parent's PADDING box -- this node's own border box, since
-             * layout reserves no border width -- NOT the content box the flow children
-             * are placed in. That is what CSS and React Native resolve against: `left: 0` sits at the
-             * padding edge and ignores the parent's padding, and a percentage is a fraction of the
-             * whole box. Padding returns only for an axis with no inset at all, whose
-             * static position is the flow position the child would have had.
+            /* The containing block is the parent's PADDING box -- this node's box inside its border --
+             * NOT the content box the flow children are placed in. That is what CSS and React Native
+             * resolve against: `left: 0` sits at the padding edge and ignores the parent's padding, and
+             * a percentage is a fraction of that box. Padding returns only for an axis with no inset at
+             * all, whose static position is the flow position the child would have had.
              *
              * Size each axis from whatever the style actually pins it to: an explicit length, a
              * percentage of the containing block, or a pair of opposing insets. An axis none of those
@@ -1870,28 +1917,29 @@ compute_layout(const uint16_t tag, const int16_t width, const int16_t height, co
              * Insets and sizes stay FRACTIONAL through all of this. A percentage rarely lands on a whole
              * pixel, and rounding one before it is combined with the rest would round twice. */
             float inset_left = 0.0f, inset_right = 0.0f, inset_top = 0.0f, inset_bottom = 0.0f;
-            const bool has_left = inset_px(child_spec->left, child_spec->left_percent, width, &inset_left);
-            const bool has_right = inset_px(child_spec->right, child_spec->right_percent, width, &inset_right);
-            const bool has_top = inset_px(child_spec->top, child_spec->top_percent, height, &inset_top);
-            const bool has_bottom = inset_px(child_spec->bottom, child_spec->bottom_percent, height, &inset_bottom);
+            const bool has_left = inset_px(child_spec->left, child_spec->left_percent, block_width, &inset_left);
+            const bool has_right = inset_px(child_spec->right, child_spec->right_percent, block_width, &inset_right);
+            const bool has_top = inset_px(child_spec->top, child_spec->top_percent, block_height, &inset_top);
+            const bool has_bottom =
+                inset_px(child_spec->bottom, child_spec->bottom_percent, block_height, &inset_bottom);
 
             float child_width = 0.0f, child_height = 0.0f;
             bool have_width = true, have_height = true;
             if (child_spec->width != ER_LAYOUT_AUTO)
                 child_width = (float)child_spec->width;
             else if (child_spec->width_percent > 0.0f)
-                child_width = (float)width * child_spec->width_percent / PERCENT_SCALE;
+                child_width = (float)block_width * child_spec->width_percent / PERCENT_SCALE;
             else if (has_left && has_right)
-                child_width = (float)(width - margin_left - margin_right) - inset_left - inset_right;
+                child_width = (float)(block_width - margin_left - margin_right) - inset_left - inset_right;
             else
                 have_width = false;
 
             if (child_spec->height != ER_LAYOUT_AUTO)
                 child_height = (float)child_spec->height;
             else if (child_spec->height_percent > 0.0f)
-                child_height = (float)height * child_spec->height_percent / PERCENT_SCALE;
+                child_height = (float)block_height * child_spec->height_percent / PERCENT_SCALE;
             else if (has_top && has_bottom)
-                child_height = (float)(height - margin_top - margin_bottom) - inset_top - inset_bottom;
+                child_height = (float)(block_height - margin_top - margin_bottom) - inset_top - inset_bottom;
             else
                 have_height = false;
 
@@ -1973,16 +2021,16 @@ compute_layout(const uint16_t tag, const int16_t width, const int16_t height, co
             /* Insets measure from the padding box; an axis pinned by neither takes the static position. */
             float edge_x, edge_y;
             if (has_left)
-                edge_x = (float)(x + margin_left) + inset_left;
+                edge_x = (float)(block_x + margin_left) + inset_left;
             else if (has_right)
-                edge_x = (float)(x + width - margin_right) - inset_right - child_width;
+                edge_x = (float)(block_x + block_width - margin_right) - inset_right - child_width;
             else
                 edge_x = (float)(is_row ? main_static : cross_static);
 
             if (has_top)
-                edge_y = (float)(y + margin_top) + inset_top;
+                edge_y = (float)(block_y + margin_top) + inset_top;
             else if (has_bottom)
-                edge_y = (float)(y + height - margin_bottom) - inset_bottom - child_height;
+                edge_y = (float)(block_y + block_height - margin_bottom) - inset_bottom - child_height;
             else
                 edge_y = (float)(is_row ? cross_static : main_static);
 
@@ -2062,6 +2110,7 @@ static void next_measure_generation(void)
     if (s_measure_generation == 0U)
     {
         memset(s_measure_cache, 0, sizeof(s_measure_cache));
+        memset(s_measure_evicted, 0, sizeof(s_measure_evicted));
         s_measure_generation = 1U;
     }
 }
@@ -2107,6 +2156,69 @@ ERNode* er_layout_solve_root(ERNode* node)
             run_start = NULL;
         }
         node = parent;
+    }
+}
+
+void er_layout_forget_node(uint16_t tag)
+{
+    if (tag >= (uint16_t)ERUI_MAX_NODES)
+        return;
+    memset(s_measure_cache[tag], 0, sizeof(s_measure_cache[tag]));
+    s_measure_evicted[tag] = 0U;
+}
+
+void er_layout_settle_roots(uint16_t* roots, const uint16_t* origins, uint8_t count)
+{
+    /* Every earlier measurement is read before any is asked for again: asking measures a node's whole
+     * subtree afresh, which may hold the next change's nodes. */
+    SettleChainNode* chain = s_settle_chain;
+    int chain_count = 0;
+    for (uint8_t change = 0; change < count; change++)
+    {
+        const ERNode* root = er_get_node(roots[change]);
+        ERNode* node = er_get_node(origins[change]);
+        if (!root || !node)
+            continue;
+        for (; node && node != root && chain_count < SETTLE_CHAIN_NODES; node = er_get_node(node->parent_tag))
+        {
+            SettleChainNode* link = &chain[chain_count++];
+            link->tag = node->tag;
+            link->change = change;
+            /* A node measured at more widths than the cache keeps has one this cannot compare. */
+            link->comparable = node->tag < (uint16_t)ERUI_MAX_NODES && node->layout.display != ER_DISPLAY_NONE
+                               && !s_measure_evicted[node->tag];
+            if (link->comparable)
+                memcpy(link->earlier, s_measure_cache[node->tag], sizeof(link->earlier));
+        }
+        /* Out of room part-way up a chain: the rest of it is not looked at, and the root stands. */
+    }
+
+    next_measure_generation();
+    const uint16_t probe_generation = s_measure_generation;
+    for (int link_index = 0; link_index < chain_count; link_index++)
+    {
+        const SettleChainNode* link = &chain[link_index];
+        /* Chains are stored origin first: the first node that settles is the lowest. */
+        if (link_index > 0 && chain[link_index - 1].change == link->change && chain[link_index - 1].tag == roots[link->change])
+        {
+            chain[link_index].tag = roots[link->change]; /* carries "settled" along the rest of the chain */
+            continue;
+        }
+        if (!link->comparable)
+            continue;
+        bool compared = false;
+        bool unchanged = true;
+        for (int way = 0; way < MEASURE_CACHE_WAYS && unchanged; way++)
+        {
+            if (link->earlier[way].generation == 0U || link->earlier[way].generation == probe_generation)
+                continue;
+            int16_t width, height;
+            measure_content(link->tag, link->earlier[way].available_width, &width, &height);
+            compared = true;
+            unchanged = (width == link->earlier[way].width && height == link->earlier[way].height);
+        }
+        if (compared && unchanged)
+            roots[link->change] = link->tag;
     }
 }
 

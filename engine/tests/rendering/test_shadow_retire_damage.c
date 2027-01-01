@@ -45,8 +45,8 @@
  * provides it.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -348,7 +348,7 @@ static int compare_to_full_repaint(const char* label)
  */
 static int check_reported_damage(const char* label)
 {
-    ERRect rects[ER_DAMAGE_RECTS_MAX];
+    ERRect rects[ERUI_MAX_DAMAGE_RECTS];
     const int rect_count = er_get_dirty_rects(rects, (int)(sizeof rects / sizeof rects[0]));
 
     int uncovered = 0, min_x = FRAMEBUFFER_WIDTH, min_y = FRAMEBUFFER_HEIGHT, max_x = -1, max_y = -1;
@@ -500,12 +500,12 @@ int main(void)
 {
 #if ERUI_SHADOWS
     TestCtx ctx = {g_framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
     backend.context = &ctx;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     int bad = 0;
 

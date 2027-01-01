@@ -30,15 +30,15 @@
 #include "board.h"
 #include "er_error_screen.h"
 #include "er_fault_cortex_m.h"
+#include "er_host.h"
 #include "er_scene.h"
 #include "erb_package_slots.h"
 #include "erb_runtime.h"
 #include "native_modules.h"
-#include "native_renderer.h"
 #include "pedometer.h"
 #include "pico_spi_lcd_backend.h"
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 #include "erb_package_reload.h"
 #endif
 
@@ -46,6 +46,7 @@
 #include "hardware/structs/mpu.h"
 #include "hardware/sync.h"
 #include "hardware/watchdog.h"
+#include "pico/rand.h"
 #include "pico/stdlib.h"
 
 #include <stdarg.h>
@@ -53,23 +54,23 @@
 #include <string.h>
 
 /** @brief The app's mutable state. A package states what it needs, and the watch face takes about 0.5 KB. */
-#ifndef ERB_ARENA_BYTES
-#define ERB_ARENA_BYTES (4 * 1024)
+#ifndef ER_BOARD_ARENA_BYTES
+#define ER_BOARD_ARENA_BYTES (4 * 1024)
 #endif
 
-static uint32_t s_arena[ERB_ARENA_BYTES / sizeof(uint32_t)];
+static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 
 /**
- * @brief Fonts a package may bring, one per family and size. Each takes a BitmapFont here; its glyph tables and
+ * @brief Fonts a package may bring, one per family and size. Each takes a ERBitmapFont here; its glyph tables and
  *        bitmaps stay in flash. 0 leaves the storage out.
  */
-#ifndef ERB_FONT_COUNT
-#define ERB_FONT_COUNT 16
+#ifndef ER_BOARD_FONT_COUNT
+#define ER_BOARD_FONT_COUNT 16
 #endif
 
-#if ERB_FONT_COUNT > 0
-static BitmapFont s_fonts[ERB_FONT_COUNT];
-static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ERB_FONT_COUNT};
+#if ER_BOARD_FONT_COUNT > 0
+static ERBitmapFont s_fonts[ER_BOARD_FONT_COUNT];
+static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
 #endif
 
 /** @brief Room for one line of erb_error_message(). */
@@ -369,9 +370,8 @@ static void host_log(const char* line, void* context)
     printf("%s\n", line);
 }
 
-#if ER_HOTRELOAD
-/** @brief Chunk size: the USB serial port is quick, so a small chunk is fine and costs little RAM beside the
- *  framebuffer. */
+#if ER_BOARD_HOTRELOAD
+/** @brief Chunk size: the USB serial port is quick, so a small chunk is fine and costs little RAM. */
 #define RELOAD_CHUNK_BYTES 1024U
 
 /** @brief Bytes read from the USB port per poll, before the watchdog is seen to again. */
@@ -443,14 +443,14 @@ static void load_package(bool touch)
             },
         .invalidate = invalidate_slot,
         .program = program_slot,
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
         .erase = erase_slot,
 #endif
     };
     const ErbConfig config = {
         .arena = s_arena,
         .arena_bytes = sizeof(s_arena),
-#if ERB_FONT_COUNT > 0
+#if ER_BOARD_FONT_COUNT > 0
         .fonts = &s_font_storage,
 #endif
         .screen_width = BOARD_LCD_WIDTH,
@@ -459,6 +459,8 @@ static void load_package(bool touch)
         .native_count = native_module_count,
         .log = host_log,
     };
+    /* Math.random() gives the same numbers every boot unless it is seeded. */
+    erb_seed_random(get_rand_32());
     ErbPackageSlotBoot boot;
     const bool running = erb_package_slots_boot(&slots, &config, &boot);
     if (boot.error.status != ERB_OK)
@@ -487,7 +489,7 @@ static void load_package(bool touch)
             hold_error_screen(touch);
         }
     }
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
     erb_package_reload_init(&s_reload, &slots, &config, &boot, s_reload_buffer, RELOAD_CHUNK_BYTES, host_log, NULL);
 #endif
 }
@@ -552,7 +554,7 @@ int main(void)
     }
     if (!er_pico_spi_lcd_backend_init(board_lcd_ops(), BOARD_LCD_WIDTH, BOARD_LCD_HEIGHT))
     {
-        printf("render backend init failed (framebuffer alloc?) — halting\n");
+        printf("render backend init failed (display buffer alloc?) — halting\n");
         return 1;
     }
 #if ER_BOARD_DEBUG >= 2
@@ -574,7 +576,7 @@ int main(void)
     Pedometer pedometer;
     pedometer_reset(&pedometer);
 
-    /* Lives on this stack for good: static RAM has no room beside the framebuffer. */
+    /* Lives on this stack for good, which keeps it out of static RAM. */
     ERFaultRecord shown_fault;
     show_recorded_fault(touch, &shown_fault);
 
@@ -623,16 +625,16 @@ int main(void)
             {
                 if (pressed)
                 {
-                    embedded_renderer_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
+                    er_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
                     touch_down = true;
                     last_touch_x = touch_x;
                     last_touch_y = touch_y;
                 }
                 else if (touch_down)
                 {
-                    embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
+                    er_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                     touch_down = false;
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
                     erb_package_reload_tap(&s_reload);
 #endif
                 }
@@ -671,7 +673,11 @@ int main(void)
             }
         }
 
-        er_commit();
+        /* Nothing to draw: the commit is skipped. The ticks below still run, so the app's timers keep time. */
+        if (erb_next_frame_ms() == 0U)
+        {
+            er_commit();
+        }
         er_pico_spi_lcd_present();
 
 #if ER_BOARD_DEBUG
@@ -696,7 +702,7 @@ int main(void)
 
         const uint32_t now = now_ms();
         const uint32_t delta_ms = now - previous_ms;
-        embedded_renderer_tick(delta_ms);
+        er_tick(delta_ms);
         erb_tick(delta_ms); /* advance app timers */
         previous_ms = now;
         native_modules_frame(now); /* the chip's second drives the watch face's clock */
@@ -707,7 +713,7 @@ int main(void)
 
         /* Adaptive pacing: sleep the remainder up to the target frame period. */
         const uint32_t used = now_ms() - frame_start;
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
         /* The USB port's buffer is small, so the spare time goes to emptying it. */
         const absolute_time_t frame_end =
             make_timeout_time_ms(used < ER_TARGET_FRAME_MS ? ER_TARGET_FRAME_MS - used : 0U);

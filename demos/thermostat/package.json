@@ -6,6 +6,7 @@
   "description": "embedded-react thermostat demo",
   "scripts": {
     "dev": "embedded-react dev",
+    "dev:aot": "embedded-react dev --aot",
     "dev:device": "embedded-react dev --device",
     "dev:device:aot": "embedded-react dev --device --aot",
     "export": "embedded-react export --out sim-export",

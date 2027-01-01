@@ -17,9 +17,9 @@
 #include "web_backend.h"
 
 #include "er_assets.h"
+#include "er_host.h"
 #include "er_runtime.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "software_backend.h"
 
 #include <stdio.h>
@@ -40,6 +40,9 @@
 
 /** @brief Opaque black, the color a cleared framebuffer holds. */
 #define OPAQUE_BLACK 0xFF000000U
+
+/** @brief The key er_web_key() takes for an activate; the ones below it are ERFocusMove values. */
+#define WEB_KEY_ACTIVATE 6
 
 /** @brief The touch phases er_web_touch() takes from the page. */
 #define WEB_TOUCH_DOWN 0
@@ -290,7 +293,7 @@ void er_web_demo_scene(void)
     props_init(&props);
     props.text = "embedded-react";
     props.color = DEMO_TITLE_COLOR;
-    props.font_size = (uint8_t)title_size;
+    props.font_size = (uint16_t)title_size;
     props.font_weight = 0; /* normal: the built-in font measures bold with normal metrics, clipping the last glyph */
     props.text_align = ER_TEXT_ALIGN_CENTER;
     er_node_set_props(title, &props);
@@ -304,7 +307,7 @@ void er_web_demo_scene(void)
     snprintf(subtitle_text, sizeof subtitle_text, "%dx%d  -  WASM simulator", s_width, s_height);
     props.text = subtitle_text;
     props.color = DEMO_SUBTITLE_COLOR;
-    props.font_size = (uint8_t)subtitle_size;
+    props.font_size = (uint16_t)subtitle_size;
     props.margin_top = (int16_t)clampi(title_size / 2, 6, 14);
     props.text_align = ER_TEXT_ALIGN_CENTER;
     er_node_set_props(subtitle, &props);
@@ -366,7 +369,7 @@ void er_web_pump(int delta_ms)
 {
     er_runtime_pump(); /* drain Promises/microtasks + fire due timers before painting */
     er_commit();
-    embedded_renderer_tick(delta_ms > 0 ? (uint32_t)delta_ms : 0U);
+    er_tick(delta_ms > 0 ? (uint32_t)delta_ms : 0U);
     present();
 }
 
@@ -389,7 +392,20 @@ void er_web_touch(int phase, int x, int y)
             touch_phase = ER_TOUCH_CANCEL;
             break;
     }
-    embedded_renderer_touch(0, touch_phase, x, y);
+    er_touch(0, touch_phase, x, y);
+}
+
+EMSCRIPTEN_KEEPALIVE
+void er_web_key(int key)
+{
+    if (key == WEB_KEY_ACTIVATE)
+    {
+        er_focus_activate();
+    }
+    else if (key >= (int)ER_FOCUS_NEXT && key <= (int)ER_FOCUS_RIGHT)
+    {
+        er_focus_move((ERFocusMove)key);
+    }
 }
 
 EMSCRIPTEN_KEEPALIVE

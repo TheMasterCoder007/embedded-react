@@ -28,7 +28,15 @@
 
 import {aotError, constantText} from '../diagnostics.mts';
 import {animationStatement} from './animations.mts';
-import {EventField, MathFn, NO_FUNCTION, ValueType} from './format.mts';
+import {
+  DatePart,
+  EventField,
+  MathFn,
+  NO_FUNCTION,
+  NumberReader,
+  TrimEnds,
+  ValueType,
+} from './format.mts';
 import {abiProp, constantNumber, floatBits} from './props.mts';
 import {updateVector} from './vectors.mts';
 import type {AnimationPlan} from './animations.mts';
@@ -204,6 +212,13 @@ const COMPARE_OPCODES: Record<string, [string, string, string]> = {
   double: ['DEQ', 'DLT', 'DLE'],
 };
 
+/** The opcode of each string search. */
+const SEARCH_OPCODES = {
+  startsWith: 'SSTART',
+  endsWith: 'SEND',
+  indexOf: 'SFIND',
+} as const;
+
 /** The conversion opcodes, by source and destination type. */
 const CONVERSIONS: Record<string, string> = {
   'int>float': 'ITOF',
@@ -230,6 +245,8 @@ const EVENT_FIELDS: Record<string, number> = {
   vy: EventField.vy,
   scrollX: EventField.scrollX,
   scrollY: EventField.scrollY,
+  locationX: EventField.locationX,
+  locationY: EventField.locationY,
   value: EventField.value,
   value_start: EventField.valueStart,
 };
@@ -382,6 +399,10 @@ export class Codegen {
           : 'int';
       case 'clock':
         return 'int64';
+      case 'random':
+        return 'float';
+      case 'datePart':
+        return 'int';
       case 'native':
         return expression.call.import.result as ExprType;
       case 'itemField':
@@ -411,8 +432,15 @@ export class Codegen {
       case 'compare':
       case 'stringEquals':
       case 'stringIncludes':
+      case 'isNaN':
       case 'logical':
         return 'bool';
+      case 'stringLength':
+        return 'int';
+      case 'stringSearch':
+        return expression.method === 'indexOf' ? 'int' : 'bool';
+      case 'stringNumber':
+        return 'float';
       case 'pick':
         return usual(
           this.typeOf(expression.left),
@@ -498,6 +526,21 @@ export class Codegen {
         builder.abc(
           expression.clock === 'Date' ? 'DATENOW' : 'NOW',
           register.index,
+        );
+        return register;
+      }
+      case 'random': {
+        const register = builder.register('float');
+        builder.abc('RANDOM', register.index);
+        return register;
+      }
+      case 'datePart': {
+        const register = builder.register('int');
+        builder.abc(
+          'DATEPART',
+          register.index,
+          this.valueAs(expression.time, 'int64').index,
+          DatePart[expression.part],
         );
         return register;
       }
@@ -609,6 +652,54 @@ export class Codegen {
           this.valueAs(expression.haystack, 'string').index,
           this.valueAs(expression.needle, 'string').index,
         );
+        return register;
+      }
+      case 'stringLength': {
+        const register = builder.register('int');
+        builder.abc(
+          'SLEN',
+          register.index,
+          this.valueAs(expression.text, 'string').index,
+        );
+        return register;
+      }
+      case 'stringSearch': {
+        const register = builder.register(
+          expression.method === 'indexOf' ? 'int' : 'bool',
+        );
+        builder.abc(
+          SEARCH_OPCODES[expression.method],
+          register.index,
+          this.valueAs(expression.text, 'string').index,
+          this.valueAs(expression.search, 'string').index,
+        );
+        return register;
+      }
+      case 'stringNumber': {
+        const register = builder.register('float');
+        builder.abc(
+          'SNUM',
+          register.index,
+          this.valueAs(expression.text, 'string').index,
+          NumberReader[expression.reader],
+        );
+        return register;
+      }
+      case 'isNaN': {
+        // Only a float can hold NaN, and it is the one value that isn't itself.
+        const operandType = this.typeOf(expression.operand);
+        if (operandType !== 'float' && operandType !== 'double') {
+          return this.load('bool', 0);
+        }
+        const operand = this.value(expression.operand);
+        const register = builder.register('bool');
+        builder.abc(
+          COMPARE_OPCODES[operandType][0],
+          register.index,
+          operand.index,
+          operand.index,
+        );
+        builder.abc('NOT', register.index, register.index);
         return register;
       }
       case 'logical': {
@@ -1546,7 +1637,7 @@ export class Codegen {
   /**
    * Applies the string helpers to the piece just printed, in order.
    *
-   * @param edits  The padStart, slice and toUpperCase calls, in order.
+   * @param edits  The padStart, slice, trim and case-changing calls, in order.
    * @param positions  Each slice's registers, from slicePositions.
    * @param suffix  How many bytes are still to be printed after the piece, which each padStart width leaves room for.
    */
@@ -1567,6 +1658,10 @@ export class Codegen {
         }
       } else if (edit.kind === 'upper') {
         this.builder.abc('FMTUPPER', 0);
+      } else if (edit.kind === 'lower') {
+        this.builder.abc('FMTLOWER', 0);
+      } else if (edit.kind === 'trim') {
+        this.builder.abc('FMTTRIM', TrimEnds[edit.ends]);
       } else {
         const [start, end] = slices.next().value!;
         this.builder.abc('FMTSLICE', start.index, end.index);
@@ -1961,6 +2056,20 @@ export class Codegen {
         return;
       case 'dismissKeyboard':
         builder.abc('BLUR', 0);
+        return;
+      case 'focus':
+        this.scoped(() => {
+          const node = builder.register('node');
+          const handle = required(
+            this.program.vectors.refNodes.get(statement.node),
+            'the node a focus call focuses',
+          );
+          builder.abx('GET64', node.index, handle.index);
+          builder.abc('FOCUS', node.index);
+        });
+        return;
+      case 'blurFocus':
+        builder.abc('BLUR', 1);
     }
   }
 

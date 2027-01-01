@@ -7,12 +7,14 @@ set(EMBEDDED_REACT_SOURCES
         core/native_renderer.c
         core/er_parallel.c
         core/er_display.c
+        core/er_diagnostics.c
         core/er_fault_record.c
 
         # scene: node pool, tree, render pass, hit-testing, disjoint damage set
         scene/arc_widget.c
         scene/compositor.c
         scene/damage.c
+        scene/focus.c
         scene/hit_test.c
 
         # layout: Yoga 7-pass flexbox
@@ -57,6 +59,7 @@ set(EMBEDDED_REACT_SOURCES
 # The consumer picks a profile (include/er_pools.h) and any pool overrides from their own project build, e.g. in
 # the app's CMakeLists.txt:
 #     idf_build_set_property(COMPILE_DEFINITIONS "ERUI_PROFILE_MCU_PSRAM=1;ERUI_MAX_NODES=256" APPEND)
+# and the built-in font sizes past 16 px the same way, e.g. ERUI_FONT_INTER_24=1.
 # libm is part of the IDF toolchain, so no extra link is needed here.
 # ---------------------------------------------------------------------------
 if (ESP_PLATFORM)
@@ -97,13 +100,24 @@ option(ERUI_GRADIENT_RADIAL "Enable radial gradients (requires ERUI_GRADIENT)" O
 option(ERUI_GRADIENT_CONIC "Enable conic/angular vector gradients (requires ERUI_GRADIENT)" OFF)
 option(ERUI_ONSCREEN_KEYBOARD "Built-in on-screen software keyboard for TextInput (touch-only devices)" OFF)
 option(ERUI_LAYOUT_VERIFY "Tests: check every subtree layout pass against a whole one, and stop on a difference" OFF)
-option(ERUI_PERF_STATS "Force-enable per-frame timing split + resource counters (otherwise follows ER_PERF_OVERLAY)" OFF)
+option(ERUI_PERF_STATS "Force-enable per-frame timing split + resource counters (otherwise follows ERUI_PERF_OVERLAY)" OFF)
+
+# Built-in font sizes, one option each. Text at a size that is not built draws at the nearest one that is.
+set(ERUI_FONT_INTER_SIZES 8 10 12 14 16 18 20 22 24 26 28 30 32 34 36 38 40 42 44 46 48)
+foreach (size IN LISTS ERUI_FONT_INTER_SIZES)
+    if (size EQUAL 16)
+        set(size_default ON)
+    else ()
+        set(size_default OFF)
+    endif ()
+    option(ERUI_FONT_INTER_${size} "Build the built-in font at ${size} px" ${size_default})
+endforeach ()
 
 # TRANSLATE_ONLY: pure-integer pixel shifts, no scratch buffers needed for transforms.
 # FULL: full 2D affine (scale/rotate/shear) via scratch-buffer back-projection.
 # Set to FULL on desktop or any target that can afford the scratch RAM.
 set(ERUI_TRANSFORMS "TRANSLATE_ONLY" CACHE STRING "FULL or TRANSLATE_ONLY")
-set(ERUI_RENDER_WORKERS "1" CACHE STRING "Max render workers for multi-core rendering; each worker above 1 adds per-worker buffers, and the host must install workers to use them")
+set(ERUI_RENDER_WORKERS "1" CACHE STRING "Experimental. Max render workers for multi-core rendering; each worker above 1 adds per-worker buffers, and the host must install workers to use them")
 set(ERUI_FADE_CACHE_WIDTH "0" CACHE STRING "Fade-cache width: composited-subtree cache reused across frames of an opacity animation; 0 disables")
 set(ERUI_FADE_CACHE_HEIGHT "0" CACHE STRING "Fade-cache height; 0 disables")
 set(ERUI_VECTOR_GRAD_LUT "256" CACHE STRING "Vector: gradient colour-LUT entries (ERUI_GRADIENT; 1KB internal at 256)")
@@ -134,18 +148,31 @@ endif ()
 
 # Read by the public headers, so a consumer must see the same values.
 set(ERUI_PUBLIC_POOLS
-        ERUI_MAX_NODES ERUI_MAX_ANIMATIONS ERUI_MAX_OPACITY_DEPTH ER_DAMAGE_RECTS_MAX ERUI_IMAGE_REGISTRY_MAX
+        ERUI_MAX_NODES ERUI_MAX_ANIMATIONS ERUI_MAX_OPACITY_DEPTH ERUI_MAX_DAMAGE_RECTS ERUI_MAX_IMAGE_REGISTRY
         ERUI_SCRATCH_WIDTH ERUI_SCRATCH_HEIGHT ERUI_SCRATCH_BAND_HEIGHT ERUI_TRANSFORM_WIDTH ERUI_TRANSFORM_HEIGHT
-        ERUI_VECTOR_TAPE_MAX ERUI_VECTOR_PAINTS_MAX ERUI_VECTOR_GRADIENTS_MAX ERUI_VECTOR_CACHE_NODES
+        ERUI_MAX_VECTOR_TAPE ERUI_MAX_VECTOR_PAINTS ERUI_MAX_VECTOR_GRADIENTS ERUI_VECTOR_CACHE_NODES
         ERUI_VECTOR_CACHE_RUN_BYTES)
 set(ERUI_PRIVATE_POOLS
         ERUI_MAX_IMAGE_ROW_PIXELS ERUI_FONT_POOL_BYTES ERUI_MAX_TEXT_INPUTS
         ERUI_MAX_ANIMATION_VALUES ERUI_MAX_ANIMATION_GROUPS ERUI_MAX_VALUE_BINDINGS
-        ERUI_MAX_VECTOR_NODES ERUI_VECTOR_MAX_POINTS ERUI_VECTOR_MAX_SUBPATHS ERUI_VECTOR_MAX_EDGES
-        ERUI_VECTOR_MAX_ROW ERUI_VECTOR_MASK_EDGES)
+        ERUI_MAX_VECTOR_NODES ERUI_MAX_VECTOR_POINTS ERUI_MAX_VECTOR_SUBPATHS ERUI_MAX_VECTOR_EDGES
+        ERUI_MAX_VECTOR_ROW ERUI_VECTOR_MASK_EDGES)
 foreach (pool IN LISTS ERUI_PUBLIC_POOLS ERUI_PRIVATE_POOLS)
     if (NOT DEFINED ${pool})
         set(${pool} "" CACHE STRING "Empty: the profile's size (include/er_pools.h)")
+    endif ()
+endforeach ()
+
+# Sizes and switches with their default in the source. Each left empty takes that default.
+set(ERUI_PUBLIC_TUNABLES
+        ERUI_PERF_OVERLAY ERUI_MAX_DISPLAY_BUFFERS ERUI_ERROR_SCREEN_LINE_BYTES ERUI_ERROR_SCREEN_DETAIL_BYTES
+        ERUI_FAULT_STACK_WORDS ERUI_CORTEX_M_FAULT_STACK_BYTES ERUI_PERF_BLIT_TIME)
+set(ERUI_PRIVATE_TUNABLES
+        ERUI_DIAGNOSTICS ERUI_MAX_GROUP_ENTRIES ERUI_MAX_LAYOUT_ANIMATIONS ERUI_VECTOR_SORT_BUCKETS
+        ERUI_VECTOR_ANALYTIC_ARC ERUI_MAX_FONT_FAMILIES ERUI_MAX_FONT_SIZES ERUI_MAX_CLIP_DEPTH)
+foreach (tunable IN LISTS ERUI_PUBLIC_TUNABLES ERUI_PRIVATE_TUNABLES)
+    if (NOT DEFINED ${tunable})
+        set(${tunable} "" CACHE STRING "Empty: the default in the source")
     endif ()
 endforeach ()
 
@@ -160,7 +187,7 @@ set(ERUI_VECTOR_CACHE_PASSES "48" CACHE STRING "Vector cache: rasterize passes p
 
 # Arc widget (ER_NODE_ARC) row-span cache — see engine/README.md "Arc widget". Private to rendering/arc.c.
 set(ERUI_ARC_SPAN_CACHE "8" CACHE STRING "Arc: per-radius row-span cache entries (~2 B per px of radius each)")
-set(ERUI_ARC_MAX_RADIUS "255" CACHE STRING "Arc: largest radius (px) the row-span cache serves; larger falls back to sqrt")
+set(ERUI_MAX_ARC_RADIUS "255" CACHE STRING "Arc: largest radius (px) the row-span cache serves; larger falls back to sqrt")
 
 # A rename that collides with a local can still compile and pass the plain build, so a shadow has to warn.
 if (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
@@ -199,16 +226,16 @@ target_compile_definitions(embedded-react PUBLIC
         ERUI_RENDER_WORKERS=${ERUI_RENDER_WORKERS}
         ERUI_FADE_CACHE_WIDTH=${ERUI_FADE_CACHE_WIDTH}
         ERUI_FADE_CACHE_HEIGHT=${ERUI_FADE_CACHE_HEIGHT}
-        $<$<BOOL:${ERUI_PERF_STATS}>:ER_PERF_STATS=1>
+        $<$<BOOL:${ERUI_PERF_STATS}>:ERUI_PERF_STATS=1>
         $<$<BOOL:${ERUI_LAYOUT_VERIFY}>:ERUI_LAYOUT_VERIFY=1>
 )
 
-foreach (pool IN LISTS ERUI_PUBLIC_POOLS)
+foreach (pool IN LISTS ERUI_PUBLIC_POOLS ERUI_PUBLIC_TUNABLES)
     if (NOT "${${pool}}" STREQUAL "")
         target_compile_definitions(embedded-react PUBLIC ${pool}=${${pool}})
     endif ()
 endforeach ()
-foreach (pool IN LISTS ERUI_PRIVATE_POOLS)
+foreach (pool IN LISTS ERUI_PRIVATE_POOLS ERUI_PRIVATE_TUNABLES)
     if (NOT "${${pool}}" STREQUAL "")
         target_compile_definitions(embedded-react PRIVATE ${pool}=${${pool}})
     endif ()
@@ -219,8 +246,13 @@ target_compile_definitions(embedded-react PRIVATE
         ERUI_VECTOR_CACHE_EDGES=${ERUI_VECTOR_CACHE_EDGES}
         ERUI_VECTOR_CACHE_PASSES=${ERUI_VECTOR_CACHE_PASSES}
         ERUI_ARC_SPAN_CACHE=${ERUI_ARC_SPAN_CACHE}
-        ERUI_ARC_MAX_RADIUS=${ERUI_ARC_MAX_RADIUS}
+        ERUI_MAX_ARC_RADIUS=${ERUI_MAX_ARC_RADIUS}
 )
+
+foreach (size IN LISTS ERUI_FONT_INTER_SIZES)
+    target_compile_definitions(embedded-react PRIVATE
+            ERUI_FONT_INTER_${size}=$<BOOL:${ERUI_FONT_INTER_${size}}>)
+endforeach ()
 
 target_link_libraries(embedded-react PUBLIC m)
 
@@ -228,6 +260,25 @@ target_link_libraries(embedded-react PUBLIC m)
 # Tests (host-side, no MCU toolchain required)
 # ---------------------------------------------------------------------------
 if (BUILD_TESTING AND CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
+    # Gives one test its own built-in font sizes: its font_data.c is linked in place of the engine's. With no
+    # sizes listed, none are built.
+    function(erui_test_font_sizes test_target)
+        target_sources(${test_target} PRIVATE ${PROJECT_SOURCE_DIR}/font/font_data.c)
+        foreach (size IN LISTS ERUI_FONT_INTER_SIZES)
+            if (size IN_LIST ARGN)
+                target_compile_definitions(${test_target} PRIVATE ERUI_FONT_INTER_${size}=1)
+            else ()
+                target_compile_definitions(${test_target} PRIVATE ERUI_FONT_INTER_${size}=0)
+            endif ()
+        endforeach ()
+    endfunction()
+
+    add_test(NAME api_public_names
+            COMMAND ${CMAKE_COMMAND}
+            -DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include
+            -DLIBRARY=$<TARGET_FILE:embedded-react>
+            -DNM=${CMAKE_NM}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/check_public_names.cmake)
     add_subdirectory(tests/animation)
     add_subdirectory(tests/input)
     add_subdirectory(tests/layout)

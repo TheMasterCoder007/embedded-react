@@ -1,6 +1,6 @@
 ---
 title: 'C engine'
-description: "er_scene.h: the engine's public API for nodes, props, commit, events, animation and assets, plus the backend struct."
+description: "The engine's public headers: er_scene.h for nodes, props, commit, events, animation and assets, and er_host.h for the backend and input."
 ---
 
 `er_scene.h` is the API both flows end at. Flow A reaches it through the bridge; Flow B's runtime
@@ -8,13 +8,30 @@ calls it directly; a firmware author calls a handful of it from the host loop. T
 of the header, not a replacement for it: the header's doc comments are the reference for each
 function's exact contract.
 
+## Public headers
+
+Everything in `engine/include` is public, and nothing else in the engine is. Every function starts with
+`er_`, every type with `ER` and every constant with `ER_`; build flags start with `ERUI_`.
+
+| Header                | Holds                                                                         |
+| --------------------- | ----------------------------------------------------------------------------- |
+| `er_scene.h`          | Nodes, props, commit, events, animation, images and fonts                     |
+| `er_host.h`           | What a host gives the engine: the backend, render workers, the tick and input |
+| `er_font.h`           | The baked font format, `ERBitmapFont`. `er_scene.h` includes it               |
+| `er_pools.h`          | Pool sizes and the `ERUI_PROFILE` sets. `er_scene.h` includes it              |
+| `er_perf.h`           | Frame timing, pool counters and the perf overlay                              |
+| `er_error_screen.h`   | The error screen and the fault record                                         |
+| `er_fault_cortex_m.h` | The Cortex-M fault handler                                                    |
+| `er_debug.h`          | The descriptor a debugger reads from a halted board                           |
+| `er_version.h`        | The engine's version                                                          |
+
 ## A host in miniature
 
 ```c
 #include "er_scene.h"
-#include "native_renderer.h"
+#include "er_host.h"
 
-embedded_renderer_set_backend(&my_backend);   /* fill/copy/blend/wait/frame_ready */
+er_set_backend(&my_backend);   /* fill/copy/blend/wait/frame_ready */
 
 ERNode* root = er_node_create(ER_NODE_VIEW);
 ERProps p;
@@ -24,10 +41,10 @@ er_node_set_props(root, &p);
 er_tree_set_root(root);
 
 for (;;) {
-    embedded_renderer_touch(id, phase, x, y);  /* from the panel driver */
+    er_touch(id, phase, x, y);  /* from the panel driver */
     er_commit();                               /* layout + paint the dirty region */
     my_backend_present();                      /* flush it */
-    embedded_renderer_tick(dt_ms);             /* advance the clock, run animations */
+    er_tick(dt_ms);             /* advance the clock, run animations */
 }
 ```
 
@@ -46,6 +63,8 @@ builds the tree from JavaScript.
 | `er_node_first_child`, `er_node_next_sibling`, `er_node_get_type`                           | Traversal                                                                                                                                                                                        |
 | `er_node_in_use_count()`                                                                    | Live nodes, for watching the pool                                                                                                                                                                |
 | `er_reset()`                                                                                | Free every node and clear the root: a fresh scene                                                                                                                                                |
+| `er_set_log(log, context)`                                                                  | Where the engine's warnings go: one line each, when a pool or buffer turns something away                                                                                                        |
+| `er_limit_hits(limit)`                                                                      | How often a pool or buffer has turned something away since `er_reset()`                                                                                                                          |
 | `er_set_screen_bounds(w, h)`                                                                | Limit the scene to the panel, for a scene you don't trust to fit it. Flow B sets it from the panel it loads                                                                                      |
 
 ## Props
@@ -82,7 +101,8 @@ A page-flipping display tells the engine how many buffers it rotates with
 `er_set_display_buffer_count(n)` (read back with `er_get_display_buffer_count()`) and reports each
 flip with `er_display_present()`; the engine then replays damage into every buffer so none is stale.
 With the backend's `buffer_sync` hook the missed damage is copied from the buffer shown last, not
-rendered again.
+rendered again. With its `buffer_scroll` hook a scroll moves the pixels of the last frame, and only
+the strip that came into view is rendered.
 
 A host that draws something of its own on top of the app, such as the perf overlay, can leave its
 rect to itself with `er_set_reserved_rect(x, y, width, height)`: a commit that paints by damage rect
@@ -106,7 +126,7 @@ Flow B, call `erb_set_screen_size(0, 0)`, and `erb_load()` again when it returns
 picks another of the package's layouts, which starts over. The
 backend has to follow too, since its logical buffer changes shape: esp32-lcd does on
 `er_esp32_lcd_backend_rotation_changed()`, called between the two. A board that turns live sizes
-`ERUI_SCRATCH_WIDTH`, `ERUI_MAX_IMAGE_ROW_PIXELS` and `ERUI_VECTOR_MAX_ROW` for the panel's longer
+`ERUI_SCRATCH_WIDTH`, `ERUI_MAX_IMAGE_ROW_PIXELS` and `ERUI_MAX_VECTOR_ROW` for the panel's longer
 side.
 
 ## Events and input
@@ -115,16 +135,37 @@ side.
 long press, press in/out, touch start/move/end/cancel, the responder lifecycle, layout, scroll,
 value change (`Switch`, `Dial`), text input events. `er_responder_query_set(node, ...)` registers
 the should-set predicate the engine asks during gesture negotiation. Touches arrive from the host
-through `embedded_renderer_touch(id, phase, x, y)`; `er_touch_active_count()` reports fingers down.
+through `er_touch(id, phase, x, y)`; `er_touch_active_count()` reports fingers down.
 Moves are coalesced to the newest one per finger per frame;
-`embedded_renderer_set_touch_coalescing(false)` dispatches every sample instead, and `embedded_renderer_flush_touch()` /
-`embedded_renderer_has_pending_touch()` let a host dispatch them before its own commit. A physical
-keyboard feeds the focused text input through `embedded_renderer_key(keycode, utf8)`: a character goes in at
+`er_set_touch_coalescing(false)` dispatches every sample instead, and `er_flush_touch()` /
+`er_has_pending_touch()` let a host dispatch them before its own commit. A physical
+keyboard feeds the focused text input through `er_key(keycode, utf8)`: a character goes in at
 the cursor, `ER_KEY_BACKSPACE` and `ER_KEY_DELETE` remove the character before and after it, and `ER_KEY_LEFT`,
 `ER_KEY_RIGHT`, `ER_KEY_HOME` and `ER_KEY_END` move it.
 `er_scroll_view_set_offset` scrolls programmatically; `er_text_input_focus`/`blur`/`get_text`/
-`set_text` drive a text input; `er_keyboard_set_config` swaps the on-screen keyboard, whose keys may each carry a `fill_color`, a `label_color` and an `icon` (`ER_KEYBOARD_ICON_*`) drawn in place of the label, and whose layer keys may be `one_shot` (back to the layer they were pressed on after the next character), and an input's `keyboard_type` prop picks which of its layouts it brings up (`ER_KEYBOARD_TYPE_DEFAULT`, `ER_KEYBOARD_TYPE_NUMERIC`, or `ER_KEYBOARD_TYPE_CUSTOM` plus an index into the config's `layouts`), its `max_length` prop the most characters typing may leave in it, its `return_key_type` prop (`ER_RETURN_KEY_*`) what the done keys read while it has the focus, its `multiline` prop wraps its text and has `ER_KEY_RETURN` add a line break, and its `submit_behavior` prop (`ER_SUBMIT_BEHAVIOR_*`) has the key submit instead; `er_keyboard_set_listener` reports when it shows and hides, and `er_keyboard_get_frame` reads the strip it covers;
+`set_text` drive a text input; `er_keyboard_set_config` swaps the on-screen keyboard, whose keys may each carry a `fill_color`, a `label_color` and an `icon` (`ER_KEYBOARD_ICON_*`) drawn in place of the label, and whose layer keys may be `one_shot` (back to the layer they were pressed on after the next character), and an input's `keyboard_type` prop picks which of its layouts it brings up (`ER_KEYBOARD_TYPE_DEFAULT`, `ER_KEYBOARD_TYPE_NUMERIC`, or `ER_KEYBOARD_TYPE_CUSTOM` plus an index into the config's `layouts`), its `max_length` prop the most characters typing may leave in it, its `return_key_type` prop (`ER_RETURN_KEY_*`) what the done keys read while it has the focus, its `multiline` prop wraps its text and has `ER_KEY_RETURN` add a line break, its `submit_behavior` prop (`ER_SUBMIT_BEHAVIOR_*`) has the key submit instead, and its `text` prop is its controlled text (an edit is undone unless the `ER_EVENT_CHANGE_TEXT` handler sets the text again), or with `text_is_default` only the text it starts with; `er_keyboard_set_listener` reports when it shows and hides, and `er_keyboard_get_frame` reads the strip it covers;
 `er_arc_get_value(node)` reads a `Dial`'s current value.
+
+A device with keys or an encoder and no touchscreen drives the [focus](./components.md#focus) from
+`er_host.h`:
+
+```c
+/* An encoder: a turn steps the focus, the button activates it. */
+if (turned_clockwise)
+    er_focus_move(ER_FOCUS_NEXT);
+if (turned_back)
+    er_focus_move(ER_FOCUS_PREVIOUS);
+if (button_pressed)
+    er_focus_activate();
+```
+
+`er_focus_move()` also takes `ER_FOCUS_UP`, `DOWN`, `LEFT` and `RIGHT` for a keypad. Each returns whether
+anything changed, for a key click. While a `Dial` or a `ScrollView` is edited (`er_focus_is_editing()`), the
+same moves change it, so an encoder needs no second mode in the firmware. The first call after boot or after a
+touch shows the ring on the focused node and moves nothing; call `er_focus_move(ER_FOCUS_NEXT)` once at start
+on a device with no touch, so the ring is there from the first frame. `er_focus_set_ring(color, width)` sets
+the ring (`ER_FOCUS_RING_COLOR`, `ER_FOCUS_RING_WIDTH` by default; width 0 draws none), and
+`er_focus_set(node)` / `er_focus_get()` move and read the focus.
 
 ## Animation
 
@@ -155,8 +196,8 @@ easing and spring constants): `er_layout_animation_configure_next(&cfg)` arms it
 ## Assets
 
 `er_image_load(name, argb, w, h)` and `er_image_load_rgb565(name, rgb565, w, h)` register an image
-under a name; `er_font_register(family, font)` registers one baked size of a font (a `BitmapFont`,
-which carries its pixel size). These reference the bytes in place, so flash-resident assets cost no
+under a name; `er_font_register(family, font)` registers one baked size of a font (a `ERBitmapFont`,
+which carries its pixel size, up to `ER_FONT_SIZE_MAX`, 500). These reference the bytes in place, so flash-resident assets cost no
 RAM; `er_font_load(name, buf, len)` instead copies a font blob into the `ERUI_FONT_POOL_BYTES` pool.
 A Flow B package and a Flow A container register their packs on load.
 
@@ -167,25 +208,79 @@ scanning every pixel. `er_image_unload(name)` frees the slot, after which the pi
 
 ## Time
 
-The engine has one clock, advanced by the host: `embedded_renderer_tick(dt_ms)` moves it and runs
+The engine has one clock, advanced by the host: `er_tick(dt_ms)` moves it and runs
 due animations. `er_now_ms()` and `er_now_ms64()` read it; JavaScript's `performance.now()` and
 `Date.now()` are the 64-bit one.
 
+### Sleeping between frames
+
+`er_next_frame_ms()` reports how long the host may wait before its next frame, counted from the last
+`er_tick()`:
+
+| Returns               | Meaning                                                                                                  |
+| --------------------- | -------------------------------------------------------------------------------------------------------- |
+| `0`                   | A frame is due now: a change is waiting to be painted, or something is moving                            |
+| a time in ms          | Only a delay is counting down: an animation's delay, a held press, a key repeat, the text cursor's blink |
+| `ER_NEXT_FRAME_NEVER` | The scene is at rest until the host hands it something new                                               |
+
+A firmware with a runtime asks the runtime instead, which adds the app's timers (`setTimeout`,
+`setInterval`) and asks the engine: `erb_next_frame_ms()` in Flow B, `er_runtime_next_frame_ms()` in Flow A.
+
+```c
+for (;;) {
+    const uint32_t wait_ms = erb_next_frame_ms();
+    if (wait_ms == ER_NEXT_FRAME_NEVER) {
+        sleep_until_woken();             /* no timeout: only the firmware's own wake sources */
+    } else if (wait_ms > 0) {
+        sleep_until_woken_or(wait_ms);   /* light sleep, stop mode or a blocked task */
+    }
+
+    const uint32_t now = now_ms();
+    er_tick(now - previous_ms);          /* the time slept, before the touch is handed over */
+    erb_tick(now - previous_ms);
+    previous_ms = now;
+
+    read_touch();                        /* er_touch() */
+    if (erb_next_frame_ms() == 0) {
+        er_commit();
+        my_backend_present();            /* paces the frames that are drawn */
+    }
+}
+```
+
+- What wakes the firmware early is the firmware's: a touch interrupt, a sensor a native module posts from, package
+  bytes arriving for a hot reload.
+- Tick before handing a touch over. An animation or timer the touch starts would otherwise be given the time the
+  firmware slept.
+- Ask again after a touch or a native event: either can make a frame due.
+- A firmware that polls its touch controller cannot sleep past the poll. It can still skip `er_commit()` on a
+  frame that is not due, which is what the board examples do.
+
 ## The backend struct
 
-`native_renderer.h` declares `EmbeddedRenderBackend`: `fill_rect`, `copy_rect`, `blend_rect`,
+`er_host.h` declares `ERBackend`: `fill_rect`, `copy_rect`, `blend_rect`,
 `wait`, `frame_ready` and a `context` pointer, plus the optional banded rendering (`band_height` or
-`band_pixels`, `band_begin`, `band_flush`), format-aware copy (`copy_rect_format`) and page-flip copy
-(`buffer_sync`) extensions. A multicore host
-also passes its render threads with `embedded_renderer_set_workers()` and calls
-`er_render_worker_execute(k)` on worker `k` when dispatched (only with `ERUI_RENDER_WORKERS` above 1).
+`band_pixels`, `band_begin`, `band_flush`), format-aware copy (`copy_rect_format`), page-flip copy
+(`buffer_sync`) and scroll move (`buffer_scroll`) extensions. `fill_rect` and `copy_rect` are required:
+`er_set_backend()` refuses a backend without them and logs which one is missing, unless
+`ERUI_DIAGNOSTICS` is 0.
 [Engine and backends](../concepts/engine-and-backends.md) explains the contract and
 [Writing a backend](../internals/writing-a-backend.md) the conventions.
+
+:::warning[Experimental]
+
+Render workers may change in a minor release. See the [Stability policy](../stability.md#experimental-surfaces).
+
+:::
+
+A multicore host
+passes its render threads with `er_set_workers()` and calls
+`er_render_worker_execute(k)` on worker `k` when dispatched (only with `ERUI_RENDER_WORKERS` above 1).
 
 ## Instrumentation
 
 `er_perf.h` times each frame's layout and raster phases, keeps the worst frame seen with its full
-split, and counts repainted pixels and pool usage; `perf_overlay.h` draws it on the panel. The
+split, and counts repainted pixels and pool usage; its `er_perf_overlay_draw()` draws it on the panel. The
 [Performance](../guides/performance.md#measuring-on-the-device) guide shows how to read it.
 
 ## The error screen

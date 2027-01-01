@@ -13,7 +13,7 @@ npm create embedded-react@latest my-thermostat -- --template thermostat
 npm create embedded-react@latest my-watch -- --template watch-face
 ```
 
-A scaffolded copy has `npm run dev` (the browser simulator), `npm run dev:device` (hot reload on a
+A scaffolded copy has `npm run dev` (the browser simulator), `npm run dev:aot` (the Flow B simulator), `npm run dev:device` (hot reload on a
 board), `npm run build` (Flow A, `dist/app.erpkg`) and `npm run build:aot` (Flow B, `dist/app.erpkg` for
 every panel size). Inside the repository, `npm run sim -- thermostat` and
 `npm run pack -- …` from `packages/embedded-react` build a demo against the in-repo library with no
@@ -49,7 +49,7 @@ from a 1280×800 tablet down to the 240×320 panel on a no-PSRAM ESP32:
 - `components/weather.jsx` is static, so it never re-renders during a drag.
 - `components/clock.jsx` and `components/network.jsx` (Flow A only) are the clock and the WI-FI and
   TIME ZONE pages. The latter drive the `__erWifi` and `__erClock` objects the
-  [ESP32-S3 WiFi build](./boards/esp32-s3.md#wifi) installs, and appear only where those exist.
+  [ESP32-S3 Flow A example](./boards/esp32-s3.md#wifi) installs, and appear only where those exist.
 - `components/clock-flow-b.jsx` and `components/settings-flow-b.jsx` are Flow B's header clock and settings sheet.
   They call the optional `wifi` [native module](./native-modules.md) of `example-device`, which the
   [ESP32-P4 example](./boards/esp32-p4.md#native-modules) registers, and appear only where `Wifi.available`.
@@ -97,7 +97,8 @@ swipe in either flow.
 - Module-scope constants fold to literals; `Math.*` is only available inside dynamic expressions,
   so the clock digits are computed inline from the `seconds` state.
 - An optional module's `available` is read where it is used, not kept in a const.
-- Font sizes come from the built-in font's baked set; the clock uses the largest, 48.
+- Font sizes are ones the RP2040 example builds of the built-in font, listed in `assets.config.js`; the clock uses
+  the largest, 48.
 
 [The AOT subset](./aot-subset.md) is the full list of rules.
 

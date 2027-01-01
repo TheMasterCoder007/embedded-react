@@ -148,6 +148,17 @@ export class VectorPlan {
     }));
   }
 
+  /**
+   * The tape made for a drawing.
+   *
+   * @param key  The drawing.
+   *
+   * @returns The tape's index, or undefined when none was made.
+   */
+  tapeOf(key: object): number | undefined {
+    return this.made.get(key);
+  }
+
   /** A tape code copies into the scratch, which must hold it. */
   private scratchTape(key: object, make: () => ProgramTape): number {
     const index = this.tape(key, make);

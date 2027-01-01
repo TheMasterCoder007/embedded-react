@@ -27,8 +27,8 @@ With no board at hand, the same editor session runs against the simulator:
 - **For breakpoints, stepping and the stop at a fault, firmware built with `ERB_DEBUG_HOOK=1`.** Reading the app
   needs no option.
 
-`ERB_DEBUG_HOOK` is a CMake option of `runtime/`, off by default. The ESP32-S3 example has a preset that builds its
-firmware with it: `idf.py --preset flow-b-debug`. A firmware that compiles the runtime's sources itself adds
+`ERB_DEBUG_HOOK` is a CMake option of `runtime/`, off by default. The ESP32-S3 Flow B example has a preset that builds its
+firmware with it: `idf.py --preset debug`. A firmware that compiles the runtime's sources itself adds
 `ERB_DEBUG_HOOK=1` to their compile definitions. With it the VM tests one flag before each instruction, so leave it
 out of a release build: [What the hook costs](#what-the-hook-costs).
 
@@ -144,7 +144,7 @@ openocd -f board/esp32s3-builtin.cfg -c "init; reset halt"
 ```
 
 ```bash
-xtensa-esp32s3-elf-gdb build-flow-b/embedded-react-esp32.elf -ex "target extended-remote :3333"
+xtensa-esp32s3-elf-gdb build/embedded-react-esp32.elf -ex "target extended-remote :3333"
 ```
 
 Use Espressif's GDB: a stock GDB can't read this chip's registers. When it says it has no Python, the first
@@ -486,9 +486,9 @@ The ESP32-S3 example has its `.vscode` folder already. Open the example's folder
 2. The example's demo app is built, and its package written when it isn't the one the last flash wrote.
 3. The session attaches through the board's probe, and a breakpoint in the demo's source stops the board.
 
-| Example                   | The app            | Firmware goes through | App goes through |
-| ------------------------- | ------------------ | --------------------- | ---------------- |
-| `examples/esp32/esp32-s3` | `demos/thermostat` | the chip's USB port   | the same port    |
+| Example                    | The app            | Firmware goes through | App goes through |
+| -------------------------- | ------------------ | --------------------- | ---------------- |
+| `examples/esp32/esp32-s3b` | `demos/thermostat` | the chip's USB port   | the same port    |
 
 Once, before the first F5: run `npm install` in `packages/embedded-react` and in the repository's root, and
 install the extension. Start VS Code from a shell that has the board's tools, with `code .`: ESP-IDF exported for
@@ -502,7 +502,7 @@ probe, so it has no configuration.
 `create-embedded-react` writes the same files for an app of your own:
 
 ```bash
-npm create embedded-react@latest my-app -- --board esp32-s3 --firmware ../firmware/build-flow-b-debug/embedded-react-esp32.elf
+npm create embedded-react@latest my-app -- --board esp32-s3 --firmware ../firmware/build-debug/embedded-react-esp32.elf
 ```
 
 `--board` takes `esp32-s3`, `stm32f7`, `stm32h7` or `stm32h7-dual-bank` (and
@@ -563,7 +563,7 @@ An ESP32-S3 over its built-in JTAG:
   "type": "embedded-react",
   "request": "attach",
   "name": "Debug the app on the ESP32-S3",
-  "program": "${workspaceFolder}/build-flow-b/embedded-react-esp32.elf",
+  "program": "${workspaceFolder}/build/embedded-react-esp32.elf",
   "debugFile": "${workspaceFolder}/dist/app.erdbg",
   "gdb": "xtensa-esp32s3-elf-gdb",
   "server": [

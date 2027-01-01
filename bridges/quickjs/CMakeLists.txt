@@ -24,10 +24,13 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # engine so the embedded-react target exists for linking.
 if (NOT TARGET embedded-react)
     # A standalone build (CI) is the test harness: it draws gradients, as the simulators do, so the runtime
-    # tests can read a backgroundImage's pixels.
+    # tests can read a backgroundImage's pixels. It has the built-in font's larger sizes for the same reason.
     if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         set(ERUI_GRADIENT ON CACHE BOOL "" FORCE)
         set(ERUI_GRADIENT_RADIAL ON CACHE BOOL "" FORCE)
+        foreach (size RANGE 8 48 2)
+            set(ERUI_FONT_INTER_${size} ON CACHE BOOL "" FORCE)
+        endforeach ()
     endif ()
     set(ERUI_PROFILE DESKTOP CACHE STRING "Engine pool sizes")
     add_subdirectory(
@@ -41,7 +44,7 @@ endif ()
 if (NOT TARGET er-runtime)
     if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         enable_testing()
-        set(ER_RUNTIME_TESTS ON CACHE BOOL "" FORCE)
+        set(ERB_TESTS ON CACHE BOOL "" FORCE)
     endif ()
     add_subdirectory(
             ${CMAKE_CURRENT_SOURCE_DIR}/../../runtime
@@ -140,11 +143,16 @@ set(ER_BRIDGE_JS_USABLE_SIZE "auto" CACHE STRING "JS heap size accounting: auto 
 set_property(CACHE ER_BRIDGE_JS_USABLE_SIZE PROPERTY STRINGS auto native shim)
 
 if (ER_BRIDGE_JS_USABLE_SIZE STREQUAL "native")
-    target_compile_definitions(er-bridge-quickjs PRIVATE ER_JS_USABLE_SIZE_NATIVE=1)
+    target_compile_definitions(er-bridge-quickjs PRIVATE ER_BRIDGE_JS_USABLE_SIZE_NATIVE=1)
 elseif (ER_BRIDGE_JS_USABLE_SIZE STREQUAL "shim")
-    target_compile_definitions(er-bridge-quickjs PRIVATE ER_JS_USABLE_SIZE_SHIM=1)
+    target_compile_definitions(er-bridge-quickjs PRIVATE ER_BRIDGE_JS_USABLE_SIZE_SHIM=1)
 elseif (NOT ER_BRIDGE_JS_USABLE_SIZE STREQUAL "auto")
     message(FATAL_ERROR "ER_BRIDGE_JS_USABLE_SIZE must be auto, native or shim (got '${ER_BRIDGE_JS_USABLE_SIZE}')")
+endif ()
+
+set(ER_BRIDGE_MAX_TIMERS "" CACHE STRING "Timers the bridge holds at once (empty: 64)")
+if (NOT ER_BRIDGE_MAX_TIMERS STREQUAL "")
+    target_compile_definitions(er-bridge-quickjs PRIVATE ER_BRIDGE_MAX_TIMERS=${ER_BRIDGE_MAX_TIMERS})
 endif ()
 
 target_link_libraries(er-bridge-quickjs

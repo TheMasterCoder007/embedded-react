@@ -16,6 +16,7 @@
 
 #include "font_registry.h"
 #include "er_debug.h"
+#include "er_diagnostics.h"
 #include "er_scene.h"
 #include "font_blob.h"
 #include <stddef.h>
@@ -34,10 +35,10 @@
  */
 typedef struct
 {
-    char name[FONT_NAME_MAX + 1];                   /**< Null-terminated family name. */
-    const BitmapFont* sizes[FONT_FAMILY_MAX_SIZES]; /**< Registered sizes for this family. */
-    uint8_t size_count;                             /**< Number of valid entries in sizes[]. */
-    bool in_use;                                    /**< True when this slot holds an active family. */
+    char name[FONT_NAME_MAX + 1];                     /**< Null-terminated family name. */
+    const ERBitmapFont* sizes[FONT_FAMILY_MAX_SIZES]; /**< Registered sizes for this family. */
+    uint8_t size_count;                               /**< Number of valid entries in sizes[]. */
+    bool in_use;                                      /**< True when this slot holds an active family. */
 } RegistryEntry;
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -51,12 +52,26 @@ const ERDebugPool er_debug_font_pool = ER_DEBUG_POOL(s_entries, FONT_REGISTRY_MA
 
 static bool s_initialised = false;
 
+/** @brief Drawn for every character of s_blank_font: nothing, and no advance. */
+static const ERGlyphInfo s_blank_glyph = {0};
+
+/** @brief Stands in when no built-in size is built and no font is registered. */
+static const ERBitmapFont s_blank_font = {
+    .glyphs = &s_blank_glyph,
+    .first = ' ',
+    .last = ' ',
+    .pixel_size = FONT_DEFAULT_PIXEL_SIZE,
+    .line_height = FONT_DEFAULT_PIXEL_SIZE,
+    .baseline = FONT_DEFAULT_PIXEL_SIZE,
+    .format = ER_FONT_FORMAT_1BIT,
+};
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * @brief Picks the BitmapFont from a candidate list whose pixel_size is closest to target_pixels.
+ * @brief Picks the ERBitmapFont from a candidate list whose pixel_size is closest to target_pixels.
  *
  * When two candidates are equidistant, the larger size is preferred.
  *
@@ -64,16 +79,16 @@ static bool s_initialised = false;
  * @param[in] count          Number of entries in candidates.
  * @param[in] target_pixels  Desired pixel size.
  *
- * @return Pointer to the best-matching BitmapFont.
+ * @return Pointer to the best-matching ERBitmapFont.
  */
-static const BitmapFont* pick_closest(const BitmapFont* const* candidates, size_t count, uint8_t target_pixels)
+static const ERBitmapFont* pick_closest(const ERBitmapFont* const* candidates, size_t count, uint16_t target_pixels)
 {
-    const BitmapFont* best = candidates[0];
+    const ERBitmapFont* best = candidates[0];
     int best_distance = abs((int)target_pixels - (int)best->pixel_size);
 
     for (size_t candidate_index = 1; candidate_index < count; candidate_index++)
     {
-        const BitmapFont* candidate = candidates[candidate_index];
+        const ERBitmapFont* candidate = candidates[candidate_index];
         const int distance = abs((int)target_pixels - (int)candidate->pixel_size);
         if (distance < best_distance || (distance == best_distance && candidate->pixel_size > best->pixel_size))
         {
@@ -84,17 +99,41 @@ static const BitmapFont* pick_closest(const BitmapFont* const* candidates, size_
     return best;
 }
 
+/**
+ * @brief Picks the font for text whose family is not registered.
+ *
+ * @param[in] pixel_size  Desired pixel size.
+ *
+ * @return The nearest built-in size, else the nearest size of the first registered family, else the blank font.
+ */
+static const ERBitmapFont* fallback_font(uint16_t pixel_size)
+{
+    if (er_font_inter_sizes_count > 0U)
+        return pick_closest(er_font_inter_sizes, er_font_inter_sizes_count, pixel_size);
+
+    if (s_initialised)
+    {
+        for (int family_index = 0; family_index < (int)FONT_REGISTRY_MAX; family_index++)
+        {
+            const RegistryEntry* entry = &s_entries[family_index];
+            if (entry->in_use && entry->size_count > 0U)
+                return pick_closest(entry->sizes, entry->size_count, pixel_size);
+        }
+    }
+    return &s_blank_font;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
-void font_registry_init(void)
+void er_font_registry_init(void)
 {
     memset(s_entries, 0, sizeof(s_entries));
     s_initialised = true;
 }
 
-bool font_registry_add(const char* name, const BitmapFont* font)
+bool er_font_registry_add(const char* name, const ERBitmapFont* font)
 {
     if (!s_initialised || !name || !font)
         return false;
@@ -120,7 +159,14 @@ bool font_registry_add(const char* name, const BitmapFont* font)
     if (family_slot < 0)
     {
         if (free_slot < 0)
+        {
+            ERUI_LIMIT_HIT(ER_LIMIT_FONT_FAMILIES,
+                           "embedded-react font: ERUI_MAX_FONT_FAMILIES (%d) exhausted - \"%s\" and any further "
+                           "family is not registered, and its text draws in the default font; raise it.",
+                           (int)ERUI_MAX_FONT_FAMILIES,
+                           name);
             return false;
+        }
         family_slot = free_slot;
         RegistryEntry* entry = &s_entries[family_slot];
         strncpy(entry->name, name, FONT_NAME_MAX);
@@ -144,13 +190,21 @@ bool font_registry_add(const char* name, const BitmapFont* font)
     }
 
     if (entry->size_count >= FONT_FAMILY_MAX_SIZES)
+    {
+        ERUI_LIMIT_HIT(ER_LIMIT_FONT_SIZES,
+                       "embedded-react font: ERUI_MAX_FONT_SIZES (%d) exhausted - the %d px size of \"%s\" and "
+                       "any further one is not registered, and its text draws at the closest size; raise it.",
+                       (int)ERUI_MAX_FONT_SIZES,
+                       (int)font->pixel_size,
+                       name);
         return false;
+    }
 
     entry->sizes[entry->size_count++] = font;
     return true;
 }
 
-const BitmapFont* font_registry_get_exact(const char* name, uint8_t pixel_size)
+const ERBitmapFont* er_font_registry_get_exact(const char* name, uint16_t pixel_size)
 {
     if (!s_initialised || !name || name[0] == '\0')
         return NULL;
@@ -171,7 +225,7 @@ const BitmapFont* font_registry_get_exact(const char* name, uint8_t pixel_size)
     return NULL;
 }
 
-const BitmapFont* font_registry_get(const char* name, uint8_t pixel_size)
+const ERBitmapFont* er_font_registry_get(const char* name, uint16_t pixel_size)
 {
     if (pixel_size == 0U)
         pixel_size = FONT_DEFAULT_PIXEL_SIZE;
@@ -188,7 +242,7 @@ const BitmapFont* font_registry_get(const char* name, uint8_t pixel_size)
         }
     }
 
-    return pick_closest(g_inter_sizes, g_inter_sizes_count, pixel_size);
+    return fallback_font(pixel_size);
 }
 
 const char* er_font_family_name(const char* name)
@@ -208,18 +262,18 @@ void er_font_load(const char* name, const void* buffer, size_t length)
 {
     if (!name || !buffer || length == 0)
         return;
-    (void)font_blob_register(name, buffer, (uint32_t)length);
+    (void)er_font_blob_register(name, buffer, (uint32_t)length);
 }
 
 void er_font_clear(void)
 {
-    font_registry_init();
-    font_blob_init(0);
+    er_font_registry_init();
+    er_font_blob_init(0);
 }
 
-void er_font_register(const char* family, const BitmapFont* font)
+void er_font_register(const char* family, const ERBitmapFont* font)
 {
-    /* Public, zero-copy companion to er_font_load: the BitmapFont is referenced by pointer (no font
+    /* Public, zero-copy companion to er_font_load: the ERBitmapFont is referenced by pointer (no font
      * pool involved), so this is the build-time path the font converter's baked C uses. */
-    (void)font_registry_add(family, font);
+    (void)er_font_registry_add(family, font);
 }

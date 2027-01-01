@@ -24,7 +24,7 @@
  *
  * Deliberately depends on nothing but the C library — compile_main links only QuickJS, with no engine
  * headers on its include path, so the no-op render callbacks below spell their signatures in plain C
- * types and leave the EmbeddedRenderBackend struct literal to the caller.
+ * types and leave the ERBackend struct literal to the caller.
  */
 
 #include <stdint.h>
@@ -107,7 +107,7 @@ er_host_noop_blend(const void* source, int stride, uint8_t alpha, int x, int y, 
     (void)ctx;
 }
 
-/** @brief Initialiser for an EmbeddedRenderBackend that draws nothing (no wait / frame / ctx hooks). */
+/** @brief Initialiser for an ERBackend that draws nothing (no wait / frame / ctx hooks). */
 #define ER_HOST_NOOP_BACKEND {er_host_noop_fill, er_host_noop_copy, er_host_noop_blend, NULL, NULL, NULL}
 
 #endif

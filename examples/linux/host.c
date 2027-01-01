@@ -34,10 +34,10 @@
 
 #include "host.h"
 
+#include "er_host.h"
 #include "er_perf.h"
 #include "er_runtime.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "sdl_backend.h"
 
 #include <SDL2/SDL.h>
@@ -172,7 +172,7 @@ bool er_host_start(const ErHostConfig* config, ErHost* host)
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return false;
     }
-    er_perf_set_clock(host_now_us); /* frame timing split; a no-op when ER_PERF_STATS is off */
+    er_perf_set_clock(host_now_us); /* frame timing split; a no-op when ERUI_PERF_STATS is off */
 
     Uint32 window_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI;
     if (env_flag("ER_NO_HIDPI"))
@@ -435,7 +435,7 @@ static void host_touch(const ErHost* host, ERTouchPhase phase, int window_x, int
     int x = er_host_event_px(host, window_x);
     int y = er_host_event_px(host, window_y);
     er_sdl_window_point_to_panel(&x, &y);
-    embedded_renderer_touch(0, phase, x, y);
+    er_touch(0, phase, x, y);
 }
 
 bool er_host_step(ErHost* host)
@@ -461,6 +461,10 @@ bool er_host_step(ErHost* host)
         {
             host->turn_requested = true; /* likewise */
         }
+        else if (er_sdl_focus_key(&event))
+        {
+            /* Tab, the arrows and Return stand in for a device's keys or encoder. */
+        }
         else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT)
         {
             host_touch(host, ER_TOUCH_DOWN, event.button.x, event.button.y);
@@ -477,7 +481,7 @@ bool er_host_step(ErHost* host)
 
     /* Service Promises and setTimeout/setInterval before painting, so timer/async-driven state
        updates land in this frame's commit. The engine clock used by timers was advanced by last
-       frame's embedded_renderer_tick. */
+       frame's er_tick. */
     er_perf_phase_begin(ER_PERF_PHASE_JS);
     er_runtime_pump();
     er_perf_phase_end(ER_PERF_PHASE_JS);
@@ -489,7 +493,7 @@ bool er_host_step(ErHost* host)
     er_perf_phase_end(ER_PERF_PHASE_PRESENT);
 
     const uint32_t now = SDL_GetTicks();
-    embedded_renderer_tick(now - host->previous_ticks);
+    er_tick(now - host->previous_ticks);
     host->previous_ticks = now;
 
     er_perf_frame_end();
@@ -513,7 +517,7 @@ static void er_host_settle(int frames)
         er_runtime_pump();
         er_commit();
         er_sdl_present();
-        embedded_renderer_tick(FRAME_MS);
+        er_tick(FRAME_MS);
     }
 }
 
@@ -533,8 +537,8 @@ void er_host_screenshot(ErHost* host, const char* path)
         const char* comma = SDL_strchr(cursor, ',');
         int tap_y = comma ? SDL_atoi(comma + 1) : 0;
         er_sdl_window_point_to_panel(&tap_x, &tap_y);
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, tap_x, tap_y);
-        embedded_renderer_touch(0, ER_TOUCH_UP, tap_x, tap_y);
+        er_touch(0, ER_TOUCH_DOWN, tap_x, tap_y);
+        er_touch(0, ER_TOUCH_UP, tap_x, tap_y);
         er_host_settle(TAP_SETTLE_FRAMES);
         while (*cursor && *cursor != ' ')
             cursor++;

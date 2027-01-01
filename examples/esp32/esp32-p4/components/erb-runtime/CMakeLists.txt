@@ -22,3 +22,6 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error)
+
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_runtime_flags(${COMPONENT_LIB})

@@ -19,11 +19,11 @@
  * Needs the parser (evaluates JS source).
  */
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_runtime.h"
 #include "er_scene.h"
 #include "host_harness.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 
 #include <stdio.h>
@@ -133,7 +133,7 @@ static void test_listener_reuses_a_destroyed_slot(void)
         printf("listener test skipped: this build has no on-screen keyboard\n");
         return;
     }
-    embedded_renderer_tick(TIMER_MS);
+    er_tick(TIMER_MS);
     er_runtime_pump();
     er_runtime_run_gc();
 
@@ -148,8 +148,8 @@ static void test_listener_reuses_a_destroyed_slot(void)
 
 int main(void)
 {
-    static const EmbeddedRenderBackend backend = ER_HOST_NOOP_BACKEND;
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = ER_HOST_NOOP_BACKEND;
+    er_set_backend(&backend);
     ErRuntimeConfig config = {0};
     config.screen_width = TEST_SCREEN_WIDTH;
     config.screen_height = TEST_SCREEN_HEIGHT;

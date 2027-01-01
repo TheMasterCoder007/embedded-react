@@ -39,7 +39,7 @@ DEBUG_FILE_FORMAT = 3
 ERB_DEBUG_MAGIC = 0x44425245
 ERB_DEBUG_VERSION = 5
 ER_DEBUG_MAGIC = 0x45445245
-ER_DEBUG_VERSION = 5
+ER_DEBUG_VERSION = 6
 
 NO_FUNCTION = 0xFFFF
 NO_TAG = 0xFFFF
@@ -68,13 +68,22 @@ RESOURCE_NAMES = {
     0: "arena",
     0x100: "nodes",
     0x101: "package slot",
-    1: "vector nodes",
-    2: "animated values",
-    3: "animations",
-    4: "animation groups",
-    5: "images",
+    0x102: "native imports (ERB_MAX_IMPORTS)",
+    0x103: "native events (ERB_MAX_NATIVE_EVENTS)",
+    1: "vector nodes (ERUI_MAX_VECTOR_NODES)",
+    2: "animated values (ERUI_MAX_ANIMATION_VALUES)",
+    3: "animations (ERUI_MAX_ANIMATIONS)",
+    4: "animation groups (ERUI_MAX_ANIMATION_GROUPS)",
+    5: "images (ERUI_MAX_IMAGE_REGISTRY)",
     6: "fonts",
-    7: "bindings on one animated value",
+    7: "bindings on one animated value (ERUI_MAX_VALUE_BINDINGS)",
+    8: "text inputs (ERUI_MAX_TEXT_INPUTS)",
+    9: "translucent groups one inside another (ERUI_MAX_OPACITY_DEPTH)",
+    10: "width of a rotated or scaled node (ERUI_TRANSFORM_WIDTH)",
+    11: "height of a rotated or scaled node (ERUI_TRANSFORM_HEIGHT)",
+    12: "values in one drawing (ERUI_MAX_VECTOR_TAPE)",
+    13: "shapes in one drawing (ERUI_MAX_VECTOR_PAINTS)",
+    14: "gradients in one drawing (ERUI_MAX_VECTOR_GRADIENTS)",
 }
 
 ERROR_TOO_BIG = 7
@@ -335,7 +344,7 @@ NODE_PROPS = [
     ("TEXT_TEXT", "text", "string", "text"),
     ("TEXT_COLOR", "color", "color", "text"),
     ("TEXT_FONT_FAMILY", "fontFamily", "string", "text"),
-    ("TEXT_FONT_SIZE", "fontSize", "u8z", "text"),
+    ("TEXT_FONT_SIZE", "fontSize", "u16z", "text"),
     ("TEXT_FONT_WEIGHT", "fontWeight", (None, "bold"), "text"),
     ("TEXT_FONT_STYLE", "fontStyle", (None, "italic"), "text"),
     ("TEXT_TEXT_ALIGN", "textAlign", (None, "center", "right"), "text"),
@@ -352,7 +361,7 @@ NODE_PROPS = [
     ("INPUT_PLACEHOLDER", "placeholder", "text", "text_input"),
     ("INPUT_COLOR", "color", "color", "text_input"),
     ("INPUT_FONT_FAMILY", "fontFamily", "text", "text_input"),
-    ("INPUT_FONT_SIZE", "fontSize", "u8z", "text_input"),
+    ("INPUT_FONT_SIZE", "fontSize", "u16z", "text_input"),
     ("INPUT_BACKGROUND_COLOR", "backgroundColor", "color", "text_input"),
     ("INPUT_BORDER_COLOR", "borderColor", "color", "text_input"),
     ("INPUT_BORDER_WIDTH", "borderWidth", "i16z", "text_input"),
@@ -2654,8 +2663,8 @@ def prop_text(engine, kind, record, at):
     if kind in ("i16", "i16z"):
         value = unpack("h", record, at)
         return None if value == NO_LENGTH or (kind == "i16z" and value == 0) else str(value)
-    if kind in ("u8z", "bool", "opacity"):
-        value = record[at]
+    if kind in ("u8z", "u16z", "bool", "opacity"):
+        value = unpack("H", record, at) if kind == "u16z" else record[at]
         if kind == "opacity":
             return None if value == 255 else number_text(round(value / 255, 2))
         if value == 0:

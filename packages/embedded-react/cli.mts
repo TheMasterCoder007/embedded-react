@@ -33,7 +33,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {basename, dirname, relative, resolve} from 'node:path';
+import {basename, dirname, relative, resolve, sep} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {buildApp, runDevServer} from './sim-server.mts';
@@ -42,15 +42,13 @@ import {
   packApp,
   emitBootContainer,
 } from './hotreload/pack-split.mts';
+import {QUICKJS_TAG} from './assets/emit-container.mts';
 import {runDeviceDevServer} from './hotreload/dev-device.mts';
+import {GREEN, RED, tinted} from './tint.mts';
 import {detectDevicePorts, preferCalloutPath} from './hotreload/uploader.mts';
-import {
-  boardByName,
-  flashSlot,
-  flashStamp,
-  flashStampPath,
-  packSlot,
-} from './flash.mts';
+import {resolveBoard} from './boards.mts';
+import type {BoardOptions} from './boards.mts';
+import {flashSlot, flashStamp, flashStampPath, packSlot} from './flash.mts';
 import {
   ELF_MACHINE_ARM,
   ELF_MACHINE_RISCV,
@@ -74,14 +72,7 @@ interface FlagValue<Value> {
 
 const PACKAGE_ROOT = dirname(fileURLToPath(import.meta.url));
 
-// QuickJS release the bytecode container targets — MUST match bridges/quickjs/CMakeLists.txt and
-// ER_QUICKJS_TAG in er_runtime.c (the device loader rejects a mismatch). The wasm that compiles the
-// bytecode embeds this same QuickJS.
-const QUICKJS_TAG = 'v0.15.0';
-
 const DEFAULT_PORT = 3333;
-const BYTES_PER_KILOBYTE = 1024;
-
 function usage() {
   console.log(`embedded-react — React Native for embedded MCUs
 
@@ -95,6 +86,8 @@ Usage:
                                                  the app and stream it on every save. Omit <port> (or
                                                  pass 'auto') to auto-detect the ESP32 USB-Serial-JTAG.
                                                  --aot  → Flow B: compile a package and send it instead.
+                                                 --verbose  → also prints what is sent and the
+                                                           firmware the board needs.
   embedded-react export [entry] [--out <dir>]  Build a self-contained static playground (no server)
   embedded-react build [entry] [--out <dir>]   Build the device artifact:
                                                  default → app.erpkg (Flow A: QuickJS bytecode + assets,
@@ -112,15 +105,46 @@ Usage:
                                                            node lines, for host tools
                                                  --aot --bake  → app.erpkg.c (the package as a const
                                                            array, for a board with no spare partition)
+                                                 --aot prints what the app needs of each firmware
+                                                           limit, and writes it to app.needs.json
+                                                 --aot --flags  → also prints the flags that fit the
+                                                           app with nothing spare, to paste into CMake
+                                                 --verbose  → also prints the details: the QuickJS
+                                                           version, or with --aot the build id and the
+                                                           size of each table in the program
+                                                 --aot --limits <file>  → checks the app against the
+                                                           limits a firmware build wrote, and fails
+                                                           when one is too small
   embedded-react flash [package] --board <name> [--port <p>] [--changed]
                                                Write a package to the board's staging slot. The firmware
                                                  runs it at the next boot if it passes verification, and
                                                  keeps the last good package until then.
                                                  --changed  → write nothing when the last flash from
                                                            here wrote this package to this board
+                                                 --board takes a built-in board, or one the project
+                                                           declares in boards.config.js
+                                                 --chip <chip>  → a board with no name, in place of
+                                                           --board: rp2040, or an ESP chip as esptool
+                                                           names it. An ESP32's slots are read from
+                                                           the board; an RP2040 needs the slot options
+                                                           below.
   embedded-react pack [package] --board <name> [--slot a|b] [--sequence <n>] [--out <dir>]
                                                Write a slot's image to a file, for a factory line or a
                                                  drag-and-drop UF2, without a board attached.
+                                                 With --chip in place of --board, say where the
+                                                 slots are:
+                                                 --partitions <csv>  → the firmware's partitions.csv,
+                                                           for its erb_a and erb_b
+                                                 --slot-a <address> --slot-b <address>
+                                                   --slot-bytes <size>  → or each slot's address and
+                                                           the size of one
+                                                 --flow-a  → the board's firmware runs Flow A
+  embedded-react sign [package] --payload <file>
+  embedded-react sign [package] --signature <file> [--out <file>]
+                                               Sign a package for a firmware that checks signatures
+                                                 (ErbConfig::verify). --payload writes the bytes to sign;
+                                                 sign them with your own tool, then --signature adds the
+                                                 result to the package, or to a copy at --out.
   embedded-react where <function> <offset> [--debug <file>] [--build <id>]
                                                Print the source line of a Flow B fault, from the function
                                                  and offset an error screen or log shows. Reads
@@ -325,6 +349,7 @@ async function dev(args: string[]): Promise<void> {
   const cwd = process.cwd();
   const deviceOption = optFlagMaybeValue(args, '--device');
   const aot = args.includes('--aot');
+  const verbose = args.includes('--verbose');
   if (aot && !deviceOption) {
     await devAot(cwd, args);
     return;
@@ -363,6 +388,7 @@ async function dev(args: string[]): Promise<void> {
         projectRoot: cwd,
         device,
         label: appPath,
+        verbose,
         compilePackage: async () => {
           const {result, file, withoutAssets} = await compileAppPackage(
             cwd,
@@ -395,6 +421,7 @@ async function dev(args: string[]): Promise<void> {
       simDir,
       device,
       label: entry,
+      verbose,
     });
     return;
   }
@@ -592,11 +619,12 @@ async function compileAppPackage(
           `${pathToFileURL(assetsConfigPath).href}?t=${statSync(assetsConfigPath).mtimeMs}`
         )
       ).default || {};
-  const {assetPack, imageJobs, fontJobs} = bakePackageAssets(
+  const {assetPack, imageJobs, fontJobs, builtinSizes} = bakePackageAssets(
     result,
     app.text,
     appDir,
     assetsConfig,
+    app.locate,
   );
   const file = packPackage(result, assetPack);
   // The same package for a board that already keeps this asset pack.
@@ -612,6 +640,7 @@ async function compileAppPackage(
     withoutAssets,
     imageJobs,
     fontJobs,
+    builtinSizes,
     paths: app.paths,
   };
 }
@@ -626,9 +655,46 @@ async function buildAot(
   explicit: string | undefined,
   outDir: string,
   screens: Screen[] | null,
-  {release = false, bake = false} = {},
+  {
+    release = false,
+    bake = false,
+    limitsPath = null,
+    flags = false,
+    verbose = false,
+  }: {
+    release?: boolean;
+    bake?: boolean;
+    limitsPath?: string | null;
+    flags?: boolean;
+    verbose?: boolean;
+  } = {},
 ): Promise<void> {
   const {bakePackage, resourceReport} = await import('./aot/compile.mts');
+  const {
+    appNeeds,
+    budgetWarning,
+    compareNeeds,
+    comparisonReport,
+    fitFlagsReport,
+    limitFailures,
+    needsReport,
+    parseLimits,
+  } = await import('./aot/size-report.mts');
+  // The firmware's limits are read before the compile, so a bad file fails at once.
+  let limits = null;
+  if (limitsPath) {
+    try {
+      limits = parseLimits(readFileSync(limitsPath, 'utf8'), limitsPath);
+    } catch (error: any) {
+      console.error(error.message);
+      process.exit(1);
+    }
+  }
+  // A file far outside the project reads better whole.
+  const limitsBeside = limitsPath ? relative(cwd, limitsPath) : '';
+  const limitsName = limitsBeside.startsWith(`..${sep}..${sep}..`)
+    ? limitsPath!
+    : limitsBeside;
   const appPath = resolveAppComponent(cwd, explicit);
   let compiled;
   try {
@@ -639,30 +705,51 @@ async function buildAot(
     );
     process.exit(1);
   }
-  const {result, file, imageJobs, fontJobs} = compiled;
-  const fontSizes = fontJobs.reduce(
-    (total, font) => total + font.sizes.length,
-    0,
-  );
+  const {result, file, fontJobs, builtinSizes} = compiled;
+  const needs = appNeeds(result, fontJobs, builtinSizes);
+  const compared = limits ? compareNeeds(needs, limits, result) : [];
+  const failures = limits ? limitFailures(needs, limits, compared) : [];
+  if (limits && failures.length) {
+    // Nothing is written: a package the firmware would refuse is not a build.
+    console.error(needsReport(needs).join('\n'));
+    console.error(
+      `\nThe app doesn't fit the firmware's limits in ${limitsName}:\n` +
+        failures.map(failure => `  ${failure}`).join('\n'),
+    );
+    process.exit(1);
+  }
   const displayDir = relative(cwd, outDir) || '.';
   const name = bake ? 'app.erpkg.c' : 'app.erpkg';
   writeFileSync(
     resolve(outDir, name),
     bake ? bakePackage(file.bytes) : file.bytes,
   );
-  console.log(
-    `✓ Flow B package → ${displayDir}/${name} (${release ? 'release' : 'debug'}, ${imageJobs.length} image(s), ${fontSizes} font size(s))`,
+  writeFileSync(resolve(outDir, 'app.erdbg'), result.debugFile);
+  writeFileSync(
+    resolve(outDir, 'app.needs.json'),
+    `${JSON.stringify(needs, null, 2)}\n`,
   );
+  const [flashLine, tablesLine] = resourceReport(result, file).slice(-2);
+  console.log(
+    `Flow B package (${release ? 'release' : 'debug'}) → ${displayDir}/${name}, with app.erdbg and app.needs.json`,
+  );
+  console.log(flashLine);
   for (const font of fontJobs) {
     console.log(
       `  font ${font.family} at ${font.sizes.join(', ')} px, ${font.bpp} bpp`,
     );
   }
-  writeFileSync(resolve(outDir, 'app.erdbg'), result.debugFile);
-  console.log(
-    `  Debug file → ${displayDir}/app.erdbg (build ${hexBuildId(result.buildId)}), for \`embedded-react where\` and a debugger`,
-  );
-  console.log(resourceReport(result, file).join('\n'));
+  if (verbose) {
+    console.log(`  build ${hexBuildId(result.buildId)}`);
+    console.log(tablesLine);
+  }
+  console.log(`\n${needsReport(needs).join('\n')}`);
+  if (flags) console.log(`\n${fitFlagsReport(needs).join('\n')}`);
+  if (limits) {
+    console.log(`\n${comparisonReport(compared, limitsName).join('\n')}`);
+  }
+  const warning = budgetWarning(result, limits);
+  if (warning.length) console.warn(`\n${warning.join('\n')}`);
 }
 
 /**
@@ -678,6 +765,7 @@ async function buildContainer(
   cwd: string,
   explicit: string | undefined,
   outDir: string,
+  verbose: boolean,
 ): Promise<void> {
   const simDir = simDirOrExit();
   const entry = resolveEntry(cwd, explicit);
@@ -708,32 +796,38 @@ async function buildContainer(
 
   const outPath = resolve(outDir, 'app.erpkg');
   writeFileSync(outPath, container);
-  const kb = (byteCount: number) =>
-    `${(byteCount / BYTES_PER_KILOBYTE).toFixed(1)} KB`;
+  console.log(`Flow A package → ${relative(cwd, outPath) || 'app.erpkg'}`);
   console.log(
-    `✓ Flow A → ${relative(cwd, outPath) || 'app.erpkg'} (${kb(container.length)}; qjs ${QUICKJS_TAG}, ` +
-      `vendor ${kb(vendor.bytecodeLen)} + app ${kb(app.bytecodeLen)}` +
-      (app.assetsLen ? `, assets ${kb(app.assetsLen)}` : '') +
+    `  flash: ${container.length} B (vendor ${vendor.bytecodeLen} B, app ${app.bytecodeLen} B` +
+      (app.assetsLen ? `, assets ${app.assetsLen} B` : '') +
       ')',
   );
-  console.log(
-    '  Install it in a package slot with `embedded-react flash --board esp32-s3`, or run it on the desktop host.',
-  );
-  console.log(
-    '  Tip: `embedded-react dev --device <port>` hot-reloads this app live over USB on every save.',
-  );
+  if (verbose) {
+    console.log(`  QuickJS ${QUICKJS_TAG}`);
+    console.log(
+      '  Install it in a package slot with `embedded-react flash --board esp32-s3`, or run it on the desktop host.',
+    );
+  }
 }
 
 /**
- * `embedded-react build [--aot [--release] [--bake]] [entry] [--out dir] [--screen WxH[,WxH…]]` — produce the
- * device artifact.
+ * `embedded-react build [--aot [--release] [--bake] [--limits file]] [entry] [--out dir]
+ * [--screen WxH[,WxH…]]` — produce the device artifact.
  */
 async function build(args: string[]): Promise<void> {
   const cwd = process.cwd();
+  // Every way out of a build ends by saying how it went.
+  process.on('exit', code => {
+    if (code === 0)
+      console.log(tinted(process.stdout, GREEN, '\n✓ Build succeeded'));
+    else console.error(tinted(process.stderr, RED, '\n✗ Build failed'));
+  });
   const aot = args.includes('--aot');
+  const flags = args.includes('--flags');
+  const verbose = args.includes('--verbose');
   const release = args.includes('--release');
   const bake = args.includes('--bake');
-  for (const flag of ['--release', '--bake']) {
+  for (const flag of ['--release', '--bake', '--flags']) {
     if (args.includes(flag) && !aot) {
       console.error(`${flag} only applies to --aot.\n`);
       usage();
@@ -742,6 +836,27 @@ async function build(args: string[]): Promise<void> {
   }
   const outIndex = args.indexOf('--out');
   const outDir = resolve(cwd, outIndex >= 0 ? args[outIndex + 1] : 'dist');
+
+  // --limits <file> (AOT only): the firmware's limits to check the app's needs against.
+  const limitsIndex = args.indexOf('--limits');
+  if (limitsIndex >= 0 && !aot) {
+    console.error(
+      "--limits only applies to --aot (a Flow A app's pools are measured on the board).\n",
+    );
+    usage();
+    process.exit(1);
+  }
+  const limitsFile = limitsIndex >= 0 ? args[limitsIndex + 1] : null;
+  if (limitsIndex >= 0 && (!limitsFile || limitsFile.startsWith('--'))) {
+    console.error('--limits expects the file a firmware build wrote.\n');
+    usage();
+    process.exit(1);
+  }
+  const limitsPath = limitsFile ? resolve(cwd, limitsFile) : null;
+  if (limitsPath && !existsSync(limitsPath)) {
+    console.error(`No limits file at ${limitsPath}.`);
+    process.exit(1);
+  }
 
   // --screen <WxH> (AOT only): the panels to keep layouts for, comma-separated. Optional: a package has every
   // layout without it. Flow A reads the screen from the host at runtime.
@@ -776,13 +891,21 @@ async function build(args: string[]): Promise<void> {
   const consumed = new Set<number>();
   if (outIndex >= 0) consumed.add(outIndex + 1);
   if (screenIndex >= 0) consumed.add(screenIndex + 1);
+  if (limitsIndex >= 0) consumed.add(limitsIndex + 1);
   const explicit = args.find(
     (arg, argIndex) => !arg.startsWith('--') && !consumed.has(argIndex),
   );
 
   mkdirSync(outDir, {recursive: true});
-  if (aot) await buildAot(cwd, explicit, outDir, screens, {release, bake});
-  else await buildContainer(cwd, explicit, outDir);
+  if (aot) {
+    await buildAot(cwd, explicit, outDir, screens, {
+      release,
+      bake,
+      limitsPath,
+      flags,
+      verbose,
+    });
+  } else await buildContainer(cwd, explicit, outDir, verbose);
 }
 
 /** Reads the package a `pack` or `flash` names, or dist/app.erpkg; exits saying how to build one when it's missing. */
@@ -809,16 +932,39 @@ function bareArgs(args: string[], flagsWithValues: string[]): string[] {
   );
 }
 
+/** The options of `flash` and `pack` that name or describe the board, each with a value. */
+const BOARD_FLAGS = [
+  '--board',
+  '--chip',
+  '--partitions',
+  '--slot-a',
+  '--slot-b',
+  '--slot-bytes',
+];
+
+/** What a `flash` or `pack` was given to find its board. */
+const boardOptions = (args: string[]): BoardOptions => ({
+  board: optValue(args, '--board')?.value,
+  chip: optValue(args, '--chip')?.value,
+  partitions: optValue(args, '--partitions')?.value,
+  slotA: optValue(args, '--slot-a')?.value,
+  slotB: optValue(args, '--slot-b')?.value,
+  slotBytes: optValue(args, '--slot-bytes')?.value,
+  flowA: args.includes('--flow-a'),
+});
+
 /** `embedded-react pack [package] --board <name> [--slot a|b] [--sequence n] [--out dir]` */
-function pack(args: string[]): void {
+async function pack(args: string[]): Promise<void> {
   const cwd = process.cwd();
-  const boardName = optValue(args, '--board')?.value;
   const outDir = resolve(cwd, optValue(args, '--out')?.value ?? 'dist');
   const sequence = Number(optValue(args, '--sequence')?.value ?? 1);
   try {
-    const board = boardByName(boardName);
+    const {board, name: boardName} = await resolveBoard(
+      boardOptions(args),
+      cwd,
+    );
     const [explicit] = bareArgs(args, [
-      '--board',
+      ...BOARD_FLAGS,
       '--slot',
       '--sequence',
       '--out',
@@ -842,19 +988,22 @@ function pack(args: string[]): void {
 }
 
 /** `embedded-react flash [package] --board <name> [--port p] [--changed]` */
-function flash(args: string[]): void {
+async function flash(args: string[]): Promise<void> {
   const cwd = process.cwd();
-  const boardName = optValue(args, '--board')?.value;
   try {
-    const board = boardByName(boardName);
-    const [explicit] = bareArgs(args, ['--board', '--port']);
+    const {board, name: boardName} = await resolveBoard(
+      boardOptions(args),
+      cwd,
+      false,
+    );
+    const [explicit] = bareArgs(args, [...BOARD_FLAGS, '--port']);
     const packageBytes = readPackageOrExit(cwd, explicit);
     // What the last flash from here wrote, kept beside the package.
     const stampPath = flashStampPath(
       resolve(cwd, explicit ?? 'dist/app.erpkg'),
     );
     const port = optValue(args, '--port')?.value;
-    const stamp = flashStamp(boardName!, packageBytes, port);
+    const stamp = flashStamp(boardName, packageBytes, port);
     if (
       args.includes('--changed') &&
       existsSync(stampPath) &&
@@ -890,6 +1039,55 @@ const hexBuildId = (buildId: number): string =>
   (buildId >>> 0).toString(16).padStart(8, '0');
 
 /** `embedded-react where <function> <offset> [--debug file] [--build id]` */
+/** `sign`: writes the bytes a package's signature covers, or adds a signature made over them. */
+async function sign(args: string[]): Promise<void> {
+  const cwd = process.cwd();
+  const payloadOption = optValue(args, '--payload')?.value;
+  const signatureOption = optValue(args, '--signature')?.value;
+  const outOption = optValue(args, '--out')?.value;
+  const [packageArg] = bareArgs(args, ['--payload', '--signature', '--out']);
+  const packagePath = resolve(cwd, packageArg ?? 'dist/app.erpkg');
+  if (!payloadOption === !signatureOption) {
+    console.error(
+      'Pass --payload <file> to write the bytes to sign, or --signature <file> to add a signature.\n',
+    );
+    usage();
+    process.exit(1);
+  }
+  if (!existsSync(packagePath)) {
+    console.error(`No package at ${packagePath}.`);
+    process.exit(1);
+  }
+  const {attachSignature, signaturePayload} =
+    await import('./assets/emit-container.mts');
+  try {
+    const container = readFileSync(packagePath);
+    if (payloadOption) {
+      const payloadPath = resolve(cwd, payloadOption);
+      const payload = signaturePayload(container);
+      writeFileSync(payloadPath, payload);
+      console.log(
+        `Wrote ${payload.length} bytes to sign to ${relative(cwd, payloadPath)}`,
+      );
+      return;
+    }
+    const signaturePath = resolve(cwd, signatureOption as string);
+    if (!existsSync(signaturePath)) {
+      console.error(`No signature at ${signaturePath}.`);
+      process.exit(1);
+    }
+    const outPath = outOption ? resolve(cwd, outOption) : packagePath;
+    const signature = readFileSync(signaturePath);
+    writeFileSync(outPath, attachSignature(container, signature));
+    console.log(
+      `Signed ${relative(cwd, outPath)} (${signature.length}-byte signature)`,
+    );
+  } catch (error: any) {
+    console.error(`${relative(cwd, packagePath)}: ${error.message}`);
+    process.exit(1);
+  }
+}
+
 async function where(args: string[]): Promise<void> {
   const cwd = process.cwd();
   const debugPath = resolve(
@@ -1182,9 +1380,11 @@ if (command === 'dev') {
 } else if (command === 'build') {
   await build(commandArgs);
 } else if (command === 'pack') {
-  pack(commandArgs);
+  await pack(commandArgs);
 } else if (command === 'flash') {
-  flash(commandArgs);
+  await flash(commandArgs);
+} else if (command === 'sign') {
+  await sign(commandArgs);
 } else if (command === 'where') {
   await where(commandArgs);
 } else if (command === 'decode-fault') {

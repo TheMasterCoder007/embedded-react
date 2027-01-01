@@ -29,8 +29,8 @@
  * change (replaying it into the second buffer), whereas with n = 1 the following idle frame paints nothing.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -357,11 +357,11 @@ static int check_triple_buffer_replays_two_frames(int screen)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     const int screen = 200;
 

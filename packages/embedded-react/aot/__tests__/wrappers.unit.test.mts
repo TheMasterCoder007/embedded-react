@@ -72,13 +72,13 @@ describe('Button', () => {
     const [pressable, text] = nodesOf(lower(source).root);
     expect(pressable.type).toBe('ER_NODE_PRESSABLE');
     expect(eventsOf(pressable)).toEqual(['ER_EVENT_PRESS']);
-    expect(propsOf(pressable)).toMatchObject({
-      border_radius: 2,
-      align_items: 'ER_ALIGN_CENTER',
-    });
+    expect(propsOf(pressable)).toMatchObject({border_radius: 2});
     expect(text.type).toBe('ER_NODE_TEXT');
     expect(textOf(text)).toBe('Save');
-    expect(propsOf(text)).toMatchObject({padding: 8});
+    expect(propsOf(text)).toMatchObject({
+      padding: 8,
+      text_align: 'ER_TEXT_ALIGN_CENTER',
+    });
   });
 
   it('greys out and drops onPress when disabled, whatever the color', () => {

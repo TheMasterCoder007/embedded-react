@@ -1,33 +1,35 @@
 ---
 title: 'Hot reload'
-description: 'The three edit-and-see loops: the browser simulator, the SDL simulator, and a board over USB. What survives a reload and why.'
+description: 'The edit-and-see loops of each flow: the simulators and a board over USB. What survives a reload and why.'
 ---
 
-Save a file, see the change. Embedded React has three Flow A loops that do this, at three distances
-from the hardware. All three re-run your app rather than patching it, and all three keep your
-component state across the reload, so a counter you had pressed five times still reads five.
+Save a file, see the change. Each flow has loops that do this, at different distances from the
+hardware. All of them re-run your app rather than patching it.
 
-| Loop              | Runs on                                      | Command                           | Needs                                    |
-| ----------------- | -------------------------------------------- | --------------------------------- | ---------------------------------------- |
-| Browser simulator | The engine as WebAssembly, in a tab          | `npx embedded-react dev`          | Node.js                                  |
-| SDL simulator     | The engine and QuickJS natively, in a window | `npm run sim` (in the repository) | CMake, SDL2, a C compiler                |
-| On the device     | Your board, over its native USB port         | `npx embedded-react dev --device` | A firmware built with `-DER_HOTRELOAD=1` |
-| Flow B simulator  | The Flow B runtime as WebAssembly, in Node   | `npx embedded-react dev --aot`    | Node.js                                  |
+| Loop              | Flow | Runs on                                      | Command                                      | Needs                                          |
+| ----------------- | ---- | -------------------------------------------- | -------------------------------------------- | ---------------------------------------------- |
+| Flow B simulator  | B    | The Flow B runtime as WebAssembly, in Node   | `npx embedded-react dev --aot`               | Node.js                                        |
+| On the device     | B    | Your board, over its serial port             | `npx embedded-react dev --device PORT --aot` | A firmware built with `-DER_BOARD_HOTRELOAD=1` |
+| Browser simulator | A    | The engine as WebAssembly, in a tab          | `npx embedded-react dev`                     | Node.js                                        |
+| SDL simulator     | A    | The engine and QuickJS natively, in a window | `npm run sim` (in the repository)            | CMake, SDL2, a C compiler                      |
+| On the device     | A    | Your board, over its native USB port         | `npx embedded-react dev --device`            | A firmware built with `-DER_BOARD_HOTRELOAD=1` |
 
-Flow B has its own loops. The Flow B simulator compiles the app to a package on each save and runs it in the runtime
+The Flow B simulator compiles the app to a package on each save and runs it in the runtime
 a board runs, with a page that shows the panel, and an editor can
 [debug the app there](./debugging.md#in-the-simulator-with-no-board). On the device it
 [compiles a package and sends it](#on-the-device-with-flow-b). Both start the app over on each save.
 
-## In the browser
+The Flow A loops keep your component state across the reload, so a counter you had pressed five times
+still reads five. [What survives](#what-survives) says how.
+
+## In the browser with Flow A
 
 `npx embedded-react dev` bundles your app with esbuild in watch mode and serves a page that runs the
 engine as WebAssembly. On every save it rebundles, re-bakes any changed image or font, and pushes a
 reload to the page, which hands the new bundle to the engine in place. No wasm rebuild, no page
 reload, and it typically lands well under a second.
 
-This is the loop the [Getting started](../getting-started/simulator.md) pages use, and the one most
-development happens in. It renders at any panel size, so a layout can be checked against every
+This is the loop the [Getting started](../getting-started/simulator.md) pages open with. It renders at any panel size, so a layout can be checked against every
 target board without leaving the tab.
 
 ## On the desktop
@@ -45,15 +47,16 @@ The SDL simulator is the maintainers' tool: it runs the real C engine natively, 
 gdb and lldb, and it shows JavaScript errors on the error screen. Press **R** for a clean reset that
 also forgets persisted state. `ER_ROTATION=90 npm run sim -- thermostat` runs it behind a panel
 mounted at 90 degrees (or 180, 270). Press **T** to turn the panel a quarter turn while the app runs,
-as a device that rotates live does: the app lays out at its new size and keeps its state.
+as a device that rotates live does: the app lays out at its new size and keeps its state. **Tab**, the arrows
+and **Enter** move and activate the [focus](../api/components.md#focus), as a device's keys or encoder would.
 
-## On the device
+## On the device with Flow A
 
-The ESP32-S3 example accepts a fresh app over the board's native USB port while the old one keeps
+The ESP32-S3 Flow A example accepts a fresh app over the board's native USB port while the old one keeps
 running, then swaps to the new one with no reboot and no blank "reloading" moment. It is opt-in:
 
 ```bash
-idf.py -DER_HOTRELOAD=1 build flash     # the receiver is compiled out of a default build
+idf.py -DER_BOARD_HOTRELOAD=1 build flash     # the receiver is compiled out of a default build
 ```
 
 Then, with both of the board's USB ports plugged in (the UART port for flashing, the native USB
@@ -84,9 +87,9 @@ so a reset runs the new code on the same assets. Code that throws isn't kept, an
 loaded.
 
 A save that changes the assets sends the whole app instead, and so does the first save to a board with no app, or
-one whose bytecode outgrows `ER_HOTRELOAD_MAX_BYTES` (512 KB by default). It goes into the slot that isn't running,
+one whose bytecode outgrows `ER_BOARD_HOTRELOAD_MAX_BYTES` (512 KB by default). It goes into the slot that isn't running,
 a chunk at a time, with the panel dark while flash is written, then starts from there with a full reset. State
-written with `usePersistentState` survives that too. The S3's slots hold 5 MB each, so the assets can be far larger
+written with `usePersistentState` survives that too. The S3's slots hold about 6.5 MB each, so the assets can be far larger
 than the RAM buffer.
 
 A corrupt upload is rejected and never disturbs the running app. A whole app that passes its checks and then throws
@@ -94,20 +97,20 @@ stays on the board with its error on screen, and a reset falls back to the last 
 as the whole app, into the failed one's slot, so the last app that loaded is kept however many fail in a row. If that
 next one doesn't arrive, the board starts the last app that loaded again.
 
-Release firmware should be built without `ER_HOTRELOAD`; ship by building once and writing a slot with
+Release firmware should be built without `ER_BOARD_HOTRELOAD`; ship by building once and writing a slot with
 `embedded-react flash`, as the [ESP32-S3 guide](./boards/esp32-s3.md) describes.
 
 ## On the device with Flow B
 
-The ESP32-S3's Flow B build, the ESP32-P4, the CYD and the RP2040 take a new package over their serial port on every save, with no
-reflash and no reboot. It is opt-in in the same way, so build the firmware with `ER_HOTRELOAD`:
+The ESP32-S3's Flow B example, the ESP32-P4, the CYD and the RP2040 take a new package over their serial port on every save, with no
+reflash and no reboot. It is opt-in in the same way, so build the firmware with `ER_BOARD_HOTRELOAD`:
 
-| Board  | Build with                               | Port                   |
-| ------ | ---------------------------------------- | ---------------------- |
-| S3     | `idf.py -DER_HOTRELOAD=1` (Flow B build) | Native USB             |
-| P4     | `idf.py -DER_HOTRELOAD=1`                | USB-C, USB-Serial-JTAG |
-| CYD    | `idf.py -DER_HOTRELOAD=1`                | USB-C, the UART port   |
-| RP2040 | `cmake -DER_HOTRELOAD=1`                 | USB-C, the USB serial  |
+| Board  | Build with                                      | Port                   |
+| ------ | ----------------------------------------------- | ---------------------- |
+| S3     | `idf.py -DER_BOARD_HOTRELOAD=1`, in `esp32-s3b` | Native USB             |
+| P4     | `idf.py -DER_BOARD_HOTRELOAD=1`                 | USB-C, USB-Serial-JTAG |
+| CYD    | `idf.py -DER_BOARD_HOTRELOAD=1`                 | USB-C, the UART port   |
+| RP2040 | `cmake -DER_BOARD_HOTRELOAD=1`                  | USB-C, the USB serial  |
 
 Then, from your project:
 
@@ -145,7 +148,7 @@ The [package format page](../internals/flow-b-packages.md#hot-reload) has the de
 Component state starts over on each reload, since a package's state doesn't carry across yet. Writing flash pauses the
 whole chip for a moment, so the app stutters while a package arrives. The S3's RGB panel can't keep scanning through a
 write, so its backlight goes off until the app has drawn again. Release firmware should be built without
-`ER_HOTRELOAD`, and ship with [`embedded-react flash`](../internals/flow-b-packages.md).
+`ER_BOARD_HOTRELOAD`, and ship with [`embedded-react flash`](../internals/flow-b-packages.md).
 
 ## What survives
 
@@ -156,7 +159,7 @@ bundler rewrites each `useState(init)` in _your_ files (never the library's) to
 `usePersistentState("file::Component#n", init)`, keyed by the component's name and the hook's
 order within it. The store behind that hook lives on the C side of the runtime, outside the
 JavaScript context, so it outlives the reload. The device loop applies the transform too, and an
-`ER_HOTRELOAD` firmware installs the store. A release build has neither, and `useState` is exactly
+`ER_BOARD_HOTRELOAD` firmware installs the store. A release build has neither, and `useState` is exactly
 `useState`.
 
 That keying has consequences worth knowing:

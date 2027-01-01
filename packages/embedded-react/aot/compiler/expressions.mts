@@ -56,6 +56,13 @@ import {
   hasBinding,
   holdsRuntime,
   includesProblem,
+  type NumberReader,
+  isNaNCall,
+  markShadowedCall,
+  numberReaderOf,
+  numberReaderProblem,
+  searchProblem,
+  toStringProblem,
   padFillProblem,
   padWidthProblem,
   rethrowFoldLimit,
@@ -75,6 +82,8 @@ import {
 import {MAX_LIST_CAPACITY} from './options.mts';
 import {fieldsUnder, inferItemStruct, itemReadOf} from './list-items.mts';
 import {helperValueOf, returnedExpression} from './helper-values.mts';
+import {findIndexOf, listCallLoopOf, listCallOf} from './list-calls.mts';
+import {workedValueOf} from './worked-values.mts';
 import {isObjectTree, propertyKey} from './records.mts';
 import {
   builtValueOf,
@@ -115,6 +124,8 @@ import type {
   WrittenValue,
 } from './types.mts';
 import type {
+  DatePartName,
+  EventField,
   FloatMath,
   IrArithmetic,
   IrBoolean,
@@ -132,6 +143,7 @@ import type {IrType, SlotWidths} from './ir/types.mts';
 import type {
   IrText,
   IrTextBoolean,
+  IrTextEdit,
   IrTextPart,
   IrTextValue,
 } from './ir/text.mts';
@@ -219,6 +231,17 @@ const WHOLE_MATH = new Set([
   'max',
 ]);
 
+/** The Date getters, each one part of a date. */
+const DATE_GETTERS: ReadonlySet<string> = new Set<DatePartName>([
+  'getHours',
+  'getMinutes',
+  'getSeconds',
+  'getDay',
+  'getDate',
+  'getMonth',
+  'getFullYear',
+]);
+
 /** The helper that rounds `a / b` for two whole numbers the way each Math function does. */
 const INT_ROUND_DIVISION = new Map<string, WholeHelper>([
   ['floor', 'floordiv'],
@@ -248,6 +271,14 @@ const assumedTypes = new WeakMap<object, () => IrType>();
 
 /** The fields of an onLayout rect. */
 const LAYOUT_FIELDS = new Set(['x', 'y', 'width', 'height']);
+
+/** The event field each field of a press event's `nativeEvent` reads. */
+const PRESS_FIELDS: ReadonlyMap<string, EventField> = new Map([
+  ['locationX', 'locationX'],
+  ['locationY', 'locationY'],
+  ['pageX', 'x'],
+  ['pageY', 'y'],
+]);
 
 /** The largest 32-bit int. */
 const INT32_MAX = 0x7fffffff;
@@ -284,19 +315,88 @@ const bool64Error = (what: string): AotError =>
   );
 
 /**
- * Flow A's lite profile has Date.now() and no Date objects, and so does the AOT.
+ * A Date is made only to read one part of it at once, as in Flow A's lite profile: there are no Date objects to
+ * keep.
  *
  * @returns The error, for the caller to throw.
  */
 const dateObjectError = (): AotError =>
   aotError(
-    'AOT: Date objects are not supported — only Date.now()',
-    'keep time as milliseconds from Date.now() and do the calendar math on the number.',
+    'AOT: Date objects are not kept — only Date.now() and a part read at once, as in new Date(ms).getHours()',
+    'keep time as milliseconds from Date.now(), and read a part where it is used with new Date(ms) and ' +
+      'getHours, getMinutes, getSeconds, getDay, getDate, getMonth or getFullYear.',
   );
 
 /**
+ * The Date a getter is called on at once, `new Date()` or `new Date(ms)`, when `node` is such a call.
+ *
+ * @param node  The call.
+ * @param environment  The expression environment.
+ *
+ * @returns The getter and the Date's argument (null for now), or null when the call is something else.
+ */
+function dateGetterOf(
+  node: t.CallExpression,
+  environment: Env,
+): {part: DatePartName; time: t.Expression | null} | null {
+  const {callee} = node;
+  if (
+    callee.type !== 'MemberExpression' ||
+    callee.computed ||
+    callee.property.type !== 'Identifier' ||
+    callee.object.type !== 'NewExpression' ||
+    callee.object.callee.type !== 'Identifier' ||
+    callee.object.callee.name !== 'Date' ||
+    environment.shadowedClock?.has(callee.object)
+  ) {
+    return null;
+  }
+
+  const getter = callee.property.name;
+  const dateArguments = callee.object.arguments;
+  if (!DATE_GETTERS.has(getter) || node.arguments.length) {
+    throw aotError(
+      `AOT: unsupported Date method ${getter}(…)`,
+      'a Date gives getHours(), getMinutes(), getSeconds(), getDay(), getDate(), getMonth() and ' +
+        'getFullYear(), each with no arguments. Build other text from those parts.',
+    );
+  }
+  if (dateArguments.length > 1 || dateArguments[0]?.type === 'SpreadElement') {
+    throw aotError(
+      'AOT: a Date is made from now or from milliseconds: new Date() or new Date(ms)',
+      'pass the milliseconds since the epoch, as Date.now() gives them.',
+    );
+  }
+
+  return {
+    part: getter as DatePartName,
+    time: (dateArguments[0] as t.Expression | undefined) ?? null,
+  };
+}
+
+/**
+ * Types a Date getter: the time it reads has to be whole milliseconds.
+ *
+ * @param part  The getter.
+ * @param time  The time, typed.
+ *
+ * @returns The part, an int.
+ */
+function typeDatePart(part: DatePartName, time: IrExpr): IrExpr {
+  if (time.type.kind !== 'int' && time.type.kind !== 'int64') {
+    throw aotError(
+      `AOT: new Date(ms) takes whole milliseconds, not a ${time.type.kind}`,
+      'pass a whole number, e.g. a state that holds Date.now(), or Math.floor(ms).',
+    );
+  }
+
+  return {kind: 'datePart', part, time, type: INT};
+}
+
+/**
  * The `Date` / `performance` calls whose name is the app's own binding — a const, a param, an import —
- * rather than the global, so they are not the engine clock. Babel's scopes decide, as JS would.
+ * rather than the global, so they are not the engine clock. Babel's scopes decide, as JS would. A call of the
+ * app's own `Number`, `parseInt` or `parseFloat` is marked the same way, for the folds too.
  *
  * @param ast  The parsed app.
  *
@@ -308,12 +408,11 @@ export function findShadowedClockCalls(ast: t.File): WeakSet<t.Node> {
     'CallExpression|NewExpression'(path) {
       const callee = (path.node as t.CallExpression | t.NewExpression).callee;
       const id = callee.type === 'MemberExpression' ? callee.object : callee;
-      if (
-        id.type === 'Identifier' &&
-        (id.name === 'Date' || id.name === 'performance') &&
-        path.scope.getBinding(id.name)
-      ) {
+      if (id.type !== 'Identifier' || !path.scope.getBinding(id.name)) return;
+      if (id.name === 'Date' || id.name === 'performance') {
         calls.add(path.node);
+      } else if (NUMBER_READERS.has(id.name)) {
+        markShadowedCall(path.node);
       }
     },
   });
@@ -1606,6 +1705,9 @@ export function typeSource(source: IrSource, math64: boolean): IrExpr {
         return typeConditional(source, wide);
       case 'math':
         return typeMath(source, wide);
+      case 'datePart':
+        // A Date holds 64 bits, so whole-number math in its argument is worked out in 64.
+        return typeDatePart(source.part, typeSource(source.time, true));
     }
   } catch (error) {
     locateError(error, source.location);
@@ -1970,6 +2072,10 @@ function itemPathOf(node: t.Node, environment: Env): ItemPath | null {
   if (node.type === 'TSNonNullExpression') {
     return itemPathOf(node.expression, environment);
   }
+  if (node.type === 'CallExpression') {
+    const found = foundItemOf(node, environment);
+    return found ? {item: found, path: []} : null;
+  }
   if (node.type === 'Identifier') {
     const local = environment.locals.get(node.name);
     return local?.struct && local.list ? {item: local, path: []} : null;
@@ -2013,6 +2119,34 @@ function itemPathOf(node: t.Node, environment: Env): ItemPath | null {
 }
 
 /**
+ * The item `items.find(…)` gives: the row its `findIndex` finds, which is no row when it finds none. A field of an
+ * item that isn't there faults, as JS throws; `?.` and a plain value read as undefined.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns The item, or null when the expression is no `find` on a list.
+ */
+export function foundItemOf(node: t.Node, environment: Env): Local | null {
+  let call = node;
+  while (
+    call.type === 'TSNonNullExpression' ||
+    call.type === 'TSAsExpression' ||
+    call.type === 'TSSatisfiesExpression' ||
+    call.type === 'ParenthesizedExpression'
+  ) {
+    call = call.expression;
+  }
+  const listCall = listCallOf(call);
+  if (listCall?.method !== 'find') return null;
+  const list = listValueOf(listCall.list, environment);
+  if (!list) return null;
+  const index = lowerExpr(findIndexOf(call as t.CallExpression), environment);
+  const item = rowItemOf(list, {name: `${list.name}.find()`, index} as Local);
+  return {...item, guarded: !!item.struct!.plain};
+}
+
+/**
  * The source of a read into a list item: a field, or whether an object of fields (or the item) is there, as
  * an object is truthy.
  *
@@ -2047,7 +2181,7 @@ function itemSource(
 }
 
 /**
- * The row of a list a whole item names, `items[i]`, for passing to a component.
+ * The row of a list a whole item names, `items[i]` or the item a `find` gives, for passing to a component.
  *
  * @param node  The expression.
  * @param environment  The expression environment.
@@ -2055,9 +2189,34 @@ function itemSource(
  * @returns The item, or null when it names none.
  */
 export function listItemOf(node: t.Node, environment: Env): Local | null {
-  if (node.type !== 'MemberExpression' || !node.computed) return null;
+  const indexed = node.type === 'MemberExpression' && node.computed;
+  if (!indexed && node.type !== 'Identifier' && !listCallOf(node)) return null;
   const itemPath = itemPathOf(node, environment);
-  return itemPath && !itemPath.item.struct!.plain ? itemPath.item : null;
+  // A name passes this way only for an item a `find` gives; a row's own item passes as the row.
+  return itemPath &&
+    !itemPath.path.length &&
+    !itemPath.item.struct!.plain &&
+    (indexed || itemPath.item.index)
+    ? itemPath.item
+    : null;
+}
+
+/**
+ * The list item a name or a read stands for whole: a loop's or a row's `item`, or `items[i]`.
+ *
+ * @param node  The expression.
+ * @param environment  The expression environment.
+ *
+ * @returns The item, or null when it names none, or a plain value.
+ */
+export function wholeItemOf(node: t.Node, environment: Env): Local | null {
+  if (node.type !== 'Identifier' && node.type !== 'MemberExpression') {
+    return null;
+  }
+  const itemPath = itemPathOf(node, environment);
+  return itemPath && !itemPath.path.length && !itemPath.item.struct!.plain
+    ? itemPath.item
+    : null;
 }
 
 /** A read of a state that can hold null, or of a field reached through one with `?.`. */
@@ -2896,8 +3055,8 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       // A name resolves to a local first, then to state, then to a compile-time constant.
       if (environment.locals.has(node.name)) {
         const local = environment.locals.get(node.name)!;
-        // An item of a list of plain values is its one field.
-        if (local.struct?.plain && local.list) {
+        // An item of a list of plain values is its one field; an item a `find` gives reads as whether it is there.
+        if (local.list && (local.struct?.plain || local.index)) {
           return itemSource({item: local, path: []}, location);
         }
         return {kind: 'local', local, location};
@@ -3175,6 +3334,10 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         if (list?.kind === 'list') {
           return fixed({kind: 'listLength', list, type: INT});
         }
+
+        // `<string>.length`, as JS counts it.
+        const text = countedString(object, environment);
+        if (text) return fixed({kind: 'stringLength', text, type: INT});
       }
 
       // A value worked out at run time in an array or object built in render.
@@ -3272,6 +3435,27 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         return fixed({kind: 'layout', field: prop as LayoutField, type: INT});
       }
 
+      // `<event>.nativeEvent.locationX / .locationY / .pageX / .pageY` — where a press is, on its node and on the
+      // screen, as in React Native.
+      const pressField = prop ? PRESS_FIELDS.get(prop) : undefined;
+      if (
+        pressField &&
+        object.type === 'MemberExpression' &&
+        !object.computed &&
+        (object.property as t.Identifier).name === 'nativeEvent' &&
+        object.object.type === 'Identifier' &&
+        object.object.name === environment.event
+      ) {
+        if (!environment.press) {
+          throw aotError(
+            'AOT: only a press event carries where the press landed',
+            `read e.nativeEvent.${prop} inside an onPress, onPressIn, onPressOut or onLongPress handler; a touch ` +
+              'handler reads e.x / e.y.',
+          );
+        }
+        return fixed({kind: 'event', field: pressField, type: INT});
+      }
+
       // `Math.PI` — the only Math constant.
       if (
         object.type === 'Identifier' &&
@@ -3289,7 +3473,7 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
       throw aotError(
         'AOT: unsupported member expression in a dynamic context',
         "in a handler or dynamic expression you can read state, `ref.current`, a list item's " +
-          'field (`item.title`, `items[i].title`), event fields (e.x / e.y / e.dx / e.dy / e.vx / e.vy / e.scrollX / e.scrollY / e.layout.*), and ' +
+          "field (`item.title`, `items[i].title`), a string's `length`, event fields (e.x / e.y / e.dx / e.dy / e.vx / e.vy / e.scrollX / e.scrollY / e.layout.* / e.nativeEvent.locationX / locationY / pageX / pageY), and " +
           'Math.PI — other member access must be a compile-time constant.',
       );
     }
@@ -3357,6 +3541,23 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
           location,
         };
       }
+      // `new Date().getHours()`, `new Date(ms).getDay()` …: one part of the date, read at once.
+      const dateGetter = dateGetterOf(node, environment);
+      if (dateGetter) {
+        return {
+          kind: 'datePart',
+          part: dateGetter.part,
+          time: dateGetter.time
+            ? operand(dateGetter.time)
+            : {
+                kind: 'fixed',
+                expression: {kind: 'clock', clock: 'Date', type: TIME},
+                location,
+              },
+          location,
+        };
+      }
+
       // Date.now() / performance.now() → the engine clock, as 64-bit whole milliseconds.
       if (
         callee.type === 'MemberExpression' &&
@@ -3384,6 +3585,55 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         !environment.shadowedClock?.has(node)
       ) {
         throw dateObjectError();
+      }
+
+      // `text.startsWith(search)`, `text.endsWith(search)` and `text.indexOf(search)` on strings.
+      if (
+        callee.type === 'MemberExpression' &&
+        !callee.computed &&
+        callee.property.type === 'Identifier' &&
+        STRING_SEARCHES.has(callee.property.name)
+      ) {
+        return (
+          foldedSource(node, environment, location) ?? {
+            kind: 'fixed',
+            expression: lowerStringSearch(node, environment),
+            location,
+          }
+        );
+      }
+
+      // `Number(text)`, `parseInt(text, 10)` and `parseFloat(text)`: the number a string spells, or NaN.
+      const callScope = foldScope(environment, environment.constants ?? {});
+      const reader = numberReaderOf(node, callScope);
+      if (reader) {
+        return (
+          foldedSource(node, environment, location) ??
+          numberReadSource(node, reader, environment, location)
+        );
+      }
+
+      // `Number.isNaN(n)`: whether a number is NaN, which only a float can be.
+      if (isNaNCall(node, callScope)) {
+        const folded = foldedSource(node, environment, location);
+        if (folded) return folded;
+        const [valueNode, ...rest] = node.arguments;
+        const value =
+          valueNode && valueNode.type !== 'SpreadElement' && !rest.length
+            ? lowerExprWide(valueNode, environment)
+            : null;
+        if (!value || shapeOf(value) !== 'number') {
+          throw aotError(
+            'AOT: Number.isNaN tests one number',
+            'pass the number to test: Number.isNaN(Number(text)).',
+          );
+        }
+
+        return {
+          kind: 'fixed',
+          expression: {kind: 'isNaN', operand: value, type: BOOL},
+          location,
+        };
       }
 
       // `text.includes(search)` on strings, a boolean.
@@ -3420,6 +3670,21 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         (callee.object as t.Identifier).name === 'Math'
       ) {
         const mathFunction = (callee.property as t.Identifier).name;
+        if (mathFunction === 'random' && !node.arguments.length) {
+          if (!environment.outsideRender || environment.workedInRender) {
+            throw aotError(
+              'AOT: Math.random() is called in render',
+              'draw the number in a handler, an effect or a timer, and keep it in state: Flow A would draw ' +
+                'a new one on every render, and Flow B only when what is beside it changes.',
+            );
+          }
+          return {
+            kind: 'fixed',
+            expression: {kind: 'random', type: FLOAT},
+            location,
+          };
+        }
+
         const division = node.arguments[0];
         const exactDivision =
           INT_ROUND_DIVISION.has(mathFunction) &&
@@ -3445,9 +3710,41 @@ function sourceOf(node: t.Node, environment: Env): IrSource {
         };
       }
 
+      // `items.find(…)`: whether it found an item, or the plain value it found.
+      const found = foundItemOf(node, environment);
+      if (found) return itemSource({item: found, path: []}, location);
+
+      // `items.some(…)`, `every`, `findIndex` and `reduce`: the loop each stands for, worked out as a value.
+      const listCall = listCallOf(node);
+      if (
+        listCall &&
+        listCall.method !== 'find' &&
+        listValueOf(listCall.list, environment)
+      ) {
+        const loop = listCallLoopOf(node, environment);
+        return workedValueOf(loop.call, loop.name, loop.helper, environment);
+      }
+
       // A helper used as a value: its body as one expression.
       const helperValue = helperValueOf(node, environment);
       if (helperValue) return helperValue;
+
+      // A string helper's result lives in the format buffer, which only a text takes.
+      if (buildsText(node, environment)) {
+        throw aotError(
+          'AOT: a string built in place is used where only a kept one can be',
+          'build it into a local first: `const text = name.trim();` then use text.',
+        );
+      }
+
+      if (listCall) {
+        throw aotError(
+          `AOT: .${listCall.method} is called on something that is not a list`,
+          'it goes over a list state, a constant array, or a filtered or sorted list: ' +
+            'items.filter(item => item.done).some(item => item.price > 9). A list that `.map` makes is not kept, ' +
+            'so read the items it is made from instead.',
+        );
+      }
 
       throw new Error(
         'AOT: unsupported call expression in a dynamic expression',
@@ -3561,6 +3858,7 @@ export function sourceShape(source: IrSource): Shape {
         : 'number';
     }
     case 'math':
+    case 'datePart':
       return 'number';
   }
 }
@@ -3643,6 +3941,10 @@ export function lowerSourcedWide(
  * @returns The local.
  */
 export function lowerLocal(node: t.Node, environment: Env): Local {
+  // `items.find(…)` is the item it finds, which the name's fields are read from.
+  const found = foundItemOf(node, environment);
+  if (found) return found;
+
   const sourced = lowerSourcedWide(node, environment);
   const {source, expression} = sourced;
   const local = holdLater({source, expression}, shapeOf(expression), () =>
@@ -3751,14 +4053,43 @@ export function buildsText(node: t.Node, environment: Env): boolean {
 }
 
 /** The string helpers that build text. */
-const TEXT_METHODS = new Set(['toFixed', 'padStart', 'slice', 'toUpperCase']);
+const TEXT_METHODS = new Set([
+  'toFixed',
+  'padStart',
+  'slice',
+  'toUpperCase',
+  'toLowerCase',
+  'trim',
+  'trimStart',
+  'trimEnd',
+  'toString',
+]);
 
 /** A helper that builds text. */
-type TextCall = 'String' | 'toFixed' | 'padStart' | 'slice' | 'toUpperCase';
+type TextCall =
+  | 'String'
+  | 'toFixed'
+  | 'padStart'
+  | 'slice'
+  | 'toUpperCase'
+  | 'toLowerCase'
+  | 'trim'
+  | 'trimStart'
+  | 'trimEnd'
+  | 'toString';
+
+/** The globals that read a number from text. */
+const NUMBER_READERS = new Set(['Number', 'parseInt', 'parseFloat']);
+
+/** The ends each trim call trims. */
+const TRIM_ENDS = {trim: 'both', trimStart: 'start', trimEnd: 'end'} as const;
+
+/** The searches of a string for another that give a boolean or a position. */
+const STRING_SEARCHES = new Set(['startsWith', 'endsWith', 'indexOf']);
 
 /**
- * The text helper a call is: `String(x)`, or `x.toFixed(n)`, `x.padStart(n, fill)`, `x.slice(start, end)` or
- * `x.toUpperCase()`. A list's slice is not one.
+ * The text helper a call is: `String(x)` or `x.toString()`, or `x.toFixed(n)`, `x.padStart(n, fill)`,
+ * `x.slice(start, end)`, a trim, or `x.toUpperCase()` / `x.toLowerCase()`. A list's slice is not one.
  *
  * @param node  The expression.
  * @param environment  The expression environment.
@@ -4078,17 +4409,19 @@ function lowerSlice(
 }
 
 /**
- * Lowers `x.toUpperCase()` on a runtime string. Its literal text is upper-cased here, and each value as it is
- * printed; a whole number has no letters to change (see typedParts).
+ * Lowers `x.toUpperCase()` or `x.toLowerCase()` on a runtime string. Its literal text changes case here, and each
+ * value as it is printed; a whole number has no letters to change (see typedParts).
  *
  * @param call  The call.
+ * @param method  Which of the two it is.
  * @param environment  The expression environment.
  * @param scope  The constants a fold may read.
  *
- * @returns The text, upper-cased.
+ * @returns The text, in that case.
  */
-function lowerToUpperCase(
+function lowerCaseChange(
   call: t.CallExpression,
+  method: 'toUpperCase' | 'toLowerCase',
   environment: Env,
   scope: Scope,
 ): TextParts {
@@ -4101,20 +4434,308 @@ function lowerToUpperCase(
   if (!receiver.isString) {
     throw textShapeError(
       call,
-      'AOT: toUpperCase is only supported on a string',
-      'JS has toUpperCase on strings only; convert first: String(on).toUpperCase().',
+      `AOT: ${method} is only supported on a string`,
+      `JS has ${method} on strings only; convert first: String(on).${method}().`,
     );
   }
 
+  const kind = method === 'toUpperCase' ? 'upper' : 'lower';
   return {
     isString: true,
     parts: receiver.parts.map(part => {
       if (part.kind === 'literal') {
-        return {...part, text: part.text.toUpperCase()};
+        return {...part, text: part.text[method]()};
       }
 
-      return {...part, edits: [...(part.edits ?? []), {kind: 'upper'}]};
+      return {...part, edits: [...(part.edits ?? []), {kind}]};
     }),
+  };
+}
+
+/**
+ * Lowers `x.trim()`, `x.trimStart()` or `x.trimEnd()` on a runtime string.
+ *
+ * @param call  The call.
+ * @param method  Which of the three it is.
+ * @param environment  The expression environment.
+ * @param scope  The constants a fold may read.
+ *
+ * @returns The text, trimmed.
+ */
+function lowerTrim(
+  call: t.CallExpression,
+  method: keyof typeof TRIM_ENDS,
+  environment: Env,
+  scope: Scope,
+): TextParts {
+  const receiver = lowerTextParts(
+    (call.callee as t.MemberExpression).object,
+    environment,
+    scope,
+    true,
+  );
+  if (!receiver.isString) {
+    throw textShapeError(
+      call,
+      `AOT: ${method} is only supported on a string`,
+      `JS has ${method} on strings only; a number or a boolean has no whitespace to trim.`,
+    );
+  }
+
+  const piece = onePiece(
+    receiver,
+    call,
+    `AOT: ${method} can only trim one value`,
+    `trim each value on its own and join them after: \`\${a.${method}()} \${b.${method}()}\`.`,
+  );
+  return {
+    isString: true,
+    parts: [
+      {
+        ...piece,
+        edits: [
+          ...(piece.edits ?? []),
+          {kind: 'trim', ends: TRIM_ENDS[method]},
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Lowers `x.toString()`, which prints x as `String(x)` does.
+ *
+ * @param call  The call.
+ * @param environment  The expression environment.
+ * @param scope  The constants a fold may read.
+ *
+ * @returns The text.
+ */
+function lowerToString(
+  call: t.CallExpression,
+  environment: Env,
+  scope: Scope,
+): TextParts {
+  const problem = toStringProblem(call.arguments.length > 0);
+  if (problem) {
+    throw textShapeError(call, ...problem);
+  }
+
+  return {
+    isString: true,
+    parts: lowerTextParts(
+      (call.callee as t.MemberExpression).object,
+      environment,
+      scope,
+      true,
+    ).parts,
+  };
+}
+
+/**
+ * A call that folds to a constant, as its source.
+ *
+ * @param node  The call.
+ * @param environment  The expression environment.
+ * @param location  Where the call is.
+ *
+ * @returns The constant's source, or null when the call doesn't fold to a number, a string or a boolean.
+ */
+function foldedSource(
+  node: t.Node,
+  environment: Env,
+  location: SourcePosition | undefined,
+): IrSource | null {
+  let value: unknown;
+  try {
+    value = evalStatic(
+      node,
+      foldScope(environment, environment.constants ?? {}),
+      'strict',
+    );
+  } catch (error) {
+    rethrowFoldLimit(error);
+    return null;
+  }
+
+  if (typeof value === 'number') return numberSource(value, location);
+  if (typeof value === 'string') return {kind: 'string', value, location};
+  if (typeof value === 'boolean') return {kind: 'boolean', value, location};
+  return null;
+}
+
+/**
+ * A string a search or a count reads from a string register: a state, a local, a list item's field or a constant.
+ *
+ * @param node  The expression.
+ * @param method  The method that reads it, for errors.
+ * @param problemOf  The error when it isn't a string.
+ * @param environment  The expression environment.
+ *
+ * @returns The string.
+ */
+function keptString(
+  node: t.Node,
+  method: string,
+  problemOf: () => [string, string],
+  environment: Env,
+): IrExpr {
+  // A string built in place lives in the format buffer, not in a string register.
+  if (buildsText(node, environment)) {
+    throw aotError(
+      `AOT: ${method} needs a string kept somewhere, not one built in place`,
+      `build it into a local first: \`const text = name.trim();\` then use text.`,
+    );
+  }
+
+  const value = lowerExprWide(node, environment);
+  if (shapeOf(value) !== 'string') {
+    throw aotError(...problemOf());
+  }
+
+  return value;
+}
+
+/**
+ * The string whose `length` a member expression reads, when its object is one.
+ *
+ * @param object  The member's object.
+ * @param environment  The expression environment.
+ *
+ * @returns The string, or null when the object isn't a string a package can count.
+ */
+function countedString(object: t.Node, environment: Env): IrExpr | null {
+  if (buildsText(object, environment)) {
+    return keptString(object, 'length', () => ['', ''], environment);
+  }
+  if (object.type !== 'Identifier' && object.type !== 'MemberExpression') {
+    return null;
+  }
+
+  // Tried first with its checks run at once, since the object may be nothing a package reads.
+  try {
+    const attempt = attemptLowering(() => lowerExprWide(object, environment));
+    if (shapeOf(attempt) !== 'string') return null;
+  } catch (error) {
+    rethrowFoldLimit(error);
+    return null;
+  }
+
+  return lowerExprWide(object, environment);
+}
+
+/**
+ * Lowers `text.startsWith(search)`, `text.endsWith(search)` or `text.indexOf(search)` on runtime strings.
+ *
+ * @param call  The call.
+ * @param environment  The expression environment.
+ *
+ * @returns The boolean, or indexOf's position.
+ */
+function lowerStringSearch(call: t.CallExpression, environment: Env): IrExpr {
+  const callee = call.callee as t.MemberExpression;
+  const method = (callee.property as t.Identifier).name as
+    'startsWith' | 'endsWith' | 'indexOf';
+  const [searchNode, ...rest] = call.arguments;
+  if (searchNode?.type === 'SpreadElement') {
+    throw aotError(
+      `AOT: ${method} cannot take a spread`,
+      `pass the string to search for: name.${method}(x).`,
+    );
+  }
+
+  const problem = searchProblem(
+    method,
+    searchNode ? '' : undefined,
+    rest.length > 0,
+  );
+  if (problem) {
+    throw aotError(...problem);
+  }
+
+  const text = keptString(
+    callee.object,
+    method,
+    () => [
+      `AOT: ${method} is only supported on a string`,
+      `a package has ${method} on a string only.`,
+    ],
+    environment,
+  );
+  const search = keptString(
+    searchNode,
+    method,
+    () => searchProblem(method, 0, false)!,
+    environment,
+  );
+  return {
+    kind: 'stringSearch',
+    method,
+    text,
+    search,
+    type: method === 'indexOf' ? INT : BOOL,
+  };
+}
+
+/**
+ * Lowers `Number(text)`, `parseInt(text, 10)` or `parseFloat(text)` on a runtime string: a float, which is NaN
+ * when the text spells no number. `Number` of a number is the number.
+ *
+ * @param call  The call.
+ * @param reader  The global it calls.
+ * @param environment  The expression environment.
+ * @param location  Where the call is.
+ *
+ * @returns The number's source.
+ */
+function numberReadSource(
+  call: t.CallExpression,
+  reader: NumberReader,
+  environment: Env,
+  location: SourcePosition | undefined,
+): IrSource {
+  const [valueNode, ...rest] = call.arguments;
+  if (call.arguments.some(argument => argument.type === 'SpreadElement')) {
+    throw aotError(
+      `AOT: ${reader} cannot take a spread`,
+      `pass the text itself: ${reader}(text${reader === 'parseInt' ? ', 10' : ''}).`,
+    );
+  }
+
+  const restValues = rest.map(argument => {
+    try {
+      return evalStatic(
+        argument,
+        foldScope(environment, environment.constants ?? {}),
+        'strict',
+      );
+    } catch {
+      return undefined;
+    }
+  });
+  const problemOf = (shape: 'string' | 'number' | 'other' | 'missing') =>
+    numberReaderProblem(reader, shape, restValues);
+  if (!valueNode) {
+    throw aotError(...problemOf('missing')!);
+  }
+
+  if (buildsText(valueNode, environment)) {
+    const problem = problemOf('string');
+    if (problem) throw aotError(...problem);
+    keptString(valueNode, reader, () => ['', ''], environment);
+  }
+
+  const {source, expression} = lowerSource(valueNode, environment);
+  const shape = shapeOf(expression);
+  const problem = problemOf(
+    shape === 'string' || shape === 'number' ? shape : 'other',
+  );
+  if (problem) throw aotError(...problem);
+  if (shape === 'number') return source;
+  return {
+    kind: 'fixed',
+    expression: {kind: 'stringNumber', reader, text: expression, type: FLOAT},
+    location,
   };
 }
 
@@ -4394,8 +5015,25 @@ function lowerTextParts(
     return lowerSlice(node as t.CallExpression, environment, scope);
   }
 
-  if (textCall === 'toUpperCase') {
-    return lowerToUpperCase(node as t.CallExpression, environment, scope);
+  if (textCall === 'toUpperCase' || textCall === 'toLowerCase') {
+    return lowerCaseChange(
+      node as t.CallExpression,
+      textCall,
+      environment,
+      scope,
+    );
+  }
+
+  if (
+    textCall === 'trim' ||
+    textCall === 'trimStart' ||
+    textCall === 'trimEnd'
+  ) {
+    return lowerTrim(node as t.CallExpression, textCall, environment, scope);
+  }
+
+  if (textCall === 'toString') {
+    return lowerToString(node as t.CallExpression, environment, scope);
   }
 
   // `picked ?? 'none'`: the value while the state holds one, else the fallback, each printed as JS prints it.
@@ -4636,9 +5274,13 @@ function nullableFallback(
   };
 }
 
+/** Whether a string helper changes a piece's case. */
+const changesCase = (edit: IrTextEdit): boolean =>
+  edit.kind === 'upper' || edit.kind === 'lower';
+
 /**
- * Settles a text's parts once its values are typed: a whole number has no letters for toUpperCase to change, so
- * it is printed as it is.
+ * Settles a text's parts once its values are typed: a whole number has no letters for toUpperCase or toLowerCase
+ * to change, so it is printed as it is.
  *
  * @param parts  The parts.
  *
@@ -4647,14 +5289,14 @@ function nullableFallback(
 function typedParts(parts: IrTextPart[]): IrTextPart[] {
   const cased = parts.filter(
     part =>
-      part.kind === 'value' && part.edits?.some(edit => edit.kind === 'upper'),
+      part.kind === 'value' && part.edits?.some(edit => changesCase(edit)),
   ) as IrTextValue[];
   if (cased.length) {
     whenTyped(() => {
       for (const part of cased) {
         const {kind} = part.value.type;
         if (kind !== 'int' && kind !== 'int64') continue;
-        const edits = part.edits!.filter(edit => edit.kind !== 'upper');
+        const edits = part.edits!.filter(edit => !changesCase(edit));
         if (edits.length) {
           part.edits = edits;
         } else {

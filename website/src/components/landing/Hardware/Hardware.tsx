@@ -10,8 +10,13 @@ import styles from './Hardware.module.css';
 const boards = [
   {
     name: 'ESP32-S3',
-    note: '800×480 RGB panel · Flow A',
+    note: '800×480 RGB panel · Flow B or A',
     to: '/guides/boards/esp32-s3',
+  },
+  {
+    name: 'ESP32-P4',
+    note: '1024×600 MIPI-DSI panel · Flow B',
+    to: '/guides/boards/esp32-p4',
   },
   {
     name: 'ESP32 “CYD”',
@@ -25,7 +30,7 @@ const boards = [
   },
   {
     name: 'STM32H7',
-    note: 'SDRAM · Chrom-ART backend · Flow A',
+    note: 'Chrom-ART backend · Flow B',
     to: '/guides/boards/stm32h7',
   },
   {
@@ -33,7 +38,6 @@ const boards = [
     note: 'Linux, macOS, Windows · SDL',
     to: '/guides/boards/linux',
   },
-  {name: 'Raspberry Pi', note: 'Planned', to: '/guides/boards/raspberry-pi'},
 ];
 
 export default function Hardware(): ReactNode {

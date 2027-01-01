@@ -88,7 +88,8 @@ updated: run `npm install` in `website/` and commit `package-lock.json`.
 
 ## Version compatibility
 
-Three things must agree, and each is checked rather than trusted:
+The [Stability policy](../stability.md) says what a release may change and which packages the firmware loads. Under
+it, three things must agree, and each is checked rather than trusted:
 
 - **The container and the runtime.** An `app.erpkg` is stamped with the QuickJS version it was
   compiled for; the loader rejects a mismatch with an on-screen panel rather than running garbage.

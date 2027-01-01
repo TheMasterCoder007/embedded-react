@@ -22,8 +22,9 @@ idf_component_register(
 )
 
 # How large an app this firmware accepts: most of these size the verifier's fixed scratch, in a board whose DRAM
-# is nearly full. PUBLIC, since erb_internal.h sizes structs by them.
-target_compile_definitions(${COMPONENT_LIB} PUBLIC
+# is nearly full.
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_runtime_flags(${COMPONENT_LIB}
     ERB_MAX_FUNCTIONS=64
     ERB_MAX_FUNCTION_WORDS=4096
     ERB_MAX_KEYBOARD_KEYS=64

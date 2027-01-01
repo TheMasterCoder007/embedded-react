@@ -36,6 +36,8 @@ import {
 } from './compiler/link.mts';
 import {readNativeFiles} from './compiler/native-files.mts';
 import {bakeSvgTextPaths} from './svg-text-elements.mts';
+import {formatPosition} from '../assets/bundle-positions.mts';
+import type {Locate} from '../assets/bundle-positions.mts';
 import type {NativeFile} from './compiler/native-files.mts';
 import type {CompileOptions} from './compiler/options.mts';
 
@@ -49,6 +51,8 @@ export interface AppFiles {
   source: string;
   /** The text of every file, for what reads the whole app: the font sizes it names, the glyphs it shows. */
   text: string;
+  /** Names the file and line a position in `text` stands for. */
+  locate: Locate;
   /** Every source file's path, the entry first, for a watch. */
   paths: string[];
   /** What compilePackage needs of the files. */
@@ -174,9 +178,20 @@ export async function readApp(appPath: string): Promise<AppFiles> {
     }
   }
 
+  const texts = [source, ...Object.values(sourceFiles)];
   return {
     source,
-    text: [source, ...Object.values(sourceFiles)].join('\n'),
+    text: texts.join('\n'),
+    locate: (line, column) => {
+      let index = 0;
+      let fileLine = line;
+      for (; index + 1 < texts.length; index++) {
+        const lines = texts[index].split('\n').length;
+        if (fileLine <= lines) break;
+        fileLine -= lines;
+      }
+      return formatPosition(paths[index], fileLine, column);
+    },
     paths,
     options: {filename: appPath, sourceFiles, svgArtifacts, nativeFiles},
   };

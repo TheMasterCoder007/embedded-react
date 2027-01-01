@@ -19,12 +19,13 @@
  * calls, text, lists, props, templates, events, timers, effects, animations, inputs, reloads and faults.
  */
 
+#include "er_date.h"
 #include "er_error_screen.h"
 #include "er_node_internal.h"
 #include "erb_debug.h"
 #include "erb_internal.h"
 #include "erb_package.h"
-#include "native_renderer.h"
+#include "er_host.h"
 
 #include <limits.h>
 #include <math.h>
@@ -414,7 +415,7 @@ static void test_screen_resize(void)
     erb_unload();
 }
 
-/** @brief A size the running layout doesn't take, or a package from before minor 17, leaves the app as it was. */
+/** @brief A size the running layout doesn't take leaves the app as it was. */
 static void test_screen_resize_refused(void)
 {
     /* The base package's check takes its own size only. */
@@ -427,18 +428,6 @@ static void test_screen_resize_refused(void)
     ERNode* root = slot_node(SLOT_ROOT, 0);
     CHECK(root && root->layout.width == TPKG_SCREEN, "the root kept its size");
     CHECK(erb_running(), "the app still runs");
-    erb_unload();
-
-    static const uint32_t any_size[] = {ERB_CHECK_OP_WIDTH, ERB_CHECK_OP_END};
-    base();
-    s_package_spec.minor = ERB_FORMAT_MINOR_RESIZE - 1u;
-    s_package_spec.check_words = any_size;
-    s_package_spec.check_word_count = 2u;
-    s_package_spec.panel_checks[0] = 0u;
-    CHECK(load(), "a minor 16 package loads");
-    CHECK(!erb_set_screen_size(200, 300), "a package from before resizing");
-    root = slot_node(SLOT_ROOT, 0);
-    CHECK(root && root->layout.width == TPKG_SCREEN, "its root kept its size");
     erb_unload();
 }
 
@@ -471,6 +460,16 @@ static void test_int_arithmetic(void)
     CHECK(call(rounddiv, 5, 2) == 3 && call(rounddiv, -5, 2) == -2 && call(rounddiv, 7, -2) == -3,
           "round of a quotient, halves up");
     CHECK(call(floordiv, INT_MIN, -1) == INT_MAX, "floor of INT_MIN / -1 saturates");
+    CHECK(call(ceildiv, INT_MIN, -1) == INT_MAX && call(rounddiv, INT_MIN, -1) == INT_MAX
+              && call(rounddiv, INT_MIN, 1) == INT_MIN,
+          "ceil and round of INT_MIN by a one");
+    CHECK(call(rounddiv, INT_MAX, 2) == 1073741824 && call(rounddiv, INT_MIN, 2) == -1073741824
+              && call(rounddiv, INT_MAX, INT_MIN) == -1 && call(rounddiv, INT_MIN, INT_MIN) == 1
+              && call(rounddiv, 1073741824, INT_MIN) == 0 && call(rounddiv, -1073741824, INT_MIN) == 1,
+          "round of a quotient at the ends of the range");
+    CHECK(call(floordiv, INT_MIN, 3) == -715827883 && call(ceildiv, INT_MAX, 2) == 1073741824
+              && call(floordiv, INT_MAX, INT_MIN) == -1 && call(ceildiv, INT_MIN, INT_MAX) == -1,
+          "floor and ceil at the ends of the range");
     CHECK(call(modulo_function, -7, 2) == -1 && call(modulo_function, 7, 0) == 0
               && call(modulo_function, INT_MIN, -1) == 0,
           "% as JS keeps it");
@@ -1018,6 +1017,72 @@ static const char* upper_cased(const char* first, const char* second)
     return (const char*)slot(SLOT_LABEL);
 }
 
+/** @brief The label @p edit (FMTLOWER, or FMTTRIM with its ends) leaves after printing ">", then @p text. */
+static const char* edited(const char* text, uint32_t edit)
+{
+    base();
+    const uint16_t prefix = add_string("> ");
+    const uint16_t piece = add_string(text);
+    const uint32_t code[] = {
+        OP_ABX(FMTK, 0, prefix),
+        OP_ABX(FMTK, 0, piece),
+        edit,
+        OP_ABX(FMTSET, 0, SLOT_LABEL),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    const uint8_t types[] = {ERB_TYPE_INT};
+    const uint16_t function = helper(types, 1, 0, 0, code, 5);
+    if (!load())
+    {
+        return "(no load)";
+    }
+    call(function, 0, 0);
+    return (const char*)slot(SLOT_LABEL);
+}
+
+/** @brief What @p opcode gives for @p text and @p search, into a register of @p result_type. */
+static int32_t searched(uint32_t opcode, uint8_t result_type, const char* text, const char* search)
+{
+    base();
+    const uint16_t text_string = add_string(text);
+    const uint16_t search_string = add_string(search);
+    const uint32_t code[] = {
+        OP_ABX(LOADS, 1, text_string),
+        OP_ABX(LOADS, 2, search_string),
+        ERB_ABC(opcode, 0, 1, 2),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    const uint8_t types[] = {result_type, ERB_TYPE_STRING, ERB_TYPE_STRING};
+    const uint16_t function = helper(types, 3, 0, result_type, code, 4);
+    if (!load())
+    {
+        return INT32_MIN;
+    }
+    return call(function, 0, 0);
+}
+
+/** @brief The float SNUM reads from @p text, as @p how reads it. */
+static float number_of(const char* text, uint8_t how)
+{
+    base();
+    const uint16_t text_string = add_string(text);
+    const uint32_t code[] = {
+        OP_ABX(LOADS, 1, text_string),
+        OP_ABC(SNUM, 0, 1, how),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    const uint8_t types[] = {ERB_TYPE_FLOAT, ERB_TYPE_STRING};
+    const uint16_t function = helper(types, 2, 0, ERB_TYPE_FLOAT, code, 3);
+    if (!load())
+    {
+        return -12345.0f;
+    }
+    const int32_t cell = call(function, 0, 0);
+    float value;
+    memcpy(&value, &cell, sizeof(value));
+    return value;
+}
+
 /** @brief The label slice(@p start, @p end) leaves after printing ">", then @p text as the last piece. */
 static const char* sliced(const char* text, int16_t start, int16_t end)
 {
@@ -1149,6 +1214,96 @@ static void test_string_helpers(void)
     CHECK(call(orders[5], 0, 0) == -1 && call(orders[6], 0, 0) == 1,
           "a character past the BMP sorts before U+E000, as its surrogates do in UTF-16");
     CHECK(call(orders[7], 0, 0) == 1, "and after U+D7FF");
+
+    CHECK(strcmp(edited("AbC-\xC3\x89\xC3\x9E\xC3\x97\xC3\x9F", OP_ABC(FMTLOWER, 0, 0, 0)),
+                 "> abc-\xC3\xA9\xC3\xBE\xC3\x97\xC3\x9F")
+              == 0,
+          "toLowerCase changes the last piece's ASCII and Latin-1 capitals; the multiplication sign stays");
+    CHECK(strcmp(edited("\xC5\xB8-\xC5\xB9", OP_ABC(FMTLOWER, 0, 0, 0)), "> \xC3\xBF-\xC5\xB9") == 0,
+          "toLowerCase changes U+0178 to U+00FF, and leaves the letter after it alone");
+    CHECK(strcmp(edited(" \t a b \n", OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0)), "> a b") == 0,
+          "trim drops the whitespace at both ends of the last piece only");
+    CHECK(strcmp(edited("  a  ", OP_ABC(FMTTRIM, ERB_TRIM_START, 0, 0)), "> a  ") == 0, "trimStart keeps the end");
+    CHECK(strcmp(edited("  a  ", OP_ABC(FMTTRIM, ERB_TRIM_END, 0, 0)), ">   a") == 0, "trimEnd keeps the start");
+    CHECK(strcmp(edited(" \xC2\xA0\xE2\x80\x83", OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0)), "> ") == 0,
+          "a piece of only whitespace trims to nothing");
+    CHECK(strcmp(edited("\xE3\x80\x80\xEF\xBB\xBF\xC3\xA9\xE2\x80\xA8\xC2\xA0", OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0)),
+                 "> \xC3\xA9")
+              == 0,
+          "the whitespace past ASCII is trimmed too, and a letter past ASCII is kept");
+    CHECK(strcmp(edited("a\xE2\x80\x8B", OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0)), "> a\xE2\x80\x8B") == 0,
+          "a zero-width space is not whitespace");
+
+    static const char* const cut_short[] = {
+        "\xC2", "\xE1", "\xE1\x9A", "\xE2", "\xE2\x80", "\xE2\x81", "\xE3", "\xE3\x80", "\xEF", "\xEF\xBB"};
+    for (uint32_t index = 0; index < sizeof(cut_short) / sizeof(cut_short[0]); index++)
+    {
+        CHECK(erb_space_bytes(cut_short[index]) == 0u, "a whitespace character cut short is not whitespace");
+    }
+    CHECK(searched(ERB_OP_SLEN, ERB_TYPE_INT, "", "") == 0, "an empty string has no length");
+    CHECK(searched(ERB_OP_SLEN, ERB_TYPE_INT, "a\xC3\xA9\xF0\x9F\x98\x80", "") == 4,
+          "length counts as JS does: one a character, two for one past the BMP");
+    CHECK(searched(ERB_OP_SSTART, ERB_TYPE_BOOL, "hello", "he") == 1, "startsWith finds a start");
+    CHECK(searched(ERB_OP_SSTART, ERB_TYPE_BOOL, "hello", "") == 1, "every string starts with the empty one");
+    CHECK(searched(ERB_OP_SSTART, ERB_TYPE_BOOL, "hello", "el") == 0, "and not with what is further in");
+    CHECK(searched(ERB_OP_SSTART, ERB_TYPE_BOOL, "he", "hello") == 0, "or with a longer string");
+    CHECK(searched(ERB_OP_SEND, ERB_TYPE_BOOL, "hello", "lo") == 1, "endsWith finds an end");
+    CHECK(searched(ERB_OP_SEND, ERB_TYPE_BOOL, "hello", "") == 1, "every string ends with the empty one");
+    CHECK(searched(ERB_OP_SEND, ERB_TYPE_BOOL, "hello", "ll") == 0, "and not with what is further in");
+    CHECK(searched(ERB_OP_SEND, ERB_TYPE_BOOL, "lo", "hello") == 0, "or with a longer string");
+    CHECK(searched(ERB_OP_SFIND, ERB_TYPE_INT, "hello", "l") == 2, "indexOf gives the first place");
+    CHECK(searched(ERB_OP_SFIND, ERB_TYPE_INT, "hello", "") == 0, "the empty string is at the start");
+    CHECK(searched(ERB_OP_SFIND, ERB_TYPE_INT, "hello", "z") == -1, "and -1 for a string that isn't there");
+    CHECK(searched(ERB_OP_SFIND, ERB_TYPE_INT, "\xC3\xA9\xF0\x9F\x98\x80z", "z") == 3,
+          "indexOf counts the characters before as JS does");
+
+    CHECK(number_of("42", ERB_NUMBER_WHOLE_TEXT) == 42.0f, "Number reads a whole number");
+    CHECK(number_of(" \t-3.25\n", ERB_NUMBER_WHOLE_TEXT) == -3.25f, "with a sign, a fraction and whitespace around");
+    CHECK(number_of("", ERB_NUMBER_WHOLE_TEXT) == 0.0f && number_of("  ", ERB_NUMBER_WHOLE_TEXT) == 0.0f,
+          "an empty text is 0");
+    CHECK(number_of(".5", ERB_NUMBER_WHOLE_TEXT) == 0.5f && number_of("5.", ERB_NUMBER_WHOLE_TEXT) == 5.0f,
+          "a point needs digits on one side only");
+    CHECK(number_of("1e3", ERB_NUMBER_WHOLE_TEXT) == 1000.0f && number_of("25E-1", ERB_NUMBER_WHOLE_TEXT) == 2.5f,
+          "an exponent scales it");
+    CHECK(number_of("0.1", ERB_NUMBER_WHOLE_TEXT) == 0.1f && number_of("16777217", ERB_NUMBER_WHOLE_TEXT) == 16777216.0f
+              && number_of("3.4028235e38", ERB_NUMBER_WHOLE_TEXT) == 3.4028235e38f,
+          "the nearest float is given");
+    CHECK(number_of("0x1F", ERB_NUMBER_WHOLE_TEXT) == 31.0f && number_of("0b101", ERB_NUMBER_WHOLE_TEXT) == 5.0f
+              && number_of("0o17", ERB_NUMBER_WHOLE_TEXT) == 15.0f,
+          "0x, 0b and 0o numbers are read");
+    CHECK(isinf(number_of("-Infinity", ERB_NUMBER_WHOLE_TEXT)) && number_of("-Infinity", ERB_NUMBER_WHOLE_TEXT) < 0.0f
+              && isinf(number_of("1e39", ERB_NUMBER_WHOLE_TEXT))
+              && isinf(number_of("1e99999999999", ERB_NUMBER_WHOLE_TEXT)),
+          "Infinity is read, and a number past every float is Infinity");
+    CHECK(number_of("1e-99999999999", ERB_NUMBER_WHOLE_TEXT) == 0.0f, "a number below every float is 0");
+    const char* not_numbers[] = {
+        "abc", "12px", "1 2", ".", "-", "+", "1e", "0x", "0b2", "-0x1", "1_000", "infinity", "e5"};
+    uint32_t refused = 0;
+    for (uint32_t index = 0; index < sizeof(not_numbers) / sizeof(not_numbers[0]); index++)
+    {
+        const float value = number_of(not_numbers[index], ERB_NUMBER_WHOLE_TEXT);
+        refused += value != value ? 1u : 0u;
+    }
+    CHECK(refused == sizeof(not_numbers) / sizeof(not_numbers[0]),
+          "Number gives NaN for a text that isn't all one number");
+
+    CHECK(number_of("  12px", ERB_NUMBER_INT_START) == 12.0f, "parseInt reads the whole number a text starts with");
+    CHECK(number_of("-7.9", ERB_NUMBER_INT_START) == -7.0f && number_of("1e3", ERB_NUMBER_INT_START) == 1.0f
+              && number_of("0x1F", ERB_NUMBER_INT_START) == 0.0f,
+          "and stops at a point, an exponent or an x");
+    const float no_int = number_of("px", ERB_NUMBER_INT_START);
+    const float no_sign = number_of("-", ERB_NUMBER_INT_START);
+    const float no_infinity = number_of("Infinity", ERB_NUMBER_INT_START);
+    const float no_text = number_of("", ERB_NUMBER_INT_START);
+    CHECK(no_int != no_int && no_sign != no_sign && no_infinity != no_infinity && no_text != no_text,
+          "parseInt gives NaN when no digit starts the text");
+    CHECK(number_of(" 3.5rem", ERB_NUMBER_START) == 3.5f && number_of("1e2x", ERB_NUMBER_START) == 100.0f
+              && number_of("1e", ERB_NUMBER_START) == 1.0f && number_of("-.5.5", ERB_NUMBER_START) == -0.5f,
+          "parseFloat reads the number a text starts with");
+    const float no_float = number_of("", ERB_NUMBER_START);
+    const float no_point = number_of(".", ERB_NUMBER_START);
+    CHECK(isinf(number_of("Infinityx", ERB_NUMBER_START)) && no_float != no_float && no_point != no_point,
+          "parseFloat reads Infinity, and gives NaN when no number starts the text");
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -1337,6 +1492,42 @@ static void test_props(void)
     CHECK(g_erb_props.width == 0, "a NaN dimension is 0");
     erb_rt_pset_float(PROP_WIDTH, 1e9f);
     CHECK(g_erb_props.width == INT16_MAX, "a dimension clamps to int16");
+    erb_rt_pset_float(PROP_WIDTH, 32767.0f);
+    CHECK(g_erb_props.width == INT16_MAX, "the largest dimension stays");
+    erb_rt_pset_float(PROP_WIDTH, 32767.5f);
+    CHECK(g_erb_props.width == INT16_MAX, "just past the largest clamps");
+    erb_rt_pset_float(PROP_WIDTH, 32768.0f);
+    CHECK(g_erb_props.width == INT16_MAX, "and so does 32768");
+    erb_rt_pset_float(PROP_WIDTH, 32766.5f);
+    CHECK(g_erb_props.width == INT16_MAX, "a half under the largest rounds up to it");
+    erb_rt_pset_float(PROP_WIDTH, -32767.5f);
+    CHECK(g_erb_props.width == -32767, "a negative half by the smallest rounds up");
+    erb_rt_pset_float(PROP_WIDTH, -32768.0f);
+    CHECK(g_erb_props.width == INT16_MIN, "the smallest dimension stays");
+    erb_rt_pset_float(PROP_WIDTH, -32769.0f);
+    CHECK(g_erb_props.width == INT16_MIN, "past the smallest clamps");
+    erb_rt_pset_float(PROP_WIDTH, -1e9f);
+    CHECK(g_erb_props.width == INT16_MIN, "and so does a far negative");
+    erb_rt_pset_float(PROP_WIDTH, INFINITY);
+    CHECK(g_erb_props.width == INT16_MAX, "infinity clamps to the largest");
+    erb_rt_pset_float(PROP_WIDTH, -INFINITY);
+    CHECK(g_erb_props.width == INT16_MIN, "negative infinity clamps to the smallest");
+    erb_rt_pset_float(PROP_WIDTH, 1e-40f);
+    CHECK(g_erb_props.width == 0, "a subnormal is 0");
+    erb_rt_pset_float(PROP_WIDTH, -1e-40f);
+    CHECK(g_erb_props.width == 0, "a negative subnormal is 0");
+    erb_rt_pset_float(PROP_WIDTH, -0.0f);
+    CHECK(g_erb_props.width == 0, "negative zero is 0");
+    erb_rt_pset_float(PROP_WIDTH, 0.49999997f);
+    CHECK(g_erb_props.width == 0, "the float just under a half rounds down");
+    erb_rt_pset_float(PROP_WIDTH, 0.5f);
+    CHECK(g_erb_props.width == 1, "a half rounds up");
+    erb_rt_pset_float(PROP_WIDTH, -0.5f);
+    CHECK(g_erb_props.width == 0, "a negative half rounds up to 0");
+    erb_rt_pset_float(PROP_WIDTH, -0.50000006f);
+    CHECK(g_erb_props.width == -1, "the float just under a negative half rounds down");
+    erb_rt_pset_float(PROP_WIDTH, -1.5f);
+    CHECK(g_erb_props.width == -1, "a negative one and a half rounds up");
     erb_rt_pset_float(154u, 80.6f);
     CHECK(g_erb_props.snap_to_interval == 81u, "a snap interval rounds");
     erb_rt_pset_float(154u, 1e9f);
@@ -1536,10 +1727,10 @@ static void test_scroll(void)
     ERScrollOffset offset = {0};
     er_scroll_view_get_offset(root, &offset);
     CHECK(s_status == ERB_OK && offset.y == 0.0f, "SCROLLE leaves the content where it is");
-    embedded_renderer_tick(100);
+    er_tick(100);
     er_scroll_view_get_offset(root, &offset);
     CHECK(offset.y > 0.0f && offset.y < 150.0f, "it eases toward the offset");
-    embedded_renderer_tick(400);
+    er_tick(400);
     er_scroll_view_get_offset(root, &offset);
     CHECK(offset.y == 150.0f, "and rests on it");
     root->type = ER_NODE_VIEW;
@@ -1661,7 +1852,7 @@ static void test_vectors(void)
     tape = er_vector_slot_ops(node->vector_slot, &count);
     CHECK(s_status == ERB_OK && tape[6] == 10.0f
               && er_vector_slot_paints(node->vector_slot, &count)[0].fill == COLOR_WHITE,
-          "VCOMMIT commits the tape's own paints, as before minor 3");
+          "VCOMMIT commits the tape's own paints");
 
     /* A package's keyboard loads and is let go of with the app. */
     base()->has_keyboard = true;
@@ -2007,6 +2198,111 @@ static void test_optional_modules(void)
           "a call to a missing module stops the app, naming it");
 }
 
+/** @brief A press handler reads where on its node the press is, which may be past its edge. */
+static void test_press_location(void)
+{
+    base();
+    const uint8_t types[] = {ERB_TYPE_INT, ERB_TYPE_INT, ERB_TYPE_INT};
+    const uint32_t code[] = {
+        OP_ABC(EVT, 0, ERB_EVENT_FIELD_LOCATION_X, 0),
+        OP_ABC(EVT, 1, ERB_EVENT_FIELD_LOCATION_Y, 0),
+        OP_ABX(LOADI, 2, 100),
+        OP_ABC(MUL, 0, 0, 2),
+        OP_ABC(ADD, 0, 0, 1),
+        OP_ABX(SET32, 0, SLOT_COUNT),
+        OP_ABC(RET, 0, 0, 0),
+    };
+    tpkg_set_code(&s_package_spec, FUNCTION_PRESS, types, 3, code, 7);
+    CHECK(load(), "loads");
+    ERNode* root = slot_node(SLOT_ROOT, 0);
+    EREventData data;
+    memset(&data, 0, sizeof(data));
+    data.location_x = 37;
+    data.location_y = 9;
+    root->events[ER_EVENT_PRESS].callback(root, &data, root->events[ER_EVENT_PRESS].user_data);
+    CHECK(slot_int(SLOT_COUNT) == 3709, "a press handler reads where on its node the press landed");
+    data.location_x = -3;
+    data.location_y = 4;
+    root->events[ER_EVENT_PRESS].callback(root, &data, root->events[ER_EVENT_PRESS].user_data);
+    CHECK(slot_int(SLOT_COUNT) == -296, "and a point past the node's edge, in its hit slop");
+}
+
+/** @brief Runs a function that takes a time in ms and gives back an int. */
+static int32_t call_at(uint16_t function, int64_t epoch_ms)
+{
+    return call(function, (int32_t)(uint32_t)epoch_ms, (int32_t)((uint64_t)epoch_ms >> 32));
+}
+
+static void test_random_and_dates(void)
+{
+    base();
+    const uint8_t random_types[] = {ERB_TYPE_FLOAT};
+    const uint32_t random_code[] = {OP_ABC(RANDOM, 0, 0, 0), OP_ABC(RET, 0, 0, 0)};
+    const uint16_t random = helper(random_types, 1, 0, ERB_TYPE_FLOAT, random_code, 2);
+    const uint8_t part_types[] = {ERB_TYPE_INT64, ERB_TYPE_PAIR, ERB_TYPE_INT};
+    uint32_t part_code[ER_DATE_PART_COUNT_][2];
+    uint16_t parts[ER_DATE_PART_COUNT_];
+    for (uint32_t part = 0; part < ER_DATE_PART_COUNT_; part++)
+    {
+        part_code[part][0] = OP_ABC(DATEPART, 2, 0, part);
+        part_code[part][1] = OP_ABC(RET, 2, 0, 0);
+        parts[part] = helper(part_types, 3, 2, ERB_TYPE_INT, part_code[part], 2);
+    }
+    CHECK(load(), "loads");
+
+    float first[8];
+    erb_seed_random(1234u);
+    bool in_range = true;
+    bool varies = false;
+    for (uint32_t draw = 0; draw < 8u; draw++)
+    {
+        const int32_t cell = call(random, 0, 0);
+        memcpy(&first[draw], &cell, sizeof(cell));
+        in_range = in_range && first[draw] >= 0.0f && first[draw] < 1.0f;
+        varies = varies || first[draw] != first[0];
+    }
+    CHECK(in_range && varies, "RANDOM gives floats from 0 up to 1 that differ");
+    erb_seed_random(1234u);
+    bool repeats = true;
+    for (uint32_t draw = 0; draw < 8u; draw++)
+    {
+        repeats = repeats && call(random, 0, 0) == bits(first[draw]);
+    }
+    CHECK(repeats, "the same seed gives the same numbers");
+    erb_seed_random(0u);
+    CHECK(call(random, 0, 0) != call(random, 0, 0), "a zero seed still moves on");
+
+    /* 2023-11-14 22:13:20 UTC, a Tuesday. */
+    const int64_t evening = 1700000000000LL;
+    CHECK(call_at(parts[ER_DATE_HOURS], evening) == 22 && call_at(parts[ER_DATE_MINUTES], evening) == 13
+              && call_at(parts[ER_DATE_SECONDS], evening) == 20,
+          "DATEPART reads the time of day");
+    CHECK(call_at(parts[ER_DATE_DAY], evening) == 2 && call_at(parts[ER_DATE_DATE], evening) == 14
+              && call_at(parts[ER_DATE_MONTH], evening) == 10 && call_at(parts[ER_DATE_FULL_YEAR], evening) == 2023,
+          "and the weekday, day, month and year");
+    erb_set_time_zone(120);
+    CHECK(call_at(parts[ER_DATE_HOURS], evening) == 0 && call_at(parts[ER_DATE_DAY], evening) == 3
+              && call_at(parts[ER_DATE_DATE], evening) == 15,
+          "a time zone ahead of UTC moves the date on");
+    erb_set_time_zone(-7 * 60 - 30);
+    CHECK(call_at(parts[ER_DATE_HOURS], evening) == 14 && call_at(parts[ER_DATE_MINUTES], evening) == 43,
+          "one behind UTC by a half hour moves the minutes too");
+    erb_set_time_zone(0);
+    /* 2024-02-29 12:00:00 UTC, a Thursday. */
+    const int64_t leap_day = 1709208000000LL;
+    CHECK(call_at(parts[ER_DATE_DATE], leap_day) == 29 && call_at(parts[ER_DATE_MONTH], leap_day) == 1
+              && call_at(parts[ER_DATE_DAY], leap_day) == 4,
+          "a leap day");
+    CHECK(call_at(parts[ER_DATE_FULL_YEAR], -1) == 1969 && call_at(parts[ER_DATE_MONTH], -1) == 11
+              && call_at(parts[ER_DATE_DATE], -1) == 31 && call_at(parts[ER_DATE_HOURS], -1) == 23
+              && call_at(parts[ER_DATE_SECONDS], -1) == 59 && call_at(parts[ER_DATE_DAY], -1) == 3,
+          "a time before the epoch");
+    CHECK(call_at(parts[ER_DATE_FULL_YEAR], 0) == 1970 && call_at(parts[ER_DATE_DAY], 0) == 4, "the epoch");
+    call_at(parts[ER_DATE_FULL_YEAR], INT64_MAX);
+    call_at(parts[ER_DATE_FULL_YEAR], INT64_MIN);
+    CHECK(s_status == ERB_OK, "the furthest times are read without a fault");
+}
+
 static void test_queries(void)
 {
     base();
@@ -2163,6 +2459,15 @@ static void test_debug_trace(void)
 }
 #endif
 
+/** @brief Commits as a firmware's frames do, until none is due now. */
+static void paint_until_waiting(void)
+{
+    for (int frame = 0; frame < 16 && erb_next_frame_ms() == 0u; frame++)
+    {
+        er_commit();
+    }
+}
+
 static void test_timers_and_effects(void)
 {
     base();
@@ -2188,7 +2493,14 @@ static void test_timers_and_effects(void)
         tpkg_set_code(&s_package_spec, FUNCTION_TIMER, timer_types, 2, timer, 5);
     }
     CHECK(load(), "loads");
-    erb_tick(100);
+    CHECK(erb_next_frame_ms() == 0u, "a frame is due while the first paint waits");
+    paint_until_waiting();
+    CHECK(erb_next_frame_ms() == 100u, "then when the timer is");
+    erb_tick(40);
+    CHECK(erb_next_frame_ms() == 60u, "which counts down");
+    erb_tick(60);
+    paint_until_waiting();
+    CHECK(erb_next_frame_ms() == 100u, "and starts again once it has fired");
     erb_tick(50);
     erb_tick(50);
     erb_tick(100);
@@ -2365,7 +2677,7 @@ static void test_animations(void)
     CHECK(slot_int(SLOT_ANIMATION) != 0, "ASTART gives a handle");
     for (int step = 0; step < 4; step++)
     {
-        embedded_renderer_tick(40);
+        er_tick(40);
     }
     CHECK(er_animation_value_get((ERAnimationValueHandle)fade) == 1.0f,
           "a sequence's timing leaf drives the animated value");
@@ -2373,12 +2685,12 @@ static void test_animations(void)
 
     er_animation_value_set((ERAnimationValueHandle)fade, 0.0f);
     fire(root, ER_EVENT_PRESS);
-    embedded_renderer_tick(20);
+    er_tick(20);
     fire(root, ER_EVENT_LONG_PRESS);
     CHECK(slot_int(SLOT_COUNT) == 100, "ASTOP runs the completion function, not finished");
     for (int step = 0; step < 4; step++)
     {
-        embedded_renderer_tick(40);
+        er_tick(40);
     }
     CHECK(slot_int(SLOT_COUNT) == 100, "and nothing of the stopped tree runs on");
     CHECK(erb_running(), "the app runs on");
@@ -2413,20 +2725,20 @@ static void test_animations(void)
     fire(root, ER_EVENT_PRESS);
     for (int step = 0; step < 5; step++)
     {
-        embedded_renderer_tick(20);
+        er_tick(20);
         erb_tick(20);
     }
     CHECK(slot_int(SLOT_COUNT) == 5, "the group waits for its delay after the timing ends");
     for (int step = 0; step < 6; step++)
     {
-        embedded_renderer_tick(20);
+        er_tick(20);
         erb_tick(20);
     }
     CHECK(slot_int(SLOT_COUNT) == 200, "and is done, finished, once both are");
 
     er_animation_value_set((ERAnimationValueHandle)fade, 0.0f);
     fire(root, ER_EVENT_PRESS);
-    embedded_renderer_tick(20);
+    er_tick(20);
     erb_tick(20);
     er_animation_value_set((ERAnimationValueHandle)fade, 0.5f);
     CHECK(slot_int(SLOT_COUNT) == 100, "a stopped child ends it at once, not finished, before its delay is up");
@@ -2464,13 +2776,13 @@ static void test_animations(void)
     memcpy(&fade, slot(SLOT_FADE), sizeof(fade));
     er_animation_value_set((ERAnimationValueHandle)fade, 0.0f);
     fire(root, ER_EVENT_PRESS);
-    embedded_renderer_tick(20);
+    er_tick(20);
     erb_tick(20);
     er_animation_value_set((ERAnimationValueHandle)fade, 0.5f);
     CHECK(slot_int(SLOT_COUNT) == 100, "a stagger's stopped child ends it at once, not finished");
     for (int step = 0; step < 10; step++)
     {
-        embedded_renderer_tick(20);
+        er_tick(20);
         erb_tick(20);
     }
     CHECK(er_animation_value_get((ERAnimationValueHandle)fade) == 1.0f, "and its other child still takes its turn");
@@ -2479,7 +2791,7 @@ static void test_animations(void)
         fire(root, ER_EVENT_PRESS);
         for (int step = 0; step < 10; step++)
         {
-            embedded_renderer_tick(20);
+            er_tick(20);
             erb_tick(20);
         }
     }
@@ -2522,6 +2834,7 @@ static void test_faults(void)
     CHECK(error->status == ERB_ERROR_TRAP && error->name && strcmp(error->name, "boom") == 0, "with the trap's reason");
     CHECK(error->file && strcmp(error->file, "App.jsx") == 0 && error->line == 41, "and the source line");
     CHECK(er_error_screen_active(), "the next tick shows the error screen");
+    CHECK(strcmp(s_log, "ERB: fault: app stopped: boom at App.jsx:41\n") == 0, "and logs the fault, once");
     CHECK(load() && !er_error_screen_active(), "and a good load takes it down");
 
     /* A timer that can run past the budget is counted, and stopped when it does. */
@@ -2550,6 +2863,10 @@ static void test_faults(void)
     CHECK(load(), "loads");
     erb_tick(10);
     CHECK(!erb_running() && erb_last_error()->status == ERB_ERROR_BUDGET, "running out of budget stops the app");
+    CHECK(strncmp(s_log, "ERB: fault: instruction budget exceeded ", 40) == 0 && strchr(s_log, '\n') != NULL
+              && strchr(s_log, '\n')[1] == '\0',
+          "and the timer's fault is logged with where it stopped");
+    CHECK(er_error_screen_active(), "with the error screen up");
 }
 
 static void test_reload(void)
@@ -2611,7 +2928,7 @@ static void test_mutations(void)
             }
         }
         erb_tick(100);
-        embedded_renderer_tick(100);
+        er_tick(100);
         erb_input_set_int(0, (int32_t)seed);
         erb_unload();
     }
@@ -2627,12 +2944,24 @@ static void null_fill(uint32_t argb, int x, int y, int width, int height, void* 
     (void)argb, (void)x, (void)y, (void)width, (void)height, (void)context;
 }
 
+static void null_copy(const void* source, int stride, int x, int y, int width, int height, void* context)
+{
+    (void)source;
+    (void)stride;
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+    (void)context;
+}
+
 int main(void)
 {
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = null_fill;
-    embedded_renderer_set_backend(&backend);
+    backend.copy_rect = null_copy;
+    er_set_backend(&backend);
 
     test_screen();
     test_screen_from_display();
@@ -2663,6 +2992,8 @@ int main(void)
     test_stale_animation_target();
     test_vectors();
     test_events_and_inputs();
+    test_press_location();
+    test_random_and_dates();
     test_queries();
     test_timers_and_effects();
 #if ERB_DEBUG_TRACE_ENTRIES

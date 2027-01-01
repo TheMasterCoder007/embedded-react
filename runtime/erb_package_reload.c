@@ -86,7 +86,7 @@ static bool slot_assets(const ErbPackageReload* reload, int slot, const void** a
     uint32_t package_bytes = 0u;
     return slot != ERB_PACKAGE_SLOT_NONE
            && erb_package_slot_read(&reload->slots.slots[slot], &package, &package_bytes, NULL)
-           && erb_package_assets(package, package_bytes, assets, assets_bytes);
+           && erb_package_assets(package, package_bytes, &reload->config, assets, assets_bytes);
 }
 
 /**
@@ -315,7 +315,8 @@ static bool apply(ErbPackageReload* reload)
     reload->active = (int)slot;
     const void* own_assets = NULL;
     uint32_t own_assets_bytes = 0u;
-    const bool sent_whole = erb_package_assets(package, reload->package_bytes, &own_assets, &own_assets_bytes);
+    const bool sent_whole =
+        erb_package_assets(package, reload->package_bytes, &reload->config, &own_assets, &own_assets_bytes);
     if (!reload->keeps_assets && (sent_whole || !other_pack))
     {
         reload->assets = sent_whole ? (int)slot : ERB_PACKAGE_SLOT_NONE;

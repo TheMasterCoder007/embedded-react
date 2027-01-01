@@ -234,7 +234,13 @@ export const holdsRuntime = (value: unknown): boolean =>
   (isContainer(value) && Object.values(value).some(holdsRuntime));
 
 /** Globals a fold calls as JS does, unless the code shadows them. */
-const FOLDED_GLOBALS = ['String'];
+const FOLDED_GLOBALS = ['String', 'Number', 'parseInt', 'parseFloat'];
+
+/** The globals that read a number from text. */
+export type NumberReader = 'Number' | 'parseInt' | 'parseFloat';
+
+/** The calls of a global whose name is the app's own binding, which no fold or lowering takes as the global. */
+const shadowedCalls = new WeakSet<t.Node>();
 
 /** The most decimals toFixed prints in a package, as ERB_FIXED_DIGITS_MAX allows. */
 export const MAX_FIXED_DIGITS = 20;
@@ -243,18 +249,27 @@ export const MAX_FIXED_DIGITS = 20;
 const WHOLE_NUMBER_HINT =
   'the package bakes it into the instruction, so write a literal or a module constant.';
 
+/** A helper a fold works out on a constant. */
+interface StaticMethod {
+  /** 'printed' is anything String() prints: a number, a string or a boolean. */
+  receiver: 'number' | 'string' | 'printed';
+  problem: (...values: any[]) => [string, string] | null;
+  apply: (...values: any[]) => unknown;
+}
+
+/** `x.toString()`, which prints as String(x) does. It is apart from the table, where its name is Object's own. */
+const TO_STRING: StaticMethod = {
+  receiver: 'printed',
+  problem: (_value: unknown, ...rest: unknown[]) =>
+    toStringProblem(rest.length > 0),
+  apply: (value: unknown) => String(value),
+};
+
 /**
  * The string helpers a fold works out, as JS does, and the type each one is called on. A call past what the package
  * could do at run time is refused, so a constant and a runtime value accept the same code.
  */
-const STATIC_METHODS: Record<
-  string,
-  {
-    receiver: 'number' | 'string';
-    problem: (...values: any[]) => [string, string] | null;
-    apply: (...values: any[]) => unknown;
-  }
-> = {
+const STATIC_METHODS: Record<string, StaticMethod> = {
   toFixed: {
     receiver: 'number',
     problem: (_value: number, digits: unknown = 0) =>
@@ -279,6 +294,44 @@ const STATIC_METHODS: Record<
     receiver: 'string',
     problem: () => null,
     apply: (value: string) => value.toUpperCase(),
+  },
+  toLowerCase: {
+    receiver: 'string',
+    problem: () => null,
+    apply: (value: string) => value.toLowerCase(),
+  },
+  trim: {
+    receiver: 'string',
+    problem: () => null,
+    apply: (value: string) => value.trim(),
+  },
+  trimStart: {
+    receiver: 'string',
+    problem: () => null,
+    apply: (value: string) => value.trimStart(),
+  },
+  trimEnd: {
+    receiver: 'string',
+    problem: () => null,
+    apply: (value: string) => value.trimEnd(),
+  },
+  startsWith: {
+    receiver: 'string',
+    problem: (_value: string, search: unknown, ...rest: unknown[]) =>
+      searchProblem('startsWith', search, rest.length > 0),
+    apply: (value: string, search: string) => value.startsWith(search),
+  },
+  endsWith: {
+    receiver: 'string',
+    problem: (_value: string, search: unknown, ...rest: unknown[]) =>
+      searchProblem('endsWith', search, rest.length > 0),
+    apply: (value: string, search: string) => value.endsWith(search),
+  },
+  indexOf: {
+    receiver: 'string',
+    problem: (_value: string, search: unknown, ...rest: unknown[]) =>
+      searchProblem('indexOf', search, rest.length > 0),
+    apply: (value: string, search: string) => value.indexOf(search),
   },
   includes: {
     receiver: 'string',
@@ -418,6 +471,179 @@ export function includesProblem(
   }
 
   return null;
+}
+
+/**
+ * Why startsWith, endsWith or indexOf can't take this search in a package, or null when it can: a string, and no
+ * position.
+ *
+ * @param method  The method.
+ * @param search  What it searches for.
+ * @param hasPosition  Whether the call gives a position to search from.
+ *
+ * @returns The error's message and hint.
+ */
+export function searchProblem(
+  method: 'startsWith' | 'endsWith' | 'indexOf',
+  search: unknown,
+  hasPosition: boolean,
+): [string, string] | null {
+  if (hasPosition) {
+    return [
+      `AOT: ${method}'s position is not supported`,
+      `slice the string into a local first: \`const rest = name.slice(2);\` then \`rest.${method}(x)\`.`,
+    ];
+  }
+
+  if (typeof search !== 'string') {
+    return [
+      `AOT: ${method} only searches for a string`,
+      `JS converts anything else to a string first; convert it yourself: name.${method}(String(n)).`,
+    ];
+  }
+
+  return null;
+}
+
+/**
+ * Why toString can't take a radix in a package, or null when the call gives none.
+ *
+ * @param hasRadix  Whether the call gives a radix.
+ *
+ * @returns The error's message and hint.
+ */
+export function toStringProblem(hasRadix: boolean): [string, string] | null {
+  return hasRadix
+    ? [
+        "AOT: toString's radix is not supported",
+        'a package prints a number in decimal: count.toString().',
+      ]
+    : null;
+}
+
+/**
+ * Why a global can't read a number from these arguments in a package, or null when it can: `Number` takes a
+ * string or a number, `parseFloat` a string, and `parseInt` a string and the radix 10.
+ *
+ * @param reader  The global.
+ * @param shape  What the first argument is: a string, a number, something else, or left out.
+ * @param rest  The arguments after it: a constant's value, or undefined for one that isn't a constant.
+ *
+ * @returns The error's message and hint.
+ */
+export function numberReaderProblem(
+  reader: NumberReader,
+  shape: 'string' | 'number' | 'other' | 'missing',
+  rest: unknown[],
+): [string, string] | null {
+  if (shape === 'missing') {
+    return [
+      `AOT: ${reader} needs the text to read`,
+      `pass it: ${reader}(text${reader === 'parseInt' ? ', 10' : ''}).`,
+    ];
+  }
+
+  if (reader === 'parseInt') {
+    if (rest.length !== 1 || rest[0] !== 10) {
+      return [
+        'AOT: parseInt takes a string and the radix 10',
+        'a package reads decimal digits only: parseInt(text, 10).',
+      ];
+    }
+  } else if (rest.length > 0) {
+    return [
+      `AOT: ${reader} takes one value`,
+      `pass just the text: ${reader}(text).`,
+    ];
+  }
+
+  if (shape === 'string' || (shape === 'number' && reader === 'Number')) {
+    return null;
+  }
+
+  return reader === 'Number'
+    ? [
+        'AOT: Number only reads a string or a number',
+        'test a boolean yourself: on ? 1 : 0.',
+      ]
+    : [
+        `AOT: ${reader} only reads a string`,
+        reader === 'parseInt'
+          ? 'cut a number to a whole one with Math.trunc(n).'
+          : 'a number needs no parsing; use it as it is.',
+      ];
+}
+
+/**
+ * The number a global reads from a constant, as JS reads it.
+ *
+ * @param reader  The global.
+ * @param value  The string, or the number `Number` is given.
+ *
+ * @returns The number, which is NaN when the text spells none.
+ */
+export const readNumber = (
+  reader: NumberReader,
+  value: string | number,
+): number =>
+  reader === 'Number'
+    ? Number(value)
+    : reader === 'parseInt'
+      ? parseInt(value as string, 10)
+      : parseFloat(value as string);
+
+/**
+ * Records a call of a global whose name is the app's own binding.
+ *
+ * @param call  The call.
+ */
+export const markShadowedCall = (call: t.Node): void => {
+  shadowedCalls.add(call);
+};
+
+/**
+ * Which number reader a call's callee names, when it is the global.
+ *
+ * @param call  The call.
+ * @param scope  The constants in reach, which may bind the name.
+ *
+ * @returns The global's name, or null.
+ */
+export function numberReaderOf(
+  call: t.CallExpression,
+  scope: Scope,
+): NumberReader | null {
+  const {callee} = call;
+  return callee.type === 'Identifier' &&
+    (callee.name === 'Number' ||
+      callee.name === 'parseInt' ||
+      callee.name === 'parseFloat') &&
+    !hasBinding(scope, callee.name) &&
+    !shadowedCalls.has(call)
+    ? callee.name
+    : null;
+}
+
+/**
+ * Whether a call is the global `Number.isNaN(…)`.
+ *
+ * @param call  The call.
+ * @param scope  The constants in reach, which may bind `Number`.
+ *
+ * @returns True when it is.
+ */
+export function isNaNCall(call: t.CallExpression, scope: Scope): boolean {
+  const {callee} = call;
+  return (
+    callee.type === 'MemberExpression' &&
+    !callee.computed &&
+    callee.object.type === 'Identifier' &&
+    callee.object.name === 'Number' &&
+    callee.property.type === 'Identifier' &&
+    callee.property.name === 'isNaN' &&
+    !hasBinding(scope, 'Number') &&
+    !shadowedCalls.has(call)
+  );
 }
 
 /**
@@ -942,6 +1168,47 @@ function evaluateNode(node: t.Node, scope: Scope, fold: Fold): unknown {
           : result;
       }
 
+      // Number(x), parseInt(x, 10) and parseFloat(x) on a constant, and Number.isNaN of one.
+      const reader = numberReaderOf(node, scope);
+      if (reader || isNaNCall(node, scope)) {
+        const values = node.arguments.map(argument => {
+          if (argument.type === 'SpreadElement') {
+            throw new Error('AOT: cannot statically evaluate a spread');
+          }
+
+          return evaluate(argument, scope, fold);
+        });
+        const built = values.map(buildValueOf);
+        let result: unknown;
+        if (reader) {
+          const [value, ...rest] = built;
+          const problem = numberReaderProblem(
+            reader,
+            built.length === 0
+              ? 'missing'
+              : typeof value === 'string'
+                ? 'string'
+                : typeof value === 'number'
+                  ? 'number'
+                  : 'other',
+            rest,
+          );
+          if (problem) {
+            const error: FoldLimitError = aotError(...problem);
+            error.isFoldLimit = true;
+            if (node.loc) {
+              error.aotLoc = node.loc.start;
+            }
+            throw error;
+          }
+
+          result = readNumber(reader, value as string | number);
+        } else {
+          result = Number.isNaN(built[0]);
+        }
+        return values.some(isBoot) ? bootOf(node, result, fold) : result;
+      }
+
       // String(x), and the string helpers on a constant.
       const isString =
         callee.type === 'Identifier' &&
@@ -951,9 +1218,12 @@ function evaluateNode(node: t.Node, scope: Scope, fold: Fold): unknown {
         callee.type === 'MemberExpression' && !callee.computed
           ? (callee.property as t.Identifier).name
           : '';
-      const method = Object.hasOwn(STATIC_METHODS, methodName)
-        ? STATIC_METHODS[methodName]
-        : undefined;
+      const method =
+        methodName === 'toString'
+          ? TO_STRING
+          : Object.hasOwn(STATIC_METHODS, methodName)
+            ? STATIC_METHODS[methodName]
+            : undefined;
       if (isString || method) {
         const values = [
           ...(isString ? [] : [(callee as t.MemberExpression).object]),
@@ -966,7 +1236,14 @@ function evaluateNode(node: t.Node, scope: Scope, fold: Fold): unknown {
           return evaluate(argument, scope, fold);
         });
         const built = values.map(buildValueOf);
-        if (method && typeof built[0] !== method.receiver) {
+        const receiverType = typeof built[0];
+        const takesReceiver =
+          method?.receiver === 'printed'
+            ? receiverType === 'number' ||
+              receiverType === 'string' ||
+              receiverType === 'boolean'
+            : receiverType === method?.receiver;
+        if (method && !takesReceiver) {
           if (fold.start) return fold.start.call(node, scope);
           throw new Error('AOT: a string helper on the wrong type');
         }

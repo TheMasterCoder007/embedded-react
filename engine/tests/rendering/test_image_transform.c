@@ -24,10 +24,10 @@
  * nothing, a partial repaint matches a full one, and the cases left on the buffer stay there.
  */
 
+#include "er_host.h"
 #include "er_limits.h"
 #include "er_scene.h"
 #include "image_scaler.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint: the reference frame */
 
 #include <stdbool.h>
@@ -580,8 +580,8 @@ int main(void)
     static uint32_t raster_framebuffer[RASTER_SIDE * RASTER_SIDE];
     s_framebuffer = raster_framebuffer;
     s_framebuffer_side = RASTER_SIDE;
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+    er_set_backend(&backend);
     load_picture();
 
     if (check_quarter_turn() != EXIT_SUCCESS || check_scale_fades_edges() != EXIT_SUCCESS

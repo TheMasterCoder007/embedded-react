@@ -25,10 +25,13 @@ main/main.c            host: rotation, panel, backend, touch, the package from i
 main/display.c         the MIPI-DSI panel (EK79007) and its backlight
 main/touch.c           the GT911 touch controller
 main/render_worker.c   the second core's render worker
-main/native_modules.c  the wifi native module, over ../common/network.c
+main/fault_screen.c    the error screen's hold
+main/hot_reload.c      the USB receiver (built only with -DER_BOARD_HOTRELOAD=1)
+main/native_modules.c  the native module table
+main/native_wifi.c     the wifi native module, over ../common/network.c
 CMakeLists.txt         top-level IDF project; fetches embedded-react when copied out
-partitions.csv         nvs, factory (4 MB) and two 4 MB package slots
-sdkconfig.defaults     ESP32-P4, PSRAM, 32 MB quad I/O flash, a 60 KB main task stack
+partitions.csv         nvs, factory (4 MB) and two 13.9 MB package slots
+sdkconfig.defaults     ESP32-P4, PSRAM, 32 MB quad I/O flash readable past 16 MB, a 60 KB main task stack
 ```
 
 The panel and touch drivers come from the ESP Component Registry (`esp_lcd_ek79007`, `esp_lcd_touch_gt911`), as do
@@ -67,7 +70,7 @@ npx embedded-react flash --board esp32-p4 --port PORT
 
 ## Hot reload
 
-A firmware built with `idf.py -DER_HOTRELOAD=1 build flash` takes a new package over the same USB port on every
+A firmware built with `idf.py -DER_BOARD_HOTRELOAD=1 build flash` takes a new package over the same USB port on every
 save, with the running app on screen until the new one is in:
 
 ```bash
@@ -85,11 +88,16 @@ flickers blue on every flash and reload.
 ## Package slots
 
 `partitions.csv` gives the firmware 4 MB and each of two [package slots](../../internals/flow-b-packages.md#package-slots),
-`erb_a` and `erb_b`, 4 MB. `embedded-react flash` writes the one that isn't running, so the last good package stays
+`erb_a` and `erb_b`, 13.9 MB. `embedded-react flash` writes the one that isn't running, so the last good package stays
 in flash. If the new one fails verification, the board shows the reason over the last good app for 10 seconds, or
 until the panel is touched.
 
-The arena is 32 KB (`ERB_ARENA_BYTES` in `main/main.c`). The build prints what a package needs, and one that needs
+The slots reach past 16 MB, which the P4 reads as memory only with `CONFIG_BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH`.
+ESP-IDF marks the option experimental and lists the flash chips it supports, this board's GD25Q256 among them. On a
+board with another chip, check that list, or keep both slots below 16 MB. A build folder made before the option was
+in `sdkconfig.defaults` needs its `sdkconfig` deleted, and the whole firmware flashed again.
+
+The arena is 32 KB (`ER_BOARD_ARENA_BYTES` in `main/main.c`). The build prints what a package needs, and one that needs
 more than the firmware reserves is rejected at boot, with both amounts on the error screen.
 
 ## The backend
@@ -107,8 +115,14 @@ The engine's pools in `components/engine/CMakeLists.txt` are sized for the panel
 3D transforms, bilinear scaling, and the on-screen keyboard on. `ERUI_RENDER_WORKERS=2` splits each frame's raster
 between the main task and a worker pinned to the other core (`main/render_worker.c`).
 
+:::warning[Experimental]
+
+Render workers may change in a minor release. See the [Stability policy](../../stability.md#experimental-surfaces).
+
+:::
+
 Large opaque fills and the copy between framebuffers go through the P4's PPA, its 2D accelerator, which writes
-PSRAM several times faster than the CPU. `-DER_DSI_PPA=0` turns it off.
+PSRAM several times faster than the CPU. `-DER_BACKEND_PPA=0` turns it off.
 
 ## Wi-Fi
 
@@ -124,8 +138,8 @@ at boot. Once SNTP syncs, the frame loop calls `erb_set_wall_clock()`, so `Date.
 ## Native modules
 
 `main/native_modules.c` registers the `wifi` [native module](../native-modules.md) of the boards' device package
-(`examples/device`), from its generated header. It is optional in the package, so an app checks `Wifi.available`
-and runs on boards without it.
+(`examples/device`), from its generated header, and `main/native_wifi.c` implements it. It is optional in the
+package, so an app checks `Wifi.available` and runs on boards without it.
 
 | Member                                | What it does                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------- |
@@ -135,12 +149,20 @@ and runs on boards without it.
 | `setTimeZone(zone)`, `timeZone()`     | The saved time zone, as a POSIX TZ string                                 |
 | `timeKnown()`, `utcOffsetSeconds()`   | Whether the clock has synced, and the zone's offset from UTC              |
 
-The frame loop calls `native_modules_frame()`, which posts a status change and the scan's results as events. A post
+The frame loop calls `native_modules_frame()`, which has the module post a status change and the scan's results as events. A post
 the runtime can't take yet is tried again next frame.
 
 In the thermostat demo the settings sheet gains a **WI-FI** page (scan, pick a network, type its password on the
 on-screen keyboard) and a **TIME ZONE** page. The header shows the local time and date once the clock has
 synced.
+
+## Power
+
+The frame loop skips `er_commit()` on a frame with nothing to draw (`erb_next_frame_ms()`). It still wakes every
+frame to poll the touch controller and tick the app's timers. The GT911's interrupt line is not wired on this
+board, so the loop cannot sleep for longer:
+[Sleeping between frames](../../api/c-engine.md#sleeping-between-frames). The backlight draws far more than an
+idle loop, so dim it first.
 
 ## Things to know
 

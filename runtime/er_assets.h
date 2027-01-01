@@ -25,7 +25,7 @@
  * config container on a device). It is also the asset section of the ERCF config container.
  *
  * The buffer must stay live for as long as the assets are used: image pixels, glyph tables and glyph bitmaps
- * are referenced by pointer into it, so it must sit on a 4-byte boundary. er_assets_load_pack's BitmapFont
+ * are referenced by pointer into it, so it must sit on a 4-byte boundary. er_assets_load_pack's ERBitmapFont
  * structs, which hold those pointers, are heap-allocated (er_assets_heap.c) and kept for the process (a reload
  * leaks the previous set rather than risk a dangling reference; a few dozen bytes a font).
  *
@@ -40,7 +40,7 @@
  */
 
 #include "er_container.h"
-#include "er_scene.h" /* BitmapFont, GlyphInfo, ExtraGlyph */
+#include "er_scene.h" /* ERBitmapFont, ERGlyphInfo, ERExtraGlyph */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -62,12 +62,12 @@ typedef struct
 } ErAssetsInfo;
 
 /**
- * @brief Caller storage for the fonts a pack registers, for a firmware with no heap: one BitmapFont per family
+ * @brief Caller storage for the fonts a pack registers, for a firmware with no heap: one ERBitmapFont per family
  *        and size. Their glyph tables and bitmaps stay in the pack.
  */
 typedef struct
 {
-    BitmapFont* fonts;   /**< One per font. */
+    ERBitmapFont* fonts; /**< One per font. */
     uint32_t font_count; /**< Length of fonts. */
     uint32_t fonts_used; /**< Set by er_assets_load_pack_into: entries it took. */
 } ErAssetsStorage;
@@ -152,7 +152,7 @@ bool er_assets_check_pack_images(
 bool er_assets_find_image(const void* buffer, const uint32_t* names, uint32_t count, const char* name);
 
 /**
- * @brief Like er_assets_load_pack (in place), with the BitmapFont structs taken from @p storage instead of the heap.
+ * @brief Like er_assets_load_pack (in place), with the ERBitmapFont structs taken from @p storage instead of the heap.
  *
  * @param[in]     buffer   Pack bytes (caller-owned; must outlive use).
  * @param[in]     length   Byte length.

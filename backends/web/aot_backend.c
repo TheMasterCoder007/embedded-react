@@ -22,14 +22,15 @@
 
 #include "aot_backend.h"
 
+#include "er_host.h"
 #include "erb_debug.h"
 #include "erb_runtime.h"
-#include "native_renderer.h"
 #include "software_backend.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -42,6 +43,9 @@
 
 /** @brief An alpha of this value is fully opaque. */
 #define ALPHA_OPAQUE 0xFFU
+
+/** @brief The key er_web_aot_key() takes for an activate; the ones below it are ERFocusMove values. */
+#define WEB_KEY_ACTIVATE 6
 
 /** @brief The touch phases er_web_aot_touch() takes from the host. */
 #define WEB_TOUCH_DOWN 0
@@ -60,6 +64,10 @@
 /** @brief Room for an error's message. */
 #define ERROR_MESSAGE_BYTES 512
 
+#define MS_PER_SECOND 1000
+#define MINUTES_PER_HOUR 60
+#define HOURS_PER_DAY 24
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -72,7 +80,7 @@ typedef struct KeptPackage
 } KeptPackage;
 
 static uint32_t s_arena[ARENA_BYTES / sizeof(uint32_t)];
-static BitmapFont s_fonts[FONT_COUNT];
+static ERBitmapFont s_fonts[FONT_COUNT];
 static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = FONT_COUNT};
 
 static uint8_t* s_rgba;  /**< The panel as RGBA bytes, for a canvas. */
@@ -119,6 +127,26 @@ static void log_line(const char* line, void* context)
 {
     (void)context;
     host_log(line);
+}
+
+/**
+ * @brief This machine's time zone at a time: local time minus UTC, in minutes, daylight saving included.
+ *
+ * @param[in] now  The time.
+ *
+ * @return The offset, e.g. -420 for UTC-7.
+ */
+static int32_t local_offset_minutes(time_t now)
+{
+    const struct tm local = *localtime(&now);
+    const struct tm utc = *gmtime(&now);
+    /* They are under a day apart, so a different year means one day either way. */
+    int days = local.tm_yday - utc.tm_yday;
+    if (local.tm_year != utc.tm_year)
+    {
+        days = local.tm_year > utc.tm_year ? 1 : -1;
+    }
+    return (days * HOURS_PER_DAY + (local.tm_hour - utc.tm_hour)) * MINUTES_PER_HOUR + (local.tm_min - utc.tm_min);
 }
 
 /** @brief Brings the panel up to date, converts it to RGBA and notes the rows that changed. */
@@ -262,6 +290,10 @@ int er_web_aot_load(const uint8_t* package, int length, double wall_clock_ms)
     }
     memcpy(copy, package, package_bytes);
     erb_set_wall_clock((int64_t)wall_clock_ms);
+    /* The Date getters read in the browser's time zone, and Math.random() differs from load to load. */
+    const time_t now = (time_t)(wall_clock_ms / MS_PER_SECOND);
+    erb_set_time_zone(local_offset_minutes(now));
+    erb_seed_random((uint32_t)(int64_t)wall_clock_ms);
     const bool loaded = load(copy, package_bytes);
     if (!loaded && erb_running())
     {
@@ -343,7 +375,7 @@ EMSCRIPTEN_KEEPALIVE
 int er_web_aot_pump(int delta_ms)
 {
     const uint32_t elapsed_ms = delta_ms > 0 ? (uint32_t)delta_ms : 0U;
-    embedded_renderer_tick(elapsed_ms);
+    er_tick(elapsed_ms);
     erb_tick(elapsed_ms);
     er_commit();
     present();
@@ -369,7 +401,20 @@ void er_web_aot_touch(int phase, int x, int y)
             touch_phase = ER_TOUCH_CANCEL;
             break;
     }
-    embedded_renderer_touch(0, touch_phase, x, y);
+    er_touch(0, touch_phase, x, y);
+}
+
+EMSCRIPTEN_KEEPALIVE
+void er_web_aot_key(int key)
+{
+    if (key == WEB_KEY_ACTIVATE)
+    {
+        er_focus_activate();
+    }
+    else if (key >= (int)ER_FOCUS_NEXT && key <= (int)ER_FOCUS_RIGHT)
+    {
+        er_focus_move((ERFocusMove)key);
+    }
 }
 
 EMSCRIPTEN_KEEPALIVE

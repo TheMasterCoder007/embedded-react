@@ -13,6 +13,8 @@ type Engine = {
   framebufferHeight: () => number;
   /** Forgets persisted state; absent in engines older than the export (then the caller works around it). */
   clearPersist: (() => void) | null;
+  /** Moves the focus (0 to 5) or activates it (6); absent in engines older than the export. */
+  key: ((key: number) => void) | null;
   module: {
     _malloc: (size: number) => number;
     _free: (pointer: number) => void;
@@ -23,6 +25,7 @@ type Engine = {
       argumentTypes: string[],
     ) => (...values: number[]) => number;
     _er_web_clear_persist?: () => void;
+    _er_web_key?: (key: number) => void;
   };
 };
 
@@ -98,6 +101,7 @@ function loadEngine(base: string): Promise<Engine> {
       clearPersist: module._er_web_clear_persist
         ? () => module._er_web_clear_persist!()
         : null,
+      key: module._er_web_key ? key => module._er_web_key!(key) : null,
     }));
   return enginePromise;
 }
@@ -236,6 +240,26 @@ export function useSimulator(
         canvas.addEventListener('pointermove', onMove);
         canvas.addEventListener('pointerup', onUp);
         canvas.addEventListener('pointercancel', onUp);
+
+        // With the canvas focused, the arrows move the app's focus and Enter or Space activates it, as a
+        // device's keys or encoder would. Tab is left to the page.
+        const FOCUS_KEYS: Record<string, number> = {
+          ArrowUp: 2,
+          ArrowDown: 3,
+          ArrowLeft: 4,
+          ArrowRight: 5,
+          Enter: 6,
+          ' ': 6,
+        };
+        const onKey = (event: KeyboardEvent) => {
+          const code = FOCUS_KEYS[event.key];
+          if (code === undefined || !engine.key) return;
+          event.preventDefault();
+          if (code !== 6 || !event.repeat) engine.key(code);
+        };
+        canvas.tabIndex = 0;
+        canvas.addEventListener('keydown', onKey);
+        cleanups.push(() => canvas.removeEventListener('keydown', onKey));
         cleanups.push(() => {
           canvas.removeEventListener('pointerdown', onDown);
           canvas.removeEventListener('pointermove', onMove);

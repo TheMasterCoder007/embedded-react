@@ -27,9 +27,9 @@
  * test_opacity_equiv.c asserts for static prop mutations, here for an animated transform.
  */
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -323,7 +323,7 @@ static int run_slide(TestCtx* test_context, bool with_fade)
 
     for (int frame_index = 0; frame_index < FRAMES; frame_index++)
     {
-        embedded_renderer_tick(FRAME_MS);
+        er_tick(FRAME_MS);
         er_commit();
         memcpy(incremental, test_context->framebuffer, sizeof(incremental));
 
@@ -346,6 +346,313 @@ static int run_slide(TestCtx* test_context, bool with_fade)
     }
     return EXIT_SUCCESS;
 }
+
+/**
+ * @brief Drops two cards by different amounts on the native driver, checking every frame against a full repaint.
+ *
+ * Each card carries its child with it, so a pass repainting one card can skip the other by its moved bounds.
+ * The second half also slides the first card's child inside it, which takes that card out of the skip.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ */
+static int run_falling_cards(TestCtx* test_context)
+{
+    static uint32_t incremental[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+
+    er_reset();
+    memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = FRAMEBUFFER_WIDTH;
+    root_props.height = FRAMEBUFFER_HEIGHT;
+    root_props.background_color = 0xFF101010U;
+    er_node_set_props(root, &root_props);
+
+    ERNode* cards[2];
+    ERNode* badges[2];
+    for (int card_index = 0; card_index < 2; card_index++)
+    {
+        cards[card_index] = er_node_create(ER_NODE_VIEW);
+        ERProps card_props = props_default();
+        card_props.position = ER_POSITION_ABSOLUTE;
+        card_props.left = (int16_t)(20 + card_index * 150);
+        card_props.top = 10;
+        card_props.width = 120;
+        card_props.height = 50;
+        card_props.background_color = 0xFFFFFFFFU;
+        er_node_set_props(cards[card_index], &card_props);
+
+        badges[card_index] = er_node_create(ER_NODE_VIEW);
+        ERProps badge_props = props_default();
+        badge_props.position = ER_POSITION_ABSOLUTE;
+        badge_props.left = 10;
+        badge_props.top = 10;
+        badge_props.width = 30;
+        badge_props.height = 30;
+        badge_props.background_color = 0xFF4DA3FFU;
+        er_node_set_props(badges[card_index], &badge_props);
+
+        er_tree_append_child(cards[card_index], badges[card_index]);
+        er_tree_append_child(root, cards[card_index]);
+    }
+    er_tree_set_root(root);
+    er_force_full_repaint();
+    er_commit();
+
+    ERAnimationConfig config = {0};
+    config.type = ER_ANIMATION_TIMING;
+    config.duration_ms = ANIMATION_MS;
+    config.easing = ER_EASE_LINEAR;
+
+    ERAnimationValueHandle first_drop = er_animation_value_create(0.0f);
+    ERAnimationValueHandle second_drop = er_animation_value_create(0.0f);
+    ERAnimationValueHandle badge_slide = er_animation_value_create(0.0f);
+    er_animation_value_bind(first_drop, cards[0], ER_PROP_TRANSLATE_Y);
+    er_animation_value_bind(second_drop, cards[1], ER_PROP_TRANSLATE_Y);
+    er_animation_value_bind(badge_slide, badges[0], ER_PROP_TRANSLATE_X);
+
+    for (int pass_index = 0; pass_index < 2; pass_index++)
+    {
+        const bool falling = pass_index == 0;
+        er_animation_value_animate(first_drop, falling ? 30.0f : 0.0f, &config);
+        er_animation_value_animate(second_drop, falling ? 55.0f : 10.0f, &config);
+        if (!falling)
+            er_animation_value_animate(badge_slide, 60.0f, &config);
+
+        for (int frame_index = 0; frame_index < FRAMES; frame_index++)
+        {
+            er_tick(FRAME_MS);
+            er_commit();
+            memcpy(incremental, test_context->framebuffer, sizeof(incremental));
+
+            memset(test_context->framebuffer, 0, sizeof(incremental));
+            er_force_full_repaint();
+            er_commit();
+
+            if (memcmp(incremental, test_context->framebuffer, sizeof(incremental)) != 0)
+            {
+                char message[160];
+                snprintf(message,
+                         sizeof(message),
+                         "falling cards: frame %d of pass %d differs from a full repaint of the same state",
+                         frame_index,
+                         pass_index);
+                return fail(message);
+            }
+            memcpy(test_context->framebuffer, incremental, sizeof(incremental));
+
+            if (falling && frame_index == 2)
+            {
+                if (cards[1]->subtree_prunable || !cards[1]->subtree_moves_whole)
+                    return fail("a card moved by a translate is not skipped by its moved bounds");
+            }
+            if (!falling && frame_index == 2)
+            {
+                if (cards[0]->subtree_moves_whole)
+                    return fail("a card with a moving child is still skipped by its own bounds");
+                if (!cards[1]->subtree_moves_whole)
+                    return fail("a moving child in one card stopped the other card being skipped");
+            }
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
+/**
+ * @brief Recolours a dot under a Modal's backdrop, away from the Modal's box, at rest and moved by a translate.
+ *
+ * The backdrop covers the whole root, so a repaint that misses the Modal's box must still lay it over the dot.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ */
+static int run_modal_backdrop(TestCtx* test_context)
+{
+    static uint32_t incremental[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+
+    er_reset();
+    memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = FRAMEBUFFER_WIDTH;
+    root_props.height = FRAMEBUFFER_HEIGHT;
+    root_props.background_color = 0xFFF0F0F0U;
+    er_node_set_props(root, &root_props);
+
+    ERNode* dot = er_node_create(ER_NODE_VIEW);
+    ERProps dot_props = props_default();
+    dot_props.position = ER_POSITION_ABSOLUTE;
+    dot_props.left = 250;
+    dot_props.top = 90;
+    dot_props.width = 6;
+    dot_props.height = 6;
+    dot_props.background_color = 0xFF4DA3FFU;
+    er_node_set_props(dot, &dot_props);
+
+    ERNode* modal = er_node_create(ER_NODE_MODAL);
+    ERProps modal_props = props_default();
+    modal_props.position = ER_POSITION_ABSOLUTE;
+    modal_props.left = 40;
+    modal_props.top = 10;
+    modal_props.width = 80;
+    modal_props.height = 40;
+    modal_props.background_color = 0xFFFFFFFFU;
+    modal_props.modal_visible = 1;
+    modal_props.backdrop_color = 0x99000000U;
+    er_node_set_props(modal, &modal_props);
+
+    er_tree_append_child(root, dot);
+    er_tree_append_child(root, modal);
+    er_tree_set_root(root);
+    er_force_full_repaint();
+    er_commit();
+
+    ERAnimationConfig config = {0};
+    config.type = ER_ANIMATION_TIMING;
+    config.duration_ms = ANIMATION_MS;
+    config.easing = ER_EASE_LINEAR;
+    ERAnimationValueHandle drop = er_animation_value_create(0.0f);
+    er_animation_value_bind(drop, modal, ER_PROP_TRANSLATE_Y);
+
+    static const uint32_t k_dot_colors[] = {0xFFCC44CCU, 0xFF884422U, 0xFF3DDC84U};
+    for (size_t step_index = 0; step_index < sizeof(k_dot_colors) / sizeof(k_dot_colors[0]); step_index++)
+    {
+        const bool moved = step_index == 2;
+        if (moved)
+        {
+            er_animation_value_animate(drop, 20.0f, &config);
+            for (int frame_index = 0; frame_index < FRAMES; frame_index++)
+            {
+                er_tick(FRAME_MS);
+                er_commit();
+            }
+        }
+
+        dot_props.background_color = k_dot_colors[step_index];
+        er_node_set_props(dot, &dot_props);
+        er_commit();
+        memcpy(incremental, test_context->framebuffer, sizeof(incremental));
+
+        memset(test_context->framebuffer, 0, sizeof(incremental));
+        er_force_full_repaint();
+        er_commit();
+        if (memcmp(incremental, test_context->framebuffer, sizeof(incremental)) != 0)
+            return fail(moved ? "a repaint under a moved Modal's backdrop differs from a full repaint"
+                              : "a repaint under a Modal's backdrop differs from a full repaint");
+        memcpy(test_context->framebuffer, incremental, sizeof(incremental));
+    }
+    return EXIT_SUCCESS;
+}
+
+#if ERUI_SHADOWS
+
+/**
+ * @brief Recolours a dot lying under a card's shadow only, with the card at rest and then moved by a translate.
+ *
+ * The repaint misses the card's box and reaches its shadow, so the card must still be walked to lay the
+ * shadow back over the dot.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ * @param[in]     by_elevation  Cast the shadow from `elevation` alone, not the explicit shadow props.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ */
+static int run_shadow_edge(TestCtx* test_context, bool by_elevation)
+{
+    static uint32_t incremental[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+
+    er_reset();
+    memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = FRAMEBUFFER_WIDTH;
+    root_props.height = FRAMEBUFFER_HEIGHT;
+    root_props.background_color = 0xFFF0F0F0U;
+    er_node_set_props(root, &root_props);
+
+    /* Right of the card's box, inside its shadow, before and after the card drops 20 px. */
+    ERNode* dot = er_node_create(ER_NODE_VIEW);
+    ERProps dot_props = props_default();
+    dot_props.position = ER_POSITION_ABSOLUTE;
+    dot_props.left = 134;
+    dot_props.top = 50;
+    dot_props.width = 4;
+    dot_props.height = 4;
+    dot_props.background_color = 0xFF4DA3FFU;
+    er_node_set_props(dot, &dot_props);
+
+    ERNode* card = er_node_create(ER_NODE_VIEW);
+    ERProps card_props = props_default();
+    card_props.position = ER_POSITION_ABSOLUTE;
+    card_props.left = 70;
+    card_props.top = 20;
+    card_props.width = 60;
+    card_props.height = 50;
+    card_props.background_color = 0xFFFFFFFFU;
+    if (by_elevation)
+    {
+        card_props.elevation = 12;
+    }
+    else
+    {
+        card_props.shadow_color = 0xFF000000U;
+        card_props.shadow_opacity = 0.8f;
+        card_props.shadow_radius = 8;
+        card_props.shadow_offset_x = 4;
+        card_props.shadow_offset_y = 4;
+    }
+    er_node_set_props(card, &card_props);
+
+    er_tree_append_child(root, dot);
+    er_tree_append_child(root, card);
+    er_tree_set_root(root);
+    er_force_full_repaint();
+    er_commit();
+
+    ERAnimationConfig config = {0};
+    config.type = ER_ANIMATION_TIMING;
+    config.duration_ms = ANIMATION_MS;
+    config.easing = ER_EASE_LINEAR;
+    ERAnimationValueHandle drop = er_animation_value_create(0.0f);
+    er_animation_value_bind(drop, card, ER_PROP_TRANSLATE_Y);
+
+    static const uint32_t k_dot_colors[] = {0xFFCC44CCU, 0xFF3DDC84U};
+    for (size_t step_index = 0; step_index < sizeof(k_dot_colors) / sizeof(k_dot_colors[0]); step_index++)
+    {
+        const bool moved = step_index == 1;
+        if (moved)
+        {
+            er_animation_value_animate(drop, 20.0f, &config);
+            for (int frame_index = 0; frame_index < FRAMES; frame_index++)
+            {
+                er_tick(FRAME_MS);
+                er_commit();
+            }
+        }
+
+        dot_props.background_color = k_dot_colors[step_index];
+        er_node_set_props(dot, &dot_props);
+        er_commit();
+        memcpy(incremental, test_context->framebuffer, sizeof(incremental));
+
+        memset(test_context->framebuffer, 0, sizeof(incremental));
+        er_force_full_repaint();
+        er_commit();
+        if (memcmp(incremental, test_context->framebuffer, sizeof(incremental)) != 0)
+            return fail(moved ? "a repaint under a moved card's shadow differs from a full repaint"
+                              : "a repaint under a card's shadow differs from a full repaint");
+        memcpy(test_context->framebuffer, incremental, sizeof(incremental));
+    }
+    return EXIT_SUCCESS;
+}
+
+#endif /* ERUI_SHADOWS */
 
 #if ERUI_TRANSFORMS_FULL
 
@@ -447,7 +754,7 @@ static int run_lift(TestCtx* test_context)
         er_animation_value_animate(lift_y, k_targets[target_index], &config);
         for (int frame_index = 0; frame_index < FRAMES; frame_index++)
         {
-            embedded_renderer_tick(FRAME_MS);
+            er_tick(FRAME_MS);
             er_commit();
             if (!matches_full_repaint(test_context))
             {
@@ -492,13 +799,23 @@ int main(void)
 {
     static uint32_t framebuffer[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     TestCtx test_context = {framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     if (run_slide(&test_context, false) != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (run_slide(&test_context, true) != EXIT_SUCCESS)
         return EXIT_FAILURE;
+    if (run_falling_cards(&test_context) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (run_modal_backdrop(&test_context) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+#if ERUI_SHADOWS
+    if (run_shadow_edge(&test_context, false) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (run_shadow_edge(&test_context, true) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+#endif
 #if ERUI_TRANSFORMS_FULL
     if (run_lift(&test_context) != EXIT_SUCCESS)
         return EXIT_FAILURE;

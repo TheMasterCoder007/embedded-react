@@ -18,7 +18,9 @@
 #include "arc_widget.h"
 #include "er_damage_internal.h"
 #include "er_debug.h"
+#include "er_diagnostics.h"
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_limits.h"
 #include "er_node_internal.h"
 #include "er_perf.h"
@@ -28,7 +30,6 @@
 #include "image_scaler.h"
 #include "layout_anim.h"
 #include "layout_engine.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 #include "rrect.h"
 #include "scratch_pool.h"
@@ -82,7 +83,12 @@ static inline bool cursor_blink_on(uint64_t now_ms)
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static ERNode s_nodes[ERUI_MAX_NODES];
+/* Per node: 0 when none of its flags is set, so the per-commit loops can skip it. */
 static uint8_t s_node_flagged[ERUI_MAX_NODES];
+#define NODE_FLAG_SET 1U     /**< A dirty flag is set. */
+#define NODE_FLAG_LEADS 2U   /**< Sweep only: on the way from the root to a change still waiting. */
+#define NODE_FLAG_SETTLED 3U /**< Its change has nothing in view: cleared after the paint whether painted or not. */
+#define NODE_FLAG_SETTLED_TRANSFORMED 4U /**< The same, for a node measured by its transformed footprint. */
 static uint16_t s_next_tag = 0;
 static uint16_t s_free_list[ERUI_MAX_NODES]; /**< LIFO stack of destroyed node slots available for reuse. */
 static uint16_t s_free_count = 0;            /**< Number of entries currently in s_free_list. */
@@ -106,7 +112,7 @@ extern const ERDebugPool er_debug_group_pool;
 extern const ERDebugPool er_debug_value_pool;
 extern const ERDebugPool er_debug_image_pool;
 extern const ERDebugPool er_debug_font_pool;
-/* Beside embedded_renderer_tick(), which reads it. */
+/* Beside er_tick(), which reads it. */
 extern volatile bool er_debug_halted;
 /* Beside the display's rotation. */
 extern ERDebugScreen er_debug_screen;
@@ -367,11 +373,15 @@ static ERDamageSet s_removed_set;
 static bool s_layout_all = true;
 
 /** @brief Subtrees a commit can re-solve on their own before it falls back to the whole tree. */
-#define ER_LAYOUT_ROOTS_MAX 8
+#define ER_LAYOUT_ROOTS_MAX 16
 
 /* The subtrees to re-solve when the whole tree does not need it: each is a node whose own box
  * cannot change with what is inside it (er_layout_solve_root). */
 static uint16_t s_layout_roots[ER_LAYOUT_ROOTS_MAX];
+/** @brief ERNode::serial of each entry of s_layout_roots: a root destroyed before the commit is not solved. */
+static uint32_t s_layout_root_serials[ER_LAYOUT_ROOTS_MAX];
+/** @brief For each entry of s_layout_roots, the node its change is at: the pass may start nearer to it. */
+static ERNodeRef s_layout_origins[ER_LAYOUT_ROOTS_MAX];
 static uint8_t s_layout_root_count = 0;
 /* Cached subtree paint bounds (sub_* / subtree_prunable) need recomputing, but nothing moved: set by
  * er_request_subtree_bounds_pass() so an animation-only frame can refresh them without a layout pass. */
@@ -405,7 +415,7 @@ static int s_display_buffer_count = 1;
  * OTHER buffer is being shown — exactly what it must replay when it next comes around. This is robust to
  * any commit:present cadence (React drives commits in bursts; the host drives presents), unlike a
  * commit-counting ring. Index [0] is the sole slot used when count == 1 (pure incremental). */
-static ERDamageSlot s_buffer_debt[ER_DISPLAY_BUFFERS_MAX];
+static ERDamageSlot s_buffer_debt[ERUI_MAX_DISPLAY_BUFFERS];
 
 /* Index of the buffer currently being rendered; advanced by er_display_present() at each page-flip. */
 static int s_current_buffer = 0;
@@ -709,7 +719,7 @@ static void union_dirty_rect(int x, int y, int width, int height)
 }
 
 /** @brief Most rects one buffer_sync call is given once the commit's own damage is cut out of the debt. */
-#define SYNC_RECTS_MAX (2 * ER_DAMAGE_RECTS_MAX)
+#define SYNC_RECTS_MAX (2 * ERUI_MAX_DAMAGE_RECTS)
 
 /**
  * @brief Cuts a set of damage rects out of a list of rects, in place.
@@ -785,7 +795,7 @@ static bool cut_reserved_rect(ERDamageSet* set)
     s_hole.count = 1U;
     memcpy(s_pieces, set->rects, (size_t)set->count * sizeof(ERRect));
     const int piece_count = rects_subtract(s_pieces, set->count, &s_hole);
-    if (piece_count < 0 || piece_count > ER_DAMAGE_RECTS_MAX)
+    if (piece_count < 0 || piece_count > ERUI_MAX_DAMAGE_RECTS)
         return false;
     memcpy(set->rects, s_pieces, (size_t)piece_count * sizeof(ERRect));
     set->count = (uint8_t)piece_count;
@@ -801,7 +811,7 @@ void er_force_full_repaint(void)
  * request): each buffer repaints fully the next time it is rendered, then reverts to incremental. */
 static void debt_reset_all_full(void)
 {
-    for (int buffer_index = 0; buffer_index < ER_DISPLAY_BUFFERS_MAX; buffer_index++)
+    for (int buffer_index = 0; buffer_index < ERUI_MAX_DISPLAY_BUFFERS; buffer_index++)
     {
         s_buffer_debt[buffer_index].full = true;
         er_damage_set_clear(&s_buffer_debt[buffer_index].set);
@@ -812,8 +822,8 @@ void er_set_display_buffer_count(int count)
 {
     if (count < 1)
         count = 1;
-    if (count > ER_DISPLAY_BUFFERS_MAX)
-        count = ER_DISPLAY_BUFFERS_MAX;
+    if (count > ERUI_MAX_DISPLAY_BUFFERS)
+        count = ERUI_MAX_DISPLAY_BUFFERS;
     s_display_buffer_count = count;
     s_current_buffer = 0;
     debt_reset_all_full(); /* every rotating buffer must start from a full frame */
@@ -840,7 +850,8 @@ void er_display_present(void)
 static void set_dirty(ERNode* node)
 {
     node->dirty = true;
-    s_node_flagged[node->tag] = 1U;
+    if (!s_node_flagged[node->tag])
+        s_node_flagged[node->tag] = NODE_FLAG_SET;
 }
 
 /* Global content generation: advanced by every mutation that changes rendered subtree content
@@ -848,6 +859,9 @@ static void set_dirty(ERNode* node)
  * bump invalidates it. Deliberately coarse — a content change anywhere invalidates the one
  * cached subtree — which keeps the check O(1) and always correct. */
 static uint32_t s_content_generation = 1U;
+
+/** @brief Set while er_scroll_view_set_offset() marks its node: the one change a pixel move can stand in for. */
+static bool s_scroll_marking = false;
 
 void er_mark_dirty_upward_visual(ERNode* node)
 {
@@ -864,7 +878,11 @@ void er_mark_dirty_upward_visual(ERNode* node)
      * accumulator can track which pixels actually changed, not which
      * ancestors were incidentally re-rendered to clear the background. */
     if (node)
+    {
         node->source_dirty = true;
+        if (!s_scroll_marking)
+            node->scroll_only_dirty = false; /* changed in its own right: its box is repainted */
+    }
 
     while (node)
     {
@@ -945,13 +963,16 @@ static void mark_layout_from(ERNode* node)
     }
 
     for (uint8_t root_index = 0; root_index < s_layout_root_count; root_index++)
-        if (s_layout_roots[root_index] == solve_root->tag)
+        if (s_layout_roots[root_index] == solve_root->tag && s_layout_origins[root_index].tag == node->tag
+            && s_layout_origins[root_index].serial == node->serial)
             return;
     if (s_layout_root_count == ER_LAYOUT_ROOTS_MAX)
     {
         s_layout_all = true;
         return;
     }
+    s_layout_origins[s_layout_root_count] = er_node_ref(node);
+    s_layout_root_serials[s_layout_root_count] = solve_root->serial;
     s_layout_roots[s_layout_root_count++] = solve_root->tag;
 }
 
@@ -1408,18 +1429,50 @@ static bool parent_hidden(const ERNode* node)
     return parent && parent->subtree_hidden;
 }
 
-/**
- * @brief True when @p node confines its descendants' paint to its own box.
- *
- * Either an explicit clipping overflow, or a node type that always scrolls its content behind a
- * viewport. The distinction drives three separate things — the scissor render_tree pushes, the
- * subtree paint bounds, and how far a descendant's damage may reach — which must agree exactly, so
- * they all ask here rather than each spelling the predicate out.
- */
-static bool node_clips_children(const ERNode* node)
+/* Documented in er_node_internal.h. */
+bool er_node_clips_children(const ERNode* node)
 {
     return node->layout.overflow == ER_OVERFLOW_HIDDEN || node->layout.overflow == ER_OVERFLOW_SCROLL
            || node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_FLAT_LIST;
+}
+
+/* Documented in er_node_internal.h. */
+ERPadding er_node_border_insets(const ERNode* node)
+{
+    ERPadding insets = {0, 0, 0, 0};
+    if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
+        && node->type != ER_NODE_FLAT_LIST && node->type != ER_NODE_MODAL)
+        return insets;
+    const ERViewProps* view_props = &node->props.view;
+    const int16_t uniform = view_props->border_width > 0 ? view_props->border_width : 0;
+    insets.left = view_props->border_left_width > 0 ? view_props->border_left_width : uniform;
+    insets.top = view_props->border_top_width > 0 ? view_props->border_top_width : uniform;
+    insets.right = view_props->border_right_width > 0 ? view_props->border_right_width : uniform;
+    insets.bottom = view_props->border_bottom_width > 0 ? view_props->border_bottom_width : uniform;
+    return insets;
+}
+
+/* Documented in er_node_internal.h. */
+void er_node_inset_child_clip(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
+{
+    const ERPadding insets = er_node_border_insets(node);
+    *rect_x += insets.left;
+    *rect_y += insets.top;
+    *rect_width -= (int)insets.left + (int)insets.right;
+    *rect_height -= (int)insets.top + (int)insets.bottom;
+    if (*rect_width < 0)
+        *rect_width = 0;
+    if (*rect_height < 0)
+        *rect_height = 0;
+}
+
+/* Documented in er_node_internal.h. */
+void er_scroll_viewport_size(const ERNode* node, int* out_width, int* out_height)
+{
+    int viewport_x = 0, viewport_y = 0;
+    *out_width = node->computed.width;
+    *out_height = node->computed.height;
+    er_node_inset_child_clip(node, &viewport_x, &viewport_y, out_width, out_height);
 }
 
 /**
@@ -1431,7 +1484,7 @@ static bool node_paints_nothing(const ERNode* node)
 {
     if (node->type != ER_NODE_VIEW && node->type != ER_NODE_PRESSABLE)
         return false;
-    if (node_clips_children(node))
+    if (er_node_clips_children(node))
         return false;
     const ERViewProps* view_props = &node->props.view;
     const bool has_border = view_props->border_width > 0 || view_props->border_left_width > 0
@@ -1514,12 +1567,7 @@ static void expand_for_shadow(const ERNode* node, int* x, int* y, int* width, in
     if (!(node->type == ER_NODE_VIEW || node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_PRESSABLE
           || (node->type == ER_NODE_MODAL && node->modal_visible)))
         return;
-    if (!(node->props.view.shadow_opacity > 0.0f || node->props.view.elevation > 0))
-        return;
-    const int radius = (int)node->props.view.shadow_radius;
-    const int offset_x = (int)(fabsf(node->props.view.shadow_offset_x) + 0.5f);
-    const int offset_y = (int)(fabsf(node->props.view.shadow_offset_y) + 0.5f);
-    const int reach = radius + (offset_x > offset_y ? offset_x : offset_y);
+    const int reach = er_shadow_reach(&node->props.view);
     *x -= reach;
     *y -= reach;
     *width += 2 * reach;
@@ -1738,6 +1786,12 @@ static void node_untransformed_screen_rect(
 }
 #endif /* ERUI_TRANSFORMS_FULL */
 
+/** @brief Whether a rect has no pixel inside the given bounds. */
+static bool rect_out_of_view(int x, int y, int width, int height, int left, int top, int right, int bottom)
+{
+    return width <= 0 || height <= 0 || x >= right || y >= bottom || x + width <= left || y + height <= top;
+}
+
 /** @brief What the damage pre-pass expects a full-transform node's next paint to cover. */
 typedef struct
 {
@@ -1747,6 +1801,7 @@ latter already grown by the arc/shadow reach the fallback paints. */
     int hedge_x, hedge_y, hedge_width,
         hedge_height; /**< The OTHER candidate footprint — meaningful only when `hedge`. */
     bool hedge;       /**< Damage both candidates: which one the paint uses is not decided here. */
+    bool raw;         /**< `footprint` is the raw box, not the transformed AABB. */
 } NodeTransformDamage;
 
 #if ERUI_TRANSFORMS_FULL
@@ -1833,6 +1888,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
     node_ancestor_scroll(node, &scroll_x, &scroll_y);
 
     damage->hedge = false;
+    damage->raw = false;
     /* A node that transforms directly has no capture to be refused: size and ancestors do not matter. */
     const bool direct = er_node_transforms_directly(node);
     if (!direct && !er_transform_source_fits((int)node->animated.width, (int)node->animated.height))
@@ -1847,6 +1903,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
                                        &damage->footprint_y,
                                        &damage->footprint_width,
                                        &damage->footprint_height);
+        damage->raw = true;
         clip_transform_damage(damage);
         return true;
     }
@@ -1874,6 +1931,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
                                        &damage->footprint_y,
                                        &damage->footprint_width,
                                        &damage->footprint_height);
+        damage->raw = true;
         clip_transform_damage(damage);
         return true;
     }
@@ -1892,6 +1950,7 @@ static bool node_transform_damage(ERNode* node, NodeTransformDamage* damage)
         /* Carried over from the last paint, not predicted from size, so the capture may succeed this
          * commit and paint the AABB instead. Damage both rather than risk scissoring away its own paint. */
         damage->hedge = true;
+        damage->raw = true;
         node_untransformed_screen_rect(node,
                                        scroll_x,
                                        scroll_y,
@@ -1958,24 +2017,34 @@ static bool node_subtree_screen_rect(const ERNode* node, int* rect_x, int* rect_
 }
 
 /**
- * @brief Intersects a node's screen rect with every clipping ancestor's box (ScrollView / overflow:hidden).
+ * @brief Intersects a node's screen rect with every clipping ancestor's box inside its border (ScrollView /
+ * overflow:hidden).
  *
  * A scrolled child's screen rect (node_screen_rect) is the UN-clipped position, so a row scrolled near a
  * ScrollView's edge reaches outside the list (e.g. over a title above it). Clipping its DAMAGE contribution
  * to the clippers keeps a scroll's dirty region inside the list, so siblings outside it aren't dragged into
  * the repaint and momentarily cleared. (node_screen_rect itself stays un-clipped so move-detection holds.)
  * Sets w/h to 0 when fully outside a clipper.
+ *
+ * @param[in]     node        Node the rect belongs to.
+ * @param[in]     as_painted  The rect is where the node was painted: skip an ancestor that only now clips.
+ * @param[in,out] rect_x      Rect left edge.
+ * @param[in,out] rect_y      Rect top edge.
+ * @param[in,out] rect_width  Rect width.
+ * @param[in,out] rect_height Rect height.
  */
-static void clip_rect_to_clippers(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
+static void clip_rect_to_clippers_as(
+    const ERNode* node, bool as_painted, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
 {
     int left = *rect_x, top = *rect_y, right = *rect_x + *rect_width, bottom = *rect_y + *rect_height;
     const ERNode* ancestor = er_get_node(node->parent_tag);
     while (ancestor)
     {
-        const bool clips = node_clips_children(ancestor);
+        const bool clips = er_node_clips_children(ancestor) && !(as_painted && ancestor->overflow_toggled);
         int ancestor_x, ancestor_y, ancestor_width, ancestor_height;
         if (clips && node_screen_rect(ancestor, &ancestor_x, &ancestor_y, &ancestor_width, &ancestor_height))
         {
+            er_node_inset_child_clip(ancestor, &ancestor_x, &ancestor_y, &ancestor_width, &ancestor_height);
             if (ancestor_x > left)
                 left = ancestor_x;
             if (ancestor_y > top)
@@ -1991,6 +2060,24 @@ static void clip_rect_to_clippers(const ERNode* node, int* rect_x, int* rect_y, 
     *rect_y = top;
     *rect_width = (right > left) ? (right - left) : 0;
     *rect_height = (bottom > top) ? (bottom - top) : 0;
+}
+
+/** @brief clip_rect_to_clippers_as() for a rect the node is at now, or is about to paint at. */
+static void clip_rect_to_clippers(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
+{
+    clip_rect_to_clippers_as(node, false, rect_x, rect_y, rect_width, rect_height);
+}
+
+/**
+ * @brief clip_rect_to_clippers() for the rect a node was last painted at, which it is about to vacate.
+ *
+ * An ancestor that started clipping in this commit did not hold the node when it was painted, so its box
+ * says nothing about where those pixels are. The subtree bounds noted when it started clipping cover its
+ * plain descendants but not a translated one, whose old pixels would be left behind.
+ */
+static void clip_trail_to_clippers(const ERNode* node, int* rect_x, int* rect_y, int* rect_width, int* rect_height)
+{
+    clip_rect_to_clippers_as(node, true, rect_x, rect_y, rect_width, rect_height);
 }
 
 /**
@@ -2024,8 +2111,8 @@ static void report_repaint_clamped(
  * branch, which a transformed modal never reaches — it scrimmed only its own footprint on show, and
  * on hide erased only that footprint while the flag stayed latched for the node's lifetime.
  *
- * The scrim flag carries the hide case, where modal_visible has already gone but the old scrim is
- * still on screen; it is retired here because this damage is what erases it.
+ * The scrim flag carries the hide case, where modal_visible has already gone, or the backdrop has lost its
+ * alpha, but the old scrim is still on screen; it is retired here because this damage is what erases it.
  *
  * Reported as well as damaged, and it has to happen HERE rather than in render_tree's accumulator:
  * on the hide commit the modal is display:none, so the walk never reaches it and nothing would
@@ -2036,6 +2123,12 @@ static void report_repaint_clamped(
  * @param[in,out] damage                                     Damage set to add the root rect to.
  * @param[in]     root_left,root_top,root_right,root_bottom  Root bounds — both the rect damaged and the clamp.
  */
+/** @brief Whether a Modal is shown with a backdrop that draws: one with no alpha covers nothing past its box. */
+static bool modal_has_scrim(const ERNode* node)
+{
+    return node->modal_visible && (node->modal_backdrop_color >> 24) != 0U;
+}
+
 static void
 modal_scrim_damage(ERNode* node, ERDamageSet* damage, int root_left, int root_top, int root_right, int root_bottom)
 {
@@ -2049,7 +2142,7 @@ modal_scrim_damage(ERNode* node, ERDamageSet* damage, int root_left, int root_to
                root_right,
                root_bottom);
     union_dirty_rect(root_left, root_top, root_right - root_left, root_bottom - root_top);
-    if (!node->modal_visible)
+    if (!modal_has_scrim(node))
         node->modal_scrim_shown = 0U;
 }
 
@@ -2079,6 +2172,8 @@ modal_scrim_damage(ERNode* node, ERDamageSet* damage, int root_left, int root_to
  * @param[in]     report                                     Report the region as repainted too (for a descendant that
  * is not source_dirty, so render_tree's accumulator will never report it).
  * @param[in]     root_left,root_top,root_right,root_bottom  Root bounds the insert is clamped to.
+ * @param[out]    in_view                                    Set when true is returned: whether any rect damaged
+ * here has a pixel inside the root bounds.
  *
  * @return true when the ancestor's footprint was damaged; false when it could not be bounded, in
  *         which case the caller falls back to measuring the descendant itself.
@@ -2090,7 +2185,8 @@ static bool escalate_damage_to_capture(ERNode* node,
                                        int root_left,
                                        int root_top,
                                        int root_right,
-                                       int root_bottom)
+                                       int root_bottom,
+                                       bool* in_view)
 {
     NodeTransformDamage transform_damage = {0};
     if (!node_transform_damage(capturing, &transform_damage))
@@ -2100,6 +2196,7 @@ static bool escalate_damage_to_capture(ERNode* node,
         new_width = transform_damage.footprint_width, new_height = transform_damage.footprint_height;
     clip_rect_to_clippers(capturing, &new_x, &new_y, &new_width, &new_height);
     add_damage(damage, new_x, new_y, new_width, new_height, root_left, root_top, root_right, root_bottom);
+    *in_view = !rect_out_of_view(new_x, new_y, new_width, new_height, root_left, root_top, root_right, root_bottom);
     if (report)
         report_repaint_clamped(new_x, new_y, new_width, new_height, root_left, root_top, root_right, root_bottom);
 
@@ -2109,6 +2206,9 @@ static bool escalate_damage_to_capture(ERNode* node,
             hedge_width = transform_damage.hedge_width, hedge_height = transform_damage.hedge_height;
         clip_rect_to_clippers(capturing, &hedge_x, &hedge_y, &hedge_width, &hedge_height);
         add_damage(damage, hedge_x, hedge_y, hedge_width, hedge_height, root_left, root_top, root_right, root_bottom);
+        if (!rect_out_of_view(
+                hedge_x, hedge_y, hedge_width, hedge_height, root_left, root_top, root_right, root_bottom))
+            *in_view = true;
         if (report)
             report_repaint_clamped(
                 hedge_x, hedge_y, hedge_width, hedge_height, root_left, root_top, root_right, root_bottom);
@@ -2120,10 +2220,41 @@ static bool escalate_damage_to_capture(ERNode* node,
     {
         int old_x = (int)node->last_paint_rect.x, old_y = (int)node->last_paint_rect.y,
             old_width = (int)node->last_paint_rect.width, old_height = (int)node->last_paint_rect.height;
-        clip_rect_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
+        clip_trail_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
         add_damage(damage, old_x, old_y, old_width, old_height, root_left, root_top, root_right, root_bottom);
         report_repaint_clamped(old_x, old_y, old_width, old_height, root_left, root_top, root_right, root_bottom);
+        if (!rect_out_of_view(old_x, old_y, old_width, old_height, root_left, root_top, root_right, root_bottom))
+            *in_view = true;
     }
+    return true;
+}
+
+/**
+ * @brief escalate_damage_to_capture() for the damage pass, which also settles a change that has nothing in view.
+ *
+ * A changed node inside a capture that is out of view cannot be reached by the paint. When the capture
+ * comes into view its whole footprint is damaged, and the node is drawn with it.
+ *
+ * @param[in] tag  Pool tag of @p node. The other parameters are escalate_damage_to_capture()'s.
+ *
+ * @return What escalate_damage_to_capture() returned.
+ */
+static bool escalate_or_settle(uint16_t tag,
+                               ERNode* node,
+                               ERNode* capturing,
+                               ERDamageSet* damage,
+                               bool report,
+                               int root_left,
+                               int root_top,
+                               int root_right,
+                               int root_bottom)
+{
+    bool in_view = false;
+    if (!escalate_damage_to_capture(
+            node, capturing, damage, report, root_left, root_top, root_right, root_bottom, &in_view))
+        return false;
+    if (node->source_dirty && !in_view)
+        s_node_flagged[tag] = NODE_FLAG_SETTLED;
     return true;
 }
 
@@ -2133,7 +2264,7 @@ static bool s_prune_ok = false;
 
 /* Damage-rect budget used for the render passes when subtree pruning is off. Without pruning every
  * clipped pass walks the whole tree, so the fixed per-pass cost — not the damage area — dominates and
- * the full ER_DAMAGE_RECTS_MAX budget would multiply it. Coarser rects repaint a little extra area
+ * the full ERUI_MAX_DAMAGE_RECTS budget would multiply it. Coarser rects repaint a little extra area
  * instead, which is the cheaper half of that trade during a layout animation (where the whole scene
  * is moving anyway, so the damage is already broad). Trimming only ever lowers the count, and the
  * coarsened rects still cover every changed pixel. */
@@ -2169,6 +2300,14 @@ static void update_subtree_bounds(ERNode* node, bool descend)
     int right = left + node->computed.width;
     int bottom = top + node->computed.height;
     bool prunable = !node->has_transform;
+    /* Nothing below paints off its laid-out box, whatever this node's own transform does. */
+    bool moves_whole = true;
+    /* A Modal's backdrop covers the root, not this box: no bounds of its own say where it paints. */
+    if (node->type == ER_NODE_MODAL && modal_has_scrim(node))
+    {
+        prunable = false;
+        moves_whole = false;
+    }
 #if ERUI_TRANSFORMS_FULL
     bool complex_transform = er_node_has_complex_transform(node);
 #else
@@ -2177,10 +2316,14 @@ static void update_subtree_bounds(ERNode* node, bool descend)
     /* A knob wider than the ring paints past the box: widen the prune bounds by its reach. */
     int width = right - left, height = bottom - top;
     expand_for_arc(node, &left, &top, &width, &height);
+#if ERUI_SHADOWS
+    /* A shadow paints past the box too. */
+    expand_for_shadow(node, &left, &top, &width, &height);
+#endif
     right = left + width;
     bottom = top + height;
 
-    const bool clips = node_clips_children(node);
+    const bool clips = er_node_clips_children(node);
 
     uint16_t child_tag = node->first_child_tag;
     while (child_tag != ER_INVALID_TAG)
@@ -2212,16 +2355,24 @@ static void update_subtree_bounds(ERNode* node, bool descend)
             if (child->subtree_y + child->subtree_height > bottom)
                 bottom = child->subtree_y + child->subtree_height;
             if (!child->subtree_prunable)
+            {
                 prunable = false;
+                moves_whole = false;
+            }
         }
         child_tag = child->next_sibling_tag;
     }
 
+    /* A shadow offset can reach past what the int16 fields hold. */
+    int bounds_width = right - left, bounds_height = bottom - top;
+    clip_rect_axis(&left, &bounds_width);
+    clip_rect_axis(&top, &bounds_height);
     node->subtree_x = (int16_t)left;
     node->subtree_y = (int16_t)top;
-    node->subtree_width = (int16_t)(right - left);
-    node->subtree_height = (int16_t)(bottom - top);
+    node->subtree_width = (int16_t)bounds_width;
+    node->subtree_height = (int16_t)bounds_height;
     node->subtree_prunable = prunable;
+    node->subtree_moves_whole = moves_whole;
     node->subtree_complex_transform = complex_transform;
 }
 
@@ -2251,11 +2402,13 @@ static void refresh_subtree_bounds_from(ERNode* subtree)
         const int16_t before_x = ancestor->subtree_x, before_y = ancestor->subtree_y;
         const int16_t before_width = ancestor->subtree_width, before_height = ancestor->subtree_height;
         const bool before_prunable = ancestor->subtree_prunable;
+        const bool before_moves_whole = ancestor->subtree_moves_whole;
         const bool before_complex = ancestor->subtree_complex_transform;
         update_subtree_bounds(ancestor, false);
         if (before_x == ancestor->subtree_x && before_y == ancestor->subtree_y
             && before_width == ancestor->subtree_width && before_height == ancestor->subtree_height
-            && before_prunable == ancestor->subtree_prunable && before_complex == ancestor->subtree_complex_transform)
+            && before_prunable == ancestor->subtree_prunable && before_moves_whole == ancestor->subtree_moves_whole
+            && before_complex == ancestor->subtree_complex_transform)
             break;
     }
 }
@@ -2265,7 +2418,7 @@ static void refresh_subtree_bounds_from(ERNode* subtree)
  * here (screen space) so the subtree-bounds prune can skip untransformed subtrees that miss
  * it, and so nested composites can bound their own region to the tile. It is deliberately
  * NOT a clip-stack entry — clipping the walk would truncate nested transform-source captures
- * at the seam (same rule as the ER_LCD_BANDED backend band). */
+ * at the seam (same rule as the ER_BACKEND_BANDED backend band). */
 /* Fade cache: the composited subtree of ONE translucent group, kept across commits. During a
  * pure opacity animation the subtree's content is identical every frame — only the blend alpha
  * changes — so after a first full capture, each frame is a single blend of this buffer at the
@@ -2312,6 +2465,8 @@ void er_mark_dirty_upward_opacity(ERNode* node)
         }
     }
 #endif
+    if (node)
+        node->subtree_restyled = true;
     er_mark_dirty_upward_visual(node);
 }
 
@@ -2336,8 +2491,8 @@ static uint32_t s_prof_composites = 0; /* composite_with_opacity calls that comp
 
 /* Frame instrumentation (er_perf.h): the commit reports its own layout/raster split and the region it
  * repainted, so a spike can be attributed without the host guessing. The entry points are no-op stubs
- * when ER_PERF_STATS == 0, but the macros drop even the calls so a disabled build is byte-identical. */
-#if ER_PERF_STATS
+ * when ERUI_PERF_STATS == 0, but the macros drop even the calls so a disabled build is byte-identical. */
+#if ERUI_PERF_STATS
 #define ER_PERF_BEGIN(phase) er_perf_phase_begin(phase)
 #define ER_PERF_END(phase) er_perf_phase_end(phase)
 #define ER_PERF_REPAINT(x, y, width, height) er_perf_note_repaint((x), (y), (width), (height))
@@ -2398,6 +2553,25 @@ static void render_node_content(ERNode* node,
                                 int translate_y);
 
 /**
+ * @brief Whether a node's descendants hold a transform that takes their paint off their laid-out boxes.
+ *
+ * The cached subtree bounds do not say where such a descendant paints. A node that clips its children
+ * keeps them inside its box whatever they do, and the node's own transform moves the whole group.
+ */
+static bool subtree_holds_transform(const ERNode* node)
+{
+    if (er_node_clips_children(node))
+        return false;
+    ERChildCursor cursor;
+    for (const ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor))
+    {
+        if (child->layout.display != ER_DISPLAY_NONE && !child->subtree_prunable)
+            return true;
+    }
+    return false;
+}
+
+/**
  * @brief Composites a translucent subtree through the persistent fade cache when possible.
  *
  * Cache hit: one blend of the previously composited subtree at the current alpha — the whole
@@ -2426,6 +2600,9 @@ static bool composite_from_cache(
     if ((int)node->subtree_x - translate_x < box_x || (int)node->subtree_y - translate_y < box_y
         || (int)node->subtree_x - translate_x + (int)node->subtree_width > box_x + width
         || (int)node->subtree_y - translate_y + (int)node->subtree_height > box_y + height)
+        return false;
+    /* Those bounds are laid-out boxes: a translated or rotated descendant can paint past them. */
+    if (subtree_holds_transform(node))
         return false;
 
     /* Cache HIT: a read-only blend, clipped by the active scissor — safe under any scissor
@@ -2490,6 +2667,101 @@ static bool composite_from_cache(
 #endif
 }
 
+/** @brief Grows the edges of a region to take in a rect. */
+static void region_add_rect(int* left, int* top, int* right, int* bottom, int x, int y, int width, int height)
+{
+    if (width <= 0 || height <= 0)
+        return;
+    if (x < *left)
+        *left = x;
+    if (y < *top)
+        *top = y;
+    if (x + width > *right)
+        *right = x + width;
+    if (y + height > *bottom)
+        *bottom = y + height;
+}
+
+/**
+ * @brief Grows a region to take in where the transformed nodes below a node paint.
+ *
+ * The cached subtree bounds are laid-out boxes: a node that is translated, rotated or scaled, and
+ * everything under it, paints somewhere else. Subtrees with no transform are skipped, since the cached
+ * bounds already hold them.
+ *
+ * @param[in]     parent    Node whose children to measure.
+ * @param[in]     moved     An ancestor below the group is transformed, so every node here paints off its box.
+ * @param[in]     offset_x  Added to a screen rect to put it in the space the group is painted in.
+ * @param[in]     offset_y  Vertical counterpart.
+ * @param[in,out] left      Region left edge.
+ * @param[in,out] top       Region top edge.
+ * @param[in,out] right     Region right edge.
+ * @param[in,out] bottom    Region bottom edge.
+ *
+ * @return false when a node's paint could not be bounded.
+ */
+static bool region_add_transformed(
+    ERNode* parent, bool moved, int offset_x, int offset_y, int* left, int* top, int* right, int* bottom)
+{
+    ERChildCursor cursor;
+    for (ERNode* child = er_child_first(&cursor, parent); child; child = er_child_next(&cursor))
+    {
+        if (child->layout.display == ER_DISPLAY_NONE || child->subtree_hidden)
+            continue;
+        const bool child_moved = moved || child->has_transform;
+        if (!child_moved && child->subtree_prunable)
+            continue;
+        if (child_moved)
+        {
+            int x, y, width, height;
+            if (node_screen_rect(child, &x, &y, &width, &height))
+            {
+                region_add_rect(left, top, right, bottom, x + offset_x, y + offset_y, width, height);
+            }
+            else
+            {
+                /* Rotated or scaled: its transformed bounds, and its plain box in case it is painted
+                 * without the transform. */
+                NodeTransformDamage transform_damage = {0};
+                if (!node_transform_damage(child, &transform_damage))
+                    return false;
+                region_add_rect(left,
+                                top,
+                                right,
+                                bottom,
+                                transform_damage.footprint_x + offset_x,
+                                transform_damage.footprint_y + offset_y,
+                                transform_damage.footprint_width,
+                                transform_damage.footprint_height);
+                if (transform_damage.hedge)
+                    region_add_rect(left,
+                                    top,
+                                    right,
+                                    bottom,
+                                    transform_damage.hedge_x + offset_x,
+                                    transform_damage.hedge_y + offset_y,
+                                    transform_damage.hedge_width,
+                                    transform_damage.hedge_height);
+                int scroll_x, scroll_y;
+                node_ancestor_scroll(child, &scroll_x, &scroll_y);
+                region_add_rect(left,
+                                top,
+                                right,
+                                bottom,
+                                (int)child->animated.x - scroll_x + offset_x,
+                                (int)child->animated.y - scroll_y - s_keyboard_avoid_y + offset_y,
+                                (int)child->animated.width,
+                                (int)child->animated.height);
+            }
+        }
+        /* A clipping node keeps its children inside the box just added. */
+        if (!er_node_clips_children(child)
+            && !region_add_transformed(child, child_moved, offset_x, offset_y, left, top, right, bottom))
+            return false;
+    }
+    return true;
+}
+
 /**
  * @brief Composites a node subtree at a group alpha through the scratch strip pool.
  *
@@ -2516,7 +2788,16 @@ static bool composite_with_opacity(
     ERNode* node, uint8_t alpha, int box_x, int box_y, int width, int height, int translate_x, int translate_y)
 {
     if (!er_scratch_avail())
+    {
+        ERUI_LIMIT_HIT(ER_LIMIT_OPACITY_DEPTH,
+                       "embedded-react opacity: fades nested more than %d deep - the inner one fades each child on "
+                       "its own, so overlapping children show through; raise ERUI_MAX_OPACITY_DEPTH (%d, shared by "
+                       "%d render workers).",
+                       er_scratch_depth(),
+                       (int)ERUI_MAX_OPACITY_DEPTH,
+                       (int)ERUI_RENDER_WORKERS);
         return false;
+    }
 
     /* The group's own footprint: the node box UNIONED with the subtree's cached paint bounds, so a
      * child that lays out past its parent's box is composited with the group instead of being clipped
@@ -2542,6 +2823,35 @@ static bool composite_with_opacity(
         if (subtree_bottom > region_bottom)
             region_bottom = subtree_bottom;
     }
+    /* Those bounds are laid-out boxes, so a transformed descendant is added where it really paints: a
+     * translated child would otherwise be cut off at the edge of the group. */
+    if (subtree_holds_transform(node))
+    {
+        int group_x, group_y, group_width, group_height;
+        const bool bounded = node_screen_rect(node, &group_x, &group_y, &group_width, &group_height)
+                             && region_add_transformed(node,
+                                                       false,
+                                                       box_x - group_x,
+                                                       box_y - group_y,
+                                                       &region_left,
+                                                       &region_top,
+                                                       &region_right,
+                                                       &region_bottom);
+        const ERNode* root = er_get_root_node();
+        if (!bounded && root)
+        {
+            /* A rotated or scaled group is painted in its own space, where those measurements do not
+             * apply, and some transforms have no bounds: take the whole screen and let the clip narrow it. */
+            region_add_rect(&region_left,
+                            &region_top,
+                            &region_right,
+                            &region_bottom,
+                            root->computed.x,
+                            root->computed.y,
+                            root->computed.width,
+                            root->computed.height);
+        }
+    }
     int clip_x, clip_y, clip_width, clip_height;
     if (er_get_clip_rect(&clip_x, &clip_y, &clip_width, &clip_height))
     {
@@ -2553,6 +2863,16 @@ static bool composite_with_opacity(
             region_right = clip_x + clip_width;
         if (clip_y + clip_height < region_bottom)
             region_bottom = clip_y + clip_height;
+    }
+    /* A band strip takes only its own rows of the layer, so the layer is drawn once across the strips it
+     * crosses, not once for each. */
+    int band_top, band_bottom;
+    if (er_band_emit_rows(&band_top, &band_bottom))
+    {
+        if (band_top > region_top)
+            region_top = band_top;
+        if (band_bottom < region_bottom)
+            region_bottom = band_bottom;
     }
     if (cc()->tile_active)
     {
@@ -2673,16 +2993,12 @@ static bool composite_with_opacity(
     return true;
 }
 
-/** @brief How far one edge's opaque fill is set in: the corner radius, or a partly opaque border band. */
-static int edge_opaque_inset(int border_width, uint32_t border_color, int radius)
+/** @brief The width of one edge's border when it is partly opaque, which hides nothing, or 0. */
+static int edge_opaque_band(int border_width, uint32_t border_color)
 {
     const uint32_t alpha = border_color >> 24;
-    const int band = (border_width > 0 && alpha != 0U && alpha != 0xFFU) ? border_width : 0;
-    return band > radius ? band : radius;
+    return (border_width > 0 && alpha != 0U && alpha != 0xFFU) ? border_width : 0;
 }
-
-/* A Modal's backdrop when it sets none (backdrop_color 0, er_scene.h): a translucent dim. */
-#define ER_MODAL_DEFAULT_BACKDROP 0x99000000U
 
 /**
  * @brief Whether a shown Modal's backdrop paints every pixel of a screen rect at full alpha.
@@ -2698,8 +3014,8 @@ static int edge_opaque_inset(int border_width, uint32_t border_color, int radius
  */
 static bool modal_backdrop_covers(const ERNode* modal, int rect_x, int rect_y, int rect_width, int rect_height)
 {
-    const uint32_t backdrop = modal->modal_backdrop_color ? modal->modal_backdrop_color : ER_MODAL_DEFAULT_BACKDROP;
-    if (!modal->modal_visible || modal->props.view.opacity != ER_ALPHA_OPAQUE || (backdrop >> 24) != 0xFFU)
+    if (!modal->modal_visible || modal->props.view.opacity != ER_ALPHA_OPAQUE
+        || (modal->modal_backdrop_color >> 24) != 0xFFU)
         return false;
     const ERNode* root = er_get_root_node();
     if (!root)
@@ -2710,22 +3026,26 @@ static bool modal_backdrop_covers(const ERNode* modal, int rect_x, int rect_y, i
            && rect_y + rect_height <= root_y + (int)root->computed.height;
 }
 
-/**
- * @brief The part of a View-family node's box that its own background fills at full alpha.
- *
- * The box is set in by the largest corner radius and by any partly opaque border, as node_covers_opaque()
- * describes. The caller has already checked the node's type, visibility, transform and opacity.
- *
- * @param[in]  node         View, ScrollView, Pressable or FlatList node.
- * @param[in]  translate_x  Scroll translation in effect for node.
- * @param[in]  translate_y  Vertical counterpart.
- * @param[out] opaque_box   The filled box, in screen space.
- *
- * @return false when the background is translucent, a gradient, or leaves no box.
- */
-static bool view_opaque_box(const ERNode* node, int translate_x, int translate_y, ERRect* opaque_box)
+/** @brief How far a View-family node's opaque fill is set in from its box. */
+typedef struct
 {
-    const ERViewProps* view_props = &node->props.view;
+    int radius;      /**< Largest corner radius: the corner squares of this size are not filled whole. */
+    int band_left;   /**< Width of a partly opaque left border, or 0. */
+    int band_top;    /**< Top counterpart. */
+    int band_right;  /**< Right counterpart. */
+    int band_bottom; /**< Bottom counterpart. */
+} EROpaqueInsets;
+
+/**
+ * @brief Finds how far a View-family node's background is set in before it fills at full alpha.
+ *
+ * @param[in]  view_props  The node's visual properties.
+ * @param[out] insets      The corner radius and the partly opaque border bands.
+ *
+ * @return false when the background is translucent or a gradient.
+ */
+static bool view_opaque_insets(const ERViewProps* view_props, EROpaqueInsets* insets)
+{
     if ((view_props->background_color >> 24) != 0xFFU)
         return false;
 #if ERUI_GRADIENT
@@ -2766,15 +3086,208 @@ static bool view_opaque_box(const ERNode* node, int translate_x, int translate_y
     const uint32_t border_color_bottom =
         view_props->border_bottom_color ? view_props->border_bottom_color : view_props->border_color;
 
-    const int inset_left = edge_opaque_inset(border_width_left, border_color_left, radius);
-    const int inset_top = edge_opaque_inset(border_width_top, border_color_top, radius);
-    const int inset_right = edge_opaque_inset(border_width_right, border_color_right, radius);
-    const int inset_bottom = edge_opaque_inset(border_width_bottom, border_color_bottom, radius);
+    insets->radius = radius;
+    insets->band_left = edge_opaque_band(border_width_left, border_color_left);
+    insets->band_top = edge_opaque_band(border_width_top, border_color_top);
+    insets->band_right = edge_opaque_band(border_width_right, border_color_right);
+    insets->band_bottom = edge_opaque_band(border_width_bottom, border_color_bottom);
+    return true;
+}
 
-    const int left = node->animated.x - translate_x + inset_left;
-    const int top = node->animated.y - translate_y + inset_top;
-    const int right = node->animated.x - translate_x + node->animated.width - inset_right;
-    const int bottom = node->animated.y - translate_y + node->animated.height - inset_bottom;
+/** @brief The larger of two insets. */
+static inline int inset_max(int first, int second)
+{
+    return first > second ? first : second;
+}
+
+/** @brief The corner radii of the rect a clipping node cuts its children to. */
+typedef struct
+{
+    int top_left;     /**< Top-left corner radius. */
+    int top_right;    /**< Top-right corner radius. */
+    int bottom_right; /**< Bottom-right corner radius. */
+    int bottom_left;  /**< Bottom-left corner radius. */
+} ERChildClipRadii;
+
+/**
+ * @brief Finds the corners of a clipping node's child clip: the inner edge of its border.
+ *
+ * Each of the node's corner radii shrinks by the thicker of the two border edges that meet there, as the
+ * border's own inner edge does, so children stop where the border starts.
+ *
+ * @param[in]  node        Node that clips its children.
+ * @param[in]  box_width   Its box width.
+ * @param[in]  box_height  Its box height.
+ * @param[out] radii       The child clip's corner radii.
+ *
+ * @return false when every corner is square.
+ */
+static bool child_clip_radii(const ERNode* node, int box_width, int box_height, ERChildClipRadii* radii)
+{
+    if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
+        && node->type != ER_NODE_FLAT_LIST && node->type != ER_NODE_MODAL)
+        return false;
+    const ERViewProps* view_props = &node->props.view;
+    if (view_props->border_radius <= 0 && view_props->border_top_left_radius <= 0
+        && view_props->border_top_right_radius <= 0 && view_props->border_bottom_right_radius <= 0
+        && view_props->border_bottom_left_radius <= 0)
+        return false;
+
+    const int uniform_radius = (int)view_props->border_radius;
+    radii->top_left = view_props->border_top_left_radius > 0 ? (int)view_props->border_top_left_radius : uniform_radius;
+    radii->top_right =
+        view_props->border_top_right_radius > 0 ? (int)view_props->border_top_right_radius : uniform_radius;
+    radii->bottom_right =
+        view_props->border_bottom_right_radius > 0 ? (int)view_props->border_bottom_right_radius : uniform_radius;
+    radii->bottom_left =
+        view_props->border_bottom_left_radius > 0 ? (int)view_props->border_bottom_left_radius : uniform_radius;
+    er_rrect_clamp_radii(
+        box_width, box_height, &radii->top_left, &radii->top_right, &radii->bottom_right, &radii->bottom_left);
+
+    /* The border edges, as er_node_inset_child_clip() reads them. */
+    const int uniform_width = view_props->border_width > 0 ? (int)view_props->border_width : 0;
+    const int edge_left = view_props->border_left_width > 0 ? (int)view_props->border_left_width : uniform_width;
+    const int edge_top = view_props->border_top_width > 0 ? (int)view_props->border_top_width : uniform_width;
+    const int edge_right = view_props->border_right_width > 0 ? (int)view_props->border_right_width : uniform_width;
+    const int edge_bottom = view_props->border_bottom_width > 0 ? (int)view_props->border_bottom_width : uniform_width;
+    radii->top_left = inset_max(radii->top_left - inset_max(edge_left, edge_top), 0);
+    radii->top_right = inset_max(radii->top_right - inset_max(edge_right, edge_top), 0);
+    radii->bottom_right = inset_max(radii->bottom_right - inset_max(edge_right, edge_bottom), 0);
+    radii->bottom_left = inset_max(radii->bottom_left - inset_max(edge_left, edge_bottom), 0);
+    er_rrect_clamp_radii(box_width - edge_left - edge_right,
+                         box_height - edge_top - edge_bottom,
+                         &radii->top_left,
+                         &radii->top_right,
+                         &radii->bottom_right,
+                         &radii->bottom_left);
+    return radii->top_left > 0 || radii->top_right > 0 || radii->bottom_right > 0 || radii->bottom_left > 0;
+}
+
+#if ERUI_BORDER_AA
+/** @brief Whether an edge pixel's coverage still paints once the rounded clip rounds it to 8 bits. */
+static bool fringe_coverage_paints(float coverage)
+{
+    return coverage * ER_CHANNEL_MAX_FLOAT + 0.5f >= 1.0f;
+}
+#endif
+
+/* Documented in er_node_internal.h. */
+bool er_node_child_clip_contains(
+    const ERNode* node, int box_x, int box_y, int box_width, int box_height, int point_x, int point_y)
+{
+    int clip_x = box_x, clip_y = box_y, clip_width = box_width, clip_height = box_height;
+    er_node_inset_child_clip(node, &clip_x, &clip_y, &clip_width, &clip_height);
+    const int column = point_x - clip_x;
+    const int row = point_y - clip_y;
+    if (column < 0 || row < 0 || column >= clip_width || row >= clip_height)
+        return false;
+
+    ERChildClipRadii radii;
+    if (!child_clip_radii(node, box_width, box_height, &radii))
+        return true;
+
+    /* The span and the blended edge pixels the rounded clip paints on this row. */
+    ERRRectRow span;
+    er_rrect_row(
+        clip_width, clip_height, radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left, row, &span);
+    if (column >= span.x0 && column < span.x1)
+        return true;
+#if ERUI_BORDER_AA
+    if (column < span.x0)
+    {
+        const int step = span.x0 - 1 - column;
+        return step < er_rrect_fringe_max(span.left_radius)
+               && fringe_coverage_paints(
+                   er_rrect_fringe_cov(span.left_radius, span.left_half_width, span.left_row_distance, step));
+    }
+    const int step = column - span.x1;
+    return step < er_rrect_fringe_max(span.right_radius)
+           && fringe_coverage_paints(
+               er_rrect_fringe_cov(span.right_radius, span.right_half_width, span.right_row_distance, step));
+#else
+    return false;
+#endif
+}
+
+/**
+ * @brief Narrows a child clip to the rows between its rounded corners.
+ *
+ * Children are cut away inside the corners, so only on these rows can they cover the clip from edge to edge.
+ * Kept out of render_node_content() so the radii are not on the stack at every level of the tree.
+ *
+ * @param[in]     node        Node that clips its children.
+ * @param[in]     box_width   Its box width.
+ * @param[in]     box_height  Its box height.
+ * @param[in,out] child_clip  The rect from er_node_inset_child_clip() on the way in.
+ *
+ * @return false when every corner is square: the rect is left as it was.
+ */
+static ER_NOINLINE bool
+child_clip_between_corners(const ERNode* node, int box_width, int box_height, ERRect* child_clip)
+{
+    ERChildClipRadii radii;
+    if (!child_clip_radii(node, box_width, box_height, &radii))
+        return false;
+    const int top = inset_max(radii.top_left, radii.top_right);
+    const int bottom = inset_max(radii.bottom_left, radii.bottom_right);
+    child_clip->y += top;
+    child_clip->height = inset_max(child_clip->height - top - bottom, 0);
+    return true;
+}
+
+/**
+ * @brief Pushes the clip a clipping node cuts its children to, rounded where its corners are.
+ *
+ * @param[in] node         Node that clips its children.
+ * @param[in] box_width    Its box width.
+ * @param[in] box_height   Its box height.
+ * @param[in] clip_x       The rect from er_node_inset_child_clip().
+ * @param[in] clip_y       Its top.
+ * @param[in] clip_width   Its width.
+ * @param[in] clip_height  Its height.
+ */
+static ER_NOINLINE void push_child_clip(
+    const ERNode* node, int box_width, int box_height, int clip_x, int clip_y, int clip_width, int clip_height)
+{
+    ERChildClipRadii radii;
+    if (child_clip_radii(node, box_width, box_height, &radii))
+        er_push_clip_rounded(clip_x,
+                             clip_y,
+                             clip_width,
+                             clip_height,
+                             radii.top_left,
+                             radii.top_right,
+                             radii.bottom_right,
+                             radii.bottom_left);
+    else
+        er_push_clip_rect(clip_x, clip_y, clip_width, clip_height);
+}
+
+/**
+ * @brief The part of a View-family node's box that its own background fills at full alpha.
+ *
+ * The box is set in by the largest corner radius and by any partly opaque border, as node_covers_opaque()
+ * describes. The caller has already checked the node's type, visibility, transform and opacity.
+ *
+ * @param[in]  node         View, ScrollView, Pressable or FlatList node.
+ * @param[in]  translate_x  Scroll translation in effect for node.
+ * @param[in]  translate_y  Vertical counterpart.
+ * @param[out] opaque_box   The filled box, in screen space.
+ *
+ * @return false when the background is translucent, a gradient, or leaves no box.
+ */
+static bool view_opaque_box(const ERNode* node, int translate_x, int translate_y, ERRect* opaque_box)
+{
+    EROpaqueInsets insets;
+    if (!view_opaque_insets(&node->props.view, &insets))
+        return false;
+
+    const int left = node->animated.x - translate_x + inset_max(insets.band_left, insets.radius);
+    const int top = node->animated.y - translate_y + inset_max(insets.band_top, insets.radius);
+    const int right =
+        node->animated.x - translate_x + node->animated.width - inset_max(insets.band_right, insets.radius);
+    const int bottom =
+        node->animated.y - translate_y + node->animated.height - inset_max(insets.band_bottom, insets.radius);
 
     if (right <= left || bottom <= top)
         return false;
@@ -2782,6 +3295,28 @@ static bool view_opaque_box(const ERNode* node, int translate_x, int translate_y
     opaque_box->y = top;
     opaque_box->width = right - left;
     opaque_box->height = bottom - top;
+    return true;
+}
+
+/**
+ * @brief Whether the occlusion cull can place a node, moving the translation by a plain translate.
+ *
+ * @param[in]     node         Node to test.
+ * @param[in,out] translate_x  Scroll translation in effect for node, less its own translate on return.
+ * @param[in,out] translate_y  Vertical counterpart.
+ *
+ * @return false when the node is not shown, or is scaled or turned.
+ */
+static bool cull_places_node(const ERNode* node, int* translate_x, int* translate_y)
+{
+    if (node->layout.display == ER_DISPLAY_NONE || node->subtree_hidden)
+        return false;
+    if (!node->has_transform)
+        return true;
+    if (!er_node_has_offset_translate(node))
+        return false;
+    *translate_x -= (int)node->transform_translate_x;
+    *translate_y -= (int)node->transform_translate_y;
     return true;
 }
 
@@ -2872,6 +3407,97 @@ static bool rect_clip_to(ERRect* rect, const ERRect* bounds)
 }
 
 /**
+ * @brief The parts of an Image node's box that its bitmap fills at full alpha.
+ *
+ * Rounded corners leave a cross filled whole, as a rounded View does: the rows between the corners come
+ * first, the columns between them second.
+ *
+ * @param[in]  node         Image node, shown and placed by cull_places_node().
+ * @param[in]  translate_x  Scroll translation in effect for node.
+ * @param[in]  translate_y  Vertical counterpart.
+ * @param[out] boxes        The filled boxes, in screen space.
+ *
+ * @return How many boxes were found: 0 when the bitmap is missing, translucent or faded.
+ */
+static int image_opaque_boxes(const ERNode* node, int translate_x, int translate_y, ERRect boxes[2])
+{
+    const ERImageProps* image_props = &node->props.image;
+    const ERRect box = {
+        node->animated.x - translate_x, node->animated.y - translate_y, node->animated.width, node->animated.height};
+    int content_x = box.x, content_y = box.y, content_width = box.width, content_height = box.height;
+    er_layout_content_box(&node->layout, &content_x, &content_y, &content_width, &content_height);
+    ERRect filled;
+    if (!er_image_opaque_rect(image_props, content_x, content_y, content_width, content_height, &filled))
+        return 0;
+
+    int radius = 0;
+    if ((int)image_props->border_top_left_radius > radius)
+        radius = (int)image_props->border_top_left_radius;
+    if ((int)image_props->border_top_right_radius > radius)
+        radius = (int)image_props->border_top_right_radius;
+    if ((int)image_props->border_bottom_right_radius > radius)
+        radius = (int)image_props->border_bottom_right_radius;
+    if ((int)image_props->border_bottom_left_radius > radius)
+        radius = (int)image_props->border_bottom_left_radius;
+    if (radius == 0)
+    {
+        boxes[0] = filled;
+        return 1;
+    }
+
+    int count = 0;
+    const ERRect between_rows = {box.x, box.y + radius, box.width, box.height - 2 * radius};
+    const ERRect between_columns = {box.x + radius, box.y, box.width - 2 * radius, box.height};
+    boxes[count] = filled;
+    if (rect_clip_to(&boxes[count], &between_rows))
+        count++;
+    boxes[count] = filled;
+    if (rect_clip_to(&boxes[count], &between_columns))
+        count++;
+    return count;
+}
+
+/**
+ * @brief Narrows the region a node's children paint in to the rows where every clip on them is square.
+ *
+ * A rounded clip blends the pixels along its corners, so what is painted under them shows through. The
+ * occlusion cull only works where a pixel is either covered or not: on the rows a corner cuts, of this
+ * node's own clip or of one already in effect, every paint is drawn.
+ *
+ * @param[in]     node               Node being painted.
+ * @param[in]     clips              Whether it clips its children.
+ * @param[in]     box_width          Its box width.
+ * @param[in]     box_height         Its box height.
+ * @param[in]     child_clip_y       Top of the rect from er_node_inset_child_clip().
+ * @param[in]     child_clip_height  Height of that rect.
+ * @param[in,out] child_region       The region its children paint in, already inside its child clip.
+ *
+ * @return false when no corner reaches the region, which is left as it was.
+ */
+static ER_NOINLINE bool square_clip_rows(const ERNode* node,
+                                         bool clips,
+                                         int box_width,
+                                         int box_height,
+                                         int child_clip_y,
+                                         int child_clip_height,
+                                         ERRect* child_region)
+{
+    ERRect rows = *child_region;
+    er_clip_square_rows(rows.x, &rows.y, rows.width, &rows.height);
+    if (clips && rows.height > 0)
+    {
+        ERRect between_corners = {rows.x, child_clip_y, rows.width, child_clip_height};
+        if (child_clip_between_corners(node, box_width, box_height, &between_corners)
+            && !rect_clip_to(&rows, &between_corners))
+            rows.height = 0;
+    }
+    if (rows.y == child_region->y && rows.height == child_region->height)
+        return false;
+    *child_region = rows;
+    return true;
+}
+
+/**
  * @brief Adds a covered piece to the rect covered so far, keeping one rect.
  *
  * Two pieces that share a pair of edges and touch or overlap join into one, as two pages side by side
@@ -2904,12 +3530,60 @@ static void covered_rect_add(ERRect* covered, const ERRect* piece)
     }
 }
 
+/** @brief What a node's children cover so far: one rect, and the run of pieces still being joined. */
+typedef struct
+{
+    ERRect covered; /**< Rect covered by the runs that have ended; no width when there is none. */
+    ERRect run;     /**< Pieces in a row or a column, joined; no width when there is none. */
+} ERCoveredRuns;
+
+/** @brief Ends the run, adding it to the rect covered so far. */
+static void covered_runs_end(ERCoveredRuns* runs)
+{
+    if (runs->run.width <= 0)
+        return;
+    if (runs->covered.width > 0)
+        covered_rect_add(&runs->covered, &runs->run);
+    else
+        runs->covered = runs->run;
+    runs->run.width = 0;
+}
+
+/**
+ * @brief Adds a covered piece, joining it to the pieces before it while they line up.
+ *
+ * Tiles in rows cover a region between them though no row does: each row joins into a strip, and the
+ * strips then join into the rect.
+ *
+ * @param[in,out] runs   What is covered so far.
+ * @param[in]     piece  Rect covered by a later node.
+ */
+static void covered_runs_add(ERCoveredRuns* runs, const ERRect* piece)
+{
+    if (runs->run.width > 0)
+    {
+        const ERRect* run = &runs->run;
+        const bool same_row = piece->y == run->y && piece->height == run->height && piece->x <= run->x + run->width
+                              && run->x <= piece->x + piece->width;
+        const bool same_column = piece->x == run->x && piece->width == run->width && piece->y <= run->y + run->height
+                                 && run->y <= piece->y + piece->height;
+        if (same_row || same_column)
+        {
+            covered_rect_add(&runs->run, piece);
+            return;
+        }
+        covered_runs_end(runs);
+    }
+    runs->run = *piece;
+}
+
 /**
  * @brief Finds the part of a region that a node's subtree paints at full alpha.
  *
- * The node's own background when it is opaque. Otherwise what its children cover between them, looked
- * for only through View-family nodes that are shown, untransformed and fully opaque, with each clipping
- * node's box narrowing the region. A Modal is left to node_covers_opaque(): its backdrop is not in its box.
+ * The node's own background when it is opaque, or an Image's bitmap. Otherwise what its children cover
+ * between them, looked for only through View-family nodes that are shown, fully opaque and at most
+ * translated, with each clipping node's box narrowing the region. A Modal is left to node_covers_opaque():
+ * its backdrop is not in its box.
  *
  * Each node is asked at most once per level searched, so the cull's cost per node stays fixed.
  *
@@ -2925,8 +3599,25 @@ static void covered_rect_add(ERRect* covered, const ERRect* piece)
 static bool subtree_covered_rect(
     const ERNode* node, int translate_x, int translate_y, const ERRect* region, int depth, ERRect* covered)
 {
-    if (node->layout.display == ER_DISPLAY_NONE || node->subtree_hidden || node->has_transform)
+    if (!cull_places_node(node, &translate_x, &translate_y))
         return false;
+    if (node->type == ER_NODE_IMAGE)
+    {
+        /* A rounded image has two boxes: the one covering more of the region is kept. */
+        ERRect boxes[2];
+        const int box_count = image_opaque_boxes(node, translate_x, translate_y, boxes);
+        bool any_covered = false;
+        for (int box_index = 0; box_index < box_count; box_index++)
+        {
+            ERRect clipped = boxes[box_index];
+            if (!rect_clip_to(&clipped, region))
+                continue;
+            if (!any_covered || clipped.width * clipped.height > covered->width * covered->height)
+                *covered = clipped;
+            any_covered = true;
+        }
+        return any_covered;
+    }
     if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
         && node->type != ER_NODE_FLAT_LIST)
         return false;
@@ -2939,12 +3630,14 @@ static bool subtree_covered_rect(
         return false;
 
     ERRect child_region = *region;
-    if (node_clips_children(node))
+    if (er_node_clips_children(node))
     {
-        const ERRect box = {node->animated.x - translate_x,
-                            node->animated.y - translate_y,
-                            node->animated.width,
-                            node->animated.height};
+        ERRect box = {node->animated.x - translate_x,
+                      node->animated.y - translate_y,
+                      node->animated.width,
+                      node->animated.height};
+        er_node_inset_child_clip(node, &box.x, &box.y, &box.width, &box.height);
+        child_clip_between_corners(node, node->animated.width, node->animated.height, &box);
         if (!rect_clip_to(&child_region, &box))
             return false;
     }
@@ -2952,20 +3645,281 @@ static bool subtree_covered_rect(
     const int child_translate_x = is_scroller ? translate_x + (int)node->scroll_offset_x : translate_x;
     const int child_translate_y = is_scroller ? translate_y + (int)node->scroll_offset_y : translate_y;
 
-    bool found = false;
+    ERCoveredRuns runs = {{0, 0, 0, 0}, {0, 0, 0, 0}};
     ERChildCursor cursor;
     for (const ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor))
     {
         ERRect piece;
-        if (!subtree_covered_rect(child, child_translate_x, child_translate_y, &child_region, depth - 1, &piece))
-            continue;
-        if (found)
-            covered_rect_add(covered, &piece);
-        else
-            *covered = piece;
-        found = true;
+        if (subtree_covered_rect(child, child_translate_x, child_translate_y, &child_region, depth - 1, &piece))
+            covered_runs_add(&runs, &piece);
     }
-    return found;
+    covered_runs_end(&runs);
+    *covered = runs.covered;
+    return runs.covered.width > 0;
+}
+
+/** @brief Whether a box has a background to save painting: a colour with any alpha, or a gradient. */
+static bool view_has_fill(const ERViewProps* view_props)
+{
+#if ERUI_GRADIENT
+    if (view_props->gradient_type != ER_GRADIENT_NONE && view_props->gradient_stop_count >= 2U)
+        return true;
+#endif
+    return (view_props->background_color >> 24) != 0U;
+}
+
+/** @brief Opaque boxes a background is painted around, two to a rounded child; the rest are painted under. */
+#define BACKGROUND_HOLES_MAX 16
+/** @brief A background is painted around its children only when they hide at least this many of its pixels. */
+#define BACKGROUND_HOLES_MIN_PIXELS 4096
+
+/**
+ * @brief Collects the opaque boxes a node's subtree paints inside a region, each clipped to it.
+ *
+ * The same nodes subtree_covered_rect() looks through, opaque Images included, but every box is kept
+ * instead of one rect that joins them: cards with gaps between them cover no region whole, yet hide most
+ * of the page behind them. A box with rounded corners gives two rects, which leave out only its corner
+ * squares.
+ *
+ * @param[in]     node         Node to test, with its subtree.
+ * @param[in]     translate_x  Scroll translation in effect for node.
+ * @param[in]     translate_y  Vertical counterpart.
+ * @param[in]     region       Screen rect being repainted.
+ * @param[in]     depth        Levels of children left to look through.
+ * @param[in,out] holes        Boxes found so far, BACKGROUND_HOLES_MAX of them at most.
+ * @param[in,out] hole_count   How many.
+ */
+static void subtree_opaque_boxes(const ERNode* node,
+                                 int translate_x,
+                                 int translate_y,
+                                 const ERRect* region,
+                                 int depth,
+                                 ERRect* holes,
+                                 int* hole_count)
+{
+    if (*hole_count >= BACKGROUND_HOLES_MAX)
+        return;
+    if (!cull_places_node(node, &translate_x, &translate_y))
+        return;
+    if (node->type == ER_NODE_IMAGE)
+    {
+        ERRect boxes[2];
+        const int box_count = image_opaque_boxes(node, translate_x, translate_y, boxes);
+        for (int box_index = 0; box_index < box_count && *hole_count < BACKGROUND_HOLES_MAX; box_index++)
+            if (rect_clip_to(&boxes[box_index], region))
+                holes[(*hole_count)++] = boxes[box_index];
+        return;
+    }
+    if (node->type != ER_NODE_VIEW && node->type != ER_NODE_SCROLL_VIEW && node->type != ER_NODE_PRESSABLE
+        && node->type != ER_NODE_FLAT_LIST)
+        return;
+    if (node->props.view.opacity != ER_ALPHA_OPAQUE)
+        return;
+
+    const ERRect node_box = {
+        node->animated.x - translate_x, node->animated.y - translate_y, node->animated.width, node->animated.height};
+    EROpaqueInsets insets;
+    if (view_opaque_insets(&node->props.view, &insets))
+    {
+        /* Rounded corners leave a cross filled whole: the box less its top and bottom strips, and the
+         * box less its left and right ones. A square box is the one rect. */
+        const int inset_left = inset_max(insets.band_left, insets.radius);
+        const int inset_top = inset_max(insets.band_top, insets.radius);
+        const int inset_right = inset_max(insets.band_right, insets.radius);
+        const int inset_bottom = inset_max(insets.band_bottom, insets.radius);
+        ERRect wide = {node_box.x + insets.band_left,
+                       node_box.y + inset_top,
+                       node_box.width - insets.band_left - insets.band_right,
+                       node_box.height - inset_top - inset_bottom};
+        if (rect_clip_to(&wide, region))
+            holes[(*hole_count)++] = wide;
+        ERRect tall = {node_box.x + inset_left,
+                       node_box.y + insets.band_top,
+                       node_box.width - inset_left - inset_right,
+                       node_box.height - insets.band_top - insets.band_bottom};
+        if (insets.radius > 0 && *hole_count < BACKGROUND_HOLES_MAX && rect_clip_to(&tall, region))
+            holes[(*hole_count)++] = tall;
+        return;
+    }
+    if (depth <= 0)
+        return;
+
+    ERRect child_region = *region;
+    if (er_node_clips_children(node))
+    {
+        ERRect child_clip = node_box;
+        er_node_inset_child_clip(node, &child_clip.x, &child_clip.y, &child_clip.width, &child_clip.height);
+        child_clip_between_corners(node, node->animated.width, node->animated.height, &child_clip);
+        if (!rect_clip_to(&child_region, &child_clip))
+            return;
+    }
+    const bool is_scroller = (node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_FLAT_LIST);
+    const int child_translate_x = is_scroller ? translate_x + (int)node->scroll_offset_x : translate_x;
+    const int child_translate_y = is_scroller ? translate_y + (int)node->scroll_offset_y : translate_y;
+    ERChildCursor cursor;
+    for (const ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor))
+        subtree_opaque_boxes(child, child_translate_x, child_translate_y, &child_region, depth - 1, holes, hole_count);
+}
+
+static void paint_node(ERNode* node, int box_x, int box_y, int width, int height);
+
+/** @brief Paints a node under a clip of one piece of the region. */
+static void paint_node_piece(ERNode* node, int box_x, int box_y, int width, int height, int x0, int y0, int x1, int y1)
+{
+    er_push_clip_rect(x0, y0, x1 - x0, y1 - y0);
+    paint_node(node, box_x, box_y, width, height);
+    er_pop_clip_rect();
+}
+
+/**
+ * @brief Paints a node everywhere in a region except inside the given boxes, which its children then paint.
+ *
+ * The region is cut into rows at every box's top and bottom; within a row each box spans it whole, so what
+ * is left is the stretches between them. Rows that leave the same stretches are painted as one.
+ *
+ * @param[in] node        Node to paint.
+ * @param[in] box_x       Its box, as paint_node() takes it.
+ * @param[in] box_y       Its box top.
+ * @param[in] width       Its box width.
+ * @param[in] height      Its box height.
+ * @param[in] region      Screen rect being repainted.
+ * @param[in] holes       Boxes to leave out, each inside the region.
+ * @param[in] hole_count  How many, at most BACKGROUND_HOLES_MAX.
+ */
+static void paint_node_around(ERNode* node,
+                              int box_x,
+                              int box_y,
+                              int width,
+                              int height,
+                              const ERRect* region,
+                              const ERRect* holes,
+                              int hole_count)
+{
+    /* Row boundaries: the region's top and bottom and every box's, sorted, once each. */
+    int cuts[2 * BACKGROUND_HOLES_MAX + 2];
+    int cut_count = 0;
+    cuts[cut_count++] = region->y;
+    cuts[cut_count++] = region->y + region->height;
+    for (int hole_index = 0; hole_index < hole_count; hole_index++)
+    {
+        cuts[cut_count++] = holes[hole_index].y;
+        cuts[cut_count++] = holes[hole_index].y + holes[hole_index].height;
+    }
+    for (int index = 1; index < cut_count; index++)
+    {
+        const int value = cuts[index];
+        int slot = index;
+        while (slot > 0 && cuts[slot - 1] > value)
+        {
+            cuts[slot] = cuts[slot - 1];
+            slot--;
+        }
+        cuts[slot] = value;
+    }
+
+    /* The stretches left in the rows gathered so far, as x0,x1 pairs, and where those rows start. */
+    int pending[2 * (BACKGROUND_HOLES_MAX + 1)];
+    int pending_count = -1, pending_top = 0;
+    const int region_right = region->x + region->width;
+    for (int cut_index = 0; cut_index + 1 <= cut_count; cut_index++)
+    {
+        int gaps[2 * (BACKGROUND_HOLES_MAX + 1)];
+        int gap_count = 0;
+        const bool last = cut_index + 1 == cut_count;
+        const int row_top = cuts[cut_index];
+        const int row_bottom = last ? row_top : cuts[cut_index + 1];
+        if (!last)
+        {
+            if (row_bottom == row_top)
+                continue;
+            /* The boxes across this row, left to right. */
+            int order[BACKGROUND_HOLES_MAX];
+            int across = 0;
+            for (int hole_index = 0; hole_index < hole_count; hole_index++)
+            {
+                const ERRect* hole = &holes[hole_index];
+                if (hole->y > row_top || hole->y + hole->height < row_bottom)
+                    continue;
+                int slot = across++;
+                while (slot > 0 && holes[order[slot - 1]].x > hole->x)
+                {
+                    order[slot] = order[slot - 1];
+                    slot--;
+                }
+                order[slot] = hole_index;
+            }
+            int x = region->x;
+            for (int index = 0; index < across; index++)
+            {
+                const ERRect* hole = &holes[order[index]];
+                if (hole->x > x)
+                {
+                    gaps[gap_count++] = x;
+                    gaps[gap_count++] = hole->x;
+                }
+                if (hole->x + hole->width > x)
+                    x = hole->x + hole->width;
+            }
+            if (x < region_right)
+            {
+                gaps[gap_count++] = x;
+                gaps[gap_count++] = region_right;
+            }
+            if (pending_count == gap_count && memcmp(pending, gaps, sizeof(int) * (size_t)gap_count) == 0)
+                continue; /* the same stretches as the rows above: one taller piece */
+        }
+        for (int index = 0; index + 1 < pending_count; index += 2)
+            paint_node_piece(
+                node, box_x, box_y, width, height, pending[index], pending_top, pending[index + 1], row_top);
+        if (last)
+            break;
+        memcpy(pending, gaps, sizeof(int) * (size_t)gap_count);
+        pending_count = gap_count;
+        pending_top = row_top;
+    }
+}
+
+/**
+ * @brief Paints a node around the opaque boxes its children are about to paint, when they hide enough.
+ *
+ * Kept out of render_node_content() so the list of boxes is not on the stack at every level of the tree.
+ *
+ * @param[in] node               Node to paint, with children.
+ * @param[in] box_x              Its box, as paint_node() takes it.
+ * @param[in] box_y              Its box top.
+ * @param[in] width              Its box width.
+ * @param[in] height             Its box height.
+ * @param[in] region             Screen rect being repainted, already narrowed to the box when the node clips.
+ * @param[in] child_region       The part of it the children can paint in.
+ * @param[in] child_translate_x  Scroll translation in effect for the children.
+ * @param[in] child_translate_y  Vertical counterpart.
+ *
+ * @return false when nothing was painted: the node is still to be painted whole.
+ */
+static ER_NOINLINE bool paint_node_around_children(ERNode* node,
+                                                   int box_x,
+                                                   int box_y,
+                                                   int width,
+                                                   int height,
+                                                   const ERRect* region,
+                                                   const ERRect* child_region,
+                                                   int child_translate_x,
+                                                   int child_translate_y)
+{
+    ERRect holes[BACKGROUND_HOLES_MAX];
+    int hole_count = 0;
+    ERChildCursor cursor;
+    for (const ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor))
+        subtree_opaque_boxes(
+            child, child_translate_x, child_translate_y, child_region, OCCLUSION_SEARCH_DEPTH, holes, &hole_count);
+    /* Two boxes that overlap are counted twice, which only matters to how sure the saving is. */
+    int32_t hidden_pixels = 0;
+    for (int hole_index = 0; hole_index < hole_count; hole_index++)
+        hidden_pixels += (int32_t)holes[hole_index].width * holes[hole_index].height;
+    if (hidden_pixels < BACKGROUND_HOLES_MIN_PIXELS)
+        return false;
+    paint_node_around(node, box_x, box_y, width, height, region, holes, hole_count);
+    return true;
 }
 
 /** @brief Whether @p byte is a UTF-8 continuation byte: part of the character before it. */
@@ -3015,9 +3969,9 @@ static size_t utf8_next(const char* text, size_t offset)
  * @param[out] dot_size   Receives the dot's diameter.
  * @param[out] dot_gap    Receives the gap between two dots.
  */
-static void masked_dot_metrics(uint8_t font_size, int* dot_size, int* dot_gap)
+static void masked_dot_metrics(uint16_t font_size, int* dot_size, int* dot_gap)
 {
-    const uint8_t size = er_text_clamp_font_size(font_size);
+    const uint16_t size = er_text_clamp_font_size(font_size);
     *dot_size = (size * 3 + 4) / 8; /* 6 px at 16 px */
     *dot_gap = (size / 4 > 2) ? size / 4 : 2;
 }
@@ -3032,7 +3986,7 @@ static void masked_dot_metrics(uint8_t font_size, int* dot_size, int* dot_gap)
  */
 static void paint_masked_text(const char* text, const ERTextRenderParams* params)
 {
-    const uint8_t size = er_text_clamp_font_size(params->font_size);
+    const uint16_t size = er_text_clamp_font_size(params->font_size);
     int line_height = 0;
     er_text_measure("", size, params->font_family, 0, 0, NULL, &line_height);
     int dot_size = 0;
@@ -3082,11 +4036,19 @@ static void render_tree(ERNode* node, bool parent_dirty, bool occluded, int tran
      * without touching their structs — the win that turns the per-commit walk from O(all nodes) into
      * O(nodes near the change). Only applies when bounds are trustworthy (s_prune_ok), the subtree has
      * no transform (subtree_prunable), and a clip is active (a full repaint pushes none, so this is a
-     * no-op then). Bounds are computed-space; subtract the scroll translation to compare in screen space. */
-    if (s_prune_ok && node->subtree_prunable)
+     * no-op then). Bounds are computed-space; subtract the scroll translation to compare in screen space.
+     * A node whose only transform is a plain translate takes its whole subtree with it, so its bounds are
+     * tested where the translate puts them: a moving card is not walked in a pass that repaints another. */
+    const bool moved_whole = node->subtree_moves_whole && er_node_has_offset_translate(node);
+    if (s_prune_ok && (node->subtree_prunable || moved_whole))
     {
-        const int bounds_left = (int)node->subtree_x - translate_x;
-        const int bounds_top = (int)node->subtree_y - translate_y;
+        int bounds_left = (int)node->subtree_x - translate_x;
+        int bounds_top = (int)node->subtree_y - translate_y;
+        if (moved_whole)
+        {
+            bounds_left += (int)node->transform_translate_x;
+            bounds_top += (int)node->transform_translate_y;
+        }
         const int bounds_right = bounds_left + (int)node->subtree_width;
         const int bounds_bottom = bounds_top + (int)node->subtree_height;
         int clip_x, clip_y, clip_width, clip_height;
@@ -3096,14 +4058,14 @@ static void render_tree(ERNode* node, bool parent_dirty, bool occluded, int tran
                 || bounds_top >= clip_y + clip_height)
                 return;
         }
-        /* Banded render: skip subtrees entirely outside the strip currently being emitted. Transformed
-         * subtrees are never prunable, so they still render in full each strip — keeping their offscreen
-         * scratch source complete across strip seams. */
+        /* Banded render: skip subtrees entirely outside the strip currently being emitted. Subtrees with a
+         * captured transform are never skipped, so they still render in full each strip — keeping their
+         * offscreen scratch source complete across strip seams. */
         int band_y, band_height;
         if (er_band_active(&band_y, &band_height) && (bounds_bottom <= band_y || bounds_top >= band_y + band_height))
             return;
         /* Banded opacity compositing: skip subtrees entirely outside the strip tile currently being
-         * composited (same never-prune-transformed rule as above). */
+         * composited (same rule for captured transforms as above). */
         if (cc()->tile_active
             && (bounds_right <= cc()->tile_x || bounds_bottom <= cc()->tile_y
                 || bounds_left >= cc()->tile_x + cc()->tile_width || bounds_top >= cc()->tile_y + cc()->tile_height))
@@ -3432,7 +4394,7 @@ static void render_tree(ERNode* node, bool parent_dirty, bool occluded, int tran
         else
         {
             int damage_x = box_x, damage_y = box_y, damage_width = width, damage_height = height;
-            if (node->type == ER_NODE_MODAL && node->modal_visible)
+            if (node->type == ER_NODE_MODAL && modal_has_scrim(node))
             {
                 /* The backdrop covers the root, so a host flushing er_get_dirty_rect() has to send
                  * all of it — the node's own box would leave the scrim's edges untransferred. */
@@ -3468,6 +4430,15 @@ static void render_tree(ERNode* node, bool parent_dirty, bool occluded, int tran
             expand_for_shadow(node, &damage_x, &damage_y, &damage_width, &damage_height);
 #endif
             union_dirty_rect(damage_x, damage_y, damage_width, damage_height);
+            if (node->type == ER_NODE_ARC && node->vector_has_dirty && node->arc_has_dirty2)
+            {
+                int dirty_offset_x, dirty_offset_y;
+                vec_dirty_offset(node, &dirty_offset_x, &dirty_offset_y);
+                union_dirty_rect(box_x + dirty_offset_x + (int)node->arc_dirty2_x,
+                                 box_y + dirty_offset_y + (int)node->arc_dirty2_y,
+                                 (int)node->arc_dirty2_width,
+                                 (int)node->arc_dirty2_height);
+            }
         }
         /* NOT cleared here: er_commit's post-pass clears source_dirty for painted nodes. The
          * painted_seq gate above keeps this block first-visit-only (band strips revisit nodes). */
@@ -3879,7 +4850,7 @@ bool er_text_input_drag(ERNode* node, int delta_y)
 static int input_cursor_x(const ERNode* node, size_t offset)
 {
     const ERTextInputProps* input_props = &node->props.text_input;
-    const uint8_t font_size = input_props->font_size ? input_props->font_size : ER_INPUT_FONT_SIZE;
+    const uint16_t font_size = input_props->font_size ? input_props->font_size : ER_INPUT_FONT_SIZE;
     if (input_props->secure)
     {
         int dot_size = 0;
@@ -3921,13 +4892,16 @@ static ER_NOINLINE void paint_node(ERNode* node, int box_x, int box_y, int width
         {
             if (!node->modal_visible)
                 break;
-            /* Draw backdrop over the entire root before the modal's own background. */
+            /* Draw backdrop over the entire root before the modal's own background. A backdrop with no alpha
+             * is no backdrop. */
             ERNode* root = er_get_root_node();
-            if (root)
+            if (root && modal_has_scrim(node))
             {
-                const uint32_t backdrop =
-                    node->modal_backdrop_color ? node->modal_backdrop_color : ER_MODAL_DEFAULT_BACKDROP;
-                er_blit_fill(backdrop, root->computed.x, root->computed.y, root->computed.width, root->computed.height);
+                er_blit_fill(node->modal_backdrop_color,
+                             root->computed.x,
+                             root->computed.y,
+                             root->computed.width,
+                             root->computed.height);
                 node->modal_scrim_shown = 1U;
             }
             const ERViewProps* view_props = &node->props.view;
@@ -4269,7 +5243,7 @@ static void render_node_content(ERNode* node,
     /* Overflow clipping: children cannot draw outside this node. A scroller (ScrollView / FlatList)
      * ALWAYS clips to its viewport — that is its defining behaviour — regardless of an explicit
      * overflow style, so scrolled children can't escape past the top or bottom edge. */
-    const bool clips = node_clips_children(node);
+    const bool clips = er_node_clips_children(node);
 
     /* Scroll offset translation: ScrollView and FlatList children are shifted by the current offset. */
     const bool is_scroller = (node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_FLAT_LIST);
@@ -4300,15 +5274,25 @@ static void render_node_content(ERNode* node,
      * gates the burial too. A translated node can still be walked occluded inside a clipping container;
      * render_tree applies its offset there, so its record stays right.
      *
-     * A child covers with its own background or, through plain views and scrollers, with what its
-     * subtree paints: a page inside a ScrollView buries the root background under it. Children that cover
-     * the region only between them, as two pages do part way through a swipe, bury this node's own
-     * background and no sibling.
+     * A child covers with its own background, an opaque Image with its bitmap, or, through plain views
+     * and scrollers, with what its subtree paints: a page inside a ScrollView buries the root background
+     * under it. A translated child covers where its translate puts it. Children that cover the region only
+     * between them, as two pages do part way through a swipe or the tiles of a wallpaper do, bury this
+     * node's own background and no sibling.
      *
      * The children are scanned front to back (the cursor only walks forward), keeping the last match. */
     int occluder_index = -1;
     /* Several children cover the region between them, though maybe none does alone. */
     bool children_cover = false;
+    /* The region the cull tested, kept for painting this node's background around its children. */
+    ERRect cull_region = {0, 0, 0, 0};
+    /* The part of it the children can reach: less than all of it where a clipping node's border lies in it. */
+    ERRect cull_child_region = {0, 0, 0, 0};
+
+    /* Children are cut at the inside of the border, which this node painted and they must not draw over. */
+    int child_clip_x = box_x, child_clip_y = box_y, child_clip_width = width, child_clip_height = height;
+    if (clips)
+        er_node_inset_child_clip(node, &child_clip_x, &child_clip_y, &child_clip_width, &child_clip_height);
 #if ERUI_OCCLUSION_CULLING
     if (!occluded && er_child_first(&cursor, node) && er_get_draw_alpha() == ER_ALPHA_OPAQUE)
     {
@@ -4328,8 +5312,7 @@ static void render_node_content(ERNode* node,
         }
         if (clips)
         {
-            /* Children are about to be scissored to this node's box; the node's own background fills
-             * exactly the same area, so one region covers both decisions. */
+            /* Nothing of this node or its children shows outside its box. */
             const int clipped_right =
                 (region_x + region_width < box_x + width) ? region_x + region_width : box_x + width;
             const int clipped_bottom =
@@ -4342,39 +5325,76 @@ static void render_node_content(ERNode* node,
             region_height = clipped_bottom - region_y;
         }
         const ERRect region = {region_x, region_y, region_width, region_height};
-        ERRect covered = {0, 0, 0, 0};
+        /* A child buries its earlier siblings by covering what the children can reach of the region. */
+        ERRect child_region = region;
+        bool child_region_left = region_width > 0 && region_height > 0;
+        if (clips && child_region_left)
+        {
+            const ERRect child_clip = {child_clip_x, child_clip_y, child_clip_width, child_clip_height};
+            child_region_left = rect_clip_to(&child_region, &child_clip);
+        }
+        ERCoveredRuns runs = {{0, 0, 0, 0}, {0, 0, 0, 0}};
         int child_index = 0;
-        for (const ERNode* child = er_child_first(&cursor, node); region_width > 0 && region_height > 0 && child;
+        for (const ERNode* child = er_child_first(&cursor, node); child_region_left && child;
              child = er_child_next(&cursor), child_index++)
         {
             if (child->type == ER_NODE_MODAL)
             {
-                if (node_covers_opaque(
-                        child, child_translate_x, child_translate_y, region_x, region_y, region_width, region_height))
+                if (node_covers_opaque(child,
+                                       child_translate_x,
+                                       child_translate_y,
+                                       child_region.x,
+                                       child_region.y,
+                                       child_region.width,
+                                       child_region.height))
                     occluder_index = child_index;
                 continue;
             }
             ERRect piece;
             if (!subtree_covered_rect(
-                    child, child_translate_x, child_translate_y, &region, OCCLUSION_SEARCH_DEPTH, &piece))
+                    child, child_translate_x, child_translate_y, &child_region, OCCLUSION_SEARCH_DEPTH, &piece))
                 continue;
-            if (piece.width == region_width && piece.height == region_height)
+            if (piece.width == child_region.width && piece.height == child_region.height)
                 occluder_index = child_index;
-            if (covered.width > 0)
-                covered_rect_add(&covered, &piece);
-            else
-                covered = piece;
+            covered_runs_add(&runs, &piece);
         }
-        children_cover = covered.width == region_width && covered.height == region_height;
+        covered_runs_end(&runs);
+        children_cover =
+            child_region_left && runs.covered.width == child_region.width && runs.covered.height == child_region.height;
+        if (region_width > 0 && region_height > 0)
+        {
+            cull_region = region;
+            if (child_region_left
+                && square_clip_rows(node, clips, width, height, child_clip_y, child_clip_height, &child_region))
+                occluder_index = -1; /* no child hides another whole on the rows a corner cuts */
+            if (child_region_left && child_region.height > 0)
+                cull_child_region = child_region;
+        }
     }
 #endif
 
-    /* A Modal's backdrop covers the whole root rather than this node's box, so a child covering the
-     * box proves nothing about the pixels the scrim owns — never skip its own draw. */
-    const bool self_covered = (occluder_index >= 0 || children_cover) && (node->type != ER_NODE_MODAL);
+    /* The children bury this node's own paint only when they reach all of the region: its border is out
+     * of their reach. A Modal's backdrop covers the whole root rather than this node's box, so a child
+     * covering the box proves nothing about the pixels the scrim owns — never skip its own draw. */
+    const bool children_reach_region =
+        cull_child_region.width == cull_region.width && cull_child_region.height == cull_region.height;
+    const bool self_covered =
+        (occluder_index >= 0 || children_cover) && children_reach_region && (node->type != ER_NODE_MODAL);
     const bool should_render = needs_paint && !occluded && !self_covered;
 
-    if (should_render)
+    /* Children that cover the region only in part, as cards on a page do, still hide what is under
+     * them: a plain box is painted around the opaque boxes its subtree is about to paint, not under them.
+     * A box painted through a matrix is left alone, since the pieces are cut in screen space. */
+    bool painted_around = false;
+#if ERUI_OCCLUSION_CULLING
+    if (should_render && cull_child_region.width > 0 && !cc()->direct_transform_active
+        && view_has_fill(&node->props.view)
+        && (node->type == ER_NODE_VIEW || node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_PRESSABLE
+            || node->type == ER_NODE_FLAT_LIST))
+        painted_around = paint_node_around_children(
+            node, box_x, box_y, width, height, &cull_region, &cull_child_region, child_translate_x, child_translate_y);
+#endif
+    if (should_render && !painted_around)
         paint_node(node, box_x, box_y, width, height);
 
     /* A one-shot sub-region damage rect that was never consumed (the node is buried this commit)
@@ -4383,7 +5403,7 @@ static void render_node_content(ERNode* node,
         node->vector_has_dirty = false;
 
     if (clips)
-        er_push_clip_rect(box_x, box_y, width, height);
+        push_child_clip(node, width, height, child_clip_x, child_clip_y, child_clip_width, child_clip_height);
 
     int child_index = 0;
     for (ERNode* child = er_child_first(&cursor, node); child; child = er_child_next(&cursor), child_index++)
@@ -4397,13 +5417,24 @@ static void render_node_content(ERNode* node,
 
     if (clips)
         er_pop_clip_rect();
+
+    /* The focus ring goes over the node's children, inside its box. */
+    uint32_t ring_color;
+    int ring_width;
+    if (needs_paint && !occluded && er_focus_ring(node, &ring_color, &ring_width))
+    {
+        int radius = 0;
+        if (node->type == ER_NODE_VIEW || node->type == ER_NODE_PRESSABLE || is_scroller)
+            radius = (int)node->props.view.border_radius;
+        er_rrect_fill_bordered(0U, ring_color, ring_width, box_x, box_y, width, height, radius);
+    }
 }
 
 /**
  * @brief Recomputes the bounding content size of a ScrollView's children after layout.
  *
  * scroll_content_w and scroll_content_h store the rightmost and bottommost extents of
- * all direct children relative to the ScrollView's own computed origin.  These values
+ * all direct children relative to the inside of the ScrollView's border.  These values
  * are used to clamp scroll offsets in er_scroll_view_set_offset().
  *
  * @param[in,out] node  ScrollView node to update.
@@ -4412,6 +5443,10 @@ static void update_scroll_content_size(ERNode* node)
 {
     int16_t max_right = 0;
     int16_t max_bottom = 0;
+    /* Measured from the inside of the border, where the viewport starts. */
+    const ERPadding border = er_node_border_insets(node);
+    const int16_t origin_x = (int16_t)(node->computed.x + border.left);
+    const int16_t origin_y = (int16_t)(node->computed.y + border.top);
 
     uint16_t child_tag = node->first_child_tag;
     while (child_tag != ER_INVALID_TAG)
@@ -4419,8 +5454,8 @@ static void update_scroll_content_size(ERNode* node)
         const ERNode* child = er_get_node(child_tag);
         if (child)
         {
-            const int16_t right = (int16_t)(child->computed.x - node->computed.x + child->computed.width);
-            const int16_t bottom = (int16_t)(child->computed.y - node->computed.y + child->computed.height);
+            const int16_t right = (int16_t)(child->computed.x - origin_x + child->computed.width);
+            const int16_t bottom = (int16_t)(child->computed.y - origin_y + child->computed.height);
             if (right > max_right)
                 max_right = right;
             if (bottom > max_bottom)
@@ -4679,10 +5714,18 @@ void er_pool_limits(ERPoolLimits* limits)
     memset(limits, 0, sizeof(*limits));
     limits->nodes = (uint16_t)ERUI_MAX_NODES;
     limits->vector_nodes = (uint16_t)er_vector_capacity();
-    limits->images = (uint16_t)ERUI_IMAGE_REGISTRY_MAX;
+    limits->images = (uint16_t)ERUI_MAX_IMAGE_REGISTRY;
     limits->text_inputs = (uint16_t)ERUI_MAX_TEXT_INPUTS;
     limits->font_families = (uint16_t)FONT_REGISTRY_MAX;
     limits->font_sizes = (uint16_t)FONT_FAMILY_MAX_SIZES;
+    limits->opacity_depth = (uint16_t)er_scratch_depth();
+#if ERUI_TRANSFORMS_FULL
+    limits->transform_width = (uint16_t)ERUI_TRANSFORM_WIDTH;
+    limits->transform_height = (uint16_t)ERUI_TRANSFORM_HEIGHT;
+#endif
+    limits->vector_tape = (uint16_t)(ERUI_MAX_VECTOR_TAPE > UINT16_MAX ? UINT16_MAX : ERUI_MAX_VECTOR_TAPE);
+    limits->vector_paints = (uint16_t)ERUI_MAX_VECTOR_PAINTS;
+    limits->vector_gradients = (uint16_t)ERUI_MAX_VECTOR_GRADIENTS;
     er_animation_pool_limits(limits);
 }
 
@@ -4738,7 +5781,7 @@ ERNode* er_node_create(ERNodeType type)
         if (input_slot < 0)
         {
             ERUI_WARN_ONCE_RELEASE("embedded-react: ERUI_MAX_TEXT_INPUTS (%d) exhausted - this <TextInput> and any "
-                                   "further one is not created until one is removed; raise it.\n",
+                                   "further one is not created until one is removed; raise it.",
                                    (int)ERUI_MAX_TEXT_INPUTS);
             return NULL;
         }
@@ -4755,6 +5798,10 @@ ERNode* er_node_create(ERNodeType type)
         {
             if (input_slot >= 0)
                 s_input_buffers[input_slot].in_use = false;
+            ERUI_LIMIT_HIT_RELEASE(ER_LIMIT_NODES,
+                                   "embedded-react: ERUI_MAX_NODES (%d) exhausted - this node and any further one is "
+                                   "not created until one is removed; raise it.",
+                                   (int)ERUI_MAX_NODES);
             return NULL;
         }
         tag = s_next_tag++;
@@ -4764,6 +5811,7 @@ ERNode* er_node_create(ERNodeType type)
     memset(node, 0, sizeof(ERNode));
 
     node->tag = tag;
+    er_layout_forget_node(tag); /* the slot's last node left its measurements behind */
     node->serial = s_node_serial;
     s_node_serial = er_node_next_serial(s_node_serial);
     node->parent_tag = ER_INVALID_TAG;
@@ -4958,6 +6006,12 @@ static uint32_t props_hash32(const void* data, size_t length)
 
 #define ER_DEFAULT_SHADOW_COLOR 0xFF000000U
 
+/* A Modal's backdrop until it sets one: a translucent dim. */
+#define ER_MODAL_DEFAULT_BACKDROP 0x99000000U
+
+/* A Dial's track until it sets one. */
+#define ER_ARC_DEFAULT_TRACK_COLOR 0xFF3A3A3CU
+
 void er_props_default(ERProps* props)
 {
     if (!props)
@@ -5009,9 +6063,11 @@ void er_props_default(ERProps* props)
 
     /* Type-specific fields whose engine default is non-zero. Harmless for other node types, since
        er_node_set_props applies only the fields relevant to the node's type. */
-    props->editable = 1;                           /* TextInput editable by default. */
-    props->animating = 1;                          /* ActivityIndicator spins by default. */
-    props->shadow_color = ER_DEFAULT_SHADOW_COLOR; /* Opaque black shadow unless overridden. */
+    props->editable = 1;                                 /* TextInput editable by default. */
+    props->animating = 1;                                /* ActivityIndicator spins by default. */
+    props->shadow_color = ER_DEFAULT_SHADOW_COLOR;       /* Opaque black shadow unless overridden. */
+    props->backdrop_color = ER_MODAL_DEFAULT_BACKDROP;   /* A Modal dims the screen unless overridden. */
+    props->arc_track_color = ER_ARC_DEFAULT_TRACK_COLOR; /* A Dial draws a grey track unless overridden. */
 }
 
 /**
@@ -5028,6 +6084,10 @@ void er_props_default(ERProps* props)
  */
 static void copy_view_shadow_and_gradient(ERNode* node, const ERProps* props)
 {
+#if ERUI_SHADOWS
+    int reach_before = 0, unused_y = 0, unused_width = 0, unused_height = 0;
+    expand_for_shadow(node, &reach_before, &unused_y, &unused_width, &unused_height);
+#endif
     node->props.view.shadow_color = props->shadow_color;
     node->props.view.shadow_offset_x = er_px_offset(props->shadow_offset_x);
     node->props.view.shadow_offset_y = er_px_offset(props->shadow_offset_y);
@@ -5044,6 +6104,13 @@ static void copy_view_shadow_and_gradient(ERNode* node, const ERProps* props)
     node->props.view.shadow_opacity = props->shadow_opacity;
     node->props.view.shadow_radius = props->shadow_radius;
     node->props.view.elevation = props->elevation;
+#if ERUI_SHADOWS
+    /* The cached prune bounds hold the shadow's reach, and a shadow alone runs no layout pass to refresh them. */
+    int reach_after = 0;
+    expand_for_shadow(node, &reach_after, &unused_y, &unused_width, &unused_height);
+    if (reach_after != reach_before)
+        er_request_subtree_bounds_pass();
+#endif
     /* A type this build does not draw behind a view leaves it its background_color. */
 #if ERUI_GRADIENT_RADIAL
     const bool gradient_drawn =
@@ -5198,7 +6265,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
 
     /* Same idea for overflow, and read HERE because the cached subtree paint bounds it is compared
      * against are still the pre-change ones (see the settle below). */
-    const bool previous_clips = node_clips_children(node);
+    const bool previous_clips = er_node_clips_children(node);
 
     /* A Text whose lines are as tall and as many as before can keep its box through new strings. */
     const bool line_changed = (node->type == ER_NODE_TEXT) && (first_update || line_hash != node->props.text.line_hash);
@@ -5206,6 +6273,8 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     /* Compared after the copy: only a spec that changed can move this node among its siblings. */
     ERLayoutSpec previous_spec;
     memcpy(&previous_spec, &node->layout, sizeof(previous_spec));
+    /* A border's width is room layout keeps for it, so a new width moves the children. */
+    const ERPadding previous_border = er_node_border_insets(node);
 
     /* Copy all layout fields. */
     ERLayoutSpec* spec = &node->layout;
@@ -5270,6 +6339,9 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     spec->top_percent = props->top_percent;
     spec->right_percent = props->right_percent;
     spec->bottom_percent = props->bottom_percent;
+    /* A new stacking order redraws the descendants against the siblings, wherever they paint. */
+    if (node->z_index != props->z_index)
+        node->subtree_restyled = true;
     node->z_index = props->z_index;
     node->pointer_events = props->pointer_events;
     node->hit_slop_left = props->hit_slop_left;
@@ -5277,6 +6349,11 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     node->hit_slop_right = props->hit_slop_right;
     node->hit_slop_bottom = props->hit_slop_bottom;
     node->long_press_ms = props->long_press_ms;
+    node->focusable = props->focusable;
+    node->focus_ring_off = props->focus_ring_off != 0U;
+    if (props->auto_focus != 0U && !node->auto_focus)
+        er_focus_request(node);
+    node->auto_focus = props->auto_focus != 0U;
     if (props->paging_enabled != 0U)
         node->scroll_flags |= ER_SCROLL_FLAG_PAGING;
     else
@@ -5295,7 +6372,17 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
     node->transform_rotate_x = er_nan_or(props->transform_rotate_x, 0.0f);
     node->transform_rotate_y = er_nan_or(props->transform_rotate_y, 0.0f);
     node->transform_perspective = er_nan_or(props->transform_perspective, 0.0f);
+    const bool had_transform = node->has_transform;
     node->has_transform = er_node_transform_is_set(node);
+    /* The cached prune and cull flags follow this one, and a transform alone runs no layout pass to
+     * refresh them: without this a node given a translate is pruned by the bounds of where it was. */
+    bool refresh_bounds = node->has_transform != had_transform;
+#if ERUI_TRANSFORMS_FULL
+    if (er_node_has_complex_transform(node) && !node->subtree_complex_transform)
+        refresh_bounds = true;
+#endif
+    if (refresh_bounds)
+        er_request_subtree_bounds_pass();
 
     /* Copy type-specific visual props. */
     switch (node->type)
@@ -5321,6 +6408,8 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             node->props.view.border_right_color = props->border_right_color;
             node->props.view.border_bottom_color = props->border_bottom_color;
             node->props.view.border_style = props->border_style;
+            if (node->props.view.opacity != props->opacity)
+                node->subtree_restyled = true;
             node->props.view.opacity = props->opacity;
             copy_view_shadow_and_gradient(node, props);
             break;
@@ -5446,12 +6535,21 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
                 arc_props->gradient_stops[stop_index] = props->gradient_stops[stop_index];
             strncpy(arc_props->image_name, props->image_name, ER_IMAGE_NAME_MAX);
             arc_props->image_name[ER_IMAGE_NAME_MAX] = '\0';
+            /* A band's low end is a value: its move is damaged where it is applied below, like the high end's. */
+            before.value_start = arc_props->value_start;
             const bool shape_changed = (memcmp(&before, arc_props, sizeof(before)) != 0);
             /* A child knob sits where the arc's shape puts it. */
             if (shape_changed && (before.knob == ER_ARC_KNOB_CHILD || arc_props->knob == ER_ARC_KNOB_CHILD))
                 mark_layout_from(node);
             /* A native drag owns the value while the finger is down: a React re-render mid-drag (e.g. the
              * readout updating from onChange) must not snap the knob back to the value it rendered with. */
+            const float value_before = node->arc_value, value_start_before = node->arc_value_start;
+            /* An earlier update in this commit (or the node's first paint) already asked for the whole box. */
+            const bool whole_pending = (node->dirty || node->source_dirty) && !node->vector_has_dirty;
+            /* The low end is not kept up while the dial is single-ended. A band starts from the value,
+             * so neither end is held back by where the low end was last left. */
+            if (arc_props->range && !before.range)
+                node->arc_value_start = node->arc_value;
             if (node->arc_drag_finger < 0)
             {
                 /* Order matters in RANGE mode: each end clamps against the other, so widening the band
@@ -5471,10 +6569,17 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             }
             if (shape_changed)
             {
-                /* Anything but the value changed → every pixel may differ: repaint the whole box. */
-                node->vector_has_dirty = false;
+                /* Anything but the value changed → every pixel may differ: repaint the whole box, unless
+                 * only the angles moved, which changes the dial next to its ends alone. */
+                const bool value_unchanged =
+                    (node->arc_value == value_before && node->arc_value_start == value_start_before);
+                if (whole_pending || !er_arc_damage_angles(node, &before, value_unchanged))
+                    node->vector_has_dirty = false;
                 er_arc_refresh_overhang(node);
             }
+            /* The same props can still move an end (back from where a drag left it): that is a repaint too. */
+            if (!props_changed && (node->arc_value != value_before || node->arc_value_start != value_start_before))
+                er_mark_dirty_upward(node);
             break;
         }
         case ER_NODE_VECTOR:
@@ -5523,18 +6628,30 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             /* The done keys on screen are this input's: the next commit repaints them. */
             if (node->tag == s_focused_input_tag)
                 s_keyboard_return_key = input_return_key(node);
-            /* If 'text' is provided, set it as the current input value. */
-            if (props->text && props->text[0] != '\0')
+            /* Props with a text own the input's text; without one, or with only a starting text, the input
+             * keeps what was typed. */
+            node->input_controlled = props->text != NULL && !props->text_is_default;
+            if (props->text && (node->input_controlled || !node->input_started))
                 er_text_input_set_text(node, props->text);
+            if (props->text)
+                node->input_started = true;
             break;
         case ER_NODE_MODAL:
             node->props.view.background_color = props->background_color;
             node->props.view.border_color = props->border_color;
             node->props.view.border_width = props->border_width;
             node->props.view.border_radius = props->border_radius;
+            if (node->props.view.opacity != props->opacity)
+                node->subtree_restyled = true;
             node->props.view.opacity = props->opacity;
-            node->modal_visible = props->modal_visible;
-            node->modal_backdrop_color = props->backdrop_color;
+            {
+                const bool had_scrim = modal_has_scrim(node);
+                node->modal_visible = props->modal_visible;
+                node->modal_backdrop_color = props->backdrop_color;
+                /* The cached prune flags follow the backdrop, and its colour alone runs no layout pass. */
+                if (modal_has_scrim(node) != had_scrim)
+                    er_request_subtree_bounds_pass();
+            }
             /* Propagate visibility to the layout so the modal takes no space when hidden. */
             node->layout.display = props->modal_visible ? ER_DISPLAY_FLEX : ER_DISPLAY_NONE;
             copy_view_shadow_and_gradient(node, props);
@@ -5568,7 +6685,9 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
      *
      * A node that has never painted is always treated as a visual change: nothing can be "moved"
      * relative to a paint that never happened, so its box is the only thing that can put it on screen. */
-    if (first_update || memcmp(&previous_spec, &node->layout, sizeof(previous_spec)) != 0)
+    const ERPadding border = er_node_border_insets(node);
+    if (first_update || memcmp(&previous_spec, &node->layout, sizeof(previous_spec)) != 0
+        || memcmp(&previous_border, &border, sizeof(border)) != 0)
     {
         ERNode* parent = er_get_node(node->parent_tag);
         mark_layout_from(parent ? parent : node);
@@ -5602,7 +6721,7 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
      * does). The post-change bounds do not exist until the layout pass recomputes them, so the flag
      * hands that half to the pre-pass. A node whose own transform the damage tracker cannot bound has
      * no usable bounds on either side; that rare case repaints everything instead. */
-    if (node_clips_children(node) != previous_clips)
+    if (er_node_clips_children(node) != previous_clips)
     {
         int bounds_x, bounds_y, bounds_width, bounds_height;
         if (node_subtree_screen_rect(node, &bounds_x, &bounds_y, &bounds_width, &bounds_height))
@@ -5610,7 +6729,8 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             clip_rect_to_clippers(node, &bounds_x, &bounds_y, &bounds_width, &bounds_height);
             note_vacated_rect(node, bounds_x, bounds_y, bounds_width, bounds_height);
             node->overflow_toggled = true;
-            s_node_flagged[node->tag] = 1U;
+            if (!s_node_flagged[node->tag])
+                s_node_flagged[node->tag] = NODE_FLAG_SET;
         }
         else
         {
@@ -5664,10 +6784,25 @@ void er_keyboard_set_listener(ERKeyboardListener listener, void* user_data)
     s_keyboard_listener_data = user_data;
 }
 
+ERNode* er_text_input_focused(void)
+{
+    return er_get_node(s_focused_input_tag);
+}
+
 void er_text_input_focus(ERNode* node)
 {
     if (node && node->type != ER_NODE_TEXT_INPUT)
         return;
+
+    /* One node has the focus: another kind of node that had it gives it up. Its blur handler is app code. */
+    if (node)
+    {
+        const ERNodeRef wanted = er_node_ref(node);
+        er_focus_release();
+        node = er_node_deref(wanted);
+        if (!node)
+            return;
+    }
 
     s_focus_changes++;
     /* A tap on the input that has the focus leaves it scrolled where it is. */
@@ -5699,9 +6834,9 @@ void er_text_input_focus(ERNode* node)
                 handler->callback(previous, &data, handler->user_data);
             }
         }
-        /* The handler may have destroyed the node, or focused an input itself: its focus stands. */
+        /* The handler may have destroyed the node, or given the focus itself: its focus stands. */
         node = er_node_deref(requested);
-        if (s_focused_input_tag != ER_INVALID_TAG)
+        if (er_focus_get())
             node = NULL;
     }
 
@@ -5771,6 +6906,9 @@ static uint16_t input_grown_lines(const ERNode* node)
 void er_text_input_set_text(ERNode* node, const char* text)
 {
     if (!node || node->type != ER_NODE_TEXT_INPUT || !text)
+        return;
+    node->input_text_set = true;
+    if (strncmp(er_input_text(node), text, ER_TEXT_MAX) == 0)
         return;
     const bool cursor_at_end = node->is_focused && er_input_text(node)[s_input_cursor] == '\0';
     const uint16_t lines_before = input_grown_lines(node);
@@ -6285,6 +7423,48 @@ static bool vec_diff_dirty_rect(const float* old_tape,
     return (*rect_width > 0 && *rect_height > 0);
 }
 
+/*----------------------------------------------------------------------------------------------------------------------
+ - Drawings made ready while idle
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** @brief Commits in a row with nothing to paint before a drawing is made ready: a pause, not a gap between frames. */
+#define PREPARE_IDLE_COMMITS 3U
+static uint8_t s_prepare_idle_commits = 0U;
+/** @brief The next node to look at; ERUI_MAX_NODES once every drawing is ready or cannot be. */
+static uint16_t s_prepare_cursor = 0U;
+
+/** @brief Starts the pause over: something was painted, a drawing changed, or a finger is down. */
+static void vector_prepare_restart(void)
+{
+    s_prepare_idle_commits = 0U;
+    s_prepare_cursor = 0U;
+}
+
+/**
+ * @brief Does one step toward a cached drawing for the next vector node that lacks one.
+ *
+ * A vector node pays for its cache over its first three paints: two tessellations and a rasterization of
+ * the whole drawing. For a page not yet shown, those land in the frames that slide it in. One step here
+ * is one node's recording or part of its rasterization, so a commit does at most that much extra.
+ */
+static void vector_prepare_step(void)
+{
+    for (; s_prepare_cursor < (uint16_t)ERUI_MAX_NODES; s_prepare_cursor++)
+    {
+        const ERNode* node = er_get_node(s_prepare_cursor);
+        if (!node || node->type != ER_NODE_VECTOR || node->vector_slot < 0 || node->subtree_hidden)
+            continue;
+        int box_x, box_y, box_width, box_height;
+        if (!node_screen_rect(node, &box_x, &box_y, &box_width, &box_height) || capturing_transform_ancestor(node))
+            continue; /* drawn through a transform, which its cache entry would depend on */
+        er_layout_content_box(&node->layout, &box_x, &box_y, &box_width, &box_height);
+        if (box_width <= 0 || box_height <= 0)
+            continue;
+        if (er_vector_prepare_slot(node->vector_slot, box_x, box_y))
+            return; /* the same node again next time: its next step, or nothing */
+    }
+}
+
 void er_node_set_vector_ops(ERNode* node,
                             const float* ops,
                             int op_count,
@@ -6354,6 +7534,7 @@ void er_node_set_vector_ops(ERNode* node,
 
     node->vector_slot =
         er_vector_store(node->vector_slot, ops, op_count, paints, paint_count, gradients, gradient_count);
+    vector_prepare_restart(); /* a drawing that keeps changing out of view is not at rest */
     if (tight)
     {
         clip_rect_axis(&dirty_x, &dirty_width);
@@ -6412,6 +7593,10 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
     size_t moved_cursor = cursor;
     bool changed = false;
     const uint16_t lines_before = input_grown_lines(node);
+    /* What a controlled input goes back to when its props do not take up the edit. */
+    char text_before[ER_TEXT_MAX + 1];
+    if (node->input_controlled)
+        memcpy(text_before, text, length + 1U);
 
     if (keycode == ER_KEY_BACKSPACE)
     {
@@ -6500,12 +7685,32 @@ void er_text_input_key(uint32_t keycode, const char* utf8_char)
         er_mark_dirty_upward(node);
         if (input_grown_lines(node) != lines_before)
             mark_layout_from(node);
+        /* A ref, since a node made in the handler can reuse a destroyed input's tag. */
+        const ERNodeRef edited = er_node_ref(node);
+        const bool controlled = node->input_controlled;
         const EREventHandler* handler = &node->events[ER_EVENT_CHANGE_TEXT];
+        /* What was typed is the input's own text from here on, so a starting text no longer replaces it. */
+        node->input_started = true;
+        node->input_text_set = false;
         if (handler->callback)
         {
             EREventData data = {0};
             data.changed_text = er_input_text(node);
             handler->callback(node, &data, handler->user_data);
+        }
+        ERNode* still_there = er_node_deref(edited);
+        if (controlled && still_there && still_there->input_controlled)
+        {
+            /* The handler left the value as it was, so the edit is undone. */
+            if (!still_there->input_text_set)
+                er_text_input_set_text(still_there, text_before);
+            /* However the old text came back, the cursor goes back with it. */
+            if (still_there->tag == s_focused_input_tag && s_input_cursor != cursor
+                && strcmp(er_input_text(still_there), text_before) == 0)
+            {
+                s_input_cursor = (uint16_t)cursor;
+                er_mark_dirty_upward(still_there);
+            }
         }
     }
 }
@@ -7140,7 +8345,7 @@ static void er_kbd_draw_key(const ERKbdHit1* hit, void* user_data)
             for (; label_size > ER_KEYBOARD_RETURN_FONT_SIZE_MIN; label_size--)
             {
                 int label_width = 0;
-                er_text_measure(label, (uint8_t)label_size, params.font_family, 0, 0, &label_width, NULL);
+                er_text_measure(label, (uint16_t)label_size, params.font_family, 0, 0, &label_width, NULL);
                 if (label_width <= hit->width)
                     break;
             }
@@ -7281,6 +8486,47 @@ void er_keyboard_tick(uint32_t delta_ms)
     }
 }
 
+/** @brief Time until the keyboard needs a frame: 0 while it has something to paint or slides, else a held key's repeat.
+ */
+static uint32_t keyboard_next_frame_ms(const ERNode* root)
+{
+    if (s_keyboard_dirty || s_keyboard_press_rect_count > 0U)
+        return 0U;
+    const uint32_t slide_duration_ms = er_kbd_slide_duration();
+    const uint32_t slide_target_ms = er_keyboard_active() ? slide_duration_ms : 0U;
+    const uint32_t slide_ms = s_keyboard_slide_ms > slide_duration_ms ? slide_duration_ms : s_keyboard_slide_ms;
+    if (slide_ms != slide_target_ms)
+        return 0U;
+
+    /* What the next commit would compare against the keyboard it last painted. */
+    uint8_t layer_count = 0U;
+    ERRect strip;
+    er_kbd_visible_rect((int)root->computed.width, (int)root->computed.height, &strip);
+    const ERKeyboardLayer* layers = strip.height > 0 ? er_kbd_layers(&layer_count) : NULL;
+    if (layers != s_keyboard_painted_layers || memcmp(&strip, &s_keyboard_painted_strip, sizeof(strip)) != 0)
+        return 0U;
+    if (layers
+        && (s_keyboard_layer != s_keyboard_painted_layer || s_keyboard_return_key != s_keyboard_painted_return_key))
+        return 0U;
+
+    uint32_t wait_ms = ER_NEXT_FRAME_NEVER;
+    const ERKeyboardConfig* config = er_kbd_cfg();
+    const uint32_t delay_ms = config->key_repeat_delay_ms ? config->key_repeat_delay_ms : ER_KEYBOARD_REPEAT_DELAY_MS;
+    const uint32_t interval_ms =
+        config->key_repeat_interval_ms ? config->key_repeat_interval_ms : ER_KEYBOARD_REPEAT_INTERVAL_MS;
+    for (uint8_t finger_id = 0U; finger_id < ER_MAX_TOUCHES; finger_id++)
+    {
+        const ERKeyboardPress* press = &s_keyboard_presses[finger_id];
+        if (!press->key || !press->repeats)
+            continue;
+        const uint32_t repeat_ms = press->repeating ? interval_ms : delay_ms;
+        const uint32_t repeat_left_ms = press->repeat_wait_ms >= repeat_ms ? 0U : repeat_ms - press->repeat_wait_ms;
+        if (repeat_left_ms < wait_ms)
+            wait_ms = repeat_left_ms;
+    }
+    return wait_ms;
+}
+
 bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 {
     if (finger_id >= ER_MAX_TOUCHES || !er_keyboard_active())
@@ -7396,6 +8642,11 @@ void er_keyboard_draw(int screen_width, int screen_height)
 void er_keyboard_tick(uint32_t delta_ms)
 {
     (void)delta_ms;
+}
+static uint32_t keyboard_next_frame_ms(const ERNode* root)
+{
+    (void)root;
+    return ER_NEXT_FRAME_NEVER;
 }
 bool er_keyboard_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 {
@@ -7617,11 +8868,15 @@ void er_reset(void)
     memset(s_node_flagged, 0, sizeof(s_node_flagged));
     for (int slot = 0; slot < (int)ERUI_MAX_TEXT_INPUTS; slot++)
         s_input_buffers[slot].in_use = false;
+#if ERUI_DIAGNOSTICS >= 1
+    er_diagnostic_reset();
+#endif
     s_next_tag = 0;
     s_free_count = 0;
     s_parallel_unsafe = 0; /* the old scene's vectors, arcs and shadow casters are gone with it */
     s_root_tag = ER_INVALID_TAG;
     s_focused_input_tag = ER_INVALID_TAG;
+    er_focus_reset();
     s_keyboard_shown = false; /* the old scene's listener is not told */
     s_keyboard_told_height = 0;
 #if ERUI_ONSCREEN_KEYBOARD
@@ -7690,6 +8945,16 @@ static bool subtree_fills_rect(const ERNode* node, const ERRect* rect, int depth
         || rect->x + rect->width > node->animated.x + node->animated.width
         || rect->y + rect->height > node->animated.y + node->animated.height)
         return false;
+    if (er_node_clips_children(node))
+    {
+        /* Its children fill nothing past its border, nor in its rounded corners. */
+        ERRect child_clip = {node->animated.x, node->animated.y, node->animated.width, node->animated.height};
+        er_node_inset_child_clip(node, &child_clip.x, &child_clip.y, &child_clip.width, &child_clip.height);
+        child_clip_between_corners(node, node->animated.width, node->animated.height, &child_clip);
+        if (rect->x < child_clip.x || rect->y < child_clip.y || rect->x + rect->width > child_clip.x + child_clip.width
+            || rect->y + rect->height > child_clip.y + child_clip.height)
+            return false;
+    }
     for (const ERNode* child = er_node_first_child(node); child; child = er_node_next_sibling(child))
         if (subtree_fills_rect(child, rect, depth - 1))
             return true;
@@ -7753,13 +9018,13 @@ static void render_slice_job(int worker, void* arg)
 }
 
 /** @brief Reports whether the backend renders through a band buffer. */
-static bool backend_is_banded(const EmbeddedRenderBackend* backend)
+static bool backend_is_banded(const ERBackend* backend)
 {
     return backend && (backend->band_height > 0 || er_backend_bands_by_pixels(backend));
 }
 
 /** @brief Most rows a strip of the given width may have: what fits the pixel budget, or band_height. */
-static int band_strip_rows(const EmbeddedRenderBackend* backend, int strip_width)
+static int band_strip_rows(const ERBackend* backend, int strip_width)
 {
     if (!er_backend_bands_by_pixels(backend))
         return backend->band_height;
@@ -7773,7 +9038,7 @@ static int band_strip_rows(const EmbeddedRenderBackend* backend, int strip_width
  * The rect is the clip for all its strips; each strip narrows the backend emit to its own rows, so
  * transform and opacity sources stay whole across a seam.
  */
-static void render_rect_banded(const EmbeddedRenderBackend* backend, ERNode* root, const ERRect* rect)
+static void render_rect_banded(const ERBackend* backend, ERNode* root, const ERRect* rect)
 {
     const int strip_rows = band_strip_rows(backend, rect->width);
     const int rect_bottom = rect->y + rect->height;
@@ -7823,7 +9088,7 @@ static void commit_error_screen(void)
     int screen_width = 0;
     int screen_height = 0;
     er_error_screen_size(&screen_width, &screen_height);
-    const EmbeddedRenderBackend* backend = er_backend();
+    const ERBackend* backend = er_backend();
     if (backend_is_banded(backend))
     {
         const int strip_rows = band_strip_rows(backend, screen_width);
@@ -7871,7 +9136,8 @@ static void mark_descendants_changed(const ERNode* changed)
         if (!node->ancestor_changed)
         {
             node->ancestor_changed = true;
-            s_node_flagged[node->tag] = 1U;
+            if (!s_node_flagged[node->tag])
+                s_node_flagged[node->tag] = NODE_FLAG_SET;
             next = er_get_node(node->first_child_tag);
         }
         while (!next)
@@ -7885,6 +9151,412 @@ static void mark_descendants_changed(const ERNode* changed)
         }
         node = next;
     }
+}
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Scroll by moving pixels
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** @brief ScrollViews whose offset moved since the last commit, by tag; past this many, all nodes are searched. */
+#define SCROLL_MOVED_MAX 4
+static uint16_t s_scroll_moved_tags[SCROLL_MOVED_MAX];
+static uint8_t s_scroll_moved_count = 0U;
+
+/** @brief Other nodes' paint may cover at most one part in this many of a moved area. */
+#define SCROLL_FIXED_SHARE 4
+
+/** @brief Most rects of other nodes' paint a moved area may hold; past it the scroll is repainted. */
+#define SCROLL_FIXED_MAX 6
+
+/** @brief A commit's pixel move: the backend fills @c area with the last frame moved by (dx, dy). */
+typedef struct
+{
+    bool active;
+    ERRect area;
+    int dx, dy;
+} ScrollShift;
+
+/** @brief What lies in a moved area without moving with it: other nodes' paint, to be drawn again. */
+typedef struct
+{
+    ERRect rects[SCROLL_FIXED_MAX];
+    int count;
+    bool overflow; /**< More rects than fit: the area is not moved. */
+} ScrollFixed;
+
+/**
+ * @brief Takes the ScrollViews that moved since the last commit, leaving none pending.
+ *
+ * @return The one that moved, or NULL when none or several did.
+ */
+static ERNode* scroll_shift_take(void)
+{
+    ERNode* only = NULL;
+    int found = 0;
+    const bool search_all = s_scroll_moved_count > SCROLL_MOVED_MAX;
+    const uint16_t limit = search_all ? (uint16_t)ERUI_MAX_NODES : (uint16_t)s_scroll_moved_count;
+    for (uint16_t index = 0U; index < limit; index++)
+    {
+        ERNode* node = er_get_node(search_all ? index : s_scroll_moved_tags[index]);
+        if (!node || !node->scroll_from_set)
+            continue;
+        node->scroll_from_set = false;
+        only = node;
+        found++;
+    }
+    s_scroll_moved_count = 0U;
+    return (found == 1) ? only : NULL;
+}
+
+/** @brief Notes a rect, already cut to the area, unless a noted one covers it. */
+static void scroll_fixed_add(ScrollFixed* fixed, int left, int top, int right, int bottom)
+{
+    if (left >= right || top >= bottom)
+        return;
+    for (int index = 0; index < fixed->count; index++)
+    {
+        const ERRect* noted = &fixed->rects[index];
+        if (left >= noted->x && top >= noted->y && right <= noted->x + noted->width
+            && bottom <= noted->y + noted->height)
+            return;
+    }
+    if (fixed->count >= SCROLL_FIXED_MAX)
+    {
+        fixed->overflow = true;
+        return;
+    }
+    fixed->rects[fixed->count++] = (ERRect){left, top, right - left, bottom - top};
+}
+
+/**
+ * @brief Notes where a node and everything under it was last painted inside a rect.
+ *
+ * The rect narrows on the way down to what each clipping node let through, so a list's rows that
+ * lie outside its own viewport are not counted.
+ */
+static void scroll_fixed_painted(const ERNode* node, int left, int top, int right, int bottom, ScrollFixed* fixed)
+{
+    if (node->has_last_paint)
+    {
+        const int painted_left = (int)node->last_paint_rect.x, painted_top = (int)node->last_paint_rect.y;
+        const int painted_right = painted_left + (int)node->last_paint_rect.width;
+        const int painted_bottom = painted_top + (int)node->last_paint_rect.height;
+        scroll_fixed_add(fixed,
+                         painted_left > left ? painted_left : left,
+                         painted_top > top ? painted_top : top,
+                         painted_right < right ? painted_right : right,
+                         painted_bottom < bottom ? painted_bottom : bottom);
+        if (er_node_clips_children(node))
+        {
+            if (painted_left > left)
+                left = painted_left;
+            if (painted_top > top)
+                top = painted_top;
+            if (painted_right < right)
+                right = painted_right;
+            if (painted_bottom < bottom)
+                bottom = painted_bottom;
+        }
+    }
+    else if (er_node_clips_children(node))
+    {
+        return; /* not painted, so nothing under it was let through */
+    }
+    if (left >= right || top >= bottom || fixed->overflow)
+        return;
+    for (const ERNode* child = er_get_node(node->first_child_tag); child; child = er_get_node(child->next_sibling_tag))
+        scroll_fixed_painted(child, left, top, right, bottom, fixed);
+}
+
+/**
+ * @brief Whether moving the pixels of @p area moves @p scroller's content right, and what else lies there.
+ *
+ * Walks from the scroller to the root. Each node on the way must be a plain box whose own paint is one
+ * colour across the area (no gradient, no group opacity, no border or rounded corner reaching in), up to
+ * the first opaque one, which hides whatever lies further back: a flat colour moved is the same colour.
+ * The scroller's own border is not checked: @p area must already lie inside it.
+ * Every other branch of the tree that reaches into the area, where it is or where it was last painted,
+ * is noted in @p fixed: a button floating over a list does not scroll with it, so the caller draws its
+ * rect again, and the rect the move carried its pixels to.
+ */
+static bool scroll_shift_area_is_plain(const ERNode* scroller, const ERRect* area, ScrollFixed* fixed)
+{
+    const int area_right = area->x + area->width, area_bottom = area->y + area->height;
+    bool backed = false; /* an opaque colour was found behind the content */
+    const ERNode* from = NULL;
+    for (const ERNode* node = scroller; node; from = node, node = er_get_node(node->parent_tag))
+    {
+        if (node->type != ER_NODE_VIEW && node->type != ER_NODE_PRESSABLE && node->type != ER_NODE_SCROLL_VIEW)
+            return false;
+#if ERUI_TRANSFORMS_FULL
+        if (er_node_has_complex_transform(node))
+            return false;
+#endif
+        const ERViewProps* view = &node->props.view;
+        if (view->opacity != ER_ALPHA_OPAQUE)
+            return false;
+        int box_x, box_y, box_width, box_height;
+        if (!node_screen_rect(node, &box_x, &box_y, &box_width, &box_height))
+            return false;
+        if (node != scroller && er_node_clips_children(node))
+        {
+            /* A rounded clip cuts the content at its corners, and those pixels must not move with it. */
+            ERRect between_corners = {box_x, box_y, box_width, box_height};
+            er_node_inset_child_clip(
+                node, &between_corners.x, &between_corners.y, &between_corners.width, &between_corners.height);
+            if (child_clip_between_corners(node, box_width, box_height, &between_corners)
+                && (area->y < between_corners.y || area_bottom > between_corners.y + between_corners.height))
+                return false;
+        }
+        if (!backed)
+        {
+            if (view->gradient_type != ER_GRADIENT_NONE)
+                return false;
+            /* A border or a rounded corner is not the background's colour: the area must clear them. */
+            int inset = 0;
+            const int16_t edges[] = {view->border_width,
+                                     view->border_radius,
+                                     view->border_top_left_radius,
+                                     view->border_top_right_radius,
+                                     view->border_bottom_right_radius,
+                                     view->border_bottom_left_radius,
+                                     view->border_left_width,
+                                     view->border_top_width,
+                                     view->border_right_width,
+                                     view->border_bottom_width};
+            for (size_t edge_index = 0; edge_index < sizeof(edges) / sizeof(edges[0]); edge_index++)
+                if ((int)edges[edge_index] > inset)
+                    inset = (int)edges[edge_index];
+            /* The scroller's own border is cut out of the area by the caller. */
+            if (inset > 0 && node != scroller
+                && (area->x < box_x + inset || area->y < box_y + inset || area_right > box_x + box_width - inset
+                    || area_bottom > box_y + box_height - inset))
+                return false;
+            /* The colour must reach all of the area, or what shows past its box is not flat with it. */
+            if ((view->background_color >> 24) != 0U
+                && (area->x < box_x || area->y < box_y || area_right > box_x + box_width
+                    || area_bottom > box_y + box_height))
+                return false;
+            if ((view->background_color >> 24) == ER_ALPHA_OPAQUE)
+                backed = true;
+#if ERUI_SHADOWS
+            /* A shadow shows through a box that is not opaque, and around it: neither is flat. */
+            if (!backed && (view->shadow_opacity > 0.0f || view->elevation > 0))
+                return false;
+#endif
+        }
+        if (!from)
+            continue;
+        for (const ERNode* child = er_get_node(node->first_child_tag); child;
+             child = er_get_node(child->next_sibling_tag))
+        {
+            if (child == from || child->subtree_hidden)
+                continue;
+            /* What is on the panel is where it was last painted; where it stands now is noted too. */
+            scroll_fixed_painted(child, area->x, area->y, area_right, area_bottom, fixed);
+            int child_x, child_y, child_width, child_height;
+            if (!node_subtree_screen_rect(child, &child_x, &child_y, &child_width, &child_height))
+                return false;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                scroll_fixed_add(fixed,
+                                 child_x > area->x ? child_x : area->x,
+                                 child_y > area->y ? child_y : area->y,
+                                 child_x + child_width < area_right ? child_x + child_width : area_right,
+                                 child_y + child_height < area_bottom ? child_y + child_height : area_bottom);
+                /* Its own box too: the subtree bounds are what its children reach. */
+                if (!node_screen_rect(child, &child_x, &child_y, &child_width, &child_height))
+                    break;
+            }
+            if (fixed->overflow)
+                return false;
+        }
+    }
+    return backed;
+}
+
+/** @brief Damages the part of a moved area that the move carried a rect's pixels to. */
+static void scroll_damage_carried(ERDamageSet* damage,
+                                  const ScrollShift* shift,
+                                  const ERRect* rect,
+                                  int root_left,
+                                  int root_top,
+                                  int root_right,
+                                  int root_bottom)
+{
+    const ERRect* area = &shift->area;
+    int left = rect->x + shift->dx, top = rect->y + shift->dy;
+    int right = left + rect->width, bottom = top + rect->height;
+    if (left < area->x)
+        left = area->x;
+    if (top < area->y)
+        top = area->y;
+    if (right > area->x + area->width)
+        right = area->x + area->width;
+    if (bottom > area->y + area->height)
+        bottom = area->y + area->height;
+    add_damage(damage, left, top, right - left, bottom - top, root_left, root_top, root_right, root_bottom);
+}
+
+/**
+ * @brief Decides whether this commit can move the pixels of a scrolled ScrollView, and prepares it.
+ *
+ * On success the paint records under the scroller are moved with the pixels, so the damage pass that
+ * follows reads its content as in place and measures only what changed besides; the strip the move
+ * exposes is added to the damage, and the scroller is no longer a change in its own right.
+ *
+ * @param[in,out] scroller  The one ScrollView whose offset moved since the last commit.
+ * @param[in,out] damage    This commit's damage, to add the exposed strip to.
+ * @param[in]     root_*    The root's rect, which damage is clamped to.
+ * @param[out]    shift     The move for the backend; active only when the commit can use it.
+ */
+static void scroll_shift_prepare(ERNode* scroller,
+                                 ERDamageSet* damage,
+                                 int root_left,
+                                 int root_top,
+                                 int root_right,
+                                 int root_bottom,
+                                 ScrollShift* shift)
+{
+    shift->active = false;
+    const ERBackend* backend = er_backend();
+    if (!backend || !backend->buffer_scroll || scroller->type != ER_NODE_SCROLL_VIEW || !scroller->scroll_only_dirty
+        || !scroller->source_dirty || scroller->subtree_hidden)
+        return;
+    const int dx = (int)scroller->scroll_from_x - (int)scroller->scroll_offset_x;
+    const int dy = (int)scroller->scroll_from_y - (int)scroller->scroll_offset_y;
+    if (dx == 0 && dy == 0)
+    {
+        scroller->source_dirty = false; /* back where the frame on the panel has it */
+        return;
+    }
+#if ERUI_ONSCREEN_KEYBOARD
+    if (er_kbd_visible() || s_keyboard_painted_strip.height > 0)
+        return;
+#endif
+    if (er_keyboard_active() || er_layout_animation_has_pending() || er_layout_animation_is_active())
+        return;
+    if (s_display_buffer_count > 1)
+    {
+        /* The frame to move is the buffer presented last, which must hold every commit so far. */
+        const ERDamageSlot* presented =
+            &s_buffer_debt[(s_current_buffer + s_display_buffer_count - 1) % s_display_buffer_count];
+        if (!backend->buffer_sync || presented->full || presented->set.count != 0U)
+            return;
+    }
+    if (capturing_transform_ancestor(scroller))
+        return;
+    /* The viewport, where it was painted and where it still is. */
+    int box_x, box_y, box_width, box_height;
+    if (!node_screen_rect(scroller, &box_x, &box_y, &box_width, &box_height) || !scroller->has_last_paint
+        || box_x != (int)scroller->last_paint_rect.x || box_y != (int)scroller->last_paint_rect.y
+        || box_width != (int)scroller->last_paint_rect.width || box_height != (int)scroller->last_paint_rect.height)
+        return;
+    /* Its children show inside its border, so that is the rect that moves. A corner rounded past the
+     * border cuts them on a curve, and the viewport is repainted instead. */
+    ERChildClipRadii corners;
+    if (child_clip_radii(scroller, box_width, box_height, &corners))
+        return;
+    int area_x = box_x, area_y = box_y, area_width = box_width, area_height = box_height;
+    er_node_inset_child_clip(scroller, &area_x, &area_y, &area_width, &area_height);
+    clip_rect_to_clippers(scroller, &area_x, &area_y, &area_width, &area_height);
+    int area_right = area_x + area_width, area_bottom = area_y + area_height;
+    if (area_x < root_left)
+        area_x = root_left;
+    if (area_y < root_top)
+        area_y = root_top;
+    if (area_right > root_right)
+        area_right = root_right;
+    if (area_bottom > root_bottom)
+        area_bottom = root_bottom;
+    const ERRect area = {area_x, area_y, area_right - area_x, area_bottom - area_y};
+    const int reach_x = dx < 0 ? -dx : dx, reach_y = dy < 0 ? -dy : dy;
+    if (area.width <= 0 || area.height <= 0 || reach_x >= area.width || reach_y >= area.height)
+        return; /* out of view, or moved so far that nothing of the old frame is left in it */
+    ScrollFixed fixed = {0};
+    if (!scroll_shift_area_is_plain(scroller, &area, &fixed))
+        return;
+    /* A modal is drawn over the scene from wherever it sits in the tree. */
+    for (uint16_t tag = 0U; tag < (uint16_t)ERUI_MAX_NODES; tag++)
+    {
+        const ERNode* node = er_get_node(tag);
+        if (node && node->type == ER_NODE_MODAL && (node->modal_visible || node->modal_scrim_shown))
+            return;
+    }
+    /* Each rect of other paint is drawn twice over, so a move is worth it only while they are small. */
+    int fixed_pixels = 0;
+    for (int index = 0; index < fixed.count; index++)
+        fixed_pixels += fixed.rects[index].width * fixed.rects[index].height;
+    if (fixed_pixels * SCROLL_FIXED_SHARE > area.width * area.height)
+        return;
+
+    shift->active = true;
+    shift->area = area;
+    shift->dx = dx;
+    shift->dy = dy;
+
+    /* The content's pixels move, so where each node under the scroller was painted moves with them. */
+    for (ERNode* node = er_get_node(scroller->first_child_tag); node;)
+    {
+        if (node->has_last_paint)
+        {
+            int record_x = (int)node->last_paint_rect.x + dx, record_y = (int)node->last_paint_rect.y + dy;
+            int record_width = (int)node->last_paint_rect.width, record_height = (int)node->last_paint_rect.height;
+            clip_rect_axis(&record_x, &record_width);
+            clip_rect_axis(&record_y, &record_height);
+            node->last_paint_rect.x = (int16_t)record_x;
+            node->last_paint_rect.y = (int16_t)record_y;
+            node->last_paint_rect.width = (int16_t)record_width;
+            node->last_paint_rect.height = (int16_t)record_height;
+        }
+        ERNode* next = er_get_node(node->first_child_tag);
+        while (!next)
+        {
+            next = er_get_node(node->next_sibling_tag);
+            if (next)
+                break;
+            node = er_get_node(node->parent_tag);
+            if (!node || node == scroller)
+                break;
+        }
+        node = next;
+    }
+    scroller->source_dirty = false; /* its viewport is moved, not repainted */
+
+    /* What the move exposes is drawn: a strip along the edge the content left, on each axis it moved on. */
+    add_damage(damage,
+               dx > 0 ? area.x : area.x + area.width - reach_x,
+               area.y,
+               reach_x,
+               area.height,
+               root_left,
+               root_top,
+               root_right,
+               root_bottom);
+    add_damage(damage,
+               area.x,
+               dy > 0 ? area.y : area.y + area.height - reach_y,
+               area.width,
+               reach_y,
+               root_left,
+               root_top,
+               root_right,
+               root_bottom);
+    /* Other nodes' paint in the viewport: the content under it was not on the panel to move, and the
+     * move carried the paint itself along. Both places are drawn. */
+    for (int index = 0; index < fixed.count; index++)
+    {
+        const ERRect* rect = &fixed.rects[index];
+        add_damage(damage, rect->x, rect->y, rect->width, rect->height, root_left, root_top, root_right, root_bottom);
+        scroll_damage_carried(damage, shift, rect, root_left, root_top, root_right, root_bottom);
+    }
+    /* What a removed node left on the panel was carried along too, whether it was content or not. Where
+     * it was is in the damage already. */
+    for (uint8_t index = 0U; index < s_removed_set.count; index++)
+        scroll_damage_carried(damage, shift, &s_removed_set.rects[index], root_left, root_top, root_right, root_bottom);
+    /* The host's reserved rect holds the host's pixels, which the move carries into the viewport. */
+    if (s_reserved_rect.width > 0 && s_reserved_rect.height > 0)
+        scroll_damage_carried(damage, shift, &s_reserved_rect, root_left, root_top, root_right, root_bottom);
 }
 
 void er_commit(void)
@@ -7992,6 +9664,26 @@ void er_commit(void)
     uint16_t marked_roots[ER_LAYOUT_ROOTS_MAX];
     const uint8_t marked_root_count = layout_whole ? 0U : s_layout_root_count;
     memcpy(marked_roots, s_layout_roots, sizeof(marked_roots));
+    /* Each change is solved from the lowest node above it that still measures as it did, which is often
+     * well below the root it was marked with. A change whose node has since gone keeps that root. */
+    uint16_t marked_origins[ER_LAYOUT_ROOTS_MAX];
+    for (uint8_t root_index = 0; root_index < marked_root_count; root_index++)
+    {
+        const ERNode* marked = er_get_node(marked_roots[root_index]);
+        /* A root that has gone is dropped, and so is a new node in its slot: whatever took the root out
+         * of the tree asked for the layout that closes up around it. */
+        if (marked && marked->serial != s_layout_root_serials[root_index])
+        {
+            marked = NULL;
+            marked_roots[root_index] = ER_INVALID_TAG;
+        }
+        const ERNode* above = er_node_deref(s_layout_origins[root_index]);
+        while (above && above != marked)
+            above = er_get_node(above->parent_tag);
+        marked_origins[root_index] = (marked && above == marked) ? s_layout_origins[root_index].tag : ER_INVALID_TAG;
+    }
+    if (marked_root_count > 0U)
+        er_layout_settle_roots(marked_roots, marked_origins, marked_root_count);
     s_layout_all = false;
     s_layout_root_count = 0;
     if (layout_whole)
@@ -8017,6 +9709,11 @@ void er_commit(void)
         {
             ERNode* subtree = layout_root_to_solve(marked_roots, marked_root_count, root_index);
             if (!subtree)
+                continue;
+            bool solved_already = false; /* two changes can settle on one node */
+            for (uint8_t earlier_index = 0; earlier_index < root_index && !solved_already; earlier_index++)
+                solved_already = marked_roots[earlier_index] == marked_roots[root_index];
+            if (solved_already)
                 continue;
             er_layout_compute_subtree(subtree->tag);
             anchor_arc_children(subtree);
@@ -8069,6 +9766,8 @@ void er_commit(void)
      * are ERUI_MAX_NODES-proportional floors paid even by an idle commit, while composite and blit
      * scale with the damage — the split is what tells a "the pool walk dominates" frame from a "the
      * framebuffer writes dominate" one. */
+    er_focus_commit();
+
     ER_PERF_BEGIN(ER_PERF_PHASE_RASTER);
     ER_PERF_BLIT_RESET();
     input_follow_cursor();
@@ -8094,7 +9793,10 @@ void er_commit(void)
     int render_bottom = render_top + root->computed.height;
     bool render_full = true;    /* repaint the whole root rect */
     bool nothing_dirty = false; /* tracked, but nothing changed (or changes clamped off-screen) */
-    ERDamageSet damage;         /* this commit's repaint rects (only meaningful when narrowed) */
+    /* A ScrollView that scrolled and nothing else: its pixels are moved, and only the rest is painted. */
+    ERNode* const scrolled = scroll_shift_take();
+    ScrollShift shift = {0};
+    ERDamageSet damage; /* this commit's repaint rects (only meaningful when narrowed) */
     er_damage_set_clear(&damage);
     if (s_force_full_repaint)
     {
@@ -8239,6 +9941,8 @@ void er_commit(void)
         /* A node moves on screen when layout runs over it, or when it or an ancestor changes (a scroll, a
          * translate). On any other commit a clean node under clean ancestors is where it was painted, and is
          * not measured. A layout pass over a few subtrees flagged their nodes itself. */
+        if (scrolled)
+            scroll_shift_prepare(scrolled, &damage, render_left, render_top, render_right, render_bottom, &shift);
         const bool measure_all = s_measure_all || layout_whole || er_layout_animation_is_active();
         s_measure_all = false;
         if (!measure_all)
@@ -8271,8 +9975,15 @@ void er_commit(void)
                  * region on screen, and its AABB already covers the whole subtree. */
                 ERNode* const overflow_capturing = capturing_transform_ancestor(node);
                 if (overflow_capturing
-                    && escalate_damage_to_capture(
-                        node, overflow_capturing, &damage, false, render_left, render_top, render_right, render_bottom))
+                    && escalate_or_settle(tag,
+                                          node,
+                                          overflow_capturing,
+                                          &damage,
+                                          false,
+                                          render_left,
+                                          render_top,
+                                          render_right,
+                                          render_bottom))
                     continue;
                 /* This node clipped or unclipped its children since the last commit. Its own box is
                  * damaged below like any visual change; the half the box cannot express is the region
@@ -8308,10 +10019,52 @@ void er_commit(void)
                                        render_right,
                                        render_bottom);
             }
+            if (node->subtree_restyled && node->source_dirty && !er_node_clips_children(node)
+                && !capturing_transform_ancestor(node))
+            {
+                /* The node's own box is damaged below like any visual change. Its descendants are drawn
+                 * at the new alpha or stacking order too, and the ones that paint outside the box did not change or
+                 * move, so nothing else damages them: add the subtree bounds, and where its transformed descendants
+                 * really paint. A node that cannot be measured is rotated or scaled, and its own footprint below covers
+                 * what it captures. */
+                int bounds_x, bounds_y, bounds_width, bounds_height;
+                if (node_subtree_screen_rect(node, &bounds_x, &bounds_y, &bounds_width, &bounds_height))
+                {
+                    int bounds_right = bounds_x + bounds_width, bounds_bottom = bounds_y + bounds_height;
+                    if (subtree_holds_transform(node)
+                        && !region_add_transformed(
+                            node, false, 0, 0, &bounds_x, &bounds_y, &bounds_right, &bounds_bottom))
+                    {
+                        trackable = false; /* a transform we cannot bound: repaint everything */
+                        break;
+                    }
+                    bounds_width = bounds_right - bounds_x;
+                    bounds_height = bounds_bottom - bounds_y;
+                    clip_rect_to_clippers(node, &bounds_x, &bounds_y, &bounds_width, &bounds_height);
+                    add_damage(&damage,
+                               bounds_x,
+                               bounds_y,
+                               bounds_width,
+                               bounds_height,
+                               render_left,
+                               render_top,
+                               render_right,
+                               render_bottom);
+                    report_repaint_clamped(bounds_x,
+                                           bounds_y,
+                                           bounds_width,
+                                           bounds_height,
+                                           render_left,
+                                           render_top,
+                                           render_right,
+                                           render_bottom);
+                }
+            }
             /* Asked before the rect is measured, because the answer must not depend on which helper
              * manages to measure it: the backdrop covers the root either way. Both branches below
              * hand a changed scrim modal straight to modal_scrim_damage(). */
-            const bool scrim_modal = (node->type == ER_NODE_MODAL && (node->modal_visible || node->modal_scrim_shown));
+            const bool scrim_modal =
+                (node->type == ER_NODE_MODAL && (modal_has_scrim(node) || node->modal_scrim_shown));
             int rect_x, rect_y, rect_width, rect_height;
             if (!node_screen_rect(node, &rect_x, &rect_y, &rect_width, &rect_height))
             {
@@ -8354,14 +10107,15 @@ void er_commit(void)
                          * never reach. The ancestor's AABB is where they actually land. */
                         ERNode* const capturing = capturing_transform_ancestor(node);
                         if (capturing
-                            && escalate_damage_to_capture(node,
-                                                          capturing,
-                                                          &damage,
-                                                          !node->source_dirty,
-                                                          render_left,
-                                                          render_top,
-                                                          render_right,
-                                                          render_bottom))
+                            && escalate_or_settle(tag,
+                                                  node,
+                                                  capturing,
+                                                  &damage,
+                                                  !node->source_dirty,
+                                                  render_left,
+                                                  render_top,
+                                                  render_right,
+                                                  render_bottom))
                             continue;
                         int new_x = transform_damage.footprint_x, new_y = transform_damage.footprint_y,
                             new_width = transform_damage.footprint_width,
@@ -8376,6 +10130,8 @@ void er_commit(void)
                                    render_top,
                                    render_right,
                                    render_bottom); /* new footprint */
+                        const bool out_of_view = rect_out_of_view(
+                            new_x, new_y, new_width, new_height, render_left, render_top, render_right, render_bottom);
                         if (!node->source_dirty)
                             report_repaint_clamped(new_x,
                                                    new_y,
@@ -8418,7 +10174,7 @@ void er_commit(void)
                             int old_x = (int)node->last_paint_rect.x, old_y = (int)node->last_paint_rect.y,
                                 old_width = (int)node->last_paint_rect.width,
                                 old_height = (int)node->last_paint_rect.height;
-                            clip_rect_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
+                            clip_trail_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
                             add_damage(&damage,
                                        old_x,
                                        old_y,
@@ -8437,6 +10193,11 @@ void er_commit(void)
                                                    render_right,
                                                    render_bottom);
                         }
+                        /* A changed node with nothing in view is settled, as an untransformed one is
+                         * further down: the paint cannot reach it. A node whose footprint is in doubt is
+                         * left for the walk, which records what the paint would do. */
+                        if (node->source_dirty && !transform_damage.hedge && out_of_view)
+                            s_node_flagged[tag] = NODE_FLAG_SETTLED_TRANSFORMED;
                     }
                     continue;
                 }
@@ -8463,8 +10224,8 @@ void er_commit(void)
                      * the ancestor's blit. Beats a full-screen repaint per animated frame. */
                     ERNode* const capturing = capturing_transform_ancestor(node);
                     if (capturing
-                        && escalate_damage_to_capture(
-                            node, capturing, &damage, false, render_left, render_top, render_right, render_bottom))
+                        && escalate_or_settle(
+                            tag, node, capturing, &damage, false, render_left, render_top, render_right, render_bottom))
                         continue;
                     trackable = false;
                     break;
@@ -8544,17 +10305,22 @@ void er_commit(void)
             {
                 ERNode* const capturing = capturing_transform_ancestor(node);
                 if (capturing
-                    && escalate_damage_to_capture(node,
-                                                  capturing,
-                                                  &damage,
-                                                  !node->source_dirty,
-                                                  render_left,
-                                                  render_top,
-                                                  render_right,
-                                                  render_bottom))
+                    && escalate_or_settle(tag,
+                                          node,
+                                          capturing,
+                                          &damage,
+                                          !node->source_dirty,
+                                          render_left,
+                                          render_top,
+                                          render_right,
+                                          render_bottom))
                     continue;
             }
-            if ((node->type == ER_NODE_VECTOR || node->type == ER_NODE_ARC) && node->vector_has_dirty && !moved)
+            /* A part-update stands for the whole box when the node moved, or was settled out of view
+             * and so has none of itself on the panel. Dropped here, so the paint reports the whole box too. */
+            if (node->vector_has_dirty && (moved || !node->has_last_paint))
+                node->vector_has_dirty = false;
+            if ((node->type == ER_NODE_VECTOR || node->type == ER_NODE_ARC) && node->vector_has_dirty)
             {
                 /* Sub-region vector update: damage only the app-supplied changed rect (node-local →
                  * screen), not the whole box. The caller's rect already covers old+new content, so the
@@ -8570,6 +10336,24 @@ void er_commit(void)
                            render_top,
                            render_right,
                            render_bottom);
+                if (node->type == ER_NODE_ARC && node->arc_has_dirty2)
+                    add_damage(&damage,
+                               box_x + dirty_offset_x + (int)node->arc_dirty2_x,
+                               box_y + dirty_offset_y + (int)node->arc_dirty2_y,
+                               (int)node->arc_dirty2_width,
+                               (int)node->arc_dirty2_height,
+                               render_left,
+                               render_top,
+                               render_right,
+                               render_bottom);
+                /* With none of its box in view the change is settled, as a whole-box change is below:
+                 * an arc animating on a page beside the one on screen is the usual case. */
+                int shown_x = rect_x, shown_y = rect_y, shown_width = rect_width, shown_height = rect_height;
+                clip_rect_to_clippers(node, &shown_x, &shown_y, &shown_width, &shown_height);
+                if (node->source_dirty
+                    && (shown_width <= 0 || shown_height <= 0 || shown_x >= render_right || shown_y >= render_bottom
+                        || shown_x + shown_width <= render_left || shown_y + shown_height <= render_top))
+                    s_node_flagged[tag] = NODE_FLAG_SETTLED;
                 continue;
             }
             /* Clip both contributions to any clipping ancestor (ScrollView / overflow:hidden) so a scrolled
@@ -8597,7 +10381,7 @@ void er_commit(void)
             {
                 int old_x = (int)node->last_paint_rect.x, old_y = (int)node->last_paint_rect.y,
                     old_width = (int)node->last_paint_rect.width, old_height = (int)node->last_paint_rect.height;
-                clip_rect_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
+                clip_trail_to_clippers(node, &old_x, &old_y, &old_width, &old_height);
                 add_damage(&damage,
                            old_x,
                            old_y,
@@ -8632,6 +10416,19 @@ void er_commit(void)
                 if (new_width <= 0 || new_height <= 0 || off_screen)
                     node->has_last_paint = false;
             }
+            /* The same node's change is settled too. It has no pixel to repaint, and the paint cannot
+             * reach it to clear the flag, so left set it would have this node and everything under it
+             * measured again on every commit until it came into view: a page beside the one on screen
+             * costs a whole pass over its nodes per frame. With no paint record it comes back as the
+             * clipped-away node above does: whatever brings it into view moves an ancestor, which has
+             * it measured, and a node in view with no record is damaged where it stands.
+             *
+             * It is only marked here. The flag is cleared after the paint, so the rest of this pass
+             * and the paint read it as they would have. */
+            if (node->source_dirty
+                && (new_width <= 0 || new_height <= 0 || new_x >= render_right || new_y >= render_bottom
+                    || new_x + new_width <= render_left || new_y + new_height <= render_top))
+                s_node_flagged[tag] = NODE_FLAG_SETTLED;
         }
         /* Padding + clamping happened per-insert (add_damage), so an empty set covers both "nothing
          * changed" and "every change clamped off-screen". rb_* stays the set's bounding box — the
@@ -8666,11 +10463,14 @@ void er_commit(void)
      * (2) render the CURRENT buffer over its full debt (bringing it current) and clear it. er_display_present()
      * advances s_current_buffer at each flip, so a buffer's debt accumulates exactly the commits it missed while a
      * different buffer was on screen — converging regardless of how many commits fall between presents. */
+    if (render_full || nothing_dirty)
+        shift.active = false; /* a whole repaint draws the scroll itself */
+    bool shift_applied = false;
     /* The current buffer holds every earlier commit, so only this commit's own damage needs painting. */
     bool buffer_is_current = false;
     /* Part of what the buffer missed was left for this commit's damage rects to repaint whole. */
     bool sync_trimmed = false;
-    const EmbeddedRenderBackend* sync_backend = er_backend();
+    const ERBackend* sync_backend = er_backend();
     if (s_display_buffer_count > 1 && sync_backend && sync_backend->buffer_sync && (nothing_dirty || !render_full))
     {
         /* The backend can copy between buffers. The buffer presented last is a valid source when it owes
@@ -8724,6 +10524,22 @@ void er_commit(void)
                         memcpy(s_sync_rects, debt->set.rects, (size_t)sync_count * sizeof(ERRect));
                     }
                 }
+                if (shift.active)
+                {
+                    /* The move below fills its area from the same source, and the strip it leaves is
+                     * repainted whole, so the area is not copied first. */
+                    static ERRect s_uncut_rects[SYNC_RECTS_MAX];
+                    ERDamageSet moved;
+                    er_damage_set_clear(&moved);
+                    moved.rects[0] = shift.area;
+                    moved.count = 1U;
+                    memcpy(s_uncut_rects, s_sync_rects, (size_t)sync_count * sizeof(ERRect));
+                    const int cut_count = rects_subtract(s_sync_rects, sync_count, &moved);
+                    if (cut_count >= 0)
+                        sync_count = cut_count;
+                    else
+                        memcpy(s_sync_rects, s_uncut_rects, (size_t)sync_count * sizeof(ERRect));
+                }
                 ER_PERF_RASTER_END(ER_PERF_RASTER_PREPASS);
                 ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_SYNC);
                 if (sync_count > 0)
@@ -8732,6 +10548,23 @@ void er_commit(void)
                 ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_PREPASS);
                 debt->full = false;
                 er_damage_set_clear(&debt->set);
+            }
+            if (shift.active)
+            {
+                ER_PERF_RASTER_END(ER_PERF_RASTER_PREPASS);
+                ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_SYNC);
+                sync_backend->buffer_scroll(&shift.area, shift.dx, shift.dy, sync_backend->context);
+                ER_PERF_RASTER_END(ER_PERF_RASTER_SYNC);
+                ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_PREPASS);
+                shift_applied = true;
+                /* The other buffers miss the pixels it moved. */
+                for (int buffer = 0; buffer < s_display_buffer_count; buffer++)
+                    if (buffer != s_current_buffer && !s_buffer_debt[buffer].full)
+                        er_damage_set_add(&s_buffer_debt[buffer].set,
+                                          shift.area.x,
+                                          shift.area.y,
+                                          shift.area.width,
+                                          shift.area.height);
             }
             /* The other buffers miss this commit's damage. */
             for (int buffer = 0; buffer < s_display_buffer_count && !nothing_dirty; buffer++)
@@ -8745,6 +10578,11 @@ void er_commit(void)
         }
     }
 
+    if (shift.active && s_display_buffer_count <= 1)
+    {
+        sync_backend->buffer_scroll(&shift.area, shift.dx, shift.dy, sync_backend->context);
+        shift_applied = true;
+    }
     if (s_display_buffer_count > 1 && !buffer_is_current)
     {
         /* (1) Fold this commit's own damage into every buffer's debt. nothing_dirty is checked first because
@@ -8827,7 +10665,7 @@ void er_commit(void)
 
     /* Leave the host's reserved rect unpainted. A cut rect can leave four pieces, each a pass of its
      * own, so only a pruned walk takes it. Full-width strips cannot leave a hole, so they paint it. */
-    const EmbeddedRenderBackend* backend = er_backend();
+    const ERBackend* backend = er_backend();
     const bool bands_by_pixels = er_backend_bands_by_pixels(backend);
     bool reserved_cut = false;
     if (s_reserved_rect.width > 0 && !render_full && !nothing_dirty && s_prune_ok
@@ -8856,6 +10694,8 @@ void er_commit(void)
     {
         /* Nothing painted: no perf contribution (frame counters were reset at frame begin), and the set
          * is left holding the last commit that DID paint. */
+        if (shift_applied)
+            er_damage_set_clear(&s_last_paint_set); /* all but the pixels it moved, added below */
     }
     else if (render_full)
     {
@@ -8873,9 +10713,15 @@ void er_commit(void)
                             damage.rects[rect_index].width,
                             damage.rects[rect_index].height);
     }
+    /* Moved pixels changed on the panel as painted ones did, so a host that transfers the rects sees them. */
+    if (shift_applied)
+        er_damage_set_add(&s_last_paint_set, shift.area.x, shift.area.y, shift.area.width, shift.area.height);
 
     ER_PERF_RASTER_END(ER_PERF_RASTER_PREPASS);
     ER_PERF_RASTER_BEGIN(ER_PERF_RASTER_RENDER);
+
+    if (backend_is_banded(backend))
+        er_text_resume_reset(); /* line breaks carried between strips hold for one commit */
 
     if (bands_by_pixels)
     {
@@ -8912,8 +10758,8 @@ void er_commit(void)
              * extra horizontal fill is negligible. The damage rects still bound the dirty rows: strips
              * run only over the set's merged row ranges, so two changes far apart vertically skip the
              * clean rows between them (retained by panel GRAM), instead of sweeping the whole span. */
-            int range_tops[ER_DAMAGE_RECTS_MAX];
-            int range_bottoms[ER_DAMAGE_RECTS_MAX];
+            int range_tops[ERUI_MAX_DAMAGE_RECTS];
+            int range_bottoms[ERUI_MAX_DAMAGE_RECTS];
             int range_count = 0;
             if (render_full)
             {
@@ -8923,7 +10769,7 @@ void er_commit(void)
             }
             else
             {
-                /* Collect each rect's row interval (insertion sort by y0 — count <= ER_DAMAGE_RECTS_MAX),
+                /* Collect each rect's row interval (insertion sort by y0 — count <= ERUI_MAX_DAMAGE_RECTS),
                  * then merge overlapping/adjacent intervals: disjoint rects can still share rows (side by
                  * side). */
                 for (uint8_t rect_index = 0U; rect_index < damage.count; rect_index++)
@@ -9013,7 +10859,10 @@ void er_commit(void)
          * the stale buffer needs them all repainted. Matches the banded path, which always recomposites.
          * A buffer brought up to date by a copy is painted as a single buffer is, unless part of the
          * copy was left out for this commit to repaint. */
-        const bool full_recomposite = (s_display_buffer_count > 1) && (!buffer_is_current || sync_trimmed);
+        /* A commit that moved pixels repaints its rects whole too: the strip the move exposed holds nodes
+         * that did not change, and so carry no flag. */
+        const bool full_recomposite =
+            shift_applied || ((s_display_buffer_count > 1) && (!buffer_is_current || sync_trimmed));
 
         if (nothing_dirty)
         {
@@ -9023,7 +10872,14 @@ void er_commit(void)
              * is not walked. The walk is marked occluded, which is exactly
              * "do the bookkeeping, emit nothing": parent_dirty = false alone would not do it, since
              * the dirty chain reaches the ROOT and its background would repaint the whole screen. */
+            /* The walk is for a change still waiting. The changes the damage pass settled, those of
+             * nodes with nothing in view, leave only repaint flags, which the sweep below drops. */
+            bool change_waiting = false;
             if (root->dirty || s_orphan_dirty)
+                for (int tag = 0; tag < (int)ERUI_MAX_NODES && !change_waiting; tag++)
+                    change_waiting = s_node_flagged[tag] && s_node_flagged[tag] < NODE_FLAG_SETTLED
+                                     && s_nodes[tag].in_use && s_nodes[tag].source_dirty;
+            if (change_waiting)
                 render_tree(root, false, true, 0, s_keyboard_avoid_y);
         }
         else if (render_full)
@@ -9133,7 +10989,8 @@ void er_commit(void)
          * rect, as a pass would have done. */
         er_push_clip_rect(s_reserved_rect.x, s_reserved_rect.y, s_reserved_rect.width, s_reserved_rect.height);
         render_tree(root,
-                    bands_by_pixels || ((s_display_buffer_count > 1) && (!buffer_is_current || sync_trimmed)),
+                    bands_by_pixels || shift_applied
+                        || ((s_display_buffer_count > 1) && (!buffer_is_current || sync_trimmed)),
                     true,
                     0,
                     s_keyboard_avoid_y);
@@ -9182,9 +11039,10 @@ void er_commit(void)
     /* Sequential post-pass: clear the dirty flags of every node painted this commit. A node with no flag
      * set has none to clear. The paint
      * traversal itself only stamps painted_seq (an idempotent same-value write), so concurrent
-     * workers never race on flag mutation, and a dirty node that was NOT painted (e.g. scrolled
-     * offscreen) keeps its flags — exactly the previous clear-during-paint semantics. */
+     * workers never race on flag mutation. A dirty node that was NOT painted keeps its flags, unless
+     * the damage pass settled it: its change has nothing in view. */
     bool orphan_dirty = false;
+    bool left_dirty = false; /* a node keeps its repaint flag */
     for (int tag = 0; tag < (int)ERUI_MAX_NODES; tag++)
     {
         if (!s_node_flagged[tag])
@@ -9197,21 +11055,83 @@ void er_commit(void)
         }
 
         pool_node->overflow_toggled = false;
+        pool_node->subtree_restyled = false;
         pool_node->ancestor_changed = false;
+        const uint8_t settled = s_node_flagged[tag];
         if (pool_node->painted_sequence == s_commit_sequence || pool_node->subtree_hidden)
         {
             pool_node->dirty = false;
             pool_node->source_dirty = false;
         }
-        else if (pool_node->dirty)
+        else
         {
-            /* Left dirty. Its parent may be cleared later in this loop. */
-            const ERNode* parent = er_get_node(pool_node->parent_tag);
-            if (parent && (!parent->dirty || parent->painted_sequence == s_commit_sequence || parent->subtree_hidden))
-                orphan_dirty = true;
+            if (settled >= NODE_FLAG_SETTLED && pool_node->source_dirty)
+            {
+                /* Nothing of it is in view and the paint did not reach it. A part-update goes with the
+                 * change, so the paint that next reaches the node draws all of it. */
+                pool_node->source_dirty = false;
+                pool_node->vector_has_dirty = false;
+                NodeTransformDamage transform_damage = {0};
+                if (settled == NODE_FLAG_SETTLED_TRANSFORMED && node_transform_damage(pool_node, &transform_damage))
+                {
+                    /* Recorded where it stands, as a paint would have, so a later move into view reads as one. */
+                    int record_x = transform_damage.footprint_x, record_y = transform_damage.footprint_y,
+                        record_width = transform_damage.footprint_width,
+                        record_height = transform_damage.footprint_height;
+                    clip_rect_axis(&record_x, &record_width);
+                    clip_rect_axis(&record_y, &record_height);
+                    pool_node->last_paint_rect.x = (int16_t)record_x;
+                    pool_node->last_paint_rect.y = (int16_t)record_y;
+                    pool_node->last_paint_rect.width = (int16_t)record_width;
+                    pool_node->last_paint_rect.height = (int16_t)record_height;
+                    pool_node->last_paint_untransformed = transform_damage.raw;
+                    pool_node->has_last_paint = true;
+                }
+            }
+            if (pool_node->dirty)
+            {
+                /* Left dirty. Its parent may be cleared later in this loop. */
+                const ERNode* parent = er_get_node(pool_node->parent_tag);
+                if (parent
+                    && (!parent->dirty || parent->painted_sequence == s_commit_sequence || parent->subtree_hidden))
+                    orphan_dirty = true;
+                left_dirty = true;
+            }
         }
-        if (!pool_node->dirty && !pool_node->source_dirty)
+        s_node_flagged[tag] = (pool_node->dirty || pool_node->source_dirty) ? NODE_FLAG_SET : 0U;
+    }
+
+    /* A repaint flag left on a node that was not painted exists to lead a later paint to a change still
+     * waiting below it. With no such change it leads nowhere and nothing can clear it: the nodes of a
+     * page beside the one on screen would stay flagged, and the root with them, so every commit would
+     * walk the tree for a change that is not there. The chains that still lead somewhere are marked;
+     * the rest are dropped. */
+    if (left_dirty)
+    {
+        bool change_waiting = false;
+        for (int tag = 0; tag < (int)ERUI_MAX_NODES; tag++)
+        {
+            if (!s_node_flagged[tag] || !s_nodes[tag].source_dirty)
+                continue;
+            change_waiting = true;
+            for (ERNode* chain = &s_nodes[tag]; chain && s_node_flagged[chain->tag] != NODE_FLAG_LEADS;
+                 chain = er_get_node(chain->parent_tag))
+                s_node_flagged[chain->tag] = NODE_FLAG_LEADS;
+        }
+        for (int tag = 0; tag < (int)ERUI_MAX_NODES; tag++)
+        {
+            if (!s_node_flagged[tag])
+                continue;
+            if (s_node_flagged[tag] == NODE_FLAG_LEADS)
+            {
+                s_node_flagged[tag] = NODE_FLAG_SET;
+                continue;
+            }
+            s_nodes[tag].dirty = false;
             s_node_flagged[tag] = 0U;
+        }
+        if (!change_waiting)
+            orphan_dirty = false;
     }
     s_orphan_dirty = orphan_dirty;
 
@@ -9240,6 +11160,19 @@ void er_commit(void)
         s_dirty_rect = painted_rect;
         s_has_dirty = painted_has;
     }
+    if (shift_applied)
+    {
+        /* The moved area is part of what changed, whatever the paint was narrowed to. */
+        const ERRect painted = s_dirty_rect;
+        const bool had = !nothing_dirty && s_has_dirty;
+        const int left = had && painted.x < shift.area.x ? painted.x : shift.area.x;
+        const int top = had && painted.y < shift.area.y ? painted.y : shift.area.y;
+        const int area_right = shift.area.x + shift.area.width, area_bottom = shift.area.y + shift.area.height;
+        const int right = had && painted.x + painted.width > area_right ? painted.x + painted.width : area_right;
+        const int bottom = had && painted.y + painted.height > area_bottom ? painted.y + painted.height : area_bottom;
+        s_dirty_rect = (ERRect){left, top, right - left, bottom - top};
+        s_has_dirty = true;
+    }
 
     s_force_full_repaint = false;
     s_keyboard_dirty = false; /* the keyboard strip (if any) was repainted this commit */
@@ -9255,6 +11188,18 @@ void er_commit(void)
 
     ER_PERF_RASTER_END(ER_PERF_RASTER_SWEEP);
     ER_PERF_END(ER_PERF_PHASE_RASTER);
+
+    /* A commit with nothing to paint has time to spare: a drawing not yet seen is made ready in it. */
+    /* Not under a finger: a step would hold back the answer to its next move. */
+    if (!nothing_dirty || er_touch_active_count() > 0)
+        vector_prepare_restart();
+    else if (s_prepare_cursor < (uint16_t)ERUI_MAX_NODES)
+    {
+        if (s_prepare_idle_commits < PREPARE_IDLE_COMMITS)
+            s_prepare_idle_commits++;
+        else
+            vector_prepare_step();
+    }
 
 #if ER_PROF
     {
@@ -9332,9 +11277,51 @@ int er_get_dirty_rects(ERRect* out, int max_rects)
     return 1;
 }
 
-void er_tick(uint32_t delta_ms)
+void er_clock_tick(uint32_t delta_ms)
 {
     s_now_ms += delta_ms;
+}
+
+uint32_t er_scene_next_frame_ms(void)
+{
+    if (er_error_screen_active())
+    {
+        /* The error screen is still: it is due only while a display buffer has yet to be given it. */
+        const bool unpainted =
+            s_force_full_repaint || s_buffer_debt[s_display_buffer_count > 1 ? s_current_buffer : 0].full;
+        return unpainted ? 0U : ER_NEXT_FRAME_NEVER;
+    }
+    const ERNode* root = er_get_node(s_root_tag);
+    if (!root)
+        return ER_NEXT_FRAME_NEVER; /* nothing to commit */
+
+    /* A change waiting for the next commit: to the tree, its layout, or what a removed node left behind. */
+    if (s_force_full_repaint || root->dirty || s_orphan_dirty || s_removed_set.count > 0U || s_layout_all
+        || s_layout_root_count > 0U || s_subtree_bounds_dirty || s_input_follow)
+        return 0U;
+    /* A display buffer that has not been given the last changes yet. */
+    if (s_display_buffer_count > 1)
+    {
+        const ERDamageSlot* debt = &s_buffer_debt[s_current_buffer];
+        if (debt->full || debt->set.count > 0U)
+            return 0U;
+    }
+    /* Drawings are made ready over the commits that follow a paint, once no finger is down. */
+    if (s_prepare_cursor < (uint16_t)ERUI_MAX_NODES && er_touch_active_count() == 0)
+        return 0U;
+
+    uint32_t wait_ms = keyboard_next_frame_ms(root);
+    const ERNode* focus = er_get_node(s_focused_input_tag);
+    if (focus && focus->type == ER_NODE_TEXT_INPUT && focus->is_focused)
+    {
+        if ((cursor_blink_on(s_now_ms) ? 1U : 0U) != s_last_cursor_phase)
+            return 0U;
+        const uint32_t half_blink_ms = ER_CURSOR_BLINK_MS / 2U;
+        const uint32_t blink_left_ms = half_blink_ms - ((uint32_t)s_now_ms % half_blink_ms);
+        if (blink_left_ms < wait_ms)
+            wait_ms = blink_left_ms;
+    }
+    return wait_ms;
 }
 
 /**
@@ -9346,8 +11333,10 @@ void er_tick(uint32_t delta_ms)
  */
 static void scroll_max_offset(const ERNode* node, float* max_x, float* max_y)
 {
-    *max_x = (float)(node->scroll_content_width - node->computed.width);
-    *max_y = (float)(node->scroll_content_height - node->computed.height);
+    int viewport_width, viewport_height;
+    er_scroll_viewport_size(node, &viewport_width, &viewport_height);
+    *max_x = (float)(node->scroll_content_width - viewport_width);
+    *max_y = (float)(node->scroll_content_height - viewport_height);
     if (*max_x < 0.0f)
         *max_x = 0.0f;
     if (*max_y < 0.0f)
@@ -9393,10 +11382,26 @@ void er_scroll_view_set_offset(ERNode* node, float x, float y)
     /* Content is placed at the whole-pixel offset, so a step that stays within the same pixel (the slow tail
      * of a fling) changes nothing on screen and needs no repaint. */
     const bool moved = (int)x != (int)node->scroll_offset_x || (int)y != (int)node->scroll_offset_y;
+    if (moved && !node->scroll_from_set)
+    {
+        /* The offset the frame on the panel was drawn at, for a commit that moves its pixels. */
+        node->scroll_from_x = (int32_t)node->scroll_offset_x;
+        node->scroll_from_y = (int32_t)node->scroll_offset_y;
+        node->scroll_from_set = true;
+        node->scroll_only_dirty = !node->source_dirty;
+        if (s_scroll_moved_count < SCROLL_MOVED_MAX)
+            s_scroll_moved_tags[s_scroll_moved_count] = node->tag;
+        if (s_scroll_moved_count < UINT8_MAX)
+            s_scroll_moved_count++;
+    }
     node->scroll_offset_x = x;
     node->scroll_offset_y = y;
     if (moved)
+    {
+        s_scroll_marking = true;
         er_mark_dirty_upward(node);
+        s_scroll_marking = false;
+    }
 
     const EREventHandler* handler = &node->events[ER_EVENT_SCROLL];
     if (handler->callback)

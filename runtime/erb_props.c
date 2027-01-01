@@ -24,7 +24,8 @@
  - The ABI's props
  *
  * An id never changes meaning. Adding a prop takes the next free id and bumps ER_ABI; removing one leaves a
- * gap and raises ER_ABI_MIN. Ids 160 to 191 are the four spans' fields (see ERB_PROP_SPAN_FIRST).
+ * gap and raises ER_ABI_MIN. Ids 160 to 191 are the four spans' fields (see ERB_PROP_SPAN_FIRST), so the
+ * props added since start at 192.
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /** @brief One span's props. */
@@ -32,7 +33,7 @@
     [ERB_PROP_SPAN(                                                                                                    \
         span, ERB_SPAN_COLOR)] = {offsetof(ERProps, spans[span].color), ERB_PROP_KIND_COLOR, ERB_NO_ANIMATION, 0},     \
               [ERB_PROP_SPAN(span, ERB_SPAN_FONT_SIZE)] = {offsetof(ERProps, spans[span].font_size),                   \
-                                                           ERB_PROP_KIND_U8,                                           \
+                                                           ERB_PROP_KIND_U16,                                          \
                                                            ERB_NO_ANIMATION,                                           \
                                                            0},                                                         \
               [ERB_PROP_SPAN(span, ERB_SPAN_FONT_WEIGHT)] = {offsetof(ERProps, spans[span].font_weight),               \
@@ -127,7 +128,7 @@ static const ErbPropInfo s_props[] = {
     [73] = {offsetof(ERProps, text), ERB_PROP_KIND_STRING, ERB_NO_ANIMATION, ERB_PROP_POINTER},
     [74] = {offsetof(ERProps, font_family), ERB_PROP_KIND_STRING, ERB_NO_ANIMATION, ERB_PROP_POINTER},
     [75] = {offsetof(ERProps, color), ERB_PROP_KIND_COLOR, ER_PROP_COLOR, 0},
-    [76] = {offsetof(ERProps, font_size), ERB_PROP_KIND_U8, ERB_NO_ANIMATION, 0},
+    [76] = {offsetof(ERProps, font_size), ERB_PROP_KIND_U16, ERB_NO_ANIMATION, 0},
     [77] = {offsetof(ERProps, font_weight), ERB_PROP_KIND_ENUM, ERB_NO_ANIMATION, ERB_FONT_WEIGHT_BOLD},
     [78] = {offsetof(ERProps, font_style), ERB_PROP_KIND_ENUM, ERB_NO_ANIMATION, ER_FONT_STYLE_ITALIC},
     [79] = {offsetof(ERProps, text_align), ERB_PROP_KIND_ENUM, ERB_NO_ANIMATION, ER_TEXT_ALIGN_RIGHT},
@@ -215,6 +216,10 @@ static const ErbPropInfo s_props[] = {
     SPAN_PROPS(1)
     SPAN_PROPS(2)
     SPAN_PROPS(3)
+    [192] = {offsetof(ERProps, text_is_default), ERB_PROP_KIND_BOOL, ERB_NO_ANIMATION, 0},
+    [193] = {offsetof(ERProps, focusable), ERB_PROP_KIND_ENUM, ERB_NO_ANIMATION, ER_FOCUSABLE_NO},
+    [194] = {offsetof(ERProps, focus_ring_off), ERB_PROP_KIND_BOOL, ERB_NO_ANIMATION, 0},
+    [195] = {offsetof(ERProps, auto_focus), ERB_PROP_KIND_BOOL, ERB_NO_ANIMATION, 0},
 };
 /* clang-format on */
 

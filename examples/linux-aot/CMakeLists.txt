@@ -29,13 +29,18 @@ set(ERUI_TRANSFORMS      "FULL" CACHE STRING "" FORCE)
 set(ERUI_PROFILE      "DESKTOP" CACHE STRING "" FORCE)
 # A Flow B package with more paints than the firmware allows fails to load, so take a baked <Svg source>
 # with many shapes. Gradients stay at 8 so a vector node's storage stays under 64 KB.
-set(ERUI_VECTOR_PAINTS_MAX    "1024" CACHE STRING "" FORCE)
-set(ERUI_VECTOR_GRADIENTS_MAX "8"    CACHE STRING "" FORCE)
+set(ERUI_MAX_VECTOR_PAINTS    "1024" CACHE STRING "" FORCE)
+set(ERUI_MAX_VECTOR_GRADIENTS "8"    CACHE STRING "" FORCE)
+
+# Every size of the built-in font.
+foreach (size RANGE 8 48 2)
+    set(ERUI_FONT_INTER_${size} ON CACHE BOOL "" FORCE)
+endforeach ()
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../engine       ${CMAKE_CURRENT_BINARY_DIR}/engine)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../backends/sdl ${CMAKE_CURRENT_BINARY_DIR}/backends/sdl)
 
-set(ER_RUNTIME_TESTS OFF CACHE BOOL "" FORCE)
+set(ERB_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../runtime ${CMAKE_CURRENT_BINARY_DIR}/runtime)
 
 # The package is read at run time, so changing the app needs no rebuild.
@@ -47,6 +52,19 @@ target_include_directories(embedded-react-desktop-aot PRIVATE
 target_compile_definitions(embedded-react-desktop-aot PRIVATE
         ER_DEFAULT_PACKAGE="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/embedded-react/dist/app.erpkg")
 target_link_libraries(embedded-react-desktop-aot PRIVATE er-backend-sdl erb-runtime)
+
+# The arena and font table main.c gives the runtime, and this build's limits for an app's build to check:
+#   embedded-react build --aot --limits examples/linux-aot/build/er_limits.json
+set(ER_BOARD_ARENA_BYTES 65536 CACHE STRING "Bytes of the Flow B arena")
+set(ER_BOARD_FONT_COUNT 128 CACHE STRING "Fonts a package may register")
+target_compile_definitions(embedded-react-desktop-aot PRIVATE
+        ER_BOARD_ARENA_BYTES=${ER_BOARD_ARENA_BYTES}
+        ER_BOARD_FONT_COUNT=${ER_BOARD_FONT_COUNT})
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../runtime/erb_limits.cmake)
+erb_write_limits(${CMAKE_CURRENT_BINARY_DIR}/er_limits.json
+        TARGETS embedded-react erb-runtime
+        ARENA_BYTES ${ER_BOARD_ARENA_BYTES}
+        FONT_COUNT ${ER_BOARD_FONT_COUNT})
 
 # On Windows, copy SDL2.dll next to the exe so it runs from the build dir.
 if (WIN32)

@@ -9,17 +9,17 @@ from [Engine and backends](../concepts/engine-and-backends.md) and the
 
 ## Folders
 
-| Folder       | What lives there                                                                                                                                                                                                           |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `include/`   | The public headers: `er_scene.h` (the scene API), `native_renderer.h` (the backend interface), `er_perf.h` and `perf_overlay.h` (instrumentation), `er_error_screen.h` (the error screen), `font_bitmap.h`, `er_version.h` |
-| `core/`      | Backend glue, the frame tick, time advance, the multi-core fork/join                                                                                                                                                       |
-| `scene/`     | Node pool, the tree, props, dirty tracking, the damage set, render-pass orchestration, hit-testing                                                                                                                         |
-| `layout/`    | The Yoga-compatible flexbox solver                                                                                                                                                                                         |
-| `rendering/` | Rounded rectangles, shadows, transforms, gradients, image scaling, vectors, the arc rasteriser, the perf overlay                                                                                                           |
-| `text/`      | UTF-8 decoding, glyph rasterisation, multi-line layout                                                                                                                                                                     |
-| `animation/` | `Animated.Value`, timing/spring/decay curves, the native driver                                                                                                                                                            |
-| `font/`      | The font registry, the runtime font-blob loader and the built-in font data                                                                                                                                                 |
-| `tests/`     | The CTest suites. See [Testing](./testing.md)                                                                                                                                                                              |
+| Folder       | What lives there                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `include/`   | The public headers: `er_scene.h` (the scene API), `er_host.h` (the backend interface), `er_perf.h` (instrumentation and the perf overlay), `er_error_screen.h` (the error screen and the fault record), `er_fault_cortex_m.h` (the Cortex-M fault handler), `er_font.h` (the baked font format), `er_pools.h` (pool sizes), `er_debug.h` (what a debugger reads), `er_version.h` |
+| `core/`      | Backend glue, the frame tick, time advance, the multi-core fork/join                                                                                                                                                                                                                                                                                                             |
+| `scene/`     | Node pool, the tree, props, dirty tracking, the damage set, render-pass orchestration, hit-testing                                                                                                                                                                                                                                                                               |
+| `layout/`    | The Yoga-compatible flexbox solver                                                                                                                                                                                                                                                                                                                                               |
+| `rendering/` | Rounded rectangles, shadows, transforms, gradients, image scaling, vectors, the arc rasteriser, the perf overlay                                                                                                                                                                                                                                                                 |
+| `text/`      | UTF-8 decoding, glyph rasterisation, multi-line layout                                                                                                                                                                                                                                                                                                                           |
+| `animation/` | `Animated.Value`, timing/spring/decay curves, the native driver                                                                                                                                                                                                                                                                                                                  |
+| `font/`      | The font registry, the runtime font-blob loader and the built-in font data                                                                                                                                                                                                                                                                                                       |
+| `tests/`     | The CTest suites. See [Testing](./testing.md)                                                                                                                                                                                                                                                                                                                                    |
 
 ```bash
 cmake -S engine -B build -DBUILD_TESTING=ON -DERUI_PROFILE=DESKTOP
@@ -58,7 +58,7 @@ buffer first; a render pass never allocates.
 
 ## Damage
 
-Each commit tracks up to `ER_DAMAGE_RECTS_MAX` (default 16) disjoint dirty rectangles rather than
+Each commit tracks up to `ERUI_MAX_DAMAGE_RECTS` (default 16) disjoint dirty rectangles rather than
 one box. Touching rectangles merge on insert; past the budget the least wasteful pair merges, so
 coverage is never dropped, only coarsened. Hosts read them with `er_get_dirty_rects()` (one transfer
 per region) or `er_get_dirty_rect()` (the covering box); both report the last commit that painted,
@@ -66,8 +66,8 @@ so a Flow A host, whose reconciler already committed inside the pump, still sees
 
 The budget matters on screens full of small independent updaters (a grid of dials): a vector or
 arc node rasterises against the whole active clip, so a merged clip makes every dial redraw its full
-ring. The cost is `ER_DAMAGE_RECTS_MAX × sizeof(ERRect)` per set, and the engine keeps
-`2 + ER_DISPLAY_BUFFERS_MAX` sets (4 → 16 costs about 1.1 KB), plus one clipped render pass per
+ring. The cost is `ERUI_MAX_DAMAGE_RECTS × sizeof(ERRect)` per set, and the engine keeps
+`2 + ERUI_MAX_DISPLAY_BUFFERS` sets (4 → 16 costs about 1.1 KB), plus one clipped render pass per
 rectangle. Boards with few updaters set it to 4.
 
 ## Hidden subtrees
@@ -98,8 +98,9 @@ to include the knob if you need to transform such a dial.
 `<Svg>` arcs share this core: a shape that is exactly an arc or a circle (the tape both flows emit for
 `<Arc>` and `<Circle>`) is routed to the same rasterizer rather than tessellated, so it is
 pixel-identical to a native arc at a fraction of the cost. Half-chords are cached per radius
-(`ERUI_ARC_SPAN_CACHE` entries of `ERUI_ARC_MAX_RADIUS` rows, about 4 KB; a larger radius computes
-its chords directly); the shared cache makes arc nodes single-core, like vector nodes.
+(`ERUI_ARC_SPAN_CACHE` entries of `ERUI_MAX_ARC_RADIUS` rows, about 4 KB; a larger radius computes
+its chords directly); the shared cache makes arc nodes single-core, like vector nodes. A screen with
+more than two dials animating at once needs more entries than the default 8, at four per dial.
 
 ## Frame instrumentation
 
@@ -158,11 +159,12 @@ RST P0.4 C7.2 B22.1 S0.9 W96k    last frame's raster split + backend pixels
 PKR P2 C11 B16 S1 W96k           the WORST frame's raster split
 JSS D2.1 R7.4 M3.8 C9.0          last frame's JS split
 PKJ D3 R40 M12 C31               the WORST frame's JS split
+LIM NODE 3 XFRM 12               limits that turned a request away (`LIM OK` when none)
 ```
 
 For "what did that interaction just cost?", latch the last frame with `dirty_pixels > 0` from
 `er_perf_get_last()` into your own overlay line; most frames repaint nothing. Instrumentation is
-gated by the C define `ER_PERF_STATS`, which defaults to `ER_PERF_OVERLAY` (itself 0 unless defined);
+gated by the C define `ERUI_PERF_STATS`, which defaults to `ERUI_PERF_OVERLAY` (itself 0 unless defined);
 set it explicitly, or configure the engine with `-DERUI_PERF_STATS=ON`, to collect without drawing.
 Set these on the engine target, not only on the host: `perf_stats.c` and `perf_overlay.c` otherwise
 compile to stubs and the overlay stays blank.
@@ -176,31 +178,33 @@ ESP-IDF project. `ERUI_PROFILE` (`MCU`, `MCU_PSRAM` or `DESKTOP`) is required an
 flag you set wins over it. The optional features default off. [Memory](../guides/memory.md) lists each
 profile's sizes and walks through sizing them for a board.
 
-| Flag                                 | Default          | Effect                                                                                                                                                                                                                                         |
-| ------------------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ERUI_PROFILE`                       | required         | `MCU`, `MCU_PSRAM` or `DESKTOP`: the size of every pool not set below                                                                                                                                                                          |
-| `ERUI_MAX_NODES`                     | profile          | Scene-graph node pool                                                                                                                                                                                                                          |
-| `ERUI_SCRATCH_WIDTH`, `_H`           | profile          | Strip width and transform-source height: the largest node that can fade, rotate or scale                                                                                                                                                       |
-| `ERUI_SCRATCH_BAND_HEIGHT`           | profile          | Opacity strip height; shrink to trade band passes for RAM                                                                                                                                                                                      |
-| `ERUI_TRANSFORM_WIDTH`, `_H`         | profile          | Transform-source size, when it should differ from the strips                                                                                                                                                                                   |
-| `ERUI_MAX_OPACITY_DEPTH`             | profile          | Nested opacity strips                                                                                                                                                                                                                          |
-| `ERUI_FADE_CACHE_WIDTH`, `_H`        | 0                | The fade cache; 0 disables                                                                                                                                                                                                                     |
-| `ER_DAMAGE_RECTS_MAX`                | profile          | Disjoint dirty rectangles per commit                                                                                                                                                                                                           |
-| `ERUI_MAX_TEXT_INPUTS`               | profile          | `<TextInput>` nodes at once; each holds its text, 257 bytes                                                                                                                                                                                    |
-| `ERUI_IMAGE_REGISTRY_MAX`            | profile          | Registered images, about 80 bytes each. Past it an image is refused and does not draw, so keep it at or above the asset count                                                                                                                  |
-| `ERUI_FONT_POOL_BYTES`               | profile          | Pool for fonts loaded at runtime; 0 disables `er_font_load`                                                                                                                                                                                    |
-| `ERUI_SHADOWS`                       | 0                | Box shadows                                                                                                                                                                                                                                    |
-| `ERUI_3D_TRANSFORMS`                 | 0                | `rotateX`/`rotateY`/`perspective`; needs `ERUI_TRANSFORMS=FULL`                                                                                                                                                                                |
-| `ERUI_TRANSFORMS`                    | `TRANSLATE_ONLY` | `FULL` adds scale and rotate (the resampling paths); translate-only builds leave them out                                                                                                                                                      |
-| `ERUI_GRADIENT`, `_RADIAL`, `_CONIC` | 0, 0, 0          | Linear gradients; radial and conic (vector) gradients on top of `ERUI_GRADIENT`                                                                                                                                                                |
-| `ERUI_BILINEAR_SCALE`                | 0                | Bilinear image scaling (versus nearest-neighbour)                                                                                                                                                                                              |
-| `ERUI_BORDER_AA`                     | 1                | Anti-aliased border-radius edges                                                                                                                                                                                                               |
-| `ERUI_OCCLUSION_CULLING`             | 1                | Skip layers that opaque nodes cover                                                                                                                                                                                                            |
-| `ERUI_PERF_STATS`                    | `OFF`            | CMake option: `ON` compiles in the frame instrumentation (`ER_PERF_STATS=1`) without the overlay. Otherwise `ER_PERF_STATS` follows `ER_PERF_OVERLAY`                                                                                          |
-| `ERUI_ONSCREEN_KEYBOARD`             | 0                | The built-in on-screen keyboard for `TextInput`, for touch-only devices                                                                                                                                                                        |
-| `ERUI_MAX_ANIMATION_VALUES`          | profile          | Standalone `Animated.Value`s on the native driver                                                                                                                                                                                              |
-| `ERUI_RENDER_WORKERS`                | 1                | Render workers for multi-core rendering: the repaint region is sliced per core. The opacity strips are split between workers and each extra worker costs a transform-source buffer; scenes with vector, arc or shadow nodes render single-core |
-| `ERUI_DIAGNOSTICS`                   | 1 or 2           | One-shot developer warnings: `0` none (no `<stdio.h>`), `1` only failures that leave no trace on the panel, `2` everything. Defaults to 1 under `NDEBUG`                                                                                       |
+| Flag                                 | Default          | Effect                                                                                                                                                                                                                                                       |
+| ------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ERUI_PROFILE`                       | required         | `MCU`, `MCU_PSRAM` or `DESKTOP`: the size of every pool not set below                                                                                                                                                                                        |
+| `ERUI_MAX_NODES`                     | profile          | Scene-graph node pool                                                                                                                                                                                                                                        |
+| `ERUI_SCRATCH_WIDTH`, `_H`           | profile          | Strip width and transform-source height: the largest node that can fade, rotate or scale                                                                                                                                                                     |
+| `ERUI_SCRATCH_BAND_HEIGHT`           | profile          | Opacity strip height; shrink to trade band passes for RAM                                                                                                                                                                                                    |
+| `ERUI_TRANSFORM_WIDTH`, `_H`         | profile          | Transform-source size, when it should differ from the strips                                                                                                                                                                                                 |
+| `ERUI_MAX_OPACITY_DEPTH`             | profile          | Nested opacity strips                                                                                                                                                                                                                                        |
+| `ERUI_FADE_CACHE_WIDTH`, `_H`        | 0                | The fade cache; 0 disables                                                                                                                                                                                                                                   |
+| `ERUI_MAX_DAMAGE_RECTS`              | profile          | Disjoint dirty rectangles per commit                                                                                                                                                                                                                         |
+| `ERUI_MAX_TEXT_INPUTS`               | profile          | `<TextInput>` nodes at once; each holds its text, 257 bytes                                                                                                                                                                                                  |
+| `ERUI_MAX_IMAGE_REGISTRY`            | profile          | Registered images, about 80 bytes each. Past it an image is refused and does not draw, so keep it at or above the asset count                                                                                                                                |
+| `ERUI_FONT_POOL_BYTES`               | profile          | Pool for fonts loaded at runtime; 0 disables `er_font_load`                                                                                                                                                                                                  |
+| `ERUI_FONT_INTER_8` to `_48`         | 16 px only       | One flag per even size of the built-in font; text at a size left out draws at the nearest one built                                                                                                                                                          |
+| `ERUI_SHADOWS`                       | 0                | Box shadows                                                                                                                                                                                                                                                  |
+| `ERUI_3D_TRANSFORMS`                 | 0                | `rotateX`/`rotateY`/`perspective`; needs `ERUI_TRANSFORMS=FULL`                                                                                                                                                                                              |
+| `ERUI_TRANSFORMS`                    | `TRANSLATE_ONLY` | `FULL` adds scale and rotate (the resampling paths); translate-only builds leave them out                                                                                                                                                                    |
+| `ERUI_GRADIENT`, `_RADIAL`, `_CONIC` | 0, 0, 0          | Linear gradients; radial and conic (vector) gradients on top of `ERUI_GRADIENT`                                                                                                                                                                              |
+| `ERUI_BILINEAR_SCALE`                | 0                | Bilinear image scaling (versus nearest-neighbour)                                                                                                                                                                                                            |
+| `ERUI_BORDER_AA`                     | 1                | Anti-aliased border-radius edges                                                                                                                                                                                                                             |
+| `ERUI_OCCLUSION_CULLING`             | 1                | Skip layers that opaque nodes cover                                                                                                                                                                                                                          |
+| `ERUI_PERF_STATS`                    | `OFF`            | CMake option: `ON` compiles in the frame instrumentation (`ERUI_PERF_STATS=1`) without the overlay. Otherwise `ERUI_PERF_STATS` follows `ERUI_PERF_OVERLAY`                                                                                                  |
+| `ERUI_PERF_BLIT_TIME`                | with the stats   | Times every backend draw call, two clock reads a call. 0 leaves that time in the composite and still counts the pixels                                                                                                                                       |
+| `ERUI_ONSCREEN_KEYBOARD`             | 0                | The built-in on-screen keyboard for `TextInput`, for touch-only devices                                                                                                                                                                                      |
+| `ERUI_MAX_ANIMATION_VALUES`          | profile          | Standalone `Animated.Value`s on the native driver                                                                                                                                                                                                            |
+| `ERUI_RENDER_WORKERS`                | 1                | Experimental. Render workers for multi-core rendering: the repaint region is sliced per core. The opacity strips are split between workers and each extra worker costs a transform-source buffer; scenes with vector, arc or shadow nodes render single-core |
+| `ERUI_DIAGNOSTICS`                   | 1 or 2           | One-shot developer warnings: `0` none (no `<stdio.h>`), `1` only failures that leave no trace on the panel, `2` everything. Defaults to 1 under `NDEBUG`                                                                                                     |
 
 ### Vector pools
 
@@ -211,13 +215,13 @@ plus about 36 KB of per-node storage and 170 KB of edge cache.
 | Flag                          | `MCU` | `MCU_PSRAM` | `DESKTOP` | Bounds                                                                      |
 | ----------------------------- | ----- | ----------- | --------- | --------------------------------------------------------------------------- |
 | `ERUI_MAX_VECTOR_NODES`       | 2     | 8           | 64        | `<Svg>` nodes with geometry at once                                         |
-| `ERUI_VECTOR_PAINTS_MAX`      | 16    | 16          | 128       | Shapes per `<Svg>`                                                          |
-| `ERUI_VECTOR_GRADIENTS_MAX`   | 2     | 8           | 128       | Gradients per `<Svg>`                                                       |
-| `ERUI_VECTOR_TAPE_MAX`        | 256   | 1024        | 8192      | Op-tape floats stored per node                                              |
-| `ERUI_VECTOR_MAX_POINTS`      | 256   | 2048        | 4096      | Flattened vertices in one shape                                             |
-| `ERUI_VECTOR_MAX_EDGES`       | 512   | 2048        | 4096      | Edges in one rasterise pass (about 32 bytes each)                           |
-| `ERUI_VECTOR_MAX_SUBPATHS`    | 8     | 256         | 1024      | Contours or holes in one shape                                              |
-| `ERUI_VECTOR_MAX_ROW`         | 240   | 1024        | 4096      | The widest vector node, in pixels                                           |
+| `ERUI_MAX_VECTOR_PAINTS`      | 16    | 16          | 128       | Shapes per `<Svg>`                                                          |
+| `ERUI_MAX_VECTOR_GRADIENTS`   | 2     | 8           | 128       | Gradients per `<Svg>`                                                       |
+| `ERUI_MAX_VECTOR_TAPE`        | 256   | 1024        | 8192      | Op-tape floats stored per node                                              |
+| `ERUI_MAX_VECTOR_POINTS`      | 256   | 2048        | 4096      | Flattened vertices in one shape                                             |
+| `ERUI_MAX_VECTOR_EDGES`       | 512   | 2048        | 4096      | Edges in one rasterise pass (about 32 bytes each)                           |
+| `ERUI_MAX_VECTOR_SUBPATHS`    | 8     | 256         | 1024      | Contours or holes in one shape                                              |
+| `ERUI_MAX_VECTOR_ROW`         | 240   | 1024        | 4096      | The widest vector node, in pixels                                           |
 | `ERUI_VECTOR_MASK_EDGES`      | 64    | 512         | 512       | Edges of the clips and masks on one shape; 0 compiles them out              |
 | `ERUI_VECTOR_CACHE_NODES`     | 0     | 2           | 2         | Static `<Svg>`s cached at once, about 135 KB each; 0 compiles the cache out |
 | `ERUI_VECTOR_CACHE_RUN_BYTES` | 0     | 49152       | 49152     | Cached coverage per node, so a redraw skips rasterizing; 0 keeps edges only |
@@ -234,6 +238,15 @@ pays for it; a node whose geometry does not fit (a gauge face with 60 round-capp
 
 An entry serves the `<Svg>` wherever it moves to: a drawing in a scrolling list or on a sliding page is
 built once, and each replay paints it moved by whole pixels from where it was recorded.
+
+A drawing is also cached **while the screen is idle**. After three commits in a row that paint nothing
+and store no drawing, with no finger down, each further idle commit does one step for one `<Svg>` that
+has no entry: it
+records the edges, or builds the next 16,000 pixels or so of coverage, and draws nothing. A page waiting
+off screen then slides in from the cache. A step only takes a free entry, never one in use, and skips a
+hidden node and one drawn through a transform. A drawing that changes before its entry was painted from
+is not cached this way again until it has been painted twice unchanged. Recording the edges is one step,
+however long the drawing, so an input that arrives during it waits for it.
 
 A transformed `<Svg>` is cached untransformed, and each replay applies the current matrix. A drawing
 that turns every frame is flattened and stroked once. Its entry also keeps the horizontal edges an

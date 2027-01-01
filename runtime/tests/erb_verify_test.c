@@ -19,9 +19,10 @@
  * package passes, and a package that breaks one rule is rejected with that rule's reason.
  */
 
+#include "er_date.h"
+#include "er_host.h"
 #include "erb_internal.h"
 #include "erb_package.h"
-#include "native_renderer.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -170,6 +171,73 @@ static void test_container(void)
     bool ok_null;
     error = verify_bytes(NULL, 0, &ok_null);
     CHECK(!ok_null && error.status == ERB_ERROR_NO_PACKAGE, "no package");
+
+    base()->extra_section_type = ER_SECTION_SIGNATURE + 1u;
+    EXPECT(ERB_ERROR_NOT_FLOW_B, "a section type this runtime doesn't know");
+}
+
+/** @brief What the verify hook was last given, and what it answers. */
+static struct
+{
+    size_t signature_length;
+    uint8_t first_signed;
+    void* context;
+    bool answer;
+    int calls;
+} s_hook;
+
+static bool hook(
+    const uint8_t* signed_bytes, size_t signed_length, const uint8_t* signature, size_t signature_length, void* context)
+{
+    s_hook.signature_length = signature && signature[0] == 0x5Au ? signature_length : 0u;
+    s_hook.first_signed = signed_length ? signed_bytes[0] : 0u;
+    s_hook.context = context;
+    s_hook.calls++;
+    return s_hook.answer;
+}
+
+static void test_signature(void)
+{
+    base()->signature_length = 64u;
+    EXPECT(ERB_OK, "a signed package, on a firmware with no hook");
+
+    base()->signature_length = 64u;
+    s_config.verify = hook;
+    s_config.context = &s_hook;
+    s_hook.answer = true;
+    EXPECT(ERB_OK, "a signature the firmware's hook takes");
+    CHECK(s_hook.calls == 1 && s_hook.signature_length == 64u && s_hook.context == &s_hook,
+          "the hook is given the signature and the firmware's context");
+    CHECK(s_hook.first_signed == 3u, "and the container from its tag's length");
+
+    base()->signature_length = 64u;
+    s_config.verify = hook;
+    s_hook.answer = false;
+    EXPECT(ERB_ERROR_SIGNATURE, "a signature the hook refuses");
+
+    base();
+    s_config.verify = hook;
+    s_hook.answer = false;
+    EXPECT(ERB_ERROR_SIGNATURE, "an unsigned package, on a firmware that takes only signed ones");
+    CHECK(s_hook.signature_length == 0u, "the hook is told it has no signature");
+
+    /* The hook runs before the package is checked: a malformed one doesn't reach the verifier. */
+    base()->major = ERB_FORMAT_MAJOR + 1u;
+    s_config.verify = hook;
+    s_hook.answer = false;
+    EXPECT(ERB_ERROR_SIGNATURE, "a refused package that is also malformed");
+
+    base()->signature_length = 64u;
+    s_package_spec.signature_early = true;
+    s_hook.calls = 0;
+    s_config.verify = hook;
+    s_hook.answer = true;
+    EXPECT(ERB_ERROR_CORRUPT, "a signature section the program follows");
+    CHECK(s_hook.calls == 0, "which the hook isn't asked about");
+
+    base()->signature_length = 64u;
+    s_package_spec.signature_unaligned = true;
+    EXPECT(ERB_ERROR_NOT_FLOW_B, "a signature section that doesn't start 4-aligned");
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -297,10 +365,6 @@ static void test_panel_tables(void)
     s_package_spec.extra_table_id = ERB_TABLE_CODE;
     s_package_spec.extra_table_panel = 1u;
     EXPECT(ERB_ERROR_TABLE, "a required table only another panel has");
-    two_panels()->panel_field_zero = true;
-    s_package_spec.minor = ERB_FORMAT_MINOR_PANELS - 1u;
-    s_config.screen_width = TPKG_SCREEN + 80u;
-    EXPECT(ERB_OK, "an older package's tables on its second panel");
     two_panels()->panel_field_zero = true;
     s_config.screen_width = TPKG_SCREEN + 80u;
     EXPECT(ERB_ERROR_TABLE, "panel 0's tables only, on the second panel");
@@ -464,13 +528,6 @@ static void test_layout_checks(void)
     EXPECT(ERB_ERROR_TOO_BIG, "the chosen layout's need that doesn't fit");
     base()->need_panels[0] = 1u;
     EXPECT(ERB_ERROR_TABLE, "a need for a panel the package doesn't declare");
-
-    /* A package before minor 6 still matches its exact sizes. */
-    base()->minor = ERB_FORMAT_MINOR_CHECKS - 1u;
-    EXPECT(ERB_OK, "an older package on its size");
-    base()->minor = ERB_FORMAT_MINOR_CHECKS - 1u;
-    s_config.screen_width = TPKG_SCREEN + 1u;
-    EXPECT(ERB_ERROR_NO_PANEL, "an older package on another size");
 }
 
 static void test_strings(void)
@@ -868,8 +925,124 @@ static void test_tapes(void)
     s_package_spec.stops[1] = (TStop){COLOR_BLACK, 1.0f};
     s_package_spec.stop_count = 2u;
     EXPECT(ERB_OK, "a gradient with two stops passes");
-    base()->tapes[0].paint_count = ERUI_VECTOR_PAINTS_MAX + 1u;
-    EXPECT(ERB_ERROR_TAPE, "more paints than the firmware keeps");
+    base()->no_vector_needs = true;
+    EXPECT(ERB_ERROR_TAPE, "a tape the needs don't cover");
+}
+
+/** @brief Checks that the base package with need 2 set is refused over @p resource, with both amounts. */
+static void expect_need_refused(uint16_t resource, uint32_t needed, uint32_t available, const char* what, int line)
+{
+    const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
+    bool ok;
+    const ErbError error = verify_bytes(s_package, length, &ok);
+    s_checked++;
+    if (ok || error.status != ERB_ERROR_TOO_BIG || error.resource != resource || error.needed != needed
+        || error.available != available)
+    {
+        printf("FAIL line %d: %s\n", line, what);
+        s_failed = 1;
+    }
+}
+
+#define EXPECT_NEED_REFUSED(resource, needed, available, what)                                                         \
+    expect_need_refused((resource), (needed), (available), (what), __LINE__)
+
+/** @brief The base package with one more need. */
+static void with_need(uint16_t resource, uint32_t amount)
+{
+    base()->needs[2] = (TNeed){resource, amount};
+    s_package_spec.need_count = 3;
+}
+
+static void test_size_needs(void)
+{
+    ERPoolLimits limits;
+    er_pool_limits(&limits);
+
+    with_need(ERB_RESOURCE_OPACITY_DEPTH, limits.opacity_depth);
+    EXPECT(ERB_OK, "translucent groups as deep as the strips go");
+    with_need(ERB_RESOURCE_OPACITY_DEPTH, limits.opacity_depth + 1u);
+    EXPECT_NEED_REFUSED(ERB_RESOURCE_OPACITY_DEPTH,
+                        limits.opacity_depth + 1u,
+                        limits.opacity_depth,
+                        "translucent groups deeper than the strips go");
+
+    /* A build that can't rotate or scale has no transform source to outgrow. */
+    with_need(ERB_RESOURCE_TRANSFORM_WIDTH, limits.transform_width + 1u);
+    if (limits.transform_width)
+    {
+        EXPECT_NEED_REFUSED(ERB_RESOURCE_TRANSFORM_WIDTH,
+                            limits.transform_width + 1u,
+                            limits.transform_width,
+                            "a turned node wider than the transform source");
+    }
+    else
+    {
+        EXPECT(ERB_OK, "a turned node of any width where nothing turns");
+    }
+    with_need(ERB_RESOURCE_TRANSFORM_HEIGHT, limits.transform_height + 1u);
+    if (limits.transform_height)
+    {
+        EXPECT_NEED_REFUSED(ERB_RESOURCE_TRANSFORM_HEIGHT,
+                            limits.transform_height + 1u,
+                            limits.transform_height,
+                            "a turned node taller than the transform source");
+    }
+    else
+    {
+        EXPECT(ERB_OK, "a turned node of any height where nothing turns");
+    }
+
+    base()->tapes[0].paint_count = ERUI_MAX_VECTOR_PAINTS + 1u;
+    EXPECT_NEED_REFUSED(ERB_RESOURCE_VECTOR_PAINTS,
+                        ERUI_MAX_VECTOR_PAINTS + 1u,
+                        limits.vector_paints,
+                        "more paints in a drawing than the firmware keeps");
+    base()->tapes[0].gradient_count = ERUI_MAX_VECTOR_GRADIENTS + 1u;
+    EXPECT_NEED_REFUSED(ERB_RESOURCE_VECTOR_GRADIENTS,
+                        ERUI_MAX_VECTOR_GRADIENTS + 1u,
+                        limits.vector_gradients,
+                        "more gradients in a drawing than the firmware keeps");
+    base()->no_vector_needs = true;
+    with_need(ERB_RESOURCE_VECTOR_TAPE, limits.vector_tape + 1u);
+    EXPECT_NEED_REFUSED(
+        ERB_RESOURCE_VECTOR_TAPE, limits.vector_tape + 1u, limits.vector_tape, "a longer tape than the firmware keeps");
+
+    /* The debug table says where a refused need comes from, under no function and at its resource. */
+    with_need(ERB_RESOURCE_OPACITY_DEPTH, limits.opacity_depth + 1u);
+    s_package_spec.debug_entries[1] = (TDebugEntry){ERB_NONE, 0, ERB_RESOURCE_OPACITY_DEPTH, 12};
+    s_package_spec.debug_entry_count = 2u;
+    {
+        const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
+        bool ok;
+        const ErbError error = verify_bytes(s_package, length, &ok);
+        char text[160];
+        erb_error_message(&error, text, sizeof(text));
+        CHECK(!ok && error.file && strcmp(error.file, "App.jsx") == 0 && error.line == 12u,
+              "a refused need names its source line");
+        CHECK(strstr(text, "(ERUI_MAX_OPACITY_DEPTH): needs ") && strstr(text, " at App.jsx:12"),
+              "and its message names the limit and the line");
+    }
+    s_package_spec.needs[2].amount = limits.opacity_depth;
+    EXPECT(ERB_OK, "a need's debug entry passes");
+    {
+        const char* file = "";
+        uint32_t line = 1u;
+        erb_debug_lookup(&s_program, ERB_NONE, ERB_RESOURCE_OPACITY_DEPTH, &file, &line);
+        CHECK(file == NULL && line == 0u, "and is no function's line");
+    }
+    s_package_spec.debug_entries[1].offset = ERB_RESOURCE_COUNT_;
+    EXPECT(ERB_ERROR_DEBUG, "a debug entry for a need that isn't one");
+    s_package_spec.debug_entries[1].offset = ERB_RESOURCE_OPACITY_DEPTH;
+    s_package_spec.debug_entries[1].file = 3u;
+    s_package_spec.needs[2].amount = limits.opacity_depth + 1u;
+    {
+        const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
+        bool ok;
+        const ErbError error = verify_bytes(s_package, length, &ok);
+        CHECK(!ok && error.status == ERB_ERROR_TOO_BIG && error.file == NULL,
+              "a need's entry naming no file is left out of the refusal");
+    }
 }
 
 /** @brief Checks one timer function of an int and a float register against the verifier. */
@@ -890,10 +1063,10 @@ static void test_vector_code(void)
     EXPECT_VECTOR_CODE(ERB_ERROR_BYTECODE, "a fill from a float", OP_ABC(VPAINT, 1, 0, ERB_VECTOR_PAINT_FILL));
     EXPECT_VECTOR_CODE(ERB_ERROR_BYTECODE, "an unknown paint field", OP_ABC(VPAINT, 0, 0, ERB_VECTOR_PAINT_COUNT_));
     /* A byte indexes every paint of a firmware with more than 255. */
-#if ERUI_VECTOR_PAINTS_MAX <= 255
+#if ERUI_MAX_VECTOR_PAINTS <= 255
     EXPECT_VECTOR_CODE(ERB_ERROR_BYTECODE,
                        "a paint past the firmware's",
-                       OP_ABC(VPAINT, 0, ERUI_VECTOR_PAINTS_MAX, ERB_VECTOR_PAINT_FILL));
+                       OP_ABC(VPAINT, 0, ERUI_MAX_VECTOR_PAINTS, ERB_VECTOR_PAINT_FILL));
 #else
     EXPECT_VECTOR_CODE(ERB_OK, "the last paint a byte indexes", OP_ABC(VPAINT, 0, 255u, ERB_VECTOR_PAINT_FILL));
 #endif
@@ -906,10 +1079,10 @@ static void test_vector_code(void)
     EXPECT_VECTOR_CODE(ERB_ERROR_BYTECODE,
                        "a stop past the gradient's",
                        OP_ABC(VGRAD, 0, 0, ERB_VECTOR_GRADIENT_STOPS + 2u * ER_VECTOR_GRADIENT_MAX_STOPS));
-#if ERUI_VECTOR_GRADIENTS_MAX <= 255
+#if ERUI_MAX_VECTOR_GRADIENTS <= 255
     EXPECT_VECTOR_CODE(ERB_ERROR_BYTECODE,
                        "a gradient past the firmware's",
-                       OP_ABC(VGRAD, 1, ERUI_VECTOR_GRADIENTS_MAX, ERB_VECTOR_GRADIENT_AX));
+                       OP_ABC(VGRAD, 1, ERUI_MAX_VECTOR_GRADIENTS, ERB_VECTOR_GRADIENT_AX));
 #else
     EXPECT_VECTOR_CODE(ERB_OK, "the last gradient a byte indexes", OP_ABC(VGRAD, 1, 255u, ERB_VECTOR_GRADIENT_AX));
 #endif
@@ -958,18 +1131,8 @@ static void test_keyboard(void)
     base()->has_keyboard = true;
     s_package_spec.keyboard.colors[1] = COLOR_BLUE;
     EXPECT(ERB_OK, "a keyboard's look over the built-in layout");
-    keyboard();
-    base()->minor = ERB_FORMAT_MINOR_KEY_PRESSED - 1u;
-    EXPECT(ERB_OK, "a keyboard from before the pressed key's color");
-    keyboard();
-    base()->minor = ERB_FORMAT_MINOR_KEY_REPEAT - 1u;
-    EXPECT(ERB_OK, "a keyboard from before key repeat");
-    keyboard();
-    base()->minor = ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS - 1u;
-    EXPECT(ERB_OK, "a keyboard from before named layouts");
-    keyboard();
-    base()->minor = ERB_FORMAT_MINOR_KEY_LOOK - 1u;
-    EXPECT(ERB_OK, "a keyboard from before a key's own look");
+    keyboard()->font_size = 500u;
+    EXPECT(ERB_OK, "a keyboard with labels past 255 px");
     TKeyboard* layout = keyboard();
     layout->has_font_family = true;
     layout->font_family = STRING_ON;
@@ -1009,11 +1172,6 @@ static void test_keyboard(void)
     EXPECT(ERB_ERROR_TABLE, "a one-shot byte that isn't 0 or 1");
     keyboard()->keys[1].one_shot = 1;
     EXPECT(ERB_ERROR_TABLE, "a one-shot key that isn't a layer key");
-    keyboard()->keys[1].one_shot = 1;
-    base()->minor = ERB_FORMAT_MINOR_KEY_ONE_SHOT - 1u;
-    EXPECT(ERB_OK, "a keyboard from before one-shot layer keys");
-    base()->minor = ERB_FORMAT_MINOR;
-    keyboard()->keys[1].one_shot = 0;
     keyboard()->slide_duration = 300;
     EXPECT(ERB_OK, "a slide duration");
     keyboard()->slide_duration = 0;
@@ -1168,6 +1326,91 @@ static void test_bytecode(void)
         base();
         set_code_types(FUNCTION_TIMER, types, 4, int_order, 2);
         EXPECT(ERB_ERROR_BYTECODE, "a string order of an int register");
+        const uint32_t searches[] = {
+            OP_ABC(SLEN, 0, 3, 0),
+            OP_ABC(SSTART, 2, 3, 3),
+            OP_ABC(SEND, 2, 3, 3),
+            OP_ABC(SFIND, 1, 3, 3),
+            OP_ABC(FMTS, 3, 0, 0),
+            OP_ABC(FMTLOWER, 0, 0, 0),
+            OP_ABC(FMTTRIM, ERB_TRIM_BOTH, 0, 0),
+            OP_ABC(FMTLOG, 0, 0, 0),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, searches, 9);
+        EXPECT(ERB_OK, "length, startsWith, endsWith, indexOf, toLowerCase and trim on registers of their types");
+        const uint32_t bool_length[] = {OP_ABC(SLEN, 2, 3, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, bool_length, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a string's length into a bool register");
+        const uint32_t int_starts[] = {OP_ABC(SSTART, 2, 3, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, int_starts, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "startsWith of an int register");
+        const uint32_t bool_find[] = {OP_ABC(SFIND, 2, 3, 3), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, bool_find, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "indexOf into a bool register");
+        const uint32_t no_ends[] = {OP_ABC(FMTTRIM, 0, 0, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, no_ends, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a trim of no end");
+        const uint32_t more_ends[] = {OP_ABC(FMTTRIM, 4, 0, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, more_ends, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a trim of an end there isn't");
+        const uint32_t int_number[] = {OP_ABC(SNUM, 0, 3, ERB_NUMBER_WHOLE_TEXT), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, int_number, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a string's number into an int register");
+    }
+    {
+        const uint8_t types[] = {ERB_TYPE_FLOAT, ERB_TYPE_STRING};
+        const uint32_t number[] = {
+            OP_ABX(LOADS, 1, STRING_OFF),
+            OP_ABC(SNUM, 0, 1, ERB_NUMBER_START),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 2, number, 3);
+        EXPECT(ERB_OK, "a string's number into a float register");
+        const uint32_t unknown_read[] = {
+            OP_ABX(LOADS, 1, STRING_OFF),
+            OP_ABC(SNUM, 0, 1, ERB_NUMBER_COUNT_),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 2, unknown_read, 3);
+        EXPECT(ERB_ERROR_BYTECODE, "a way of reading a number there isn't");
+    }
+    {
+        const uint8_t types[] = {ERB_TYPE_INT64, ERB_TYPE_PAIR, ERB_TYPE_INT, ERB_TYPE_FLOAT};
+        const uint32_t code[] = {
+            OP_ABC(DATENOW, 0, 0, 0),
+            OP_ABC(DATEPART, 2, 0, ER_DATE_FULL_YEAR),
+            OP_ABC(RANDOM, 3, 0, 0),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, code, 4);
+        EXPECT(ERB_OK, "a part of a date into an int register and a random number into a float one");
+        const uint32_t unknown_part[] = {
+            OP_ABC(DATENOW, 0, 0, 0),
+            OP_ABC(DATEPART, 2, 0, ER_DATE_PART_COUNT_),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, unknown_part, 3);
+        EXPECT(ERB_ERROR_BYTECODE, "a part of a date there isn't");
+        const uint32_t int_time[] = {OP_ABC(DATEPART, 2, 2, ER_DATE_HOURS), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, int_time, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a part of a date from an int register");
+        const uint32_t int_random[] = {OP_ABC(RANDOM, 2, 0, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_TIMER, types, 4, int_random, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "a random number into an int register");
     }
     {
         const uint8_t types[] = {ERB_TYPE_INT, ERB_TYPE_FLOAT};
@@ -1281,6 +1524,16 @@ static void test_bytecode(void)
         base();
         set_code_types(FUNCTION_PRESS, types, 1, code, 2);
         EXPECT(ERB_OK, "EVT touches in a press handler");
+    }
+    {
+        const uint8_t types[] = {ERB_TYPE_INT};
+        const uint32_t code[] = {OP_ABC(EVT, 0, ERB_EVENT_FIELD_LOCATION_X, 0), OP_ABC(RET, 0, 0, 0)};
+        base();
+        set_code_types(FUNCTION_PRESS, types, 1, code, 2);
+        EXPECT(ERB_OK, "EVT location in a press handler");
+        base();
+        set_code_types(FUNCTION_TIMER, types, 1, code, 2);
+        EXPECT(ERB_ERROR_BYTECODE, "EVT location in a timer");
     }
     {
         const uint8_t types[] = {ERB_TYPE_INT};
@@ -1484,7 +1737,11 @@ static TPkg* with_callbacks(void)
     TPkg* package = base();
     const uint8_t caller_types[] = {ERB_TYPE_INT, ERB_TYPE_FUNCTION};
     const uint32_t caller_code[] = {
-        OP_ABX(LOADFN, 1, 1), 0u, OP_ABC(CALLI, 0, 1, 0), 0u, OP_ABC(RET, 0, 0, 0),
+        OP_ABX(LOADFN, 1, 1),
+        0u,
+        OP_ABC(CALLI, 0, 1, 0),
+        0u,
+        OP_ABC(RET, 0, 0, 0),
     };
     s_callback_caller = tpkg_function(package, ERB_FUNCTION_KIND_HELPER, 1, 0, caller_types, 2, caller_code, 5);
     const uint8_t types[] = {ERB_TYPE_INT};
@@ -1589,6 +1846,117 @@ static void test_budget(void)
     EXPECT(ERB_OK, "nested bounded loops pass");
     CHECK((s_program.counting[0] >> FUNCTION_TIMER) & 1u, "an entry whose worst case passes the budget is counted");
     CHECK(!((s_program.counting[0] >> FUNCTION_PRESS) & 1u), "an entry well inside the budget isn't");
+}
+
+/** @brief Whether the timer's worst case is exactly `worst`: counted with a budget one under it, and not at it. */
+static bool timer_worst_is(uint32_t worst)
+{
+    s_config.budget = worst - 1u;
+    EXPECT(ERB_OK, "the timer's code passes");
+    const bool counted_under = (s_program.counting[0] >> FUNCTION_TIMER) & 1u;
+    s_config.budget = worst;
+    EXPECT(ERB_OK, "the timer's code passes");
+    const bool counted_at = (s_program.counting[0] >> FUNCTION_TIMER) & 1u;
+    s_config.budget = 0;
+    return counted_under && !counted_at;
+}
+
+static void test_worst_case_paths(void)
+{
+    const uint8_t types[] = {ERB_TYPE_BOOL, ERB_TYPE_INT, ERB_TYPE_INT};
+    {
+        /* Of two branches only the longer counts: the test, five instructions and the return. */
+        const uint32_t code[] = {
+            OP_ABX(JF, 0, 4),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABX(JMP, 0, 5),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 3, code, 11);
+        CHECK(timer_worst_is(7), "two branches count as the longer one");
+    }
+    {
+        /* A loop of 10 counts its longest pass, 7, each time, whether a pass branches or leaves early. */
+        const uint32_t code[] = {
+            OP_ABX(LOOPSET, 2, 10),
+            OP_ABX(JF, 0, 3),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABX(JMP, 0, 1),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(JT, 0, 2),
+            OP_ABX(LOADI, 1, 3),
+            OP_ABX(LOOP, 2, -8),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 3, code, 10);
+        CHECK(timer_worst_is(72), "a loop counts its longest pass times its bound");
+    }
+    {
+        /* A return in one branch ends that path; the other runs on. */
+        const uint32_t code[] = {
+            OP_ABX(JF, 0, 2),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABC(RET, 0, 0, 0),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABX(LOADI, 1, 2),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 3, code, 7);
+        CHECK(timer_worst_is(5), "a path ends at its return");
+    }
+    {
+        /* Every pass returns, so nothing reaches the LOOP. */
+        const uint32_t code[] = {
+            OP_ABX(LOOPSET, 2, 10),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABC(RET, 0, 0, 0),
+            OP_ABX(LOOP, 2, -3),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 3, code, 5);
+        CHECK(timer_worst_is(21), "a loop every pass returns from still counts");
+    }
+    for (uint32_t tests = 16; tests <= 17u; tests++)
+    {
+        /* Two instructions no path reaches, then `tests` branch targets ahead at once. */
+        uint32_t code[40];
+        uint32_t words = 0;
+        code[words++] = OP_ABX(JMP, 0, 2);
+        code[words++] = OP_ABX(LOADI, 1, 1);
+        code[words++] = OP_ABX(LOADI, 1, 1);
+        for (uint32_t test = 0; test < tests; test++)
+        {
+            code[words++] = OP_ABX(JT, 0, tests - 1u);
+        }
+        for (uint32_t test = 0; test < tests; test++)
+        {
+            code[words++] = OP_ABX(LOADI, 1, 2);
+        }
+        code[words++] = OP_ABC(RET, 0, 0, 0);
+        base();
+        set_code_types(FUNCTION_TIMER, types, 3, code, words);
+        if (tests == 16u)
+        {
+            CHECK(timer_worst_is(words - 2u), "code no path reaches isn't counted");
+        }
+        else
+        {
+            CHECK(timer_worst_is(words), "a function with too many branch targets ahead is summed");
+        }
+    }
 }
 
 /** @brief Subscribes to sensors.reading (an int and a bool) with a handler of these register types. */
@@ -1919,15 +2287,6 @@ static void test_optional_modules(void)
     s_package_spec.native_events[0].optional = ERB_MAX_OPTIONAL_MODULES + 1u;
     EXPECT(ERB_ERROR_TABLE, "an event's optional module past the most");
 
-    /* Before minor 12 an import's module field is reserved and written as 0, which isn't optional module 0. */
-    base()->imports[0].optional = 1u;
-    s_package_spec.minor = ERB_FORMAT_MINOR_OPTIONAL - 1u;
-    s_config.native_count = 0;
-    EXPECT(ERB_ERROR_IMPORT, "a missing import before minor 12, whatever its reserved field");
-    subscribe(base(), ERB_TYPE_INT, ERB_TYPE_BOOL);
-    s_package_spec.minor = ERB_FORMAT_MINOR_OPTIONAL - 1u;
-    EXPECT(ERB_ERROR_TABLE, "a native events table before minor 12, whose records were 8 bytes");
-
     subscribe(base(), ERB_TYPE_INT, ERB_TYPE_BOOL);
     s_package_spec.strings[s_package_spec.native_events[0].signature] = "v:iz";
     s_package_spec.native_events[0].optional = 1u;
@@ -1970,9 +2329,6 @@ static void test_debug(void)
     EXPECT(ERB_ERROR_DEBUG, "a malformed debug string");
     base()->has_debug = false;
     EXPECT(ERB_OK, "no debug table is fine");
-    base()->minor = ERB_FORMAT_MINOR_DEBUG_PANELS - 1u;
-    EXPECT(ERB_OK, "an older package's debug table");
-    CHECK(s_program.debug_entry_count == 1u, "is used");
 }
 
 static void test_panel_debug(void)
@@ -1998,6 +2354,233 @@ static void test_panel_debug(void)
 }
 
 /** @brief A package that leaves its pack out, and the pack the firmware keeps for it. */
+/*----------------------------------------------------------------------------------------------------------------------
+ - Reserved fields
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+static uint32_t s_built_length;
+
+/** @brief Builds the spec's package and finds one of the panel's tables in it; table 0 is the debug section. */
+static uint8_t* built_table(uint16_t table_id)
+{
+    uint8_t* package = (uint8_t*)s_package;
+    s_built_length = tpkg_build(&s_package_spec, package);
+    ErContainer container;
+    if (er_container_scan(package, s_built_length, &container) != ER_CONTAINER_OK)
+    {
+        return NULL;
+    }
+    uint8_t* program = NULL;
+    for (uint32_t index = 0; index < container.section_count; index++)
+    {
+        uint8_t* data = package + (container.sections[index].data - package);
+        if (container.sections[index].type == ERB_SECTION_DEBUG && table_id == 0u)
+        {
+            return data;
+        }
+        if (container.sections[index].type == ERB_SECTION_PROGRAM)
+        {
+            program = data;
+        }
+    }
+    if (!program || table_id == 0u)
+    {
+        return NULL;
+    }
+    const uint8_t* directory = program + ERB_HEADER_SIZE + erb_u16(program + ERB_HEADER_PANEL_COUNT_AT) * ERB_PANEL_SIZE
+                               + erb_u16(program + ERB_HEADER_NEED_COUNT_AT) * ERB_NEED_SIZE;
+    for (uint32_t index = 0; index < erb_u16(program + ERB_HEADER_TABLE_COUNT_AT); index++)
+    {
+        const uint8_t* entry = directory + index * ERB_DIRECTORY_SIZE;
+        if (erb_u16(entry + ERB_DIRECTORY_ID_AT) == table_id)
+        {
+            return program + erb_u32(entry + ERB_DIRECTORY_OFFSET_AT);
+        }
+    }
+    return NULL;
+}
+
+/** @brief Sets one reserved byte of the package built_table() built, and checks the package is refused for it. */
+static void expect_reserved(uint8_t* field, ErbStatus expected, const char* what, int line)
+{
+    s_checked++;
+    if (!field)
+    {
+        printf("FAIL line %d (%s): the package has no such table\n", line, what);
+        s_failed = 1;
+        return;
+    }
+    bool ok;
+    ErbError error = verify_bytes(s_package, s_built_length, &ok);
+    if (!ok)
+    {
+        printf("FAIL line %d (%s): refused before the field was set (%s)\n", line, what, error.detail);
+        s_failed = 1;
+        return;
+    }
+    *field = 1u;
+    tb_put32((uint8_t*)s_package + 8, er_crc32((const uint8_t*)s_package + 12, s_built_length - 12u));
+    error = verify_bytes(s_package, s_built_length, &ok);
+    if (ok || error.status != expected)
+    {
+        printf("FAIL line %d (%s): expected %s, got %s\n",
+               line,
+               what,
+               erb_status_name(expected),
+               ok ? "ok" : erb_status_name(error.status));
+        s_failed = 1;
+    }
+}
+
+#define EXPECT_RESERVED(field, status, what) expect_reserved(field, status, what, __LINE__)
+
+/** @brief table + offset, or NULL with no table. */
+static uint8_t* field_at(uint8_t* table, uint32_t offset)
+{
+    return table ? table + offset : NULL;
+}
+
+static void test_reserved_fields(void)
+{
+    uint8_t* table;
+    base();
+    table = built_table(ERB_TABLE_ROWS);
+    EXPECT_RESERVED(field_at(table, ERB_HEADERS_FIRST_AT + ERB_ROW_RESERVED_AT), ERB_ERROR_STATE, "a row layout");
+    base();
+    table = built_table(ERB_TABLE_ROWS);
+    EXPECT_RESERVED(
+        field_at(table, ERB_HEADERS_FIRST_AT + s_package_spec.row_count * ERB_ROW_SIZE + ERB_FIELD_RESERVED_AT),
+        ERB_ERROR_STATE,
+        "a row field");
+    base();
+    table = built_table(ERB_TABLE_PROPS);
+    EXPECT_RESERVED(
+        field_at(table, ERB_HEADERS_FIRST_AT + s_package_spec.prop_set_count * ERB_SET_SIZE + ERB_PROP_RESERVED_AT),
+        ERB_ERROR_PROP,
+        "a prop entry");
+    base();
+    table = built_table(ERB_TABLE_TEMPLATES);
+    EXPECT_RESERVED(field_at(table, ERB_HEADERS_FIRST_AT + ERB_TEMPLATE_RESERVED_AT), ERB_ERROR_TEMPLATE, "a template");
+    base();
+    table = built_table(ERB_TABLE_TEMPLATES);
+    EXPECT_RESERVED(field_at(table, ERB_HEADERS_FIRST_AT + erb_u32(table) * ERB_TEMPLATE_SIZE + ERB_NODE_RESERVED_AT),
+                    ERB_ERROR_TEMPLATE,
+                    "a template node");
+    base();
+    table = built_table(ERB_TABLE_ANIMATIONS);
+    EXPECT_RESERVED(field_at(table, ERB_ANIMATION_RESERVED_AT), ERB_ERROR_ANIMATION, "an animation");
+    base();
+    table = built_table(ERB_TABLE_TAPES);
+    EXPECT_RESERVED(field_at(table, ERB_TAPE_HEADER_SIZE + ERB_TAPE_RESERVED_AT), ERB_ERROR_TAPE, "a tape");
+    base();
+    table = built_table(ERB_TABLE_TAPES);
+    EXPECT_RESERVED(field_at(table, (table ? erb_u32(table + ERB_TAPES_PAINTS_AT) : 0u) + ERB_PAINT_RESERVED_AT),
+                    ERB_ERROR_TAPE,
+                    "a paint");
+    keyboard();
+    table = built_table(ERB_TABLE_KEYBOARD);
+    EXPECT_RESERVED(field_at(table, ERB_KEYBOARD_RESERVED_AT), ERB_ERROR_TABLE, "the keyboard header's spare byte");
+    keyboard();
+    table = built_table(ERB_TABLE_KEYBOARD);
+    EXPECT_RESERVED(field_at(table, ERB_KEYBOARD_END_RESERVED_AT), ERB_ERROR_TABLE, "the keyboard header's end");
+    const TKeyboard* layout = keyboard();
+    table = built_table(ERB_TABLE_KEYBOARD);
+    EXPECT_RESERVED(
+        field_at(table,
+                 ERB_KEYBOARD_HEADER_SIZE
+                     + (layout->layout_count + layout->layer_count + layout->row_count) * ERB_KEYBOARD_GROUP_SIZE
+                     + ERB_KEY_RESERVED_AT),
+        ERB_ERROR_TABLE,
+        "a keyboard key");
+    subscribe(base(), ERB_TYPE_INT, ERB_TYPE_BOOL);
+    table = built_table(ERB_TABLE_NATIVE_EVENTS);
+    EXPECT_RESERVED(field_at(table, ERB_NATIVE_EVENT_RESERVED_AT), ERB_ERROR_TABLE, "a native event");
+    base();
+    table = built_table(ERB_TABLE_INTERPOLATIONS);
+    EXPECT_RESERVED(field_at(table, ERB_INTERPOLATION_RESERVED_AT), ERB_ERROR_ANIMATION, "an interpolation");
+    base();
+    table = built_table(0u);
+    EXPECT_RESERVED(
+        field_at(table, ERB_DEBUG_HEADER_SIZE + ERB_DEBUG_ENTRY_RESERVED_AT), ERB_ERROR_DEBUG, "a debug entry");
+}
+
+/** @brief Adds a helper with @p registers registers, so a table whose size follows the functions can be made odd. */
+static void add_helper(TPkg* package, uint8_t registers)
+{
+    const uint8_t types[] = {ERB_TYPE_INT, ERB_TYPE_INT, ERB_TYPE_INT};
+    const uint32_t code[] = {OP_ABC(RET, 0, 0, 0)};
+    package->debug_names[package->function_count] = 0u;
+    tpkg_function(package, ERB_FUNCTION_KIND_HELPER, 0, 0, types, registers, code, 1);
+}
+
+static uint32_t strings_bytes(const char* const* strings, uint32_t count)
+{
+    uint32_t bytes = 4u + count * 4u;
+    for (uint32_t index = 0; index < count; index++)
+    {
+        bytes += (uint32_t)strlen(strings[index]) + 1u;
+    }
+    return bytes;
+}
+
+static void test_table_padding(void)
+{
+    uint8_t* table;
+
+    /* A third value makes the enum values an odd count, so the table ends in a padding u16. */
+    base()->enum_values[2] = STRING_ON;
+    s_package_spec.enum_value_count = 3;
+    s_package_spec.enum_sets[0].count = 3;
+    table = built_table(ERB_TABLE_ENUMS);
+    EXPECT_RESERVED(
+        field_at(table, ERB_HEADERS_FIRST_AT + ERB_SET_SIZE + 3u * sizeof(uint16_t)), ERB_ERROR_TABLE, "enums padding");
+    base()->enum_values[2] = STRING_ON;
+    s_package_spec.enum_value_count = 5;
+    s_package_spec.enum_sets[0].count = 3;
+    EXPECT(ERB_ERROR_TABLE, "enum values no set names");
+
+    with_callbacks();
+    s_package_spec.callback_members[2] = s_package_spec.callback_members[0];
+    s_package_spec.callback_member_count = 3;
+    s_package_spec.callback_sets[0].count = 3;
+    table = built_table(ERB_TABLE_CALLBACKS);
+    EXPECT_RESERVED(field_at(table, ERB_HEADERS_FIRST_AT + ERB_SET_SIZE + 3u * sizeof(uint16_t)),
+                    ERB_ERROR_TABLE,
+                    "callbacks padding");
+
+    if ((strings_bytes(base()->strings, s_package_spec.string_count) & 3u) == 0u)
+    {
+        s_package_spec.strings[s_package_spec.string_count++] = "a";
+    }
+    table = built_table(ERB_TABLE_STRINGS);
+    EXPECT_RESERVED(field_at(table, strings_bytes(s_package_spec.strings, s_package_spec.string_count)),
+                    ERB_ERROR_STRING,
+                    "strings padding");
+
+    if ((base()->function_count & 1u) == 0u)
+    {
+        add_helper(&s_package_spec, 1);
+    }
+    table = built_table(0u);
+    EXPECT_RESERVED(field_at(table,
+                             ERB_DEBUG_HEADER_SIZE + s_package_spec.debug_entry_count * ERB_DEBUG_ENTRY_SIZE
+                                 + s_package_spec.function_count * (uint32_t)sizeof(uint16_t)),
+                    ERB_ERROR_DEBUG,
+                    "debug function name padding");
+
+    if ((strings_bytes(base()->debug_strings, s_package_spec.debug_string_count) & 3u) == 0u)
+    {
+        s_package_spec.debug_strings[s_package_spec.debug_string_count++] = "a";
+    }
+    table = built_table(0u);
+    EXPECT_RESERVED(field_at(table,
+                             ERB_DEBUG_HEADER_SIZE + s_package_spec.debug_entry_count * ERB_DEBUG_ENTRY_SIZE
+                                 + ((s_package_spec.function_count * (uint32_t)sizeof(uint16_t) + 3u) & ~3u)
+                                 + strings_bytes(s_package_spec.debug_strings, s_package_spec.debug_string_count)),
+                    ERB_ERROR_DEBUG,
+                    "debug strings padding");
+}
+
 static TPkg* base_by_reference(void)
 {
     static uint32_t kept[256];
@@ -2032,13 +2615,21 @@ static void test_assets_reference(void)
     const uint32_t length = tpkg_build(&s_package_spec, (uint8_t*)s_package);
     const void* assets = NULL;
     uint32_t assets_bytes = 0u;
-    CHECK(erb_package_assets(s_package, length, &assets, &assets_bytes), "a package's pack is found");
+    CHECK(erb_package_assets(s_package, length, NULL, &assets, &assets_bytes), "a package's pack is found");
     CHECK(assets_bytes == s_package_spec.assets_length && memcmp(assets, s_package_spec.assets, assets_bytes) == 0,
           "in place, whole");
+    s_config.verify = hook;
+    s_config.context = &s_hook;
+    s_hook.answer = false;
+    CHECK(!erb_package_assets(s_package, length, &s_config, &assets, &assets_bytes),
+          "but not in a package the firmware's hook refuses");
+    s_hook.answer = true;
+    CHECK(erb_package_assets(s_package, length, &s_config, &assets, &assets_bytes), "only in one it takes");
     base()->assets_length = 0u;
-    CHECK(!erb_package_assets(s_package, tpkg_build(&s_package_spec, (uint8_t*)s_package), &assets, &assets_bytes),
-          "a package with none has none to find");
-    CHECK(!erb_package_assets(NULL, 0u, &assets, &assets_bytes), "nor has no package");
+    CHECK(
+        !erb_package_assets(s_package, tpkg_build(&s_package_spec, (uint8_t*)s_package), NULL, &assets, &assets_bytes),
+        "a package with none has none to find");
+    CHECK(!erb_package_assets(NULL, 0u, NULL, &assets, &assets_bytes), "nor has no package");
 }
 
 static void test_assets(void)
@@ -2047,16 +2638,17 @@ static void test_assets(void)
     EXPECT(ERB_ERROR_ASSETS, "a truncated asset pack");
     base()->assets[4] = 9u;
     EXPECT(ERB_ERROR_ASSETS, "an asset pack of an unknown version");
-    /* A font, with no room for it. The pack is 36 bytes, so one byte of padding puts its glyph table on a word. */
+    /* A font, with no room for it. The pack is 36 bytes, so two bytes of padding put its glyph table on a word. */
     static const uint8_t font[] = {
-        1, 0, 'f', 16, 18, 14, 1, 'A', 0, 'A', 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0xFF,
+        1, 0, 'f', 16, 0, 18, 0, 14, 0, 1, 'A', 0, 'A', 0, 1, 0, 0, 0, 1, 0,    0,
+        0, 0, 0,   0,  0, 0,  0, 1,  0, 1, 0,   0, 0,   0, 0, 1, 0, 0, 0, 0xFF,
     };
     base();
     s_package_spec.assets[TEST_FONT_COUNT_AT] = 1u;
     memcpy(s_package_spec.assets + s_package_spec.assets_length, font, sizeof(font));
     s_package_spec.assets_length += sizeof(font);
     EXPECT(ERB_ERROR_TOO_BIG, "a font with no font storage");
-    static BitmapFont fonts[1];
+    static ERBitmapFont fonts[1];
     static ErAssetsStorage storage = {fonts, 1, 0};
     s_config.fonts = &storage;
     EXPECT(ERB_OK, "the same font with room for it");
@@ -2073,26 +2665,29 @@ static void test_assets(void)
     EXPECT(ERB_ERROR_TOO_BIG, "a font with font storage that has a count but no array");
 }
 
-/** @brief A font for the test pack: each glyph is glyph_width by 1 pixel at bitmap_offset. */
+/** @brief A font for the test pack: each glyph is glyph_width by glyph_height pixels at bitmap_offset. */
 typedef struct
 {
     const char* family;
-    uint8_t pixel_size;
+    uint16_t pixel_size;
     uint8_t format;
     uint16_t first;
     uint16_t last;
     uint16_t glyph_count;
-    uint8_t glyph_width;
+    uint16_t glyph_width;
     uint32_t bitmap_offset;
     uint32_t bitmap_length;
     uint16_t extras_count;
     uint32_t extra_codepoints[2];
+    uint16_t glyph_height;
+    uint16_t encoding;
+    const uint8_t* bitmap; /**< NULL for all ones. */
 } TestFont;
 
 /** @brief A font that passes every check: 'A' only, one 1-bit pixel. */
-static TestFont good_font(const char* family, uint8_t pixel_size)
+static TestFont good_font(const char* family, uint16_t pixel_size)
 {
-    return (TestFont){family, pixel_size, ERUI_FONT_FORMAT_1BIT, 'A', 'A', 1u, 1u, 0u, 1u, 0u, {0u, 0u}};
+    return (TestFont){family, pixel_size, ER_FONT_FORMAT_1BIT, 'A', 'A', 1u, 1u, 0u, 1u, 0u, {0u, 0u}, 1u, 0u, NULL};
 }
 
 static void put_u8(uint8_t value)
@@ -2115,14 +2710,12 @@ static void put_u32(uint32_t value)
 static void put_glyph(const TestFont* font)
 {
     put_u32(font->bitmap_offset);
-    put_u8(font->glyph_width);
-    put_u8(1u); /* height */
-    put_u8(0u);
-    put_u8(0u);
-    put_u8(font->glyph_width); /* advance */
-    put_u8(0u);
-    put_u8(0u);
-    put_u8(0u);
+    put_u16(font->glyph_width);
+    put_u16(font->glyph_height);
+    put_u16(0u);
+    put_u16(0u);
+    put_u16(font->glyph_width); /* advance */
+    put_u16(font->encoding);
 }
 
 /** @brief Appends @p font to the baseline pack and counts it in the pack's header. */
@@ -2133,9 +2726,9 @@ static void add_font(const TestFont* font)
     put_u16((uint32_t)name_length);
     memcpy(s_package_spec.assets + s_package_spec.assets_length, font->family, name_length);
     s_package_spec.assets_length += (uint32_t)name_length;
-    put_u8(font->pixel_size);
-    put_u8(font->pixel_size + 2u); /* line height */
-    put_u8(font->pixel_size - 2u); /* baseline */
+    put_u16(font->pixel_size);
+    put_u16(font->pixel_size + 2u); /* line height */
+    put_u16(font->pixel_size - 2u); /* baseline */
     put_u8(font->format);
     put_u16(font->first);
     put_u16(font->last);
@@ -2157,7 +2750,7 @@ static void add_font(const TestFont* font)
     }
     for (uint32_t byte_index = 0; byte_index < font->bitmap_length; byte_index++)
     {
-        put_u8(0xFFu);
+        put_u8(font->bitmap ? font->bitmap[byte_index] : 0xFFu);
     }
 }
 
@@ -2223,7 +2816,7 @@ static void test_image_index(void)
 
 static void give_font_storage(void)
 {
-    static BitmapFont fonts[FONT_STORAGE_FONTS];
+    static ERBitmapFont fonts[FONT_STORAGE_FONTS];
     static ErAssetsStorage storage;
     storage = (ErAssetsStorage){fonts, FONT_STORAGE_FONTS, 0};
     s_config.fonts = &storage;
@@ -2236,6 +2829,45 @@ static void expect_font(const TestFont* font, ErbStatus status, const char* what
     add_font(font);
     give_font_storage();
     expect(status, what, line);
+}
+
+/** @brief Checks a font whose one glyph, 100 by 3 pixels at 4 bits, is stored as the runs in @p bytes. */
+static void expect_runs(const uint8_t* bytes, uint32_t byte_count, ErbStatus status, const char* what, int line)
+{
+    TestFont font = good_font("f", 16u);
+    font.format = ER_FONT_FORMAT_4BIT;
+    font.glyph_width = 100u;
+    font.glyph_height = 3u;
+    font.encoding = ER_GLYPH_RLE;
+    font.bitmap = bytes;
+    font.bitmap_length = byte_count;
+    expect_font(&font, status, what, line);
+}
+
+static void test_glyph_runs(void)
+{
+#define EXPECT_RUNS(status, what, ...)                                                                                 \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        static const uint8_t bytes[] = {__VA_ARGS__};                                                                  \
+        expect_runs(bytes, sizeof(bytes), status, what, __LINE__);                                                     \
+    } while (0)
+
+    /* Rows: 100 solid; the same again; 30 empty, 3 packed pixels, 67 solid. */
+    EXPECT_RUNS(ERB_OK, "a run-length glyph", 6, 0, 6, 0, 8, 0, 0xE0, 99, 0x1D, 0x82, 0x12, 0x30, 0xE0, 66);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a row offset table cut short", 6, 0, 6, 0, 6);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a row past the end of the bitmap", 6, 0, 6, 0, 8, 0, 0xE0, 99);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a row that starts away from the last one's end", 6, 0, 6, 0, 7, 0, 0xE0, 99, 99);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a first row inside the offset table", 0, 0, 0, 0, 0, 0, 0xE0, 99);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a row wider than the glyph", 6, 0, 6, 0, 6, 0, 0xE0, 100);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a row narrower than the glyph", 6, 0, 6, 0, 6, 0, 0xE0, 98);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "a long run without its second byte", 6, 0, 6, 0, 6, 0, 0xE0);
+    EXPECT_RUNS(ERB_ERROR_ASSETS, "packed pixels past the end of the bitmap", 6, 0, 6, 0, 6, 0, 0x3F, 0xA3, 0, 0);
+#undef EXPECT_RUNS
+
+    TestFont font = good_font("f", 16u);
+    font.encoding = ER_GLYPH_RLE + 1u;
+    expect_font(&font, ERB_ERROR_ASSETS, "a glyph encoding the engine can't draw", __LINE__);
 }
 
 static void test_fonts(void)
@@ -2263,6 +2895,12 @@ static void test_fonts(void)
     expect_font(&font, ERB_ERROR_ASSETS, "extra glyphs out of codepoint order", __LINE__);
     font.extra_codepoints[1] = 400u;
     expect_font(&font, ERB_OK, "extra glyphs in order", __LINE__);
+    font = good_font("f", 500u);
+    font.glyph_width = 300u;
+    font.bitmap_length = 38u; /* 300 pixels at 1 bit */
+    expect_font(&font, ERB_OK, "a 500 px font with a glyph wider than a byte holds", __LINE__);
+    font.bitmap_length = 37u;
+    expect_font(&font, ERB_ERROR_ASSETS, "a wide glyph that runs past its font's bitmap", __LINE__);
 
     ERPoolLimits limits;
     er_pool_limits(&limits);
@@ -2303,11 +2941,11 @@ static void test_fonts(void)
     give_font_storage();
     for (uint32_t size_index = 0; size_index < limits.font_sizes; size_index++)
     {
-        font = good_font("f", (uint8_t)(8u + size_index));
+        font = good_font("f", (uint16_t)(8u + size_index));
         add_font(&font);
     }
     EXPECT(ERB_OK, "as many sizes of one family as the registry holds");
-    font = good_font("f", (uint8_t)(8u + limits.font_sizes));
+    font = good_font("f", (uint16_t)(8u + limits.font_sizes));
     add_font(&font);
     EXPECT(ERB_ERROR_ASSETS, "one size more than the registry holds");
 }
@@ -2372,6 +3010,9 @@ int main(void)
 {
     test_baseline_passes();
     test_container();
+    test_signature();
+    test_reserved_fields();
+    test_table_padding();
     test_header();
     test_panel_and_needs();
     test_directory();
@@ -2387,6 +3028,7 @@ int main(void)
     test_interps();
     test_anims();
     test_tapes();
+    test_size_needs();
     test_vector_code();
     test_keyboard();
     test_functions();
@@ -2395,6 +3037,7 @@ int main(void)
     test_calls();
     test_callbacks();
     test_budget();
+    test_worst_case_paths();
     test_imports_and_inputs();
     test_native_events();
     test_native_values();
@@ -2406,6 +3049,7 @@ int main(void)
     test_assets();
     test_assets_reference();
     test_fonts();
+    test_glyph_runs();
     test_image_index();
     test_messages();
 

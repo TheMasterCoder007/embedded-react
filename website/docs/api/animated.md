@@ -5,8 +5,12 @@ description: 'Values, timing, spring and decay, composition, interpolate, Easing
 
 The `Animated` API is React Native's, with one difference that changes how you use it: **every
 animation runs in the engine.** A value bound to a style property is updated in C each frame, with
-no JavaScript involved, so animating is cheap even on a 240 MHz core, and `useNativeDriver` is
-accepted and irrelevant.
+no JavaScript involved, so animating is cheap even on a 240 MHz core.
+
+There is no JavaScript driver, and 1.0 will not add one. `useNativeDriver` is accepted so React Native code
+compiles, and ignored: `true`, `false` and leaving it out all run the animation in the engine. What React Native
+animates only with `useNativeDriver: false`, such as `width`, `height` and the other layout properties, is
+animated here with [`LayoutAnimation`](#layoutanimation), or by animating `transform` and `opacity` instead.
 
 ```jsx
 const pulse = useAnimatedValue(1);

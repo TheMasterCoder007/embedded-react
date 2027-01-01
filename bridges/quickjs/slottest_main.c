@@ -22,12 +22,12 @@
 
 #include "er_container.h"
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_runtime.h"
 #include "er_scene.h"
 #include "er_slot_reload.h"
 #include "erpk_pack.h"
 #include "host_harness.h"
-#include "native_renderer.h"
 #include "quickjs.h"
 
 #include <stdio.h>
@@ -714,8 +714,8 @@ static void test_other_flow(void)
 
 int main(void)
 {
-    static const EmbeddedRenderBackend backend = ER_HOST_NOOP_BACKEND;
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = ER_HOST_NOOP_BACKEND;
+    er_set_backend(&backend);
     ErRuntimeConfig config = {0};
     config.screen_width = 320;
     config.screen_height = 240;

@@ -1,6 +1,6 @@
 ---
 title: 'The AOT subset'
-description: 'What the ahead-of-time compiler accepts, what it refuses and how it tells you. For apps headed to a board with no external RAM.'
+description: 'What the ahead-of-time compiler accepts, what it refuses and how it tells you. For apps headed to a microcontroller.'
 ---
 
 The Flow B compiler turns JSX into a package. It can only do that for code it can fully resolve at build
@@ -20,9 +20,9 @@ message (`not yet supported`). Those are the ones that shrink with each release;
 stand today, then the habits that keep an app inside them.
 
 :::tip[Test early]
-The browser simulator runs Flow A and accepts everything. If a board without external RAM is the
-target, run `npx embedded-react build --aot` from the first day, so each rule turns up
-while the code that breaks it is still one line.
+`npm run dev` runs Flow A, which accepts everything. Develop in the Flow B simulator,
+`npx embedded-react dev --aot`, from the first day: it compiles the app on every save, so each rule
+turns up while the code that breaks it is still one line.
 :::
 
 ## Components and props
@@ -50,7 +50,7 @@ while the code that breaks it is still one line.
   started stop, whether or not a cleanup clears them. A branch inside a branch does the same on its own.
   In a list row, every branch is built with the row and toggled, so a component in one keeps its state while it
   is hidden, and its mount effects run once, when the app starts.
-  `updateVector` can't draw on a node in a branch, and `scrollTo` can't scroll one.
+  `updateVector` can't draw on a node in a branch, `scrollTo` can't scroll one and `focus` can't focus one.
 - An app can be split across files. The compiler follows `App`'s relative imports of `.ts`, `.tsx`, `.js` and
   `.jsx` files, and theirs: components, custom hooks, helpers and constants compile as if they were written in
   the entry, and every rule here applies in each file. Each file keeps its own names, so two files can each
@@ -84,7 +84,8 @@ while the code that breaks it is still one line.
 - `<TextInput>`, `<Switch>`, `<ActivityIndicator>`, `Animated.View`/`Text`/`Image` and a
   module-level `setKeyboardConfig({...})` also compile. A `<TextInput keyboardType>` must be a constant:
   `default`, `numeric` or a name in the config's `layouts`. Its `maxLength`, `returnKeyType` and
-  `submitBehavior` must be constants too.
+  `submitBehavior` must be constants too. Its `value` is controlled as in Flow A: an edit stays when the
+  `onChangeText` handler sets the state the `value` reads.
 - `<FlatList>` honours `data`, `renderItem`, `keyExtractor` and `style` only, and
   `renderItem` must destructure `({item, index})`. For anything more, use `<ScrollView>` with `.map`.
 - `<SectionList>` is unrolled at build time, so the number of sections is fixed: write `sections`
@@ -193,6 +194,20 @@ while the code that breaks it is still one line.
 - A sort keeps equal items in order, as JS's does. It compares each item with those before it, so a list of n items
   takes up to n²/2 compares: fine for a list in the tens. It needs a compare function, except on a list of strings.
   `a.n - b.n || a.m - b.m` breaks a tie on another field.
+- `items.some(…)`, `every`, `findIndex` and `reduce` give one value from a list state, a constant array or a filtered
+  or sorted list: `items.reduce((sum, item) => sum + item.price, 0)`, `items.filter(item => item.done).some(isDear)`.
+  Each is the loop it stands for, at most the list's cap long, and works wherever a
+  [value worked out with a loop](#handlers) does: in render, a `useMemo`, a handler, an effect or a function of the
+  app, but not inside a list row. Their function is written in the call or is a function of the app by name; it
+  takes the item, which can be taken apart, `({done}) => done`, and the index, but not the list. It can have a
+  block body, as long as it doesn't `return` from inside a loop of its own.
+- `reduce` works out a number, a boolean or a string, and needs its starting value: without one JS throws on an
+  empty list. A reduce to an array or an object is refused, as are `flatMap` and `flat`.
+- `items.find(…)` gives the item at its `findIndex`, which may be missing. Read it in place or keep it in a `const`
+  or a `useMemo`: `found?.title` reads as `undefined` while there is none, `found ? … : …`, `found && …` and
+  `if (found) { … }` test it, and it can be passed to a component or a function. `found.title` with no item stops
+  the app with the error screen, as JS throws there. The const names the item's row, not a copy of it: in a handler,
+  read what you need from it before a setter changes the list.
 - Strings compare with `<`, `>`, `<=`, `>=` and `a.localeCompare(b)`, by UTF-16 code unit as JS's `<` orders them:
   capitals before small letters, and no locale rules.
 - `text.split(separator, limit)` makes a list of strings. A setter takes it on a list of strings,
@@ -209,7 +224,15 @@ while the code that breaks it is still one line.
 - `Date.now()` and `performance.now()` work and are 64-bit whole milliseconds. Keep a timestamp in
   state, a ref, or a local; compare it; show it; divide it by a constant with `%` or
   `Math.floor/ceil/round/trunc(a / b)`. A plain `/`, a divisor from state, or mixing it with a float
-  or a boolean is a compile error. There are no `Date` objects.
+  or a boolean is a compile error.
+- A `Date` is read at once through `getHours`, `getMinutes`, `getSeconds`, `getDay`, `getDate`, `getMonth` or
+  `getFullYear`: `new Date().getHours()` for now, `new Date(ms).getDay()` for a time in whole milliseconds. Each
+  gives a whole number in the time zone the firmware sets with `erb_set_time_zone()`, UTC until then. A `Date`
+  isn't kept in state, a `const` or a prop: keep the milliseconds. The other methods, such as `getTime` and
+  `toLocaleString`, are refused.
+- `Math.random()` works in a handler, an effect and a timer, and gives a float from 0 up to 1:
+  `Math.floor(Math.random() * 6) + 1` rolls a dice. Keep what it draws in state; in render it is a compile error.
+  The numbers repeat from boot to boot unless the firmware seeds them with `erb_seed_random()`.
 - Whole-number arithmetic is defined at the edges: `+`, `-`, `*` and negation saturate rather than
   overflow, `x % 0` is 0, `x / 0` saturates, and a float that is NaN or out of range becomes 0 or
   the nearest integer. Constant maths is folded at build time.
@@ -221,10 +244,12 @@ built with `+`, a template literal or the string helpers above; `if` and
 `else`; `switch`; `for` and `for…of` loops with `break` and `continue`; `return`, early or not; state setter calls;
 `ref.current` writes, including `+=` and `++`; `setInterval`, `setTimeout` and their clears; `updateVector` calls;
 `scrollTo(ref.current, {x, y, animated})`, whose position a `const` keeps (`const {y, maxY} = scrollTo(list.current)`);
-[native module](../api/hooks.md#nativemodule) calls; `Alert.alert`; `Keyboard.dismiss()`; `console.log`, `warn` and `error`; and `.start()` or `.stop()`
+[native module](../api/hooks.md#nativemodule) calls; `Alert.alert`; `Keyboard.dismiss()`; `focus(ref.current)` and `blur()`; `console.log`, `warn` and `error`; and `.start()` or `.stop()`
 on any `Animated` animation or composition. `while` and `try` are not lowered, and a
 `break` in a `switch` must end its case.
 
+- A press handler reads where the press is from `event.nativeEvent`: `locationX` and `locationY` on the pressed
+  element, `pageX` and `pageY` on the screen.
 - A `let` can be set with `=`, `+=` and the like, `++` and `--`. It keeps the kind of value it starts with: a
   boolean holds booleans and a string strings. A whole number given a fraction or a timestamp anywhere holds one
   from the start.
@@ -249,6 +274,10 @@ on any `Animated` animation or composition. `while` and `try` are not lowered, a
   `--release` package leaves the calls out.
 - [`Keyboard.dismiss()`](../api/components.md#keyboard) is the one `Keyboard` call a package has. Its events are
   not lowered; an input's `onFocus` and `onBlur` say when the keyboard shows and hides.
+- [`focus(ref.current)` and `blur()`](../api/components.md#focus) move and drop the focus. They are followed by
+  their import from `embedded-react`, so they can only be called, not stored or passed. A handler that moves
+  the focus more than once fires `onBlur` and `onFocus` for what changed by its end, not for each step. Of the
+  focus props, `autoFocus` is a constant.
 - [`Alert.alert(title, message, buttons, options)`](../api/components.md#alert) builds its dialog where it is
   called, so `buttons` is written out as an array there, and a button's `style` and `cancelable` are constants. The
   dialog is drawn after the handler returns: its title, message, labels and handlers read state, props and
@@ -263,7 +292,7 @@ do anything a handler does, and its `return` leaves only the helper. One whose r
 render, works out a value: it may declare locals, branch with `if` and `switch`, loop, and must return a value on
 every path. It can't set state, call a helper as a statement, or write a local from outside it. Only a helper that
 returns on one path can build text with `+` or a template literal. A helper can be passed a list, which it reads or
-loops over as the list.
+loops over as the list, and a list's item, `isDone(item)` or `isDone(items[i])`, whose fields it reads.
 
 A function written in a handler, `const twice = (v) => v * 2`, and a function prop or context value compile the same
 way where they are called. Each reads the names around it where it was written, and its parameters are worked out
@@ -525,7 +554,7 @@ module-level `const`.
   object. A state-driven value works on colors, `opacity`, sizes, margins, padding, `gap`,
   `flexGrow`/`flexShrink`, border radii, `borderWidth`, `zIndex`, `fontSize`, `lineHeight`,
   `letterSpacing` and the enums `flexDirection`, `flexWrap`, `alignItems`, `alignSelf`, `justifyContent`,
-  `position` and `display`. The other keys, `flex`, `flexBasis`, `left`/`top`/`right`/`bottom` and `fontWeight`
+  `position`, `display` and `textAlign`. The other keys, `flex`, `flexBasis`, `left`/`top`/`right`/`bottom` and `fontWeight`
   among them, must be constants or a ternary of constants.
 - A `transform` takes constant, state-driven and animated entries in one array:
   ``transform: [{translateX: 10}, {rotate: `${turn}deg`}, {scale: pulse}]``. The array is written in
@@ -537,8 +566,8 @@ module-level `const`.
 - `fontFamily` takes an imported font (`import Manrope from './Manrope-Light.ttf'`), on a `Text` and a
   `TextInput`. It can follow state as a ternary of imported fonts, and every imported font is then baked
   at that text's sizes. A weight is its own file and its own family.
-- `textAlign` and `overflow` are not in the subset. Center text with a wrapping `View` and
-  `alignItems: 'center'`.
+- `textAlign` takes `auto`, `left`, `center` or `right` on a `Text`, and can follow state as a ternary of them.
+- `overflow` is not in the subset.
 
 ### Themes
 
@@ -573,7 +602,10 @@ export function App() {
 - The palettes must be constant objects with the same keys. `{...BASE, surface: '#000'}` at module level is a constant.
 - A style can be picked too: `style={dark ? darkStyles.card : lightStyles.card}`, or
   `const styles = dark ? darkStyles : lightStyles`. Both sides must set the same keys, except where an earlier entry of
-  a style array sets the one left out: `style={[styles.card, dark ? styles.cardDark : null]}`.
+  a style array sets the one left out.
+- A style array entry can be switched on by a condition: `style={[styles.row, selected && styles.rowSelected]}`, or
+  `selected ? styles.rowSelected : null`. Each key it sets needs a value from an entry before it, which is what the key
+  goes back to. Several such entries work in one array, and a later one wins.
 
 ## Text
 
@@ -584,9 +616,11 @@ one, or a boolean branch with a non-boolean one; split those into two `{cond && 
 Comparing a string with a number is refused rather than coerced. A nested `<Text>` holds at most 4
 spans by default; `ER_AOT_MAX_TEXT_SPANS` raises it, and must match the engine's `ER_TEXT_MAX_SPANS`.
 
-Template literals, `String(x)`, `x.toFixed(n)`, `s.padStart(n, fill)`, `s.slice(start, end)` and `s.toUpperCase()`
-work in text and wherever else a string is built: a string state's setter, a list's string field, and a handler's
-`const`. `s.includes(search)` gives a boolean anywhere one is allowed.
+Template literals, `String(x)`, `x.toString()`, `x.toFixed(n)`, `s.padStart(n, fill)`, `s.slice(start, end)`,
+`s.trim()`, `s.trimStart()`, `s.trimEnd()`, `s.toUpperCase()` and `s.toLowerCase()` work in text and wherever else a
+string is built: a string state's setter, a list's string field, and a handler's `const`. `s.length`,
+`s.indexOf(search)`, `s.includes(search)`, `s.startsWith(search)` and `s.endsWith(search)` give a number or a boolean
+anywhere one is allowed, and `Number(s)`, `parseInt(s, 10)` and `parseFloat(s)` read a number from a string.
 
 - `toFixed` takes 0 to 20 decimals and rounds as JS does. A fraction is a 32-bit float, though, so a long one can
   differ from Flow A in its last digits.
@@ -595,14 +629,23 @@ work in text and wherever else a string is built: a string state's setter, a lis
 - The numbers `toFixed` and `padStart` take must be constants; `slice`'s start and end can be any whole numbers.
   The limits here hold even when the whole call is a constant, so turning a constant into state never stops an app
   compiling.
-- `toUpperCase` changes ASCII and Latin-1 letters (`é` to `É`, `ß` to `SS`) and leaves other characters as they are.
+- `toUpperCase` and `toLowerCase` change ASCII and Latin-1 letters (`é` to `É`, `ß` to `SS`) and leave other
+  characters as they are.
+- A trim works on one value, as `padStart` does, and removes the whitespace JS does.
+- `length` and `indexOf` count as JS does. They, the searches and the number readers need a string kept somewhere: a
+  state, a prop, a list item's field or a local, not one built in place. Keep a built one in a `const` first:
+  `const kept = next.trim(); if (kept.length > 8) return;`. The searches take no position.
+- A number read from a string is a 32-bit float, and NaN when the string spells none: test it with `Number.isNaN`.
+  Keep it in a float state, `useState(0.0)`; a whole-number state cuts it to a whole number and holds 0 for NaN.
+  `parseInt` takes the radix 10, written out.
 - `includes` searches for a string, with no start position, in a string that's kept somewhere (a state, a prop, a
   local). Put one built in place into a `const` first.
 - A ternary in text still can't build a string in a branch, so `{ready ? t.toFixed(1) : '--'}` is refused.
 
 Text can only show glyphs its font bakes. The built-in font has printable ASCII plus a fixed symbol
 set: `×`, `•`, `−`, `–` and `—` are there; `·` and `✕` are not, and render as `?`. An imported font
-has ASCII plus what `assets.config.js` adds. The build warns about any character it cannot find. See
+has ASCII, the characters in the app's strings and what `assets.config.js` adds. The build warns about any
+character the font file has no glyph for. See
 [Assets](../concepts/assets.md).
 
 ## Animation
@@ -620,6 +663,9 @@ has ASCII plus what `assets.config.js` adds. The build warns about any character
   callback waits on a delay that outlasts them. A sequence of several steps inside one counts
   towards that, with each of its steps and delays, and starting such a `parallel` or `stagger`
   again stops the run before it.
+- A timing's `easing` is an `Easing` token or `Easing.bezier(x1, y1, x2, y2)`, written in the
+  config. Anything else fails the build, React Native's `Easing.quad` and `Easing.out(...)` forms
+  included: use `Easing.quadIn` and `Easing.cubicOut`.
 - `interpolate` takes an object literal with `inputRange` and `outputRange` of equal length, up to
   8 breakpoints.
 - The engine drives every animation natively once started, in both flows.
@@ -646,7 +692,7 @@ has ASCII plus what `assets.config.js` adds. The build warns about any character
 - A state-driven `<Path d>` is not supported. Use `<Arc>`, `<Circle>`, `<Rect>` and `<Line>` for
   geometry that moves; they take `Math.sin`/`Math.cos` in their props.
 - By default one `<Svg>` node holds at most 16 shapes, and the engine 8 vector nodes at once
-  (`ERUI_VECTOR_PAINTS_MAX`, `ERUI_MAX_VECTOR_NODES`; see [Memory](./memory.md)). Combine many tick
+  (`ERUI_MAX_VECTOR_PAINTS`, `ERUI_MAX_VECTOR_NODES`; see [Memory](./memory.md)). Combine many tick
   marks into one `<Path>` with several subpaths rather than many `<Line>`s.
 - For a dial, gauge or progress ring, use `<Dial>`: one engine node, animated natively, with
   built-in drag-to-set. Its `indicatorGradient` must be a static object with 2 to 4 stops, and its
@@ -719,7 +765,7 @@ can know the answer, and the app reports the rest at run time:
 | Bytes in a `<Text>` span, a placeholder or an image name      | 63                        | Fixed in `er_scene.h`                                     | A constant string that is too long fails the build. A constant `<Text>` has no limit: the engine reads it in the package.                                                                                   |
 | Engine nodes                                                  | the profile's, 32 to 1024 | `ERUI_MAX_NODES`                                          | The app's node count is fixed when it compiles, and the runtime checks it against `ERUI_MAX_NODES` when it loads the package, refusing one a pool can't hold. A node the pool cannot give is reported.      |
 | Live timers                                                   | 8                         | `ER_AOT_MAX_TIMERS`                                       | A `setTimeout` or `setInterval` past it never fires, and is reported.                                                                                                                                       |
-| Tape values in one `<Svg>`                                    | 1024                      | `ERUI_VECTOR_TAPE_MAX` and `ER_AOT_VECTOR_TAPE_MAX`       | A drawing past it fails the build. The compiler cannot see the firmware's value, so set `ER_AOT_VECTOR_TAPE_MAX` to the board's `ERUI_VECTOR_TAPE_MAX` when it differs.                                     |
+| Tape values in one `<Svg>`                                    | 1024                      | `ERUI_MAX_VECTOR_TAPE` and `ER_AOT_MAX_VECTOR_TAPE`       | A drawing past it fails the build. The compiler cannot see the firmware's value, so set `ER_AOT_MAX_VECTOR_TAPE` to the board's `ERUI_MAX_VECTOR_TAPE` when it differs.                                     |
 | Node properties one animated value drives at once             | 4                         | `ERUI_MAX_VALUE_BINDINGS` and `ER_AOT_MAX_VALUE_BINDINGS` | A value past it fails the build, naming it. Set `ER_AOT_MAX_VALUE_BINDINGS` to the board's `ERUI_MAX_VALUE_BINDINGS` when it differs; a package that needs more than the firmware holds is refused at load. |
 | Native methods a package imports                              | 32                        | `ERB_MAX_IMPORTS` and `ER_AOT_MAX_IMPORTS`                | An app past it fails the build. Raise both together: a firmware with a lower limit refuses the package when it loads.                                                                                       |
 | Native events a package lists                                 | 32                        | `ERB_MAX_NATIVE_EVENTS` and `ER_AOT_MAX_NATIVE_EVENTS`    | An app past it fails the build. Raise both together: a firmware with a lower limit refuses the package when it loads.                                                                                       |

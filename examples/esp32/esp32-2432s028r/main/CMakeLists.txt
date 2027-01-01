@@ -15,11 +15,19 @@ idf_component_register(
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
 
 # On-device hot reload over the UART port (dev only): `embedded-react dev --device <port> --aot`. A release firmware
-# shouldn't carry the receiver, so it is off unless you build with `idf.py -DER_HOTRELOAD=1`.
-option(ER_HOTRELOAD "Enable on-device hot reload over the UART (dev only)" OFF)
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_HOTRELOAD=$<BOOL:${ER_HOTRELOAD}>)
+# shouldn't carry the receiver, so it is off unless you build with `idf.py -DER_BOARD_HOTRELOAD=1`.
+option(ER_BOARD_HOTRELOAD "Enable on-device hot reload over the UART (dev only)" OFF)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${ER_BOARD_HOTRELOAD}>)
 
 # A forced panic 5 s after boot, to check the error screen on hardware (see main.c): -DER_BOARD_CRASH_TEST=1.
-if(DEFINED ER_BOARD_CRASH_TEST)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_CRASH_TEST=${ER_BOARD_CRASH_TEST})
-endif()
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_CRASH_TEST)
+
+# The Flow B arena and font table, and the build's limits in er_limits.json.
+idf_component_get_property(engine_lib engine COMPONENT_LIB)
+idf_component_get_property(runtime_lib erb-runtime COMPONENT_LIB)
+er_board_limits(${COMPONENT_LIB} ${engine_lib} ${runtime_lib} ARENA_BYTES 4096 FONT_COUNT 16 SCREEN 240x320)
+
+# A log line for each drawn frame saying where its time went (../../common/frame_log.h):
+# `idf.py -DER_BOARD_FRAME_LOG=1`, or `-DER_BOARD_FRAME_LOG_BLITS=1` to time the backend's draw calls too.
+er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_FRAME_LOG=0 ER_BOARD_FRAME_LOG_BLITS=0)

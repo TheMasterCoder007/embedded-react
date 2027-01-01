@@ -90,7 +90,7 @@ bool erb_package_slots_boot(const ErbPackageSlots* slots, const ErbConfig* confi
     ErbConfig with_pack = *config;
     const bool other_pack =
         !config->assets && valid[older] && needs_assets(packages[newest], lengths[newest])
-        && erb_package_assets(packages[older], lengths[older], &with_pack.assets, &with_pack.assets_bytes);
+        && erb_package_assets(packages[older], lengths[older], config, &with_pack.assets, &with_pack.assets_bytes);
     if (erb_load(packages[newest], lengths[newest], other_pack ? &with_pack : config, &boot->error))
     {
         boot->active = newest;

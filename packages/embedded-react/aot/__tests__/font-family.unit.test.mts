@@ -19,6 +19,7 @@ import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {compilePackage} from '../compile.mts';
 import {bakePackageAssets} from '../package-assets.mts';
+import type {AssetsConfig} from '../../assets/font-config.mts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FONTS = resolve(here, '../../../../assets/fonts');
@@ -106,16 +107,17 @@ describe('fontFamily', () => {
     expect(compile('', config('fontSize: 20')).fonts).toEqual([]);
   });
 
-  it("bakes the keyboard's font at the size its package byte gives", () => {
+  it("bakes the keyboard's font at the size the engine draws its labels at", () => {
     const sizes = (fontSize: number): number[] =>
       compile(
         '',
         `import {setKeyboardConfig} from 'embedded-react';
          setKeyboardConfig({fontFamily: Bold, fontSize: ${fontSize}});`,
       ).fonts[0].sizes;
-    expect(sizes(300)).toEqual([44]);
-    expect(sizes(-1)).toEqual([96]);
-    expect(sizes(256)).toEqual([16]);
+    expect(sizes(300)).toEqual([300]);
+    expect(sizes(600)).toEqual([500]);
+    expect(sizes(0)).toEqual([16]);
+    expect(sizes(-1)).toEqual([16]);
   });
 
   it('adds the sizes of spans and the size of a TextInput', () => {
@@ -216,7 +218,9 @@ describe('bakePackageAssets', () => {
        <Text style={{fontSize: 20}}>built in</Text>`,
     );
     const result = compilePackage(source, 'fonts');
-    const {assetPack, fontJobs} = bakePackageAssets(result, source, FONTS);
+    const {assetPack, fontJobs} = bakePackageAssets(result, source, FONTS, {
+      builtinFont: {sizes: [16, 20]},
+    });
     expect(fontJobs.map(job => [job.family, job.sizes]).sort()).toEqual([
       ['Inter-Bold', [64]],
       ['Inter-Regular', [20]],
@@ -254,6 +258,18 @@ describe('bakePackageAssets', () => {
     const text = warn.mock.calls.flat().join('\n');
     expect(text).toContain('14px → renders at 16px in the built-in font');
     expect(text).not.toContain('in Inter-Bold');
+    warn.mockRestore();
+  });
+
+  it('checks a built-in size against the ones assets.config.js says the firmware has', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const source = app(`<Text style={{fontSize: 24}}>built in</Text>`);
+    const bake = (config: AssetsConfig) =>
+      bakePackageAssets(compilePackage(source, 'fonts'), source, FONTS, config);
+    bake({builtinFont: {sizes: [16, 24]}});
+    expect(warn).not.toHaveBeenCalled();
+    bake({});
+    expect(warn.mock.calls.flat().join('\n')).toContain('ERUI_FONT_INTER_24=1');
     warn.mockRestore();
   });
 

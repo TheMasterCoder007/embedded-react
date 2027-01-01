@@ -19,8 +19,12 @@
 #include "network.h"
 #include "native_modules.h"
 #include "render_worker.h"
+#include "fault_screen.h"
+#include "hot_reload.h"
+#include "frame_log.h"
 
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 
 #include "freertos/FreeRTOS.h"
@@ -30,13 +34,7 @@
 #include "erb_package_slots_esp32.h"
 #include "erb_runtime.h"
 #include "esp32_dsi_backend.h"
-#include "native_renderer.h"
-#include "er_error_screen.h"
-
-#if ER_HOTRELOAD
-#include "driver/usb_serial_jtag.h"
-#include "erb_package_reload.h"
-#endif
+#include "er_host.h"
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Constants
@@ -48,32 +46,27 @@
 #define LOG_TAG "MAIN"
 
 // embedded-react arena and storage
-#define ERB_ARENA_BYTES (32 * 1024)
-#define ERB_FONT_COUNT 16
+#ifndef ER_BOARD_ARENA_BYTES
+#define ER_BOARD_ARENA_BYTES (32 * 1024)
+#endif
+#ifndef ER_BOARD_FONT_COUNT
+#define ER_BOARD_FONT_COUNT 16
+#endif
 #define ERROR_MESSAGE_BYTES 160
 
-// hot reload over the USB port
-#define RELOAD_CHUNK_BYTES 4096U
-#define RELOAD_USB_RX_BYTES 8192U
-#define RELOAD_USB_TX_BYTES 4096U
-#define RELOAD_READ_BYTES 512
-
-// errors
-#define ERROR_HOLD_MS 10000U
+// time zone
+#define TIME_ZONE_CHECK_MS 1000U
+#define SECONDS_PER_MINUTE 60
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Variables: Private
  ---------------------------------------------------------------------------------------------------------------------*/
 
 // embedded-react arena and storage
-static uint32_t s_arena[ERB_ARENA_BYTES / sizeof(uint32_t)];
-static BitmapFont s_fonts[ERB_FONT_COUNT];
-static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ERB_FONT_COUNT};
-
-// hot reload receiver
-#if ER_HOTRELOAD
-static ErbPackageReload s_reload;
-static uint32_t s_reload_buffer[ERB_PACKAGE_RELOAD_BUFFER_BYTES(RELOAD_CHUNK_BYTES) / sizeof(uint32_t)];
+static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
+#if ER_BOARD_FONT_COUNT > 0
+static ERBitmapFont s_fonts[ER_BOARD_FONT_COUNT];
+static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
 #endif
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -90,89 +83,6 @@ static void host_log(const char* line, void* context)
 {
     (void)context;
     ESP_LOGI(LOG_TAG, "%s", line);
-}
-
-#if ER_HOTRELOAD
-/**
- * @brief Readies the receiver and the USB port it reads, after the package has booted.
- *
- * @param slots - The board's package slots.
- * @param config - What a reloaded package loads with.
- * @param boot - What the boot found.
- */
-static void reload_start(const ErbPackageSlots* slots, const ErbConfig* config, const ErbPackageSlotBoot* boot)
-{
-    erb_package_reload_init(
-        &s_reload,
-        slots,
-        config,
-        boot,
-        s_reload_buffer,
-        RELOAD_CHUNK_BYTES,
-        host_log,
-        nullptr);
-
-    usb_serial_jtag_driver_config_t usb_config = {
-        .rx_buffer_size = RELOAD_USB_RX_BYTES,
-        .tx_buffer_size = RELOAD_USB_TX_BYTES,
-    };
-
-    // the console may have installed the driver already, which is just as good
-    const esp_err_t error = usb_serial_jtag_driver_install(&usb_config);
-    if (error != ESP_OK && error != ESP_ERR_INVALID_STATE)
-    {
-        ESP_LOGE(LOG_TAG, "hot reload disabled: %s", esp_err_to_name(error));
-    }
-}
-
-/**
- * @brief Hands the receiver everything the USB port has. It writes flash and may replace the app, so call it
- *        between frames.
- */
-static void reload_poll()
-{
-    uint8_t bytes[RELOAD_READ_BYTES];
-    while (true)
-    {
-        const int count = usb_serial_jtag_read_bytes(bytes, sizeof(bytes), 0);
-        if (count <= 0)
-        {
-            break;
-        }
-        erb_package_reload_feed(&s_reload, bytes, (size_t)count);
-    }
-}
-#endif
-
-/**
- * @brief Shows the error screen over the running app until the panel is touched or the hold time ends,
- *        then hides it.
- *
- * @param touch - The touch handle, or nullptr when touch failed to start.
- */
-static void hold_error_screen(esp_lcd_touch_handle_t touch)
-{
-    // draw the error screen and turn the backlight on, since the frame loop hasn't run yet
-    er_commit();
-    er_esp32_dsi_present();
-    display_set_backlight(100);
-
-    for (uint32_t waited_ms = 0; waited_ms < ERROR_HOLD_MS; waited_ms += FRAME_MS)
-    {
-        int touch_x = 0;
-        int touch_y = 0;
-        bool pressed = false;
-        if (touch != nullptr && touch_read(touch, &touch_x, &touch_y, &pressed) && pressed)
-        {
-            break;
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(FRAME_MS));
-        er_commit();
-        er_esp32_dsi_present();
-    }
-
-    er_error_screen_hide();
 }
 
 /**
@@ -198,11 +108,16 @@ static void load_package(esp_lcd_touch_handle_t touch)
     const ErbConfig config = {
         .arena = s_arena,
         .arena_bytes = sizeof(s_arena),
+#if ER_BOARD_FONT_COUNT > 0
         .fonts = &s_font_storage,
+#endif
         .log = host_log,
         .natives = native_modules,
         .native_count = native_module_count,
     };
+
+    // Math.random() gives the same numbers every boot unless it is seeded
+    erb_seed_random(esp_random());
 
     ErbPackageSlotBoot boot;
     const bool running = erb_package_slots_boot(&slots, &config, &boot);
@@ -223,7 +138,7 @@ static void load_package(esp_lcd_touch_handle_t touch)
 
         if (boot.error.status != ERB_OK)
         {
-            hold_error_screen(touch);
+            fault_screen_hold(touch);
         }
     }
     else
@@ -231,10 +146,8 @@ static void load_package(esp_lcd_touch_handle_t touch)
         ESP_LOGW(LOG_TAG, "no package running");
     }
 
-#if ER_HOTRELOAD
     // start it even without slots, since the frame loop polls it; it refuses a package it has nowhere to write
-    reload_start(&slots, &config, &boot);
-#endif
+    hot_reload_start(&slots, &config, &boot);
 }
 
 /**
@@ -307,9 +220,13 @@ void app_main()
     int last_touch_y = 0;
     bool backlight_on = false;
     uint32_t previous_ms = now_ms();
+    uint32_t time_zone_checked_ms = previous_ms;
+    frame_log_init();
 
     while (1)
     {
+        frame_log_begin();
+
         // handle touch
         int touch_x = 0;
         int touch_y = 0;
@@ -318,32 +235,35 @@ void app_main()
         {
             if (pressed)
             {
-                embedded_renderer_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
+                er_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
                 touch_down = true;
                 last_touch_x = touch_x;
                 last_touch_y = touch_y;
             }
             else if (touch_down)
             {
-                embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
+                er_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                 touch_down = false;
-#if ER_HOTRELOAD
                 // a tap clears a rejected package's error screen
-                erb_package_reload_tap(&s_reload);
-#endif
+                hot_reload_tap();
             }
         }
 
-#if ER_HOTRELOAD
         // receive a hot reload
-        reload_poll();
-#endif
+        hot_reload_poll();
 
         // once the time is synced, hand the app the wall clock
         int64_t epoch_ms = 0;
         if (network_poll(&epoch_ms))
         {
             erb_set_wall_clock(epoch_ms);
+        }
+
+        // hand the app the time zone: the app can change it, and daylight saving moves it
+        if (now_ms() - time_zone_checked_ms >= TIME_ZONE_CHECK_MS)
+        {
+            time_zone_checked_ms = now_ms();
+            erb_set_time_zone(network_utc_offset_s() / SECONDS_PER_MINUTE);
         }
 
         // post Wi-Fi status changes and scan results to the app
@@ -353,12 +273,20 @@ void app_main()
         const uint32_t now = now_ms();
         const uint32_t delta_ms = now - previous_ms;
         previous_ms = now;
-        embedded_renderer_tick(delta_ms);
+        frame_log_tick_begin();
+        er_tick(delta_ms);
         erb_tick(delta_ms);
+        frame_log_tick_end();
 
-        // commit and present
-        er_commit();
+        // commit and present; with nothing to draw the commit is skipped
+        if (erb_next_frame_ms() == 0U)
+        {
+            er_commit();
+        }
+        frame_log_present_begin();
         er_esp32_dsi_present();
+        frame_log_present_end();
+        frame_log_end();
 
         // backlight
         if (!backlight_on)

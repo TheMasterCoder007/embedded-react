@@ -864,7 +864,7 @@ static float apply_easing(
                 return 1.0f;
             const float period = 0.3f;
             const float phase_shift = period / 4.0f;
-            return (float)pow(2.0, -10.0 * progress) * (float)sin((progress - phase_shift) * ELASTIC_TWO_PI / period)
+            return powf(2.0f, -10.0f * progress) * sinf((progress - phase_shift) * ELASTIC_TWO_PI / period)
                    + 1.0f;
         }
 
@@ -909,6 +909,10 @@ static ERAnimation* alloc_slot(void)
         if (!s_animations[slot_index].active)
             return &s_animations[slot_index];
     }
+    ERUI_LIMIT_HIT(ER_LIMIT_ANIMATIONS,
+                   "embedded-react animation: ERUI_MAX_ANIMATIONS (%d) exhausted - this animation and any further "
+                   "one does not start until one ends; raise it.",
+                   (int)ERUI_MAX_ANIMATIONS);
     return NULL;
 }
 
@@ -924,6 +928,10 @@ static ERAnimationGroup* alloc_group(void)
         if (!s_groups[slot_index].active)
             return &s_groups[slot_index];
     }
+    ERUI_LIMIT_HIT(ER_LIMIT_ANIMATION_GROUPS,
+                   "embedded-react animation: ERUI_MAX_ANIMATION_GROUPS (%d) exhausted - this sequence or parallel "
+                   "and any further one does not start until one ends; raise it.",
+                   (int)ERUI_MAX_ANIMATION_GROUPS);
     return NULL;
 }
 
@@ -1571,6 +1579,10 @@ ERAnimationValueHandle er_animation_value_create(float initial_value)
             return anim_value->handle;
         }
     }
+    ERUI_LIMIT_HIT(ER_LIMIT_ANIMATION_VALUES,
+                   "embedded-react animation: ERUI_MAX_ANIMATION_VALUES (%d) exhausted - this animated value and "
+                   "any further one is not created until one is destroyed; raise it.",
+                   (int)ERUI_MAX_ANIMATION_VALUES);
     return ER_ANIMATION_VALUE_INVALID;
 }
 
@@ -1644,7 +1656,7 @@ static ERValueBinding* claim_binding(ERAnimationValue* anim_value, const ERNode*
         return binding;
     }
     ERUI_WARN_ONCE("embedded-react animation: ERUI_MAX_VALUE_BINDINGS (%d) exhausted - a node property one value "
-                   "drives stays still; raise it.\n",
+                   "drives stays still; raise it.",
                    (int)ERUI_MAX_VALUE_BINDINGS);
     return NULL;
 }
@@ -1892,6 +1904,23 @@ float er_animation_value_get(ERAnimationValueHandle handle)
 {
     const ERAnimationValue* anim_value = find_value_slot(handle);
     return anim_value ? anim_value->current : 0.0f;
+}
+
+uint32_t er_animation_next_frame_ms(void)
+{
+    uint32_t wait_ms = ER_NEXT_FRAME_NEVER;
+    for (int slot_index = 0; slot_index < ERUI_MAX_ANIMATIONS; slot_index++)
+    {
+        const ERAnimation* anim = &s_animations[slot_index];
+        if (!anim->active)
+            continue;
+        if (!anim->in_delay || anim->delay_elapsed_ms >= anim->delay_ms)
+            return 0U;
+        const uint32_t delay_left_ms = anim->delay_ms - anim->delay_elapsed_ms;
+        if (delay_left_ms < wait_ms)
+            wait_ms = delay_left_ms;
+    }
+    return wait_ms;
 }
 
 void er_animation_tick(uint32_t delta_ms)

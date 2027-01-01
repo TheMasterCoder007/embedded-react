@@ -28,7 +28,7 @@ import {
   literalObject,
   refuseSpreads,
 } from './rewrite.mts';
-import {at} from './props.mts';
+import {at, FOCUS_EVENTS, FOCUS_PROPS} from './props.mts';
 import type * as t from '@babel/types';
 import type {AotError} from '../diagnostics.mts';
 import type {Out} from '../out.mts';
@@ -39,14 +39,15 @@ import type {EmitOptions, Env, Scope, StateTable} from '../types.mts';
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
 
-// Button.mts's styles. Flow B has no textAlign, so the Pressable centres the label instead.
-const BUTTON_STYLE = {
-  backgroundColor: '#2196F3',
-  borderRadius: 2,
-  alignItems: 'center',
-};
+// Button.mts's styles.
+const BUTTON_STYLE = {backgroundColor: '#2196F3', borderRadius: 2};
 const BUTTON_DISABLED_STYLE = {backgroundColor: '#dfdfdf'};
-const TEXT_STYLE = {color: '#ffffff', padding: 8, fontWeight: '500'};
+const TEXT_STYLE = {
+  color: '#ffffff',
+  textAlign: 'center',
+  padding: 8,
+  fontWeight: '500',
+};
 const TEXT_DISABLED_STYLE = {color: '#a1a1a1'};
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -144,6 +145,16 @@ export function emitButton(
   const onPress = attributes.get('onPress');
   if (onPress && !disabled) {
     pressableAttributes.push(onPress);
+  }
+  // A disabled button takes no focus, as its <Pressable> would not.
+  for (const name of [...FOCUS_PROPS, ...FOCUS_EVENTS]) {
+    const attribute = attributes.get(name);
+    if (!attribute) continue;
+    pressableAttributes.push(
+      name === 'focusable' && disabled
+        ? attributeOf('focusable', {type: 'BooleanLiteral', value: false})
+        : attribute,
+    );
   }
 
   return emitNode(

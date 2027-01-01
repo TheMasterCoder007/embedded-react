@@ -31,8 +31,8 @@
  * scale is ignored and the node is a plain translate, so the test trivially holds.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "transform.h"
 #include <stdbool.h>
 #include <stdio.h>
@@ -165,7 +165,7 @@ static int check_pulse_bounded(int screen)
     config.duration_ms = 800U;
     er_animation_value_animate(pulse, 1.2f, &config);
 
-    embedded_renderer_tick(100U); /* advance ~1/8: scale ~1.025, logo marked source-dirty */
+    er_tick(100U); /* advance ~1/8: scale ~1.025, logo marked source-dirty */
 
     ext_reset(); /* measure ONLY the mid-pulse commit */
     er_commit();
@@ -423,7 +423,7 @@ static int check_spinner_bounded(int screen, float scale_x, float scale_y, const
     er_commit(); /* full first frame */
     er_commit(); /* settle: the spinner has a last-painted footprint now */
 
-    embedded_renderer_tick(100U); /* advance the spin ~36 degrees → source_dirty, tp_rotate_z non-zero */
+    er_tick(100U); /* advance the spin ~36 degrees → source_dirty, tp_rotate_z non-zero */
 
     ext_reset(); /* measure ONLY the mid-spin commit */
     er_commit();
@@ -731,7 +731,7 @@ static int check_3d_rotate_bounded(int screen)
     config.duration_ms = 800U;
     er_animation_value_animate(spin, 40.0f, &config);
 
-    embedded_renderer_tick(100U); /* rotateY advances → card source-dirty, still 3D */
+    er_tick(100U); /* rotateY advances → card source-dirty, still 3D */
 
     ext_reset();
     er_commit();
@@ -766,11 +766,11 @@ static int check_3d_rotate_bounded(int screen)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     const int screen = 200;
 

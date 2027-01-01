@@ -19,7 +19,7 @@
  ---------------------------------------------------------------------------------------------------------------------*/
 
 import {check, checkNumber} from './check.mts';
-import {aotError} from './diagnostics.mts';
+import {aotError, locateError} from './diagnostics.mts';
 import {
   evalStaticOrThrow,
   evalStatic,
@@ -348,28 +348,97 @@ export function collectRefs(
   return refs;
 }
 
+/** The engine curve of each `Easing` token. */
+const EASING_TOKENS: Record<string, string> = {
+  linear: 'ER_EASE_LINEAR',
+  ease: 'ER_EASE_EASE',
+  easeIn: 'ER_EASE_EASE_IN',
+  easeOut: 'ER_EASE_EASE_OUT',
+  easeInOut: 'ER_EASE_EASE_IN_OUT',
+  quadIn: 'ER_EASE_QUAD_IN',
+  quadOut: 'ER_EASE_QUAD_OUT',
+  quadInOut: 'ER_EASE_QUAD_IN_OUT',
+  cubicIn: 'ER_EASE_CUBIC_IN',
+  cubicOut: 'ER_EASE_CUBIC_OUT',
+  cubicInOut: 'ER_EASE_CUBIC_IN_OUT',
+  bounceOut: 'ER_EASE_BOUNCE_OUT',
+  elasticOut: 'ER_EASE_ELASTIC_OUT',
+};
+
 /**
- * The polynomial family of an `Easing.quad` / `Easing.cubic` node, for in/out/inOut composition.
+ * The name read off `Easing`, for `Easing.name` and `Easing['name']`.
  *
- * @param node  The easing expression.
+ * @param node  An expression.
  *
- * @returns 'QUAD' or 'CUBIC', or null for anything else.
+ * @returns The name, or null when the expression is not a member of `Easing` with a known name.
  */
-function easingFamily(node: t.Node | null | undefined): string | null {
+function easingMember(node: t.Node | null | undefined): string | null {
   if (
-    node?.type === 'MemberExpression' &&
-    (node.object as t.Identifier)?.name === 'Easing'
+    node?.type !== 'MemberExpression' ||
+    node.object.type !== 'Identifier' ||
+    node.object.name !== 'Easing'
   ) {
-    if ((node.property as t.Identifier).name === 'quad') return 'QUAD';
-    if ((node.property as t.Identifier).name === 'cubic') return 'CUBIC';
+    return null;
   }
+  if (!node.computed && node.property.type === 'Identifier') {
+    return node.property.name;
+  }
+  if (node.computed && node.property.type === 'StringLiteral') {
+    return node.property.value;
+  }
+
   return null;
 }
 
 /**
- * Maps an `Easing.*` node → { ease: 'ER_EASE_*', bezier: [x1,y1,x2,y2] | null }. Handles the bare curves
- * (linear/ease/quad/cubic/bounce/elastic), the in/out/inOut wrappers around quad/cubic, and
- * Easing.bezier(x1,y1,x2,y2). No easing → ER_EASE_EASE_IN_OUT (RN's timing default); unknown → same.
+ * An easing expression as the app wrote it, for an error.
+ *
+ * @param node  The `easing:` expression.
+ *
+ * @returns Its text, as far as it can be named.
+ */
+function easingText(node: t.Node | null | undefined): string {
+  if (!node) return '';
+  const member = easingMember(node);
+  if (member !== null) return `Easing.${member}`;
+  if (node.type === 'Identifier') return node.name;
+  if (node.type === 'StringLiteral') return `'${node.value}'`;
+  if (node.type === 'MemberExpression') {
+    const object = easingText(node.object) || '…';
+    const property = easingText(node.property) || '…';
+    return node.computed ? `${object}[${property}]` : `${object}.${property}`;
+  }
+  if (node.type === 'CallExpression') {
+    const callee = easingText(node.callee) || '…';
+    return `${callee}(${node.arguments.map(argument => easingText(argument) || '…').join(', ')})`;
+  }
+
+  return '';
+}
+
+/**
+ * The error for an easing the compiler has no engine curve for.
+ *
+ * @param node  The `easing:` expression.
+ *
+ * @returns The error, for the caller to throw.
+ */
+function unknownEasing(node: t.Node): Error {
+  const text = easingText(node);
+  const error = aotError(
+    `AOT: Animated.timing's "easing" ${text ? `${text} ` : ''}is not an easing the engine has`,
+    `use one of ${Object.keys(EASING_TOKENS)
+      .map(token => `Easing.${token}`)
+      .join(', ')}, or Easing.bezier(x1, y1, x2, y2).`,
+  );
+  locateError(error, node.loc?.start);
+  return error;
+}
+
+/**
+ * Maps an `easing:` expression → { ease: 'ER_EASE_*', bezier: [x1,y1,x2,y2] | null }. Handles the Easing tokens,
+ * by member or by their string, and Easing.bezier(x1,y1,x2,y2). No easing → ER_EASE_EASE_IN_OUT (RN's timing
+ * default); anything else fails the build, React Native's composable forms included.
  *
  * @param node  The `easing:` expression, if there is one.
  * @param environment  The expression environment for folding bezier control points.
@@ -380,60 +449,32 @@ function easingInfo(
   node: t.Node | null | undefined,
   environment: Env,
 ): {ease: string; bezier: number[] | null} {
-  // Use React Native's timing default whenever no easing is supplied (or the expression is unsupported).
-  const FALLBACK = {ease: 'ER_EASE_EASE_IN_OUT', bezier: null};
-  if (!node) return FALLBACK;
+  if (!node) return {ease: 'ER_EASE_EASE_IN_OUT', bezier: null};
 
-  // Bare member: Easing.linear / Easing.ease / Easing.quad (== quad-in) / ...
+  // A token: Easing.elasticOut, or the string it stands for.
   if (
-    node.type === 'MemberExpression' &&
-    (node.object as t.Identifier)?.name === 'Easing'
+    node.type === 'StringLiteral' &&
+    Object.hasOwn(EASING_TOKENS, node.value)
   ) {
-    const map: Record<string, string> = {
-      linear: 'ER_EASE_LINEAR',
-      ease: 'ER_EASE_EASE',
-      quad: 'ER_EASE_QUAD_IN',
-      cubic: 'ER_EASE_CUBIC_IN',
-      bounce: 'ER_EASE_BOUNCE_OUT',
-      elastic: 'ER_EASE_ELASTIC_OUT',
-    };
-    return {
-      ease: map[(node.property as t.Identifier).name] || 'ER_EASE_EASE_IN_OUT',
-      bezier: null,
-    };
+    return {ease: EASING_TOKENS[node.value]!, bezier: null};
+  }
+  const member = easingMember(node);
+  if (member !== null && Object.hasOwn(EASING_TOKENS, member)) {
+    return {ease: EASING_TOKENS[member]!, bezier: null};
   }
 
-  // Call: Easing.bezier(...), Easing.elastic(n), Easing.in/out/inOut(inner)
   if (
     node.type === 'CallExpression' &&
-    node.callee.type === 'MemberExpression' &&
-    (node.callee.object as t.Identifier)?.name === 'Easing'
+    easingMember(node.callee) === 'bezier' &&
+    node.arguments.length === BEZIER_CONTROL_POINTS
   ) {
-    const easing = (node.callee.property as t.Identifier).name;
-    if (easing === 'bezier') {
-      const controlPoints = node.arguments
-        .slice(0, BEZIER_CONTROL_POINTS)
-        .map(argument => Number(evalStaticOr(argument, environment, 0)));
-      return controlPoints.length === BEZIER_CONTROL_POINTS
-        ? {ease: 'ER_EASE_BEZIER', bezier: controlPoints}
-        : FALLBACK;
-    }
-
-    if (easing === 'elastic') {
-      return {ease: 'ER_EASE_ELASTIC_OUT', bezier: null};
-    }
-
-    if (easing === 'in' || easing === 'out' || easing === 'inOut') {
-      const family = easingFamily(node.arguments[0]);
-      const direction =
-        easing === 'in' ? 'IN' : easing === 'out' ? 'OUT' : 'IN_OUT';
-      return family
-        ? {ease: `ER_EASE_${family}_${direction}`, bezier: null}
-        : FALLBACK;
-    }
+    const controlPoints = node.arguments.map(argument =>
+      Number(evalStaticOr(argument, environment, 0)),
+    );
+    return {ease: 'ER_EASE_BEZIER', bezier: controlPoints};
   }
 
-  return FALLBACK;
+  throw unknownEasing(node);
 }
 
 /**

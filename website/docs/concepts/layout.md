@@ -33,6 +33,9 @@ padding box for an absolutely positioned child. So do the four
 insets: a percentage on `left` or `right` is of the containing block's width, on `top` or `bottom`
 of its height. Margins, padding, min/max sizes and borders take pixels only.
 
+A border takes room like padding does: children sit inside it, and an absolutely positioned child's
+`left: 0` is at its inside edge. A box with no size of its own grows by its border.
+
 **Absolute positioning** follows Yoga's rules. An axis is pinned by an explicit length, a
 percentage, or a pair of opposing insets (`left` and `right` together). `aspectRatio` derives the
 other axis from a pinned one and does nothing when both or neither are pinned. An axis left
@@ -51,7 +54,7 @@ was not baked measures at the nearest size that was. See [Assets](./assets.md).
 ## What is different
 
 - **No right-to-left layout.** There is no `direction` property and no `start`/`end` edges;
-  `left` means left.
+  `left` means left. Text is drawn left to right as well.
 - **`ScrollView` scrolls whichever axis overflows.** There is no `horizontal` prop; lay the content
   out with `flexDirection: 'row'` and it scrolls sideways. `FlatList` is a thin wrapper over
   `ScrollView`, not a virtualized list: every row is a real node that stays mounted.

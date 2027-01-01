@@ -230,32 +230,32 @@ static int check_saturation(void)
     history_reset();
 
     /* MAX rects in a horizontal row, well apart. */
-    for (int rect_index = 0; rect_index < ER_DAMAGE_RECTS_MAX; rect_index++)
+    for (int rect_index = 0; rect_index < ERUI_MAX_DAMAGE_RECTS; rect_index++)
     {
         if (!add_checked(&damage, rect_index * 100, 0, 20, 20))
             return fail("invariant while filling the pool");
     }
-    if (damage.count != (uint8_t)ER_DAMAGE_RECTS_MAX)
+    if (damage.count != (uint8_t)ERUI_MAX_DAMAGE_RECTS)
         return fail("pool did not fill to MAX");
 
     /* One more, far below: must still be covered (merged somewhere), never dropped. */
     if (!add_checked(&damage, 0, 300, 20, 20))
         return fail("invariant/coverage after saturating add");
-    if (damage.count > (uint8_t)ER_DAMAGE_RECTS_MAX)
+    if (damage.count > (uint8_t)ERUI_MAX_DAMAGE_RECTS)
         return fail("count exceeded MAX");
 
     /* A saturating add adjacent to an existing rect should pick that rect (min waste ~ 0),
      * leaving the others untouched: count stays at MAX. */
     er_damage_set_clear(&damage);
     history_reset();
-    for (int rect_index = 0; rect_index < ER_DAMAGE_RECTS_MAX; rect_index++)
+    for (int rect_index = 0; rect_index < ERUI_MAX_DAMAGE_RECTS; rect_index++)
     {
         if (!add_checked(&damage, rect_index * 100, 0, 20, 20))
             return fail("invariant while refilling the pool");
     }
     if (!add_checked(&damage, 22, 0, 20, 20)) /* 2px gap from rect at x=0..20: nearest, min waste */
         return fail("invariant after min-waste add");
-    if (damage.count != (uint8_t)ER_DAMAGE_RECTS_MAX)
+    if (damage.count != (uint8_t)ERUI_MAX_DAMAGE_RECTS)
         return fail("min-waste merge changed the rect count unexpectedly");
     /* The merged rect must be the near-left one grown rightward, not a far pairing. */
     bool found = false;
@@ -305,7 +305,7 @@ static int check_limit(void)
     history_reset();
 
     /* A widely-spread row of rects, one per slot. */
-    const int fill = (ER_DAMAGE_RECTS_MAX < 8) ? ER_DAMAGE_RECTS_MAX : 8;
+    const int fill = (ERUI_MAX_DAMAGE_RECTS < 8) ? ERUI_MAX_DAMAGE_RECTS : 8;
     for (int rect_index = 0; rect_index < fill; rect_index++)
     {
         if (!add_checked(&damage, rect_index * 100, rect_index * 100, 20, 20))

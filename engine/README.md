@@ -13,7 +13,7 @@ buffers, damage tracking, the arc widget, frame instrumentation, and every `ERUI
 
 | Folder       | What lives here                                                                                                                                                                                                           |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `include/`   | Public headers: `er_scene.h` (scene API), `native_renderer.h` (backend interface), `er_perf.h` / `perf_overlay.h` (instrumentation), `er_error_screen.h` (the error screen and the fault record), `er_fault_cortex_m.h` (the Cortex-M fault handler), `font_bitmap.h`, `er_version.h`. The only headers downstream code includes directly. |
+| `include/`   | Public headers: `er_scene.h` (scene API), `er_host.h` (backend interface), `er_perf.h` (instrumentation and the perf overlay), `er_error_screen.h` (the error screen and the fault record), `er_fault_cortex_m.h` (the Cortex-M fault handler), `er_font.h` (the baked font format), `er_pools.h` (pool sizes), `er_debug.h` (what a debugger reads), `er_version.h`. The only headers downstream code includes directly. |
 | `core/`      | Backend glue, frame tick, time advance.                                                                                                                                                                                   |
 | `scene/`     | Node pool, tree, props, dirty tracking, render-pass orchestration, hit-testing.                                                                                                                                           |
 | `layout/`    | Yoga-compatible flexbox.                                                                                                                                                                                                  |
@@ -37,7 +37,8 @@ ctest --test-dir build --output-on-failure
 
 Feature and pool sizes are `ERUI_*` CMake options. `ERUI_PROFILE` (`MCU`, `MCU_PSRAM` or `DESKTOP`)
 is required and sizes every pool (`include/er_pools.h`); a pool you set yourself wins over it.
-Optional features default off. [Memory](https://embedded-react.dev/guides/memory) lists each
+Optional features default off, and so does every size of the built-in font but 16 px (`ERUI_FONT_INTER_<size>`).
+[Memory](https://embedded-react.dev/guides/memory) lists each
 profile's sizes and walks through sizing them.
 
 ## Rules

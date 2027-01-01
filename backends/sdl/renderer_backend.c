@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "sdl_backend.h"
 #include <SDL2/SDL.h>
 #include <stdlib.h>
@@ -27,19 +27,19 @@
 /**
  * @brief Banded rendering (desktop mirror of the no-full-framebuffer path).
  *
- * When ER_LCD_BANDED is set the backend advertises a band height to the engine, which then renders each
+ * When ER_BACKEND_BANDED is set the backend advertises a band height to the engine, which then renders each
  * commit's damage region in horizontal strips through a small band texture — exactly as a RAM-constrained
  * LCD backend does — instead of compositing into a full persistent framebuffer. The persistent `framebuffer`
  * texture stands in for the panel's own GRAM: it retains the pixels outside the strips. This lets the
  * engine's banded driver be validated on desktop with screenshots. 0 = classic full-framebuffer path.
  */
-#ifndef ER_LCD_BANDED
-#define ER_LCD_BANDED 0
+#ifndef ER_BACKEND_BANDED
+#define ER_BACKEND_BANDED 0
 #endif
 
-/** @brief Rows per band buffer when ER_LCD_BANDED is enabled. */
-#ifndef ER_LCD_BANDED_ROWS
-#define ER_LCD_BANDED_ROWS 40
+/** @brief Rows per band buffer when ER_BACKEND_BANDED is enabled. */
+#ifndef ER_BACKEND_BANDED_ROWS
+#define ER_BACKEND_BANDED_ROWS 40
 #endif
 
 /** @brief Full scale of an 8-bit color channel; as a color or alpha mod it leaves a texture unchanged. */
@@ -85,8 +85,8 @@ typedef struct
     int panel_width;                   /**< Panel width as it scans. */
     int panel_height;                  /**< Panel height as it scans. */
     bool painted;                      /**< Something was drawn since the last present. */
-#if ER_LCD_BANDED
-    SDL_Texture* band; /**< Small render-target strip buffer (framebuffer_width × ER_LCD_BANDED_ROWS). */
+#if ER_BACKEND_BANDED
+    SDL_Texture* band; /**< Small render-target strip buffer (framebuffer_width × ER_BACKEND_BANDED_ROWS). */
     SDL_Rect strip;    /**< Screen-space rect of the strip currently being rendered. */
 #endif
 } SDLCtx;
@@ -96,7 +96,7 @@ typedef struct
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static SDLCtx s_ctx;
-static EmbeddedRenderBackend s_backend;
+static ERBackend s_backend;
 static bool s_show_dirty_overlay = false;
 static float s_dirty_scale = 1.0f;
 
@@ -229,7 +229,7 @@ static void copy_rect_fmt_cb(
     SDL_SetTextureBlendMode(context->scratch, context->premultiplied_blend);
 }
 
-#if ER_LCD_BANDED
+#if ER_BACKEND_BANDED
 /**
  * @brief Begins a strip: targets the band texture and clears its used region to opaque black.
  *
@@ -275,7 +275,7 @@ static void band_flush_cb(void* ctx)
     SDL_SetTextureBlendMode(context->band, SDL_BLENDMODE_NONE);
     SDL_RenderCopy(context->renderer, context->band, &source_rect, &context->strip);
 }
-#endif /* ER_LCD_BANDED */
+#endif /* ER_BACKEND_BANDED */
 
 /**
  * @brief Turns a panel rect into the window rect that shows it, undoing the display rotation.
@@ -436,7 +436,7 @@ static bool create_panel(void)
 static void destroy_textures(void)
 {
     destroy_panel();
-#if ER_LCD_BANDED
+#if ER_BACKEND_BANDED
     if (s_ctx.band)
     {
         SDL_DestroyTexture(s_ctx.band);
@@ -536,10 +536,10 @@ bool er_sdl_backend_init(SDL_Renderer* renderer, int framebuffer_width, int fram
         s_backend.copy_rect_format = copy_rect_fmt_cb;
     }
 
-#if ER_LCD_BANDED
+#if ER_BACKEND_BANDED
     /* Band buffer: a strip of the screen the engine recomposites and flushes one row-range at a time. */
     s_ctx.band = SDL_CreateTexture(
-        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, framebuffer_width, ER_LCD_BANDED_ROWS);
+        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, framebuffer_width, ER_BACKEND_BANDED_ROWS);
     if (!s_ctx.band)
     {
         destroy_panel();
@@ -550,12 +550,12 @@ bool er_sdl_backend_init(SDL_Renderer* renderer, int framebuffer_width, int fram
         return false;
     }
     SDL_SetTextureBlendMode(s_ctx.band, SDL_BLENDMODE_NONE);
-    s_backend.band_height = ER_LCD_BANDED_ROWS;
+    s_backend.band_height = ER_BACKEND_BANDED_ROWS;
     s_backend.band_begin = band_begin_cb;
     s_backend.band_flush = band_flush_cb;
 #endif
 
-    embedded_renderer_set_backend(&s_backend);
+    er_set_backend(&s_backend);
 
     return true;
 }
@@ -564,6 +564,43 @@ void er_sdl_set_show_dirty_rect(bool enable, float scale)
 {
     s_show_dirty_overlay = enable;
     s_dirty_scale = (scale > 0.0f) ? scale : 1.0f;
+}
+
+bool er_sdl_focus_key(const SDL_Event* event)
+{
+    if (event->type != SDL_KEYDOWN)
+    {
+        return false;
+    }
+    switch (event->key.keysym.sym)
+    {
+        case SDLK_TAB:
+            er_focus_move((event->key.keysym.mod & KMOD_SHIFT) ? ER_FOCUS_PREVIOUS : ER_FOCUS_NEXT);
+            return true;
+        case SDLK_UP:
+            er_focus_move(ER_FOCUS_UP);
+            return true;
+        case SDLK_DOWN:
+            er_focus_move(ER_FOCUS_DOWN);
+            return true;
+        case SDLK_LEFT:
+            er_focus_move(ER_FOCUS_LEFT);
+            return true;
+        case SDLK_RIGHT:
+            er_focus_move(ER_FOCUS_RIGHT);
+            return true;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+        case SDLK_SPACE:
+            /* A held key would press the node over and over. */
+            if (!event->key.repeat)
+            {
+                er_focus_activate();
+            }
+            return true;
+        default:
+            return false;
+    }
 }
 
 void er_sdl_present(void)
@@ -651,7 +688,7 @@ bool er_sdl_backend_resize(int framebuffer_width, int framebuffer_height)
     s_ctx.panel_pixels = NULL;
     s_ctx.scratch_width = framebuffer_width;
     s_ctx.scratch_height = framebuffer_height;
-#if ER_LCD_BANDED
+#if ER_BACKEND_BANDED
     s_ctx.band = NULL;
 #endif
 
@@ -660,11 +697,11 @@ bool er_sdl_backend_resize(int framebuffer_width, int framebuffer_height)
     s_ctx.framebuffer = SDL_CreateTexture(
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, framebuffer_width, framebuffer_height);
     bool created = s_ctx.scratch && s_ctx.framebuffer && create_panel();
-#if ER_LCD_BANDED
+#if ER_BACKEND_BANDED
     if (created)
     {
         s_ctx.band = SDL_CreateTexture(
-            renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, framebuffer_width, ER_LCD_BANDED_ROWS);
+            renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, framebuffer_width, ER_BACKEND_BANDED_ROWS);
         created = s_ctx.band != NULL;
     }
 #endif
@@ -677,7 +714,7 @@ bool er_sdl_backend_resize(int framebuffer_width, int framebuffer_height)
     }
     SDL_SetTextureBlendMode(s_ctx.scratch, s_ctx.premultiplied_blend);
     SDL_SetTextureBlendMode(s_ctx.framebuffer, SDL_BLENDMODE_NONE);
-#if ER_LCD_BANDED
+#if ER_BACKEND_BANDED
     SDL_SetTextureBlendMode(s_ctx.band, SDL_BLENDMODE_NONE);
 #endif
 

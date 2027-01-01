@@ -18,9 +18,9 @@
  - Includes
  ---------------------------------------------------------------------------------------------------------------------*/
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -426,6 +426,24 @@ static void test_text_input_pool(void)
     printf("test_text_input_pool PASSED\n");
 }
 
+/** @brief Verifies that er_pool_limits() reports the buffer and vector sizes the build was given. */
+static void test_buffer_limits(void)
+{
+    ERPoolLimits limits;
+    er_pool_limits(&limits);
+    assert(limits.opacity_depth >= 1 && limits.opacity_depth <= ERUI_MAX_OPACITY_DEPTH);
+#if ERUI_TRANSFORMS_FULL
+    assert(limits.transform_width == ERUI_TRANSFORM_WIDTH && limits.transform_height == ERUI_TRANSFORM_HEIGHT);
+#else
+    assert(limits.transform_width == 0 && limits.transform_height == 0 && "nothing rotates or scales");
+#endif
+    assert(limits.vector_tape == ERUI_MAX_VECTOR_TAPE);
+    assert(limits.vector_paints == ERUI_MAX_VECTOR_PAINTS);
+    assert(limits.vector_gradients == ERUI_MAX_VECTOR_GRADIENTS);
+
+    printf("test_buffer_limits PASSED\n");
+}
+
 /**
  * @brief Verifies that a commit which paints nothing does not erase the reported dirty rect.
  *
@@ -611,7 +629,7 @@ static void test_clock_64bit(void)
 
     /* 5e9 ms is past 2^32 (~49.7 days); a tick is a 32-bit step, so it takes several. */
     for (int tick_index = 0; tick_index < 5; tick_index++)
-        embedded_renderer_tick(1000000000U);
+        er_tick(1000000000U);
     assert(er_now_ms64() - start_ms == 5000000000ULL && "er_now_ms64 must not wrap");
     assert(er_now_ms() == (uint32_t)(start_ms + 5000000000ULL) && "er_now_ms wraps as it always has");
 
@@ -632,12 +650,12 @@ static void test_clock_64bit(void)
  */
 int main(void)
 {
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = null_fill;
     backend.copy_rect = null_copy;
     backend.blend_rect = null_blend;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     test_reset();
     test_clock_64bit();
@@ -649,6 +667,7 @@ int main(void)
     test_dirty_rect_union_coverage();
     test_text_is_read_in_place();
     test_text_input_pool();
+    test_buffer_limits();
     /* Run last: exhausts the pool, then verifies recovery. */
     test_pool_exhaustion_and_recovery();
 

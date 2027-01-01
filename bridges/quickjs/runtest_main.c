@@ -26,10 +26,10 @@
  * Usage: er-bridge-quickjs-runtest <bundle.js>
  */
 
+#include "er_host.h"
 #include "er_runtime.h" /* er_js_new_context — the device's lite intrinsic profile */
 #include "er_scene.h"
 #include "host_harness.h"
-#include "native_renderer.h"
 #include "native_ui_bridge.h"
 #include "quickjs.h"
 
@@ -211,9 +211,33 @@ static JSValue rt_touch(JSContext* ctx, JSValueConst this_val, int argc, JSValue
     {
         JS_ToInt32(ctx, &finger, argv[3]);
     }
-    embedded_renderer_touch((uint8_t)finger, (ERTouchPhase)phase, x, y);
-    embedded_renderer_flush_touch();
+    er_touch((uint8_t)finger, (ERTouchPhase)phase, x, y);
+    er_flush_touch();
     return JS_UNDEFINED;
+}
+
+/**
+ * @brief __focusMove(move): moves the focus as the firmware's keys would (an ERFocusMove value: 0 next,
+ *        1 previous, 2 up, 3 down, 4 left, 5 right). Returns what er_focus_move() does. Test runner only.
+ */
+static JSValue rt_focus_move(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
+{
+    (void)this_val;
+    int32_t move = 0;
+    if (argc >= 1)
+    {
+        JS_ToInt32(ctx, &move, argv[0]);
+    }
+    return JS_NewBool(ctx, er_focus_move((ERFocusMove)move));
+}
+
+/** @brief __focusActivate(): presses the focused node as the firmware's select key would. Test runner only. */
+static JSValue rt_focus_activate(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
+{
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    return JS_NewBool(ctx, er_focus_activate());
 }
 
 /**
@@ -289,6 +313,19 @@ static JSValue rt_set_wall_clock(JSContext* ctx, JSValueConst this_val, int argc
     return JS_UNDEFINED;
 }
 
+/** @brief __setTimeZone(minutes): er_runtime_set_time_zone, local time minus UTC. Test runner only. */
+static JSValue rt_set_time_zone(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
+{
+    (void)this_val;
+    int32_t offset_minutes = 0;
+    if (argc >= 1 && JS_ToInt32(ctx, &offset_minutes, argv[0]) < 0)
+    {
+        return JS_EXCEPTION;
+    }
+    er_runtime_set_time_zone(offset_minutes);
+    return JS_UNDEFINED;
+}
+
 /**
  * @brief __setScreen(width, height): gives `screen` a new size and tells the app, as
  *        er_runtime_set_screen_size() does. The framebuffer stays as it is. Test runner only.
@@ -315,10 +352,13 @@ static void rt_install_globals(JSContext* ctx)
 {
     JSValue global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "__touch", JS_NewCFunction(ctx, rt_touch, "__touch", 4));
+    JS_SetPropertyStr(ctx, global, "__focusMove", JS_NewCFunction(ctx, rt_focus_move, "__focusMove", 1));
+    JS_SetPropertyStr(ctx, global, "__focusActivate", JS_NewCFunction(ctx, rt_focus_activate, "__focusActivate", 0));
     JS_SetPropertyStr(ctx, global, "__layoutPasses", JS_NewCFunction(ctx, rt_layout_passes, "__layoutPasses", 0));
     JS_SetPropertyStr(ctx, global, "__dirtyRect", JS_NewCFunction(ctx, rt_dirty_rect, "__dirtyRect", 0));
     JS_SetPropertyStr(ctx, global, "__pixel", JS_NewCFunction(ctx, rt_pixel, "__pixel", 2));
     JS_SetPropertyStr(ctx, global, "__setWallClock", JS_NewCFunction(ctx, rt_set_wall_clock, "__setWallClock", 1));
+    JS_SetPropertyStr(ctx, global, "__setTimeZone", JS_NewCFunction(ctx, rt_set_time_zone, "__setTimeZone", 1));
     JS_SetPropertyStr(ctx, global, "__setScreen", JS_NewCFunction(ctx, rt_set_screen, "__setScreen", 2));
 
     JSValue console = JS_NewObject(ctx);
@@ -393,8 +433,8 @@ int main(int argc, char** argv)
     }
     const bool bytecode = is_bytecode_path(path);
 
-    static const EmbeddedRenderBackend backend = {rt_fill, rt_copy, rt_blend, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = {rt_fill, rt_copy, rt_blend, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     JSRuntime* rt = JS_NewRuntime();
     /* The device's lite intrinsic profile (not a full JS_NewContext): a bundle that only works with

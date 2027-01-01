@@ -21,12 +21,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The baked bitmap-font format (BitmapFont / GlyphInfo). This is a public contract: the build-time
- * font converter emits BitmapFont structs and er_font_register() hands them to the engine — the font
+/* The baked bitmap-font format (ERBitmapFont / ERGlyphInfo). This is a public contract: the build-time
+ * font converter emits ERBitmapFont structs and er_font_register() hands them to the engine — the font
  * analog of the premultiplied-ARGB8888 buffer er_image_load() takes. */
-#include "font_bitmap.h"
+#include "er_font.h"
 
-/* The pool sizes: ERUI_MAX_NODES, ER_DAMAGE_RECTS_MAX and the per-node vector storage caps below among them. */
+/* The pool sizes: ERUI_MAX_NODES, ERUI_MAX_DAMAGE_RECTS and the per-node vector storage caps below among them. */
 #include "er_pools.h"
 
 #ifdef __cplusplus
@@ -62,6 +62,9 @@ extern "C"
 /** @brief Maximum length of a TextInput's text, excluding the null terminator. A Text node's has no limit. */
 #define ER_TEXT_MAX 255
 
+/** @brief The largest font size text is drawn at, in pixels. A larger request draws at this one. */
+#define ER_FONT_SIZE_MAX 500
+
 /** @brief Maximum length of a font family's name, excluding the null terminator. */
 #define ER_FONT_FAMILY_MAX 31
 
@@ -77,8 +80,8 @@ extern "C"
  * The engine stores per-buffer damage “debt” slots in a fixed-size array, so this caps the maximum supported buffer
  * count. Real page-flip hardware uses 2 (double buffer) or 3 (triple buffer); the default remains 1.
  */
-#ifndef ER_DISPLAY_BUFFERS_MAX
-#define ER_DISPLAY_BUFFERS_MAX 4
+#ifndef ERUI_MAX_DISPLAY_BUFFERS
+#define ERUI_MAX_DISPLAY_BUFFERS 4
 #endif
 
 /**
@@ -89,7 +92,7 @@ extern "C"
  * screen of small scattered updates (a grid of dials, each damaging only its swept sub-arc) into a
  * near-full repaint, because the merged box then also becomes the clip a vector node rasterizes
  * against. Raise it for many small independent widgets that could each draw at the same time; lower it
- * on a tight board — the engine keeps 2 + ER_DISPLAY_BUFFERS_MAX sets, so each rect of budget costs
+ * on a tight board — the engine keeps 2 + ERUI_MAX_DISPLAY_BUFFERS sets, so each rect of budget costs
  * 6 * sizeof(ERRect) of .bss. Its default comes from the profile (er_pools.h).
  *
  * ERUI_MAX_NODES, the scene-graph node pool size, is part of the ABI too: a compiled (Flow B) app checks its
@@ -102,8 +105,8 @@ extern "C"
  * Bump ER_ABI when a prop, node type, event, animated property or enum value is added. Raise ER_ABI_MIN when
  * one is removed or changes meaning. The prop ids a package names are listed in runtime/erb_props.c.
  */
-#define ER_ABI 12
-#define ER_ABI_MIN 12
+#define ER_ABI 15
+#define ER_ABI_MIN 14
 
     /*----------------------------------------------------------------------------------------------------------------------
      - Types
@@ -130,8 +133,8 @@ extern "C"
     } ERNodeRef;
 
     /**
-     * @brief The engine's pool sizes, as this build was configured. A Flow B package's needs are checked
-     *        against them at load.
+     * @brief The engine's pool and buffer sizes, as this build was configured. A Flow B package's needs are
+     *        checked against them at load.
      */
     typedef struct
     {
@@ -142,10 +145,16 @@ extern "C"
         uint16_t animation_groups; /**< ERUI_MAX_ANIMATION_GROUPS. */
         uint16_t value_bindings;   /**< ERUI_MAX_VALUE_BINDINGS: node properties one animated value drives. */
         uint16_t group_entries;    /**< ERUI_MAX_GROUP_ENTRIES. */
-        uint16_t images;           /**< ERUI_IMAGE_REGISTRY_MAX. */
+        uint16_t images;           /**< ERUI_MAX_IMAGE_REGISTRY. */
         uint16_t font_families;    /**< Font families the registry holds. */
         uint16_t font_sizes;       /**< Sizes the registry holds per family. */
         uint16_t text_inputs;      /**< ERUI_MAX_TEXT_INPUTS. */
+        uint16_t opacity_depth;    /**< ERUI_MAX_OPACITY_DEPTH for each render worker. */
+        uint16_t transform_width;  /**< ERUI_TRANSFORM_WIDTH, or 0 in a build that can't rotate or scale. */
+        uint16_t transform_height; /**< ERUI_TRANSFORM_HEIGHT, or 0 in a build that can't rotate or scale. */
+        uint16_t vector_tape;      /**< ERUI_MAX_VECTOR_TAPE. */
+        uint16_t vector_paints;    /**< ERUI_MAX_VECTOR_PAINTS. */
+        uint16_t vector_gradients; /**< ERUI_MAX_VECTOR_GRADIENTS. */
     } ERPoolLimits;
 
     /**
@@ -411,10 +420,8 @@ extern "C"
      */
     typedef enum
     {
-        ER_TEXT_ELLIPSIZE_TAIL = 0,   /**< Truncate the end and append '…' (default). */
-        ER_TEXT_ELLIPSIZE_HEAD = 1,   /**< Truncate the beginning and prepend '…'. */
-        ER_TEXT_ELLIPSIZE_MIDDLE = 2, /**< Keep start and end; truncate the middle. */
-        ER_TEXT_ELLIPSIZE_CLIP = 3,   /**< Clip at boundary without any ellipsis. */
+        ER_TEXT_ELLIPSIZE_TAIL = 0, /**< Truncate the end and append '…' (default). */
+        ER_TEXT_ELLIPSIZE_CLIP = 3, /**< Clip at boundary without any ellipsis. */
     } ERTextEllipsize;
 
     /**
@@ -484,15 +491,15 @@ extern "C"
 /** @brief Maximum length of a single text span's content, excluding the null terminator. */
 #define ER_SPAN_TEXT_MAX 63
 
-/*
- * Per-node vector STORAGE caps — how much of an er_node_set_vector_ops() call the engine keeps. Anything
- * past them is truncated (with a diagnostics warning naming the pool). They are part of the ABI rather
- * than an engine detail because a caller marshals into them: a bridge or a language binding sizes its own
- * staging buffers from these, and one that stages LESS truncates the op-tape before the engine ever sees
- * it — a shape silently missing from the drawing, with the engine's own cap never reached. They are
- * ERUI_VECTOR_TAPE_MAX, ERUI_VECTOR_PAINTS_MAX and ERUI_VECTOR_GRADIENTS_MAX, sized by the profile
- * (er_pools.h), so a consumer derives rather than guesses.
- */
+    /*
+     * Per-node vector STORAGE caps — how much of an er_node_set_vector_ops() call the engine keeps. Anything
+     * past them is truncated (with a diagnostics warning naming the pool). They are part of the ABI rather
+     * than an engine detail because a caller marshals into them: a bridge or a language binding sizes its own
+     * staging buffers from these, and one that stages LESS truncates the op-tape before the engine ever sees
+     * it — a shape silently missing from the drawing, with the engine's own cap never reached. They are
+     * ERUI_MAX_VECTOR_TAPE, ERUI_MAX_VECTOR_PAINTS and ERUI_MAX_VECTOR_GRADIENTS, sized by the profile
+     * (er_pools.h), so a consumer derives rather than guesses.
+     */
 
     /**
      * @brief Type of gradient fill applied to a View-family node background.
@@ -690,8 +697,8 @@ extern "C"
         ER_EVENT_LAYOUT,              /**< Computed layout rectangle changed. */
         ER_EVENT_CHANGE_TEXT,         /**< TextInput text changed; data->changed_text holds the new string. */
         ER_EVENT_SUBMIT_EDITING,      /**< TextInput Return/Enter key pressed. */
-        ER_EVENT_FOCUS,               /**< TextInput gained keyboard focus. */
-        ER_EVENT_BLUR,                /**< TextInput lost keyboard focus. */
+        ER_EVENT_FOCUS,               /**< The node took the focus. */
+        ER_EVENT_BLUR,                /**< The node lost the focus. */
         ER_EVENT_VALUE_CHANGE,        /**< Arc value changed by a native drag; data->value holds the new value. */
         ER_EVENT_MOMENTUM_SCROLL_END, /**< A released or animated scroll came to rest (ScrollView). */
         ER_EVENT_TYPE_COUNT_,         /**< Sentinel — not a real event; used for array sizing. */
@@ -708,7 +715,7 @@ extern "C"
     {
         const char* text;    /**< Null-terminated UTF-8 text fragment; NULL = empty. Borrowed (see ERProps::text). */
         uint32_t color;      /**< ARGB8888; 0 = inherit parent color. */
-        uint8_t font_size;   /**< Font size in pixels; 0 = inherit parent font_size. */
+        uint16_t font_size;  /**< Font size in pixels; 0 = inherit parent font_size. */
         uint8_t font_weight; /**< 0 = normal, 1 = bold, 0xFF = inherit. */
         uint8_t font_style;  /**< ERFontStyle; 0xFF = inherit. */
         uint8_t text_decoration; /**< ERTextDecoration; 0xFF = inherit. */
@@ -813,6 +820,9 @@ extern "C"
         int16_t hit_slop_right;  /**< Extend hit area beyond right edge in pixels. */
         int16_t hit_slop_bottom; /**< Extend hit area beyond bottom edge in pixels. */
         uint16_t long_press_ms;  /**< Hold time before ER_EVENT_LONG_PRESS fires; 0 = the 500 ms default. */
+        uint8_t focusable;       /**< Whether the node takes the focus: an ER_FOCUSABLE_* value. */
+        uint8_t focus_ring_off;  /**< 1 = the engine draws no focus ring on this node. */
+        uint8_t auto_focus;      /**< 1 = the node takes the focus at the first commit after it is set. */
 
         /* --- ScrollView --- */
         uint8_t paging_enabled;    /**< 1 = a released drag settles on a multiple of the viewport size. */
@@ -823,11 +833,13 @@ extern "C"
         const char* text;        /**< Null-terminated UTF-8 string; NULL = empty. The engine keeps the pointer
                                       and reads the string in place, so it must stay valid, and unchanged
                                       between two er_node_set_props() calls, until the node is given
-                                      another string or destroyed. */
+                                      another string or destroyed. A TextInput copies it instead: it is the
+                                      input's controlled text (see text_is_default), and NULL leaves what was
+                                      typed. */
         const char* font_family; /**< Font family name; NULL or "" = built-in Inter. Borrowed by a Text node as
                                       text is; a TextInput copies it. */
         uint32_t color;          /**< Text ARGB8888; 0 defaults to white. */
-        uint8_t font_size;       /**< Font size in pixels. */
+        uint16_t font_size;      /**< Font size in pixels, at most ER_FONT_SIZE_MAX. */
         uint8_t font_weight;     /**< 0 = normal, 1 = bold. */
         uint8_t font_style;      /**< ERFontStyle — default ER_FONT_STYLE_NORMAL. */
         uint8_t text_align;      /**< ERTextAlign — default ER_TEXT_ALIGN_LEFT. */
@@ -886,10 +898,12 @@ extern "C"
         uint8_t return_key_type; /**< The label of the keyboard's done key: an ER_RETURN_KEY_* value. */
         uint8_t multiline;       /**< 1 = the text wraps in the input's width and takes line breaks. */
         uint8_t submit_behavior; /**< What the return key does: an ER_SUBMIT_BEHAVIOR_* value. */
+        uint8_t text_is_default; /**< 1 = `text` is only the text the input starts with, not its controlled text. */
 
         /* --- Modal --- */
         uint8_t modal_visible;   /**< 1 = shown, 0 = hidden (default). */
-        uint32_t backdrop_color; /**< Full-screen backdrop ARGB8888; 0 = 0x99000000. */
+        uint32_t backdrop_color; /**< Full-screen backdrop ARGB8888; alpha 0 = none. er_props_default() sets
+                                      0x99000000. */
 
         /* --- Arc (ER_NODE_ARC) ---
          * Angles are degrees, clockwise from +X (3 o'clock), the SVG / LVGL convention. The arc is centred in
@@ -915,7 +929,8 @@ extern "C"
         int16_t arc_band_width;         /**< Backing band thickness centred on the track; 0 => no band. */
         int16_t arc_knob_size;          /**< Knob diameter in px; 0 => arc_width + 8. */
         int16_t arc_knob_border_width;  /**< Knob border ring thickness in px (ER_ARC_KNOB_CIRCLE). */
-        uint32_t arc_track_color;       /**< Track ARGB8888; 0 => 0xFF3A3A3C. */
+        uint32_t arc_track_color;       /**< Track ARGB8888; alpha 0 = no track. er_props_default() sets
+                                             0xFF3A3A3C. */
         uint32_t arc_indicator_color;   /**< Indicator ARGB8888; 0 => 0xFF0A84FF. */
         uint32_t arc_band_color;        /**< Backing band ARGB8888; 0 => 0x33000000. */
         uint32_t arc_knob_color;        /**< Knob fill ARGB8888; 0 => 0xFFFFFFFF. */
@@ -1031,6 +1046,8 @@ extern "C"
         const char* changed_text; /**< Points into node's text buffer (ER_EVENT_CHANGE_TEXT). */
         float value;              /**< New widget value (ER_EVENT_VALUE_CHANGE). */
         float value_start;        /**< New low end of a RANGE Arc (ER_EVENT_VALUE_CHANGE; = value otherwise). */
+        int location_x;           /**< Touch X from the node's left edge (press events). */
+        int location_y;           /**< Touch Y from the node's top edge (press events). */
     } EREventData;
 
     /**
@@ -1156,7 +1173,7 @@ extern "C"
     ERNode* er_node_deref(ERNodeRef ref);
 
     /**
-     * @brief Reports the engine's pool sizes, as this build was configured.
+     * @brief Reports the engine's pool and buffer sizes, as this build was configured.
      *
      * @param[out] limits  Receives the sizes.
      */
@@ -1167,7 +1184,8 @@ extern "C"
      *
      * ERProps is mostly zero-defaulted, but several fields have non-zero defaults that must be seeded
      * before er_node_set_props (layout fields → ER_LAYOUT_AUTO, opacity → 255, transform origin → 0.5,
-     * editable/animating → 1, shadow_color → opaque black). Always start from this, then assign only
+     * editable/animating → 1, shadow_color → opaque black, backdrop_color → the dim, arc_track_color →
+     * grey). Always start from this, then assign only
      * the props you set — both so unset fields behave correctly and so byte-identical prop bags hash
      * equal (er_node_set_props skips no-op updates). Used by the QuickJS bridge and the Flow B AOT
      * codegen alike, so they produce identical bags.
@@ -1252,6 +1270,58 @@ extern "C"
     void er_reset(void);
 
     /**
+     * @brief Receives one engine warning: a complete line with no newline at its end.
+     *
+     * @param[in] line     The message. Valid only for the duration of the call.
+     * @param[in] context  The pointer given to er_set_log().
+     */
+    typedef void (*ERLogFn)(const char* line, void* context);
+
+    /**
+     * @brief Sets where the engine's warnings go. Without one they are written to stderr.
+     *
+     * The engine warns when a pool or buffer first turns something away, naming the flag to raise, and
+     * again after an er_reset().
+     * ERUI_DIAGNOSTICS decides which warnings a build has. A warning can come from a render worker, so the
+     * function must be safe to call from another thread when ERUI_RENDER_WORKERS is above 1. er_reset()
+     * keeps it.
+     *
+     * @param[in] log      The function to call, or NULL to go back to stderr.
+     * @param[in] context  Passed back to @p log.
+     */
+    void er_set_log(ERLogFn log, void* context);
+
+    /**
+     * @brief A pool or buffer that can turn a request away.
+     */
+    typedef enum
+    {
+        ER_LIMIT_NODES = 0,         /**< ERUI_MAX_NODES: a node was not created. */
+        ER_LIMIT_TRANSFORM_BUFFER,  /**< ERUI_TRANSFORM_WIDTH x _HEIGHT: a node painted without its transform. */
+        ER_LIMIT_OPACITY_DEPTH,     /**< ERUI_MAX_OPACITY_DEPTH: a nested fade faded each child on its own. */
+        ER_LIMIT_SHADOW_BUFFER,     /**< ERUI_SCRATCH_WIDTH x _HEIGHT: a shadow was not drawn. */
+        ER_LIMIT_CLIP_DEPTH,        /**< ERUI_MAX_CLIP_DEPTH: a clip was not applied. */
+        ER_LIMIT_ANIMATIONS,        /**< ERUI_MAX_ANIMATIONS: an animation did not start. */
+        ER_LIMIT_ANIMATION_GROUPS,  /**< ERUI_MAX_ANIMATION_GROUPS: a sequence or parallel did not start. */
+        ER_LIMIT_ANIMATION_VALUES,  /**< ERUI_MAX_ANIMATION_VALUES: an animated value was not created. */
+        ER_LIMIT_LAYOUT_ANIMATIONS, /**< ERUI_MAX_LAYOUT_ANIMATIONS: a node jumped to its new layout. */
+        ER_LIMIT_FONT_FAMILIES,     /**< ERUI_MAX_FONT_FAMILIES: a font family was not registered. */
+        ER_LIMIT_FONT_SIZES,        /**< ERUI_MAX_FONT_SIZES: a size of a font family was not registered. */
+        ER_LIMIT_COUNT
+    } ERLimit;
+
+    /**
+     * @brief How many times a pool or buffer has turned a request away since the last er_reset().
+     *
+     * A refused paint counts each time it is refused, which can be several times a frame. Stops at 65535.
+     * Always 0 with ERUI_DIAGNOSTICS 0.
+     *
+     * @param[in] limit  Which one.
+     * @return The count.
+     */
+    uint16_t er_limit_hits(ERLimit limit);
+
+    /**
      * @brief Sets the largest the scene may be, for a host running a scene it doesn't trust to fit the panel.
      *
      * The root's size is clamped to these bounds, and a full repaint draws nothing past them, so a node's size
@@ -1300,7 +1370,7 @@ extern "C"
      * between presents. After init, er_reset(), a backend swap, or any event that forces a full repaint, every
      * buffer owes a full frame, so each repaints the whole screen the next time it is rendered.
      *
-     * A backend that can read its buffers sets EmbeddedRenderBackend.buffer_sync. The engine then has it copy
+     * A backend that can read its buffers sets ERBackend.buffer_sync. The engine then has it copy
      * the debt from the buffer presented last and renders only the commit's own damage, so a change is
      * rendered once, not once per buffer. A commit that changes nothing still copies, and paints nothing.
      * er_get_dirty_rect() and er_get_dirty_rects() report the commit's own damage, not what was copied.
@@ -1310,7 +1380,7 @@ extern "C"
      * copy are needed. The engine needs no knowledge of the framebuffer addresses or vblank — only the buffer
      * count and a present tick per flip.
      *
-     * @param[in] count  Number of rotating display buffers (>= 1). Clamped to [1, ER_DISPLAY_BUFFERS_MAX];
+     * @param[in] count  Number of rotating display buffers (>= 1). Clamped to [1, ERUI_MAX_DISPLAY_BUFFERS];
      *               1 restores the default single-buffer (pure incremental) behaviour.
      */
     void er_set_display_buffer_count(int count);
@@ -1350,7 +1420,7 @@ extern "C"
      * Call once at init, before the backend comes up. The app's (logical) size is the panel's size, swapped at
      * 90 and 270: a 480×1280 panel mounted at 90 runs a 1280×480 app. With it set:
      *  - er_get_display_size() returns the logical size, for `screen` and `Dimensions`;
-     *  - embedded_renderer_touch() takes panel coordinates and turns them into logical ones;
+     *  - er_touch() takes panel coordinates and turns them into logical ones;
      *  - er_get_dirty_rect() and er_get_dirty_rects() report panel coordinates;
      *  - er_rotate_copy() copies a panel rect out of a logical-shape buffer, turned.
      * The engine still draws in logical coordinates, so a backend renders into a logical-shape buffer and
@@ -1461,11 +1531,11 @@ extern "C"
     uint32_t er_text_measure_count(void);
 
     /**
-     * @brief Returns the number of milliseconds elapsed since embedded_renderer_set_backend() was called.
+     * @brief Returns the number of milliseconds elapsed since er_set_backend() was called.
      *
      * Wraps back to zero after ~49.7 days of uptime; er_now_ms64() does not.
      *
-     * @return Monotonic timestamp in milliseconds, accumulated from embedded_renderer_tick() calls.
+     * @return Monotonic timestamp in milliseconds, accumulated from er_tick() calls.
      */
     uint32_t er_now_ms(void);
 
@@ -1473,7 +1543,7 @@ extern "C"
      * @brief er_now_ms() as 64 bits, so it keeps counting past the 32-bit wrap. `performance.now()` and
      *        `Date.now()` read it in both flows.
      *
-     * @return Monotonic timestamp in milliseconds, accumulated from embedded_renderer_tick() calls.
+     * @return Monotonic timestamp in milliseconds, accumulated from er_tick() calls.
      */
     uint64_t er_now_ms64(void);
 
@@ -1506,20 +1576,20 @@ extern "C"
     /**
      * @brief Registers a baked bitmap font (one pixel size) under a family name for Text nodes.
      *
-     * Unlike er_font_load(), the BitmapFont is referenced by pointer and never copied — it must point
+     * Unlike er_font_load(), the ERBitmapFont is referenced by pointer and never copied — it must point
      * at storage that stays live for the program's lifetime (typically a flash-resident `const` struct
      * emitted by the font converter), so this needs no font pool (works with ERUI_FONT_POOL_BYTES = 0)
      * and costs zero RAM. This is the primary, build-time path for adding custom fonts.
      *
      * Call once per (family, pixel_size). Registering the same family with a new pixel_size adds that
      * size; registering an existing (family, pixel_size) replaces it in place. Text nodes select the
-     * registered size closest to their fontSize (see font_registry_get). A NULL family or font, or a
+     * registered size closest to their fontSize (see er_font_registry_get). A NULL family or font, or a
      * full registry, is a no-op.
      *
      * @param[in] family  Null-terminated font family name (e.g. "Roboto").
-     * @param[in] font    Pointer to the baked BitmapFont (caller-owned, must outlive all uses).
+     * @param[in] font    Pointer to the baked ERBitmapFont (caller-owned, must outlive all uses).
      */
-    void er_font_register(const char* family, const BitmapFont* font);
+    void er_font_register(const char* family, const ERBitmapFont* font);
 
     /**
      * @brief Registers a premultiplied ARGB8888 image under a name for use by Image nodes.
@@ -1527,7 +1597,7 @@ extern "C"
      * The pixel buffer is caller-owned and referenced by pointer, never copied, so it must
      * stay live for as long as any Image node uses the name. Registering an existing name
      * replaces its buffer/dimensions in place (no engine-side memory is leaked); each
-     * distinct name occupies one of ERUI_IMAGE_REGISTRY_MAX slots.
+     * distinct name occupies one of ERUI_MAX_IMAGE_REGISTRY slots.
      *
      * @param[in] name         Null-terminated image asset name.
      * @param[in] argb_pixels  Pointer to the premultiplied ARGB8888 pixel data (row-major).
@@ -1953,7 +2023,7 @@ extern "C"
      * the previous answer in place rather than clearing it; er_reset() clears it.
      *
      * @param[in,out] out        Receives up to @p max_rects rectangles. Pass NULL to query the count.
-     * @param[in]     max_rects  Capacity of @p out. At most ER_DAMAGE_RECTS_MAX rects exist.
+     * @param[in]     max_rects  Capacity of @p out. At most ERUI_MAX_DAMAGE_RECTS rects exist.
      *
      * @return Number of rects written (0 when nothing has been repainted since the last er_reset());
      *         with @p out NULL or @p max_rects <= 0, the number of rects available.
@@ -2052,6 +2122,55 @@ extern "C"
      * @return Number of active touches, 0 when nothing is down.
      */
     int er_touch_active_count(void);
+
+    /*------------------------------------------------------------------------------------------------------
+     - Focus (for devices driven by keys or an encoder; the host calls are in er_host.h)
+     ------------------------------------------------------------------------------------------------------*/
+
+/** @brief ERProps.focusable: the node decides by what it is. A node with a press handler, a Switch, an
+ *         editable TextInput and an adjustable Arc take the focus. */
+#define ER_FOCUSABLE_AUTO 0U
+#define ER_FOCUSABLE_YES 1U /**< The node takes the focus, whatever it is. */
+#define ER_FOCUSABLE_NO 2U  /**< The node never takes the focus. */
+
+/** @brief The focus ring's colour and width until er_focus_set_ring() changes them. */
+#define ER_FOCUS_RING_COLOR 0xFF4488FFU
+#define ER_FOCUS_RING_WIDTH 2
+
+    /**
+     * @brief Gives a node the focus, or takes it from the node that has it.
+     *
+     * Fires ER_EVENT_BLUR on the node that had the focus, then ER_EVENT_FOCUS on the new one. A TextInput
+     * given the focus takes the typing as with er_text_input_focus(). A node that cannot take the focus
+     * (see ERProps.focusable; hidden, or outside the Modal that is showing) is left alone. The next
+     * er_commit() scrolls the ScrollViews around the node to bring it into view.
+     *
+     * @param[in] node  Node to focus, or NULL to leave nothing focused.
+     */
+    void er_focus_set(ERNode* node);
+
+    /**
+     * @brief Returns the node that has the focus, a focused TextInput included, or NULL.
+     */
+    ERNode* er_focus_get(void);
+
+    /**
+     * @brief Reports whether er_focus_activate() has put the focused node into editing.
+     *
+     * While editing, er_focus_move() changes the focused Dial's value or scrolls the focused ScrollView.
+     */
+    bool er_focus_is_editing(void);
+
+    /**
+     * @brief Sets the ring the engine draws inside the focused node's box.
+     *
+     * The ring shows once the host has moved or activated the focus, and hides at the next touch. It is drawn
+     * at twice the width while the node is being edited. A node with ERProps.focus_ring_off draws none.
+     *
+     * @param[in] color  ARGB8888 ring colour.
+     * @param[in] width  Ring width in pixels; 0 draws no ring on any node.
+     */
+    void er_focus_set_ring(uint32_t color, int width);
 
     /*------------------------------------------------------------------------------------------------------
      - On-screen software keyboard (compiled in only when ERUI_ONSCREEN_KEYBOARD=1; for touch-only devices)
@@ -2153,7 +2272,7 @@ extern "C"
         uint16_t row_height_px;          /**< height of each key row (0 = auto, ~1/11 of the screen height) */
         uint8_t key_gap_px;              /**< gap inset around each key (0 = 2) */
         uint8_t key_radius_px;           /**< key corner radius (0 = 5) */
-        uint8_t font_size_px;            /**< label font size (0 = 16) */
+        uint16_t font_size_px;           /**< label font size (0 = 16) */
         uint32_t panel_color;            /**< strip backdrop ARGB (0 = default) */
         uint32_t key_color;              /**< key fill ARGB (0 = default) */
         uint32_t key_active_color;       /**< highlighted-key fill ARGB (0 = default) */
@@ -2213,7 +2332,7 @@ extern "C"
     /**
      * @brief Gives keyboard focus to a TextInput node.
      *
-     * Blurs any previously focused input, marks the node dirty to draw the cursor,
+     * Blurs whichever node had the focus, marks the node dirty to draw the cursor,
      * and fires ER_EVENT_FOCUS on the new node and ER_EVENT_BLUR on the old one.
      * The cursor starts at the end of the text.
      * The old node has lost the focus by the time its blur handler runs, so the handler may blur again
@@ -2246,9 +2365,15 @@ extern "C"
     /**
      * @brief Replaces the TextInput node's current text with the supplied string.
      *
-     * Fires ER_EVENT_CHANGE_TEXT if the text changed.  Truncates at ER_TEXT_MAX
-     * characters. On the focused input, a cursor at the end stays at the end and one
-     * inside the text keeps its place.
+     * Fires no event. Truncates at ER_TEXT_MAX bytes. On the focused input, a cursor
+     * at the end stays at the end and one inside the text keeps its place.
+     *
+     * er_node_set_props() calls this for a TextInput whose props have a text, the empty
+     * string included. Such an input is controlled: a typed edit fires
+     * ER_EVENT_CHANGE_TEXT, and is undone unless the input is given its text again
+     * before the handler returns. Props with a NULL text leave the input's text alone,
+     * and so do props whose text_is_default is set, once the node's props have carried a text
+     * or it has been typed into.
      *
      * @param[in] node  TextInput node.
      * @param[in] text  Null-terminated UTF-8 string.

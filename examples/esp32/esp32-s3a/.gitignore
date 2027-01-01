@@ -1,0 +1,16 @@
+# ESP-IDF build output + generated config
+/build/
+sdkconfig
+sdkconfig.old
+sdkconfig.ci
+
+# Build/flash logs
+*.log
+
+# ESP-IDF Component Manager artifacts
+dependencies.lock
+/managed_components/
+
+# IDE / stray CMake configure dirs
+/cmake-build-*/
+/.idea/

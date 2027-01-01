@@ -27,6 +27,8 @@
 #include "erb_internal.h"
 #include "erb_props.h"
 
+#include "er_date.h"
+
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -77,12 +79,15 @@
 #define UTF8_Y_DIAERESIS_LEAD 0xC5u
 #define UTF8_GREEK_MU_LEAD 0xCEu
 
-/** @brief Second bytes, after their lead, of the Latin-1 letters toUpperCase changes. */
+/** @brief Second bytes, after their lead, of the Latin-1 letters toUpperCase and toLowerCase change. */
 #define UTF8_MICRO 0xB5u       /**< µ, after 0xC2: upper case is Greek Μ, U+039C. */
 #define UTF8_SHARP_S 0x9Fu     /**< ß, after 0xC3: upper case is "SS". */
 #define UTF8_LOWER_FIRST 0xA0u /**< à, after 0xC3. */
 #define UTF8_LOWER_LAST 0xBEu  /**< þ, after 0xC3. */
 #define UTF8_DIVISION 0xB7u    /**< ÷, after 0xC3: not a letter. */
+#define UTF8_UPPER_FIRST 0x80u /**< À, after 0xC3. */
+#define UTF8_UPPER_LAST 0x9Eu  /**< Þ, after 0xC3. */
+#define UTF8_TIMES 0x97u       /**< ×, after 0xC3: not a letter. */
 #define UTF8_Y_DIAERESIS 0xBFu /**< ÿ, after 0xC3: upper case is Ÿ, U+0178. */
 #define UTF8_CAPITAL_Y_DIAERESIS 0xB8u
 #define UTF8_CAPITAL_MU 0x9Cu
@@ -108,13 +113,23 @@ static int32_t div_zero32(int32_t dividend)
     return dividend > 0 ? INT32_MAX : dividend < 0 ? INT32_MIN : 0;
 }
 
+/** @brief A quotient by -1: the negation, which only overflows for INT32_MIN. */
+static int32_t negate32(int32_t value)
+{
+    return value == INT32_MIN ? INT32_MAX : -value;
+}
+
 static int32_t div32(int32_t dividend, int32_t divisor)
 {
     if (divisor == 0)
     {
         return div_zero32(dividend);
     }
-    return saturate32((int64_t)dividend / divisor);
+    if (divisor == -1)
+    {
+        return negate32(dividend);
+    }
+    return dividend / divisor;
 }
 
 static int32_t floordiv32(int32_t dividend, int32_t divisor)
@@ -123,8 +138,12 @@ static int32_t floordiv32(int32_t dividend, int32_t divisor)
     {
         return div_zero32(dividend);
     }
-    const int64_t quotient = (int64_t)dividend / divisor;
-    return saturate32(((int64_t)dividend % divisor != 0 && (dividend < 0) != (divisor < 0)) ? quotient - 1 : quotient);
+    if (divisor == -1)
+    {
+        return negate32(dividend);
+    }
+    const int32_t quotient = dividend / divisor;
+    return (dividend % divisor != 0 && (dividend < 0) != (divisor < 0)) ? quotient - 1 : quotient;
 }
 
 static int32_t ceildiv32(int32_t dividend, int32_t divisor)
@@ -133,23 +152,34 @@ static int32_t ceildiv32(int32_t dividend, int32_t divisor)
     {
         return div_zero32(dividend);
     }
-    const int64_t quotient = (int64_t)dividend / divisor;
-    return saturate32(((int64_t)dividend % divisor != 0 && (dividend < 0) == (divisor < 0)) ? quotient + 1 : quotient);
+    if (divisor == -1)
+    {
+        return negate32(dividend);
+    }
+    const int32_t quotient = dividend / divisor;
+    return (dividend % divisor != 0 && (dividend < 0) == (divisor < 0)) ? quotient + 1 : quotient;
 }
 
-/** @brief Math.round(dividend / divisor): floor((2 * dividend + divisor) / (2 * divisor)) once divisor is made
- * positive. */
+/** @brief Math.round(dividend / divisor), halves up: divides the magnitudes, then rounds by the rest. */
 static int32_t rounddiv32(int32_t dividend, int32_t divisor)
 {
     if (divisor == 0)
     {
         return div_zero32(dividend);
     }
-    const int64_t flipped_dividend = divisor < 0 ? -(int64_t)dividend : dividend;
-    const int64_t divisor_magnitude = divisor < 0 ? -(int64_t)divisor : divisor;
-    const int64_t doubled = 2 * flipped_dividend + divisor_magnitude;
-    const int64_t quotient = doubled / (2 * divisor_magnitude);
-    return saturate32((doubled % (2 * divisor_magnitude) != 0 && doubled < 0) ? quotient - 1 : quotient);
+    const uint32_t dividend_magnitude = dividend < 0 ? 0u - (uint32_t)dividend : (uint32_t)dividend;
+    const uint32_t divisor_magnitude = divisor < 0 ? 0u - (uint32_t)divisor : (uint32_t)divisor;
+    const uint32_t quotient = dividend_magnitude / divisor_magnitude;
+    const uint32_t rest = dividend_magnitude % divisor_magnitude;
+    const uint32_t rest_to_divisor = divisor_magnitude - rest;
+    if ((dividend < 0) != (divisor < 0))
+    {
+        /* A negative quotient: a half rounds up, toward zero. */
+        const uint32_t magnitude = quotient + (rest > rest_to_divisor ? 1u : 0u);
+        return magnitude > (uint32_t)INT32_MAX ? INT32_MIN : -(int32_t)magnitude;
+    }
+    const uint32_t magnitude = quotient + (rest >= rest_to_divisor ? 1u : 0u);
+    return magnitude > (uint32_t)INT32_MAX ? INT32_MAX : (int32_t)magnitude;
 }
 
 static int32_t mod32(int32_t dividend, int32_t divisor)
@@ -467,13 +497,30 @@ static void set_double(int32_t* cell, double value)
     set_int64(cell, (int64_t)bits);
 }
 
+/** @brief RANDOM's generator when the firmware gave no seed: any value but 0. */
+#define RANDOM_DEFAULT_SEED 0x9E3779B9u
+
+/** @brief The bits of a float's fraction, so a random float is one of 2^24 evenly spaced values below 1. */
+#define RANDOM_FLOAT_BITS 24u
+
+/** @brief The next Math.random(): 0 up to, never reaching, 1. A xorshift generator, which never leaves 0. */
+static float next_random(void)
+{
+    uint32_t state = g_erb.random_state ? g_erb.random_state : RANDOM_DEFAULT_SEED;
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    g_erb.random_state = state;
+    return (float)(state >> (32u - RANDOM_FLOAT_BITS)) / (float)(1u << RANDOM_FLOAT_BITS);
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Strings and the format buffer
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static char s_format[ER_TEXT_MAX + 1];
 static uint32_t s_format_length;
-static uint32_t s_piece; /**< Where the last piece starts, for FMTPAD, FMTUPPER and FMTSLICE. */
+static uint32_t s_piece; /**< Where the last piece starts, for FMTPAD, FMTSLICE, FMTTRIM and the case changes. */
 static bool s_format_cut;
 
 static const char* string_of(int32_t ref)
@@ -554,6 +601,79 @@ static void upper_case(char* text, uint32_t bytes)
         }
         index++;
     }
+}
+
+/**
+ * @brief toLowerCase on @p bytes of UTF-8, in place: ASCII and Latin-1 letters as JS changes them, which never
+ *        changes their length in bytes. Other characters are left as they are.
+ */
+static void lower_case(char* text, uint32_t bytes)
+{
+    for (uint32_t index = 0; index < bytes; index++)
+    {
+        const uint8_t byte = (uint8_t)text[index];
+        if (byte >= 'A' && byte <= 'Z')
+        {
+            text[index] = (char)(byte + LATIN1_CASE_OFFSET);
+            continue;
+        }
+        if (index + 1u >= bytes)
+        {
+            break;
+        }
+        const uint8_t next = (uint8_t)text[index + 1u];
+        if (byte == UTF8_Y_DIAERESIS_LEAD && next == UTF8_CAPITAL_Y_DIAERESIS)
+        {
+            text[index] = (char)UTF8_LATIN1_HIGH_LEAD;
+            text[index + 1u] = (char)UTF8_Y_DIAERESIS;
+        }
+        else if (byte == UTF8_LATIN1_HIGH_LEAD && next >= UTF8_UPPER_FIRST && next <= UTF8_UPPER_LAST
+                 && next != UTF8_TIMES)
+        {
+            text[index + 1u] = (char)(next + LATIN1_CASE_OFFSET);
+        }
+        else
+        {
+            continue;
+        }
+        index++;
+    }
+}
+
+/**
+ * @brief trim on @p bytes of UTF-8 that a NUL follows: drops the JS whitespace at the @p ends named.
+ *
+ * @return The bytes kept, moved to the front.
+ */
+static uint32_t trim_text(char* text, uint32_t bytes, uint32_t ends)
+{
+    uint32_t last = bytes;
+    while ((ends & ERB_TRIM_END) && last > 0u)
+    {
+        uint32_t character = last - 1u;
+        while (character > 0u && ((uint8_t)text[character] & UTF8_CONTINUATION_MASK) == UTF8_CONTINUATION)
+        {
+            character--;
+        }
+        if (erb_space_bytes(text + character) != last - character)
+        {
+            break;
+        }
+        last = character;
+    }
+
+    uint32_t first = 0;
+    while ((ends & ERB_TRIM_START) && first < last)
+    {
+        const uint32_t width = erb_space_bytes(text + first);
+        if (width == 0u || first + width > last)
+        {
+            break;
+        }
+        first += width;
+    }
+    memmove(text, text + first, last - first);
+    return last - first;
 }
 
 /** @brief Where slice puts @p position in a text of @p length, as JS counts a negative one from the end. */
@@ -1720,6 +1840,38 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
             case ERB_OP_SHAS:
                 registers[operand_a] = strstr(string_of(registers[operand_b]), string_of(registers[operand_c])) != NULL;
                 break;
+            case ERB_OP_SLEN:
+            {
+                const char* text = string_of(registers[operand_b]);
+                registers[operand_a] = (int32_t)js_length(text, (uint32_t)strlen(text));
+                break;
+            }
+            case ERB_OP_SSTART:
+            {
+                const char* search = string_of(registers[operand_c]);
+                registers[operand_a] = strncmp(string_of(registers[operand_b]), search, strlen(search)) == 0;
+                break;
+            }
+            case ERB_OP_SEND:
+            {
+                const char* text = string_of(registers[operand_b]);
+                const char* search = string_of(registers[operand_c]);
+                const size_t length = strlen(text);
+                const size_t search_length = strlen(search);
+                registers[operand_a] =
+                    search_length <= length && memcmp(text + length - search_length, search, search_length) == 0;
+                break;
+            }
+            case ERB_OP_SFIND:
+            {
+                const char* text = string_of(registers[operand_b]);
+                const char* found = strstr(text, string_of(registers[operand_c]));
+                registers[operand_a] = found ? (int32_t)js_length(text, (uint32_t)(found - text)) : -1;
+                break;
+            }
+            case ERB_OP_SNUM:
+                set_float(&registers[operand_a], erb_text_number(string_of(registers[operand_b]), operand_c));
+                break;
             case ERB_OP_NOT:
                 registers[operand_a] = !registers[operand_b];
                 break;
@@ -1999,6 +2151,13 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
             case ERB_OP_FMTUPPER:
                 upper_case(s_format + s_piece, s_format_length - s_piece);
                 break;
+            case ERB_OP_FMTLOWER:
+                lower_case(s_format + s_piece, s_format_length - s_piece);
+                break;
+            case ERB_OP_FMTTRIM:
+                s_format_length = s_piece + trim_text(s_format + s_piece, s_format_length - s_piece, operand_a);
+                s_format[s_format_length] = '\0';
+                break;
             case ERB_OP_FMTSLICE:
                 s_format_length =
                     s_piece
@@ -2160,7 +2319,13 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 }
                 else if (ERB_OP(word) == ERB_OP_FOCUS)
                 {
-                    er_text_input_focus(node);
+                    /* Only a call that moved the focus gave it: not one refused, nor one to the node that had it. */
+                    const ERNode* focused_before = er_focus_get();
+                    er_focus_set(node);
+                    if (focused_before != node && er_focus_get() == node)
+                    {
+                        erb_rt_focus_given(node);
+                    }
                 }
                 else if (ERB_OP(word) == ERB_OP_INPUT)
                 {
@@ -2204,7 +2369,14 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                 break;
             }
             case ERB_OP_BLUR:
-                er_text_input_blur();
+                if (operand_a != 0u)
+                {
+                    er_focus_set(NULL);
+                }
+                else
+                {
+                    er_text_input_blur();
+                }
                 break;
 
             /* Timers */
@@ -2320,6 +2492,12 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
                     case ERB_EVENT_FIELD_TOUCHES:
                         registers[operand_a] = event->touches;
                         break;
+                    case ERB_EVENT_FIELD_LOCATION_X:
+                        registers[operand_a] = (int32_t)event->value;
+                        break;
+                    case ERB_EVENT_FIELD_LOCATION_Y:
+                        registers[operand_a] = (int32_t)event->value_start;
+                        break;
                     default:
                         registers[operand_a] = event->finished;
                         break;
@@ -2332,6 +2510,13 @@ ERB_VM_HOT ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int
             case ERB_OP_DATENOW:
                 set_int64(&registers[operand_a],
                           g_erb.wall_clock_base + (int64_t)(er_now_ms64() - g_erb.wall_clock_set_ms));
+                break;
+            case ERB_OP_RANDOM:
+                set_float(&registers[operand_a], next_random());
+                break;
+            case ERB_OP_DATEPART:
+                registers[operand_a] =
+                    er_date_part(get_int64(&registers[operand_b]), g_erb.time_zone_minutes, (ERDatePart)operand_c);
                 break;
 
             /* Faults and effects */

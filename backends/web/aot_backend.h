@@ -76,6 +76,9 @@ extern "C"
     /** @brief A touch: phase 0 is down, 1 a move and 2 up, at a place on the panel. */
     void er_web_aot_touch(int phase, int x, int y);
 
+    /** @brief A key: 0 to 5 move the focus (next, previous, up, down, left, right), and 6 activates it. */
+    void er_web_aot_key(int key);
+
     /** @brief The panel as RGBA bytes, a row after a row. */
     const uint8_t* er_web_aot_framebuffer(void);
 

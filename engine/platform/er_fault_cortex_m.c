@@ -166,7 +166,7 @@ void er_cortex_m_fault_fill(const ERCortexMFaultConfig* config,
     {
         const size_t available = (stack_end - (uintptr_t)stack) / sizeof(uint32_t);
         er_fault_record_stack(
-            record, stack, available < ER_FAULT_STACK_WORDS ? (unsigned)available : ER_FAULT_STACK_WORDS, false);
+            record, stack, available < ERUI_FAULT_STACK_WORDS ? (unsigned)available : ERUI_FAULT_STACK_WORDS, false);
     }
 }
 
@@ -194,8 +194,8 @@ void er_cortex_m_fault_fill(const ERCortexMFaultConfig* config,
 static ERCortexMFaultConfig s_config;
 
 /* The handler's own stack, so recording a fault never needs the stack that may have overflowed. */
-static uint8_t __attribute__((aligned(8))) s_fault_stack[ER_CORTEX_M_FAULT_STACK_BYTES];
-static uint8_t* const __attribute__((used)) s_fault_stack_top = s_fault_stack + ER_CORTEX_M_FAULT_STACK_BYTES;
+static uint8_t __attribute__((aligned(8))) s_fault_stack[ERUI_CORTEX_M_FAULT_STACK_BYTES];
+static uint8_t* const __attribute__((used)) s_fault_stack_top = s_fault_stack + ERUI_CORTEX_M_FAULT_STACK_BYTES;
 
 void er_cortex_m_fault_install(const ERCortexMFaultConfig* config)
 {

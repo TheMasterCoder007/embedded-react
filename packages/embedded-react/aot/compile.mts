@@ -80,6 +80,12 @@ import {resolve, dirname} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {readApp} from './app-files.mts';
 import {bakePackageAssets} from './package-assets.mts';
+import {
+  appNeeds,
+  budgetWarning,
+  fitFlagsReport,
+  needsReport,
+} from './size-report.mts';
 import {formatAotError} from './compiler/diagnostics.mts';
 import {resolveOptions} from './compiler/options.mts';
 import {bakeSvgArtifacts} from './compiler/collect.mts';
@@ -107,6 +113,8 @@ import type {
   PanelProgram,
 } from './compiler/package/assemble.mts';
 import type {LayoutCheck} from './compiler/package/checks.mts';
+import type {Locate} from '../assets/bundle-positions.mts';
+import type {PackageAssets} from './package-assets.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Constants
@@ -344,10 +352,11 @@ if (
 
   // Compile the app, reading its files and baking its .svg imports first so the compile itself stays pure (no I/O).
   let text: string;
+  let locate: Locate;
   let result: PackageResult;
   try {
     const app = await readApp(appPath);
-    text = app.text;
+    ({text, locate} = app);
     result = compilePackage(app.source, demo, {
       ...app.options,
       screen: screens?.[0],
@@ -366,20 +375,21 @@ if (
   const assetsConfig = existsSync(assetsConfigPath)
     ? (await import(pathToFileURL(assetsConfigPath).href)).default || {}
     : {};
-  let assetPack: Uint8Array | undefined;
+  let assets: PackageAssets;
   try {
-    ({assetPack} = bakePackageAssets(
+    assets = bakePackageAssets(
       result,
       text,
       resolve(demosDirectory, demo),
       assetsConfig,
-    ));
+      locate,
+    );
   } catch (error: any) {
     console.error(error?.message || String(error));
     process.exit(1);
   }
 
-  const file = packPackage(result, assetPack);
+  const file = packPackage(result, assets.assetPack);
   mkdirSync(distDirectory, {recursive: true});
   writeFileSync(resolve(distDirectory, 'app.erpkg'), file.bytes);
   writeFileSync(resolve(distDirectory, 'app.erdbg'), result.debugFile);
@@ -387,4 +397,9 @@ if (
     `AOT: compiled demo "${demo}" -> dist/app.erpkg, its debug file dist/app.erdbg`,
   );
   console.log(resourceReport(result, file).join('\n'));
+  const needs = appNeeds(result, assets.fontJobs, assets.builtinSizes);
+  console.log(needsReport(needs).join('\n'));
+  console.log(fitFlagsReport(needs).join('\n'));
+  const warning = budgetWarning(result);
+  if (warning.length) console.warn(warning.join('\n'));
 }

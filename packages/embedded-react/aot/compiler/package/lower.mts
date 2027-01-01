@@ -36,7 +36,9 @@
  * A conditional on state is a branch template for each branch that has an element. The update destroys a branch
  * once its test picks another, then builds the one picked, before the first sibling after it that is built. All
  * the destroys of a pass come before its builds, so the panel's nodes are the most any one state of the app shows
- * at once. A conditional in a list row builds every branch with the row instead, and shows the one picked.
+ * at once. A conditional in a list row builds every branch with the row instead, and shows the one picked. The
+ * code of a large branch is a helper the update calls, so no function holds more than one branch and the small
+ * ones in it.
  *
  * A PanResponder is a handler for each responder event and a query function for each should-set predicate,
  * bound on each node that spreads it. Its gesture state is slots, kept by its grant, release and terminate
@@ -52,6 +54,7 @@
  - Imports
  ---------------------------------------------------------------------------------------------------------------------*/
 
+import {FONT_SIZE_MAX} from '../../../assets/font-limits.mts';
 import {
   aotError,
   constantText,
@@ -75,6 +78,7 @@ import {
 } from '../ir/reads.mts';
 import {armedFlag} from '../ir/functions.mts';
 import {AnimationPlan, doneFunctions, startPressFade} from './animations.mts';
+import {bufferNeeds} from './buffer-needs.mts';
 import {Arena, NO_INITIAL} from './arena.mts';
 import {CallbackPlan} from './callbacks.mts';
 import {FunctionBuilder, OP} from './bytecode.mts';
@@ -131,6 +135,7 @@ import type {
 import type {IrPanResponder, IrPanRole} from '../ir/pan-responder.mts';
 import type {
   IrCallback,
+  IrFocus,
   IrScrollTo,
   IrStmt,
   IrUpdateVector,
@@ -159,9 +164,11 @@ import type {
   ProgramFunction,
   ProgramKey,
   ProgramKeyboard,
+  ProgramNeed,
   ProgramPropEntry,
   ProgramRow,
   ProgramState,
+  ProgramTape,
   ProgramTemplate,
   ProgramTemplateNode,
 } from './writer.mts';
@@ -238,6 +245,9 @@ interface Within {
 /** A sibling something built later may go before: a node, a pool's first row, or a branch while one is built. */
 type Anchor =
   {kind: 'node'; node: IrNode} | {kind: 'branching'; branching: Branching};
+
+/** Lowers a part of the update that may be a helper, in the codegen of the function it ends up in. */
+type UpdatePart = (codegen: Codegen) => void;
 
 /** The pools and conditionals of a tree, and the branch each node sits in. */
 interface TreePlan {
@@ -348,6 +358,12 @@ const EVENT_NAMES = new Map<number, string>(
         )}`,
     ]),
 );
+
+/**
+ * The words of update code past which a branch is a helper of its own. Smaller ones stay in the function around
+ * them, so an app with many small conditionals doesn't use up ERB_MAX_FUNCTIONS.
+ */
+const UPDATE_SPLIT_WORDS = 512;
 
 /** BUILD's instance operand when the template is no list row's. */
 const NO_REGISTER = 0xff;
@@ -477,18 +493,22 @@ function stringNativeCalls(
   }
 }
 
-/** An updateVector or scrollTo call, and where it is in the source. */
-type NodeCall = Extract<IrStmt, IrUpdateVector | IrScrollTo>;
+/** An updateVector, scrollTo or focus call, and where it is in the source. */
+type NodeCall = Extract<IrStmt, IrUpdateVector | IrScrollTo | IrFocus>;
 
 /**
- * Every updateVector and scrollTo call a statement list makes.
+ * Every updateVector, scrollTo and focus call a statement list makes.
  *
  * @param statements  The statements.
  * @param found  Collects the calls.
  */
 function nodeCalls(statements: IrStmt[], found: NodeCall[]): void {
   for (const statement of statements) {
-    if (statement.kind === 'updateVector' || statement.kind === 'scrollTo') {
+    if (
+      statement.kind === 'updateVector' ||
+      statement.kind === 'scrollTo' ||
+      statement.kind === 'focus'
+    ) {
       found.push(statement);
     } else if (statement.kind === 'if') {
       nodeCalls(statement.consequent, found);
@@ -1199,10 +1219,7 @@ function planSlots(
     }
   }
   const drawnOn = new Map(
-    [...refNodes].map(([ref, node]) => [
-      node,
-      callOf.get(ref)!.kind === 'scrollTo' ? 'scrollTo' : 'updateVector',
-    ]),
+    [...refNodes].map(([ref, node]) => [node, callOf.get(ref)!.kind]),
   );
   for (const call of calls) {
     if (call.kind !== 'scrollTo') continue;
@@ -1282,7 +1299,9 @@ function planSlots(
       const error = aotError(
         drawnOn.get(node) === 'scrollTo'
           ? 'AOT: scrollTo scrolls a node a conditional builds and destroys'
-          : 'AOT: updateVector draws on a node a conditional builds and destroys',
+          : drawnOn.get(node) === 'focus'
+            ? 'AOT: focus() focuses a node a conditional builds and destroys'
+            : 'AOT: updateVector draws on a node a conditional builds and destroys',
         'keep the node built and show it with visible={…} instead.',
       );
       locateError(error, node.location);
@@ -1755,6 +1774,58 @@ function mostBuilt(
 }
 
 /**
+ * The needs a single element sets, each with that element's place in the source: how deep translucent groups
+ * nest, the largest node that turns through the transform source, and the largest drawing.
+ *
+ * @param root  The app's root element.
+ * @param vectors  The app's tapes.
+ *
+ * @returns The needs, without those of amount 0.
+ */
+function sizeNeeds(root: IrElement, vectors: VectorPlan): ProgramNeed[] {
+  const buffers = bufferNeeds(root);
+  // An updateVector call's tape has no element.
+  const drawnAt = new Map<number, SourcePosition | undefined>();
+  for (const node of nodesOf(root)) {
+    for (const wire of node.wiring) {
+      const tape =
+        wire.kind === 'vectorTables'
+          ? vectors.tapeOf(wire.tables)
+          : wire.kind === 'stateDrivenVector'
+            ? vectors.tapeOf(wire.vector)
+            : undefined;
+      if (tape !== undefined) {
+        drawnAt.set(tape, node.location);
+      }
+    }
+  }
+  const largest = (
+    count: (tape: ProgramTape) => number,
+  ): {amount: number; source: SourcePosition | undefined} => {
+    let amount = 0;
+    let source: SourcePosition | undefined;
+    vectors.tapes.forEach((tape, index) => {
+      if (count(tape) > amount) {
+        amount = count(tape);
+        source = drawnAt.get(index);
+      }
+    });
+    return {amount, source};
+  };
+  return [
+    {resource: Resource.opacityDepth, ...buffers.opacityDepth},
+    {resource: Resource.transformWidth, ...buffers.transformWidth},
+    {resource: Resource.transformHeight, ...buffers.transformHeight},
+    {resource: Resource.vectorTape, ...largest(tape => tape.floats.length)},
+    {resource: Resource.vectorPaints, ...largest(tape => tape.paints.length)},
+    {
+      resource: Resource.vectorGradients,
+      ...largest(tape => tape.gradients.length),
+    },
+  ].filter(need => need.amount > 0);
+}
+
+/**
  * The props of a node an animated value drives. The engine binds a node and prop to a value once, however
  * often it is asked.
  *
@@ -1998,38 +2069,6 @@ function buildPools(codegen: Codegen, pools: Pool[], lowering: Lowering): void {
 }
 
 /**
- * Runs `body` only while a branch is built; at the root, always.
- *
- * @param codegen  The update function's codegen.
- * @param within  The branch, or null.
- * @param body  Emits what it guards.
- */
-function whileBuilt(
-  codegen: Codegen,
-  within: Within | null | undefined,
-  body: () => void,
-): void {
-  if (!within) {
-    body();
-    return;
-  }
-  const {builder} = codegen;
-  const skip = builder.label();
-  codegen.scoped(() => {
-    builder.branch(
-      'JF',
-      skip,
-      codegen.same(
-        codegen.get(within.branching.built),
-        codegen.load('int', within.alternative),
-      ),
-    );
-    body();
-  });
-  builder.place(skip);
-}
-
-/**
  * Sets a slot back to the value it is loaded with.
  *
  * @param codegen  The function's codegen.
@@ -2214,12 +2253,16 @@ function endMounts(
  *
  * @param codegen  The function's codegen.
  * @param branching  The conditional.
+ * @param choice  The int register it goes in; a new one when left out.
  *
- * @returns An int register.
+ * @returns The register.
  */
-function picked(codegen: Codegen, branching: Branching): Register {
+function picked(
+  codegen: Codegen,
+  branching: Branching,
+  choice: Register = codegen.builder.register('int'),
+): Register {
   const {builder} = codegen;
-  const choice = builder.register('int');
   const pick = (branch: IrBranch): void => {
     if (branch?.kind !== 'conditional') {
       builder.abx(
@@ -2328,15 +2371,103 @@ function setConstant(codegen: Codegen, slot: Slot, value: number): void {
 }
 
 /**
- * The update function: the branches a state change no longer picks destroyed, what it sets again, each node when
- * a state it reads changed, and the nodes set once in the first pass; then the branches picked built, each with
- * all of its props; then the effects it runs, queued.
+ * Splits the update: a part whose code is over UPDATE_SPLIT_WORDS is a helper, called where it would have been,
+ * and a smaller one is lowered there. A part is lowered once to be measured, after the parts in it are decided.
+ *
+ * @class UpdateParts
+ */
+class UpdateParts {
+  private readonly slots: ProgramSlots;
+  /** The function the first helper is. */
+  private readonly first: number;
+  /** Whether each part measured so far is a helper, by its key. */
+  private readonly split = new Map<string, boolean>();
+  /** The helpers called so far, in function order: each is called only from the update or a helper before it. */
+  private readonly called: {what: string; part: UpdatePart}[] = [];
+  /** How many parts are being measured: a call lowered meanwhile names no helper. */
+  private measuring = 0;
+
+  /**
+   * @param slots  The program's slots.
+   * @param first  The function after the update.
+   */
+  constructor(slots: ProgramSlots, first: number) {
+    this.slots = slots;
+    this.first = first;
+  }
+
+  /**
+   * Lowers a part where it is, or a call to it as a helper.
+   *
+   * @param codegen  The codegen of the function it is part of.
+   * @param key  Names the part.
+   * @param what  What the part is, for an error and the debug file.
+   * @param part  Lowers the part. It reads no register of the function it is part of.
+   * @param inline  Lowers the part where it is, when that differs: it may read the function's registers.
+   */
+  emit(
+    codegen: Codegen,
+    key: string,
+    what: string,
+    part: UpdatePart,
+    inline: UpdatePart = part,
+  ): void {
+    let split = this.split.get(key);
+    if (split === undefined) {
+      const builder = new FunctionBuilder(FunctionKind.helper, what);
+      this.measuring++;
+      try {
+        part(new Codegen(builder, this.slots));
+      } finally {
+        this.measuring--;
+      }
+      split = builder.position > UPDATE_SPLIT_WORDS;
+      this.split.set(key, split);
+    }
+    if (!split) {
+      inline(codegen);
+      return;
+    }
+    let helper = 0;
+    if (!this.measuring) {
+      helper = this.first + this.called.length;
+      this.called.push({what, part});
+    }
+    codegen.builder.abx('CALL', 0, helper);
+  }
+
+  /**
+   * Lowers the helpers the update called, and those they call in turn.
+   *
+   * @returns The helpers, in function order.
+   */
+  finish(): ProgramFunction[] {
+    const helpers: ProgramFunction[] = [];
+    // A helper lowered here may call more.
+    for (let next = 0; next < this.called.length; next++) {
+      const {what, part} = this.called[next];
+      const builder = new FunctionBuilder(FunctionKind.helper, what);
+      part(new Codegen(builder, this.slots));
+      helpers.push(builder.finish());
+    }
+    return helpers;
+  }
+}
+
+/**
+ * The update function and its helpers. The update destroys the branches a state change no longer picks, sets what
+ * it sets again, each node outside the branches when a state it reads changed, and the nodes set once in the first
+ * pass; then, for each conditional, the branch picked: built with all of its props, or when it is built already,
+ * each of its nodes a state change reaches, then the conditionals in it the same way; then the effects it runs,
+ * queued. A large branch is a helper, so one that isn't built costs a test, and no function holds more than a
+ * branch and the small ones in it.
  *
  * @param lowering  The program being lowered.
+ * @param index  The function the update is.
  *
- * @returns The function, or null when nothing needs it.
+ * @returns The update, then its helpers; none when nothing needs an update.
  */
-function updateFunction(lowering: Lowering): ProgramFunction | null {
+function updateFunctions(lowering: Lowering, index: number): ProgramFunction[] {
   const {output} = lowering.app;
   const nodes = nodesOf(lowering.app.root);
   const updated = nodes.filter(isStateDriven);
@@ -2361,14 +2492,15 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
     !output.dependencyEffects.length &&
     !output.mountEffects.length
   ) {
-    return null;
+    return [];
   }
 
   const builder = new FunctionBuilder(FunctionKind.update, 'the update');
   const codegen = new Codegen(builder, lowering.slots);
+  const parts = new UpdateParts(lowering.slots, index + 1);
   const {mountNext} = lowering.effects;
-  const located = (node: IrNode, lower: () => void): void => {
-    builder.at(node.location);
+  const located = (within: Codegen, node: IrNode, lower: () => void): void => {
+    within.builder.at(node.location);
     try {
       lower();
     } catch (error) {
@@ -2376,27 +2508,33 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
       throw error;
     }
   };
-  const draw = (node: IrNode, vector: IrStateDrivenVector): void =>
-    located(node, () =>
-      commitDrawing(codegen, vector, lowering.slots.vectors, () =>
-        nodeHandle(codegen, node, lowering),
+  const draw = (
+    within: Codegen,
+    node: IrNode,
+    vector: IrStateDrivenVector,
+  ): void =>
+    located(within, node, () =>
+      commitDrawing(within, vector, lowering.slots.vectors, () =>
+        nodeHandle(within, node, lowering),
       ),
     );
   // Set again when a state it reads changed, or the screen's size did; what reads something no state write flags
   // (a ref, the clock) is set on every pass.
   const {resized} = lowering;
-  const whenRead = (reads: StateReads, lower: () => void): void => {
+  const whenRead = (
+    within: Codegen,
+    reads: StateReads,
+    lower: () => void,
+  ): void => {
     const bits = reads
       ? [...reads].map(state => stateSlotOf(state, lowering.slots))
       : [];
     if (bits.length && bits.every(slot => slot.flags & SlotFlag.tracked)) {
-      whenDirty(builder, resized ? [...bits, resized] : bits, lower);
+      whenDirty(within.builder, resized ? [...bits, resized] : bits, lower);
     } else {
       lower();
     }
   };
-
-  const end = builder.label();
 
   // The lists filtered or sorted in render, and the values memos and helpers loop for, worked out first, each after
   // what it reads, as what reads them counts what they read.
@@ -2414,34 +2552,87 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
   ];
   if (workedValues.length) rebuilds.sort((a, b) => a.order - b.order);
   for (const {reads, statements} of rebuilds) {
-    whenRead(reads(), () =>
+    whenRead(codegen, reads(), () =>
       codegen.scoped(() => codegen.statements(statements)),
     );
   }
 
-  // The branches a test no longer picks, destroyed before anything is built, with the conditionals in them.
+  // Each branch by its conditional and number, and the conditionals that sit in it.
   const {branchings, places} = lowering;
+  const branchKey = (branching: Branching, alternative: number): string =>
+    `${branchings.indexOf(branching)}.${alternative}`;
+  const conditionalsIn = new Map<string, Branching[]>();
   for (const branching of branchings) {
-    codegen.scoped(() => {
-      const kept = builder.label();
-      const built = codegen.get(branching.built);
-      builder.branch('JF', kept, codegen.truthy(built));
-      whenRead(conditionalReads(branching.conditional), () =>
-        codegen.scoped(() => {
-          const choice = picked(codegen, branching);
-          builder.branch('JT', kept, codegen.same(choice, built));
-          const root = builder.register('node');
-          builder.abx('GET64', root.index, branching.root.index);
-          builder.abc('DESTROY', root.index);
-          endMounts(codegen, branching, choice, lowering);
-          for (const each of [branching, ...branching.nested]) {
-            setConstant(codegen, each.built, 0);
-          }
-        }),
-      );
-      builder.place(kept);
-    });
+    const {within} = branching;
+    const key = within ? branchKey(within.branching, within.alternative) : '';
+    conditionalsIn.set(key, [...(conditionalsIn.get(key) ?? []), branching]);
   }
+
+  // The branches a test no longer picks, destroyed before anything is built, with the conditionals in them. The
+  // conditionals in a branch that stays are checked after it.
+  const destroyBranches = (within: Codegen, inner: Branching[]): void => {
+    for (const branching of inner) {
+      within.scoped(() => {
+        const done = within.builder.label();
+        const kept = within.builder.label();
+        const built = within.get(branching.built);
+        within.builder.branch('JF', done, within.truthy(built));
+        whenRead(within, conditionalReads(branching.conditional), () =>
+          within.scoped(() => {
+            const choice = picked(within, branching);
+            within.builder.branch('JT', kept, within.same(choice, built));
+            const destroy = (target: Codegen, now: Register): void => {
+              const root = target.builder.register('node');
+              target.builder.abx('GET64', root.index, branching.root.index);
+              target.builder.abc('DESTROY', root.index);
+              endMounts(target, branching, now, lowering);
+              for (const each of [branching, ...branching.nested]) {
+                setConstant(target, each.built, 0);
+              }
+            };
+            // A helper works out the picked branch again, as it reads none of these registers.
+            parts.emit(
+              within,
+              `end ${branchings.indexOf(branching)}`,
+              'the end of a branch',
+              helper => destroy(helper, picked(helper, branching)),
+              inline => destroy(inline, choice),
+            );
+            within.builder.branch('JMP', done);
+          }),
+        );
+        within.builder.place(kept);
+        const holding = branching.alternatives.flatMap((_, place) =>
+          conditionalsIn.has(branchKey(branching, place + 1))
+            ? [place + 1]
+            : [],
+        );
+        for (const alternative of holding) {
+          const key = branchKey(branching, alternative);
+          const other = within.builder.label();
+          within.scoped(() =>
+            within.builder.branch(
+              'JF',
+              other,
+              within.same(built, within.load('int', alternative)),
+            ),
+          );
+          parts.emit(
+            within,
+            `destroy ${key}`,
+            'the destroys in a branch',
+            helper => destroyBranches(helper, conditionalsIn.get(key)!),
+          );
+          if (alternative !== holding.at(-1)) {
+            within.builder.branch('JMP', done);
+          }
+          within.builder.place(other);
+        }
+        within.builder.place(done);
+      });
+    }
+  };
+  destroyBranches(codegen, conditionalsIn.get('') ?? []);
 
   // The rows, the props that read only boot values, and the drawings that do, built once, outside the branches.
   const atRoot = (node: IrNode): boolean => !places.has(node);
@@ -2467,9 +2658,9 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
   };
   const setRootOnce = (): void => {
     rootSetOnce.forEach(node =>
-      located(node, () => setNode(codegen, node, lowering)),
+      located(codegen, node, () => setNode(codegen, node, lowering)),
     );
-    builtOnce.forEach(({node, vector}) => draw(node, vector));
+    builtOnce.forEach(({node, vector}) => draw(codegen, node, vector));
   };
   buildRows();
   if (rootSetOnce.length || builtOnce.length) {
@@ -2481,105 +2672,144 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
     );
   }
 
-  // The nodes, then the drawings, each only while its branch is built.
-  for (const node of updated) {
-    located(node, () =>
-      whenRead(nodeReads(node), () =>
-        whileBuilt(codegen, places.get(node), () =>
-          setNode(codegen, node, lowering),
-        ),
+  // The nodes outside the branches, then the drawings.
+  for (const node of updated.filter(atRoot)) {
+    located(codegen, node, () =>
+      whenRead(codegen, nodeReads(node), () =>
+        setNode(codegen, node, lowering),
       ),
     );
   }
   for (const {node, vector} of drawings) {
-    if (updatedVectorOf(node)) {
-      whenRead(vectorReads(vector), () =>
-        whileBuilt(codegen, places.get(node), () => draw(node, vector)),
-      );
+    if (updatedVectorOf(node) && atRoot(node)) {
+      whenRead(codegen, vectorReads(vector), () => draw(codegen, node, vector));
     }
   }
 
-  // What a built branch set once, set again when the screen's size changes.
-  const branchSetOnce = setOnce.filter(node => !atRoot(node));
-  const branchBuiltOnce = drawings.filter(
-    ({node}) => !updatedVectorOf(node) && !atRoot(node),
-  );
-  if (resized && (branchSetOnce.length || branchBuiltOnce.length)) {
-    whenDirty(builder, [resized], () => {
-      branchSetOnce.forEach(node =>
-        located(node, () =>
-          whileBuilt(codegen, places.get(node), () =>
-            setNode(codegen, node, lowering),
-          ),
+  // A branch its conditional picks. One that isn't built is built with its rows, then all of its props. One that
+  // is has its nodes set, then its drawings, and what it set once set again when the screen's size changes. Then
+  // the conditionals in it.
+  const setBranch = (
+    within: Codegen,
+    branching: Branching,
+    alternative: number,
+  ): void => {
+    const inside = (place: Within | null | undefined): boolean =>
+      place?.branching === branching && place.alternative === alternative;
+    const own = nodes.filter(node => inside(places.get(node)));
+    const ownDrawings = drawings.filter(({node}) => inside(places.get(node)));
+    const ownUpdated = own.filter(isStateDriven);
+    const drawnAgain = ownDrawings.filter(({node}) => updatedVectorOf(node));
+    const ownSetOnce = resized ? own.filter(isSetOnce) : [];
+    const drawnOnce = resized
+      ? ownDrawings.filter(({node}) => !updatedVectorOf(node))
+      : [];
+    const sets =
+      ownUpdated.length +
+      drawnAgain.length +
+      ownSetOnce.length +
+      drawnOnce.length;
+    const isBuilt = within.builder.label();
+    const inner = within.builder.label();
+    within.scoped(() =>
+      within.builder.branch(
+        'JT',
+        sets ? isBuilt : inner,
+        within.truthy(within.get(branching.built)),
+      ),
+    );
+    within.scoped(() => {
+      startMounts(within, branching, alternative, lowering);
+      const parent = nodeHandle(within, branching.parent, lowering);
+      const root = within.builder.register('node');
+      buildBefore(within, parent, branching.anchors, lowering, before =>
+        within.builder.abc(
+          'BUILD',
+          root.index,
+          parent.index,
+          before.index,
+          branching.templates[alternative - 1] | (NO_REGISTER << 16),
         ),
       );
-      branchBuiltOnce.forEach(({node, vector}) =>
-        whileBuilt(codegen, places.get(node), () => draw(node, vector)),
+      setConstant(within, branching.built, alternative);
+      buildPools(
+        within,
+        lowering.pools.filter(pool => inside(pool.within)),
+        lowering,
       );
-    });
-  }
-
-  // The branches picked that aren't built, outer ones first: each built with its rows, then all of its props.
-  for (const branching of branchings) {
-    const skip = builder.label();
-    whileBuilt(codegen, branching.within, () =>
-      codegen.scoped(() => {
-        builder.branch(
-          'JT',
-          skip,
-          codegen.truthy(codegen.get(branching.built)),
+      own
+        .filter(node => isStateDriven(node) || isSetOnce(node))
+        .forEach(node =>
+          located(within, node, () => setNode(within, node, lowering)),
         );
-        const choice = picked(codegen, branching);
+      ownDrawings.forEach(({node, vector}) => draw(within, node, vector));
+    });
+    if (sets) {
+      within.builder.branch('JMP', inner);
+      within.builder.place(isBuilt);
+      for (const node of ownUpdated) {
+        located(within, node, () =>
+          whenRead(within, nodeReads(node), () =>
+            setNode(within, node, lowering),
+          ),
+        );
+      }
+      for (const {node, vector} of drawnAgain) {
+        whenRead(within, vectorReads(vector), () => draw(within, node, vector));
+      }
+      if (resized && (ownSetOnce.length || drawnOnce.length)) {
+        whenDirty(within.builder, [resized], () => {
+          ownSetOnce.forEach(node =>
+            located(within, node, () => setNode(within, node, lowering)),
+          );
+          drawnOnce.forEach(({node, vector}) => draw(within, node, vector));
+        });
+      }
+    }
+    within.builder.place(inner);
+    setBranches(
+      within,
+      conditionalsIn.get(branchKey(branching, alternative)) ?? [],
+    );
+  };
+  // The branch each conditional has built, or the one its tests pick when none is, outer ones first.
+  const setBranches = (within: Codegen, inner: Branching[]): void => {
+    for (const branching of inner) {
+      const done = within.builder.label();
+      within.scoped(() => {
+        const choice = within.builder.register('int');
+        const chosen = within.builder.label();
+        within.builder.abx('GET32', choice.index, branching.built.index);
+        within.builder.branch('JT', chosen, within.truthy(choice));
+        picked(within, branching, choice);
+        within.builder.place(chosen);
         branching.alternatives.forEach((_, place) => {
           const alternative = place + 1;
-          const other = builder.label();
-          codegen.scoped(() => {
-            builder.branch(
+          const other = within.builder.label();
+          within.scoped(() =>
+            within.builder.branch(
               'JF',
               other,
-              codegen.same(choice, codegen.load('int', alternative)),
-            );
-            startMounts(codegen, branching, alternative, lowering);
-            const parent = nodeHandle(codegen, branching.parent, lowering);
-            const root = builder.register('node');
-            buildBefore(codegen, parent, branching.anchors, lowering, before =>
-              builder.abc(
-                'BUILD',
-                root.index,
-                parent.index,
-                before.index,
-                branching.templates[place] | (NO_REGISTER << 16),
-              ),
-            );
-            setConstant(codegen, branching.built, alternative);
-            const inside = (within: Within | null | undefined): boolean =>
-              within?.branching === branching &&
-              within.alternative === alternative;
-            buildPools(
-              codegen,
-              lowering.pools.filter(pool => inside(pool.within)),
-              lowering,
-            );
-            nodes
-              .filter(
-                node =>
-                  inside(places.get(node)) &&
-                  (isStateDriven(node) || isSetOnce(node)),
-              )
-              .forEach(node =>
-                located(node, () => setNode(codegen, node, lowering)),
-              );
-            drawings
-              .filter(({node}) => inside(places.get(node)))
-              .forEach(({node, vector}) => draw(node, vector));
-            builder.branch('JMP', skip);
-          });
-          builder.place(other);
+              within.same(choice, within.load('int', alternative)),
+            ),
+          );
+          parts.emit(
+            within,
+            `set ${branchKey(branching, alternative)}`,
+            'the update of a branch',
+            helper => setBranch(helper, branching, alternative),
+          );
+          if (alternative < branching.alternatives.length) {
+            within.builder.branch('JMP', done);
+          }
+          within.builder.place(other);
         });
-      }),
-    );
-    builder.place(skip);
-  }
+      });
+      within.builder.place(done);
+    }
+  };
+  setBranches(codegen, conditionalsIn.get('') ?? []);
+
   // Each dep-driven effect checks its deps when it runs, each in turn. A batch already waiting sees what this pass
   // shows, so another isn't queued.
   const {checksQueued} = lowering.effects;
@@ -2601,10 +2831,10 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
   if (mountNext) {
     const {mounts} = lowering.effectFunctions;
     const loadMounts = lowering.effects.mounts;
-    const queued = loadMounts.flatMap((_, index) =>
-      index === 0 || mountUpdates(loadMounts[index - 1]) ? [index] : [],
+    const queued = loadMounts.flatMap((_, mount) =>
+      mount === 0 || mountUpdates(loadMounts[mount - 1]) ? [mount] : [],
     );
-    for (const index of queued) {
+    for (const mount of queued) {
       codegen.scoped(() => {
         const skip = builder.label();
         const next = builder.register('int');
@@ -2614,17 +2844,16 @@ function updateFunction(lowering: Lowering): ProgramFunction | null {
           'EQ',
           isNext.index,
           next.index,
-          codegen.load('int', index + 1).index,
+          codegen.load('int', mount + 1).index,
         );
         builder.branch('JF', skip, isNext);
-        builder.abx('EFFECT', 0, mounts[index]);
+        builder.abx('EFFECT', 0, mounts[mount]);
         builder.place(skip);
       });
     }
     setConstant(codegen, mountNext, 0);
   }
-  builder.place(end);
-  return builder.finish();
+  return [builder.finish(), ...parts.finish()];
 }
 
 /**
@@ -3591,7 +3820,7 @@ function keyboardTable(
     gridColumns: byte(keyboard.gridColumns),
     keyGap: byte(keyboard.keyGap),
     keyRadius: byte(keyboard.keyRadius),
-    fontSize: byte(keyboard.fontSize),
+    fontSize: Math.min(Math.max(keyboard.fontSize || 0, 0), FONT_SIZE_MAX),
     panelColor: keyboard.panelColor ?? 0,
     keyColor: keyboard.keyColor ?? 0,
     keyActiveColor: keyboard.keyActiveColor ?? 0,
@@ -3798,9 +4027,11 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
   }
   const callbacks = lowering.slots.callbacks.table();
   const boot = bootFunction(app.boot.slots, lowering);
-  const update = updateFunction(lowering);
   const bootIndex = boot ? functions.push(boot) - 1 : NONE;
-  const updateIndex = update ? functions.push(update) - 1 : NONE;
+  // The update's helpers come after it, as a call goes to a later function.
+  const update = updateFunctions(lowering, functions.length);
+  const updateIndex = update.length ? functions.length : NONE;
+  functions.push(...update);
   // The runtime finds the resize function by its kind.
   const resize = resizeFunction(app.boot.slots, lowering);
   if (resize) {
@@ -3810,11 +4041,13 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
   // A completion that arrives while a function runs waits in the queue: each running tree's, and each one a
   // single function's starts and stops can end at once.
   if (animations.entries) {
+    const endsIn = (programFunction: ProgramFunction): number =>
+      countOps(programFunction, ['ASTART', 'AVSET', 'ASTOP']);
+    // The update's helpers run with it.
     const ends = Math.max(
       0,
-      ...functions.map(programFunction =>
-        countOps(programFunction, ['ASTART', 'AVSET', 'ASTOP']),
-      ),
+      update.reduce((total, part) => total + endsIn(part), 0),
+      ...functions.map(endsIn),
     );
     lowering.slots.arena.eventQueue(animations.entries + 2 * ends);
   }
@@ -3832,16 +4065,26 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
     }
     lowering.slots.arena.eventQueue(scrolls);
   }
-  // A Keyboard.dismiss() in a function fires onBlur, which waits in the queue until the function ends. One input
-  // has the focus, so one blur waits at a time.
+  // A function that moves or drops the focus fires onBlur and onFocus, which wait in the queue until it ends.
+  // The runtime keeps what changed by then: one blur, and one focus when a focus() can give it. So a loop
+  // needs no more room.
   if (
     functions.some(
       programFunction =>
-        programFunction.kind === ENGINE_VALUES.get('ER_EVENT_BLUR'),
-    ) &&
-    functions.some(programFunction => countOps(programFunction, ['BLUR']))
+        programFunction.kind === ENGINE_VALUES.get('ER_EVENT_BLUR') ||
+        programFunction.kind === ENGINE_VALUES.get('ER_EVENT_FOCUS'),
+    )
   ) {
-    lowering.slots.arena.eventQueue(1);
+    const count = (ops: string[]) =>
+      functions.reduce(
+        (total, programFunction) => total + countOps(programFunction, ops),
+        0,
+      );
+    if (count(['FOCUS'])) {
+      lowering.slots.arena.eventQueue(2);
+    } else if (count(['BLUR'])) {
+      lowering.slots.arena.eventQueue(1);
+    }
   }
   const {regions, bytes} = lowering.slots.arena.regions(
     stackCells(functions, callbacks),
@@ -3897,6 +4140,7 @@ export function lowerPackage(app: IrApp, options: ResolvedOptions): Program {
       ...(textInputs
         ? [{resource: Resource.textInputs, amount: textInputs}]
         : []),
+      ...sizeNeeds(app.root, lowering.slots.vectors),
     ],
     strings: tables.strings,
     const32: tables.const32,

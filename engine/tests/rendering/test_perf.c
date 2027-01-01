@@ -35,9 +35,9 @@
  *   - the dirty-rect / vector-slot / image-slot counters track the scene.
  */
 
+#include "er_host.h"
 #include "er_perf.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,6 +66,17 @@ static uint32_t fake_now_us(void)
 static void noop_fill(uint32_t argb, int x, int y, int width, int height, void* ctx)
 {
     (void)argb;
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+    (void)ctx;
+}
+
+static void noop_copy(const void* source, int stride, int x, int y, int width, int height, void* ctx)
+{
+    (void)source;
+    (void)stride;
     (void)x;
     (void)y;
     (void)width;
@@ -166,7 +177,7 @@ static int check_bounds_refresh_is_timed(int screen)
     const uint32_t passes = er_layout_pass_count();
 
     /* First animated frame: the node gains a transform, so the cached prune bounds are refreshed. */
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     frame();
 
     ERPerfFrame perf_frame;
@@ -185,7 +196,7 @@ static int check_bounds_refresh_is_timed(int screen)
 
     /* Every later frame of the same animation: the transform is already there, nothing to refresh.
      * Exactly 0 is the assertion worth making — the refresh is per toggle, not per frame. */
-    embedded_renderer_tick(16U);
+    er_tick(16U);
     frame();
     if (!er_perf_get_last(&perf_frame))
         return fail("no frame recorded for the second animated frame");
@@ -284,8 +295,15 @@ static int check_raster_split(int screen)
         return fail("mount frame did not time the damage pre-pass");
     if (perf_frame.raster_us[ER_PERF_RASTER_RENDER] == 0U)
         return fail("mount frame did not time the composite passes");
+#if ERUI_PERF_BLIT_TIME
     if (perf_frame.raster_us[ER_PERF_RASTER_BLIT] == 0U)
         return fail("mount frame did not time the backend blits");
+#else
+    if (perf_frame.raster_us[ER_PERF_RASTER_BLIT] != 0U)
+        return fail("mount frame timed the backend blits with the timing off");
+    if (perf_frame.blit_pixels == 0U)
+        return fail("mount frame did not count the blit pixels");
+#endif
     if (perf_frame.raster_us[ER_PERF_RASTER_SWEEP] == 0U)
         return fail("mount frame did not time the dirty-flag sweep");
     /* Disjointness: the buckets must never claim more than the phase they subdivide (RENDER is
@@ -319,8 +337,13 @@ static int check_raster_split(int screen)
     recolour(box, 0xFF22CC88U);
     frame();
     er_perf_get_last(&perf_frame);
+#if ERUI_PERF_BLIT_TIME
     if (perf_frame.raster_us[ER_PERF_RASTER_BLIT] != 2U * g_step)
         return fail("the recolour frame's blit time is not exactly two backend calls (bg + box)");
+#else
+    if (perf_frame.raster_us[ER_PERF_RASTER_BLIT] != 0U)
+        return fail("the recolour frame timed the backend blits with the timing off");
+#endif
     if (perf_frame.blit_pixels < 900U)
         return fail("the recolour frame's blit_pixels does not cover the recoloured box");
     if (perf_frame.blit_pixels <= perf_frame.dirty_pixels)
@@ -651,6 +674,10 @@ static int check_overlay_lines(void)
     if (strncmp(lines[8], "PKJ D", 5) != 0)
         return fail("the peak JS-split line is missing");
 
+    /* The limits line: nothing in this scene is turned away. */
+    if (strcmp(lines[9], "LIM OK") != 0)
+        return fail("the limits line reports a refusal that did not happen");
+
     /* A smaller request must be honoured (a host merging its own metrics has limited room). */
     const char* two[2] = {NULL, NULL};
     if (er_perf_overlay_lines(two, 2) != 2 || !two[0] || !two[1])
@@ -732,7 +759,7 @@ static int check_degrades_safely(int screen)
 
 int main(void)
 {
-#if !ER_PERF_STATS
+#if !ERUI_PERF_STATS
     /* Compiled out: the contract is that every entry point is callable and reports "nothing". */
     er_perf_set_clock(fake_now_us);
     er_perf_frame_begin();
@@ -745,23 +772,24 @@ int main(void)
     er_perf_note_blit(123U, 456U);
     er_perf_frame_end();
     if (er_perf_now_us() != 0U)
-        return fail("ER_PERF_STATS=0 sampled the clock");
+        return fail("ERUI_PERF_STATS=0 sampled the clock");
     ERPerfFrame perf_frame;
     if (er_perf_get_last(&perf_frame) || er_perf_get_worst(&perf_frame))
-        return fail("ER_PERF_STATS=0 reported a frame");
+        return fail("ERUI_PERF_STATS=0 reported a frame");
     if (perf_frame.frame_us != 0U || perf_frame.raster_us[ER_PERF_RASTER_BLIT] != 0U || perf_frame.blit_pixels != 0U)
-        return fail("ER_PERF_STATS=0 did not zero the out struct");
+        return fail("ERUI_PERF_STATS=0 did not zero the out struct");
     if (perf_frame.js_us[ER_PERF_JS_MARSHAL] != 0U)
-        return fail("ER_PERF_STATS=0 recorded a JS sub-step");
+        return fail("ERUI_PERF_STATS=0 recorded a JS sub-step");
     const char* lines[ER_PERF_OVERLAY_LINES];
     if (er_perf_overlay_lines(lines, ER_PERF_OVERLAY_LINES) != 0)
-        return fail("ER_PERF_STATS=0 produced overlay lines");
-    printf("PASS: ER_PERF_STATS=0 — instrumentation compiled out\n");
+        return fail("ERUI_PERF_STATS=0 produced overlay lines");
+    printf("PASS: ERUI_PERF_STATS=0 — instrumentation compiled out\n");
     return EXIT_SUCCESS;
 #else
-    EmbeddedRenderBackend backend = {0};
+    ERBackend backend = {0};
     backend.fill_rect = noop_fill;
-    embedded_renderer_set_backend(&backend);
+    backend.copy_rect = noop_copy;
+    er_set_backend(&backend);
     er_perf_set_clock(fake_now_us);
 
     const int screen = 200;

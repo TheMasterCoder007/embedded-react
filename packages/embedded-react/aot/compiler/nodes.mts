@@ -70,6 +70,7 @@ import {resolveImageAttrs} from './elements/image.mts';
 import type * as t from '@babel/types';
 import type {AotError} from './diagnostics.mts';
 import type {Out} from './out.mts';
+import {lowerFocusProps} from './elements/focus.mts';
 import type {AnimBind} from './style-text.mts';
 import type {IrBranch, IrElement, IrNode, IrShow, IrWire} from './ir/nodes.mts';
 import type {IrPressFade} from './ir/functions.mts';
@@ -100,7 +101,7 @@ const PRESS_EVENTS = new Set([
   'onPressOut',
 ]);
 
-/** The `ellipsizeMode`s the engine draws as asked. */
+/** The `ellipsizeMode`s the engine draws. */
 const ELLIPSIZE_MODES: Record<string, EngineName> = {
   tail: 'ER_TEXT_ELLIPSIZE_TAIL',
   clip: 'ER_TEXT_ELLIPSIZE_CLIP',
@@ -379,7 +380,7 @@ function lowerTextTruncation(
       throw at(
         aotError(
           `AOT: <Text ellipsizeMode> "${String(mode)}" is not drawn by the engine`,
-          "use 'tail' or 'clip'; the engine draws 'head' and 'middle' as 'tail'.",
+          "use 'tail' or 'clip'.",
         ),
         modeAttribute,
       );
@@ -603,18 +604,21 @@ export function lowerEventHandler(
         ? 'scroll'
         : eventName === 'onMomentumScrollEnd'
           ? 'rest'
-          : null;
+          : PRESS_EVENTS.has(eventName)
+            ? 'press'
+            : null;
   const carried = {
     layout: carries === 'layout',
     scroll: carries === 'scroll' || carries === 'rest',
+    press: carries === 'press',
   };
   if (
     handlerExpression.type === 'Identifier' &&
     environment.callbacks?.has(handlerExpression.name)
   ) {
     // A useCallback compiles to one shared handler, namespaced by cbPrefix so each child instance gets its own.
-    // Its onLayout or onScroll use gets a handler of its own, since only that event carries the layout rect or the
-    // offset. The key's `layout:` and the name's `layout_callback_` can't come from an identifier, so they never
+    // Its onLayout, onScroll or press use gets a handler of its own, since only that event carries the layout rect,
+    // the offset or where the press is. The key's `layout:` and the name's `layout_callback_` can't come from an identifier, so they never
     // meet another callback.
     const callbackKey = `${environment.callbackPrefix ?? ''}${handlerExpression.name}`;
     const emittedKey = carries ? `${carries}:${callbackKey}` : callbackKey;
@@ -929,6 +933,16 @@ function emitBranchImpl(
       environment,
     );
   }
+
+  lowerFocusProps(
+    element.openingElement,
+    tag,
+    staticAssigns,
+    dynamicAssigns,
+    scope,
+    environment,
+    isPressDisabled,
+  );
 
   // A state-driven conditional flips `display` in the update; pushed last to beat the element's visible/display.
   if (options.show) {

@@ -15,3 +15,7 @@ CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
 # partition table at 0x8000 with the bootloader's own log at WARN.
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+# The package slots reach past 16 MB, which the CPU reads only with this option. ESP-IDF calls it experimental, and
+# supports it on this board's flash chip, a GD25Q256.
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+CONFIG_BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH=y

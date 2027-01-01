@@ -1,7 +1,8 @@
 add_executable(test_rrect test_rrect.c)
 target_link_libraries(test_rrect PRIVATE embedded-react)
-# test_rrect needs access to engine/rendering for rrect.h (a private engine header).
-target_include_directories(test_rrect PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering)
+# test_rrect needs engine/core for renderer_internal.h (the clip-stack API) and engine/rendering for rrect.h.
+target_include_directories(test_rrect PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core
+                                              ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering)
 add_test(NAME rendering_rrect COMMAND test_rrect)
 
 add_executable(test_image test_image.c)
@@ -59,6 +60,10 @@ target_link_libraries(test_clean_subtrees PRIVATE embedded-react)
 # test_clean_subtrees needs engine/scene for er_node_internal.h (the dirty flags).
 target_include_directories(test_clean_subtrees PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../scene)
 add_test(NAME rendering_clean_subtrees COMMAND test_clean_subtrees)
+
+add_executable(test_next_frame test_next_frame.c)
+target_link_libraries(test_next_frame PRIVATE embedded-react)
+add_test(NAME rendering_next_frame COMMAND test_next_frame)
 
 add_executable(test_occlusion test_occlusion.c)
 target_link_libraries(test_occlusion PRIVATE embedded-react)
@@ -166,6 +171,14 @@ target_include_directories(test_vector_cache PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
 add_test(NAME rendering_vector_cache COMMAND test_vector_cache)
 
+add_executable(test_vector_prepare test_vector_prepare.c)
+target_link_libraries(test_vector_prepare PRIVATE embedded-react)
+# test_vector_prepare needs engine/rendering for vector.h (a private engine header), and engine/core for
+# renderer_internal.h (er_force_full_repaint) and the er_diagnostics.h vector.h pulls in.
+target_include_directories(test_vector_prepare PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
+add_test(NAME rendering_vector_prepare COMMAND test_vector_prepare)
+
 add_executable(test_vector_transform test_vector_transform.c)
 target_link_libraries(test_vector_transform PRIVATE embedded-react)
 # test_vector_transform needs engine/rendering for vector.h (a private engine header), and engine/core for
@@ -236,6 +249,13 @@ target_link_libraries(test_clip_stack_overflow PRIVATE embedded-react)
 target_include_directories(test_clip_stack_overflow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
 add_test(NAME rendering_clip_stack_overflow COMMAND test_clip_stack_overflow)
 
+add_executable(test_rounded_clip test_rounded_clip.c)
+target_link_libraries(test_rounded_clip PRIVATE embedded-react)
+# test_rounded_clip needs engine/core for renderer_internal.h (the clip-stack API) and engine/rendering for rrect.h.
+target_include_directories(test_rounded_clip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core
+                                                     ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering)
+add_test(NAME rendering_rounded_clip COMMAND test_rounded_clip)
+
 add_executable(test_transform_ancestor_flip test_transform_ancestor_flip.c)
 target_link_libraries(test_transform_ancestor_flip PRIVATE embedded-react)
 # test_transform_ancestor_flip needs engine/core for renderer_internal.h (er_force_full_repaint, the
@@ -278,6 +298,28 @@ target_link_libraries(test_dma2d_band PRIVATE embedded-react)
 target_include_directories(test_dma2d_band PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../backends/dma2d ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
 add_test(NAME rendering_dma2d_band COMMAND test_dma2d_band)
 
+# test_pico_spi_lcd_band builds the pico-spi-lcd backend four times for the host, each under its own names: with a
+# framebuffer and banded, with the dither off and on. It needs engine/core for renderer_internal.h
+# (er_force_full_repaint).
+set(PICO_SPI_LCD_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../backends/pico-spi-lcd)
+add_executable(test_pico_spi_lcd_band test_pico_spi_lcd_band.c)
+foreach(build IN ITEMS framebuffer banded framebuffer_dither banded_dither)
+    string(FIND ${build} banded banded_at)
+    string(FIND ${build} dither dither_at)
+    add_library(pico_spi_lcd_${build} OBJECT ${PICO_SPI_LCD_DIR}/renderer_backend.c)
+    target_compile_definitions(pico_spi_lcd_${build} PRIVATE
+            er_pico_spi_lcd_backend_init=pico_${build}_init
+            er_pico_spi_lcd_present=pico_${build}_present
+            ER_BACKEND_BANDED=$<IF:$<EQUAL:${banded_at},-1>,0,1>
+            ER_BACKEND_BANDED_ROWS=6
+            ER_BACKEND_DITHER=$<IF:$<EQUAL:${dither_at},-1>,0,1>)
+    target_link_libraries(pico_spi_lcd_${build} PRIVATE embedded-react)
+    target_sources(test_pico_spi_lcd_band PRIVATE $<TARGET_OBJECTS:pico_spi_lcd_${build}>)
+endforeach()
+target_link_libraries(test_pico_spi_lcd_band PRIVATE embedded-react)
+target_include_directories(test_pico_spi_lcd_band PRIVATE ${PICO_SPI_LCD_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../../core)
+add_test(NAME rendering_pico_spi_lcd_band COMMAND test_pico_spi_lcd_band)
+
 # test_buffer_sync needs engine/core for renderer_internal.h (er_force_full_repaint).
 add_executable(test_buffer_sync test_buffer_sync.c)
 target_link_libraries(test_buffer_sync PRIVATE embedded-react)
@@ -290,9 +332,17 @@ target_link_libraries(test_reserved_rect PRIVATE embedded-react)
 target_include_directories(test_reserved_rect PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core ${CMAKE_CURRENT_SOURCE_DIR}/../../scene)
 add_test(NAME rendering_reserved_rect COMMAND test_reserved_rect)
 
+# test_band_strips needs engine/core for renderer_internal.h (er_force_full_repaint) and engine/text for
+# text_renderer.h (er_text_measure_lines).
+add_executable(test_band_strips test_band_strips.c)
+target_link_libraries(test_band_strips PRIVATE embedded-react)
+target_include_directories(test_band_strips PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../text)
+add_test(NAME rendering_band_strips COMMAND test_band_strips)
+
 # test_perf_overlay_band builds the overlay itself, switched on, whatever the engine was built with.
 add_executable(test_perf_overlay_band test_perf_overlay_band.c ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering/perf_overlay.c)
-target_compile_definitions(test_perf_overlay_band PRIVATE ER_PERF_OVERLAY=1)
+target_compile_definitions(test_perf_overlay_band PRIVATE ERUI_PERF_OVERLAY=1)
 target_link_libraries(test_perf_overlay_band PRIVATE embedded-react)
 target_include_directories(test_perf_overlay_band PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core
         ${CMAKE_CURRENT_SOURCE_DIR}/../../text)

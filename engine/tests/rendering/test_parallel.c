@@ -20,7 +20,7 @@
  * Single-worker builds (ERUI_RENDER_WORKERS == 1, the default): er_parallel_for must run the job
  * inline on the calling thread and installing workers must be a no-op.
  *
- * Multi-worker builds: pthread workers service the EmbeddedRenderWorkers contract, and the job
+ * Multi-worker builds: pthread workers service the ERWorkers contract, and the job
  * proves PER-WORKER CONTEXT ISOLATION through the real engine accessors — every worker sets a
  * worker-distinct draw alpha and clip rect, all workers rendezvous so every set happens before
  * any read-back, then each reads its own state back. Shared contexts would fail deterministically.
@@ -28,8 +28,8 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 
 #include <pthread.h>
@@ -200,7 +200,7 @@ static void job(int worker, void* context)
 #if ERUI_RENDER_WORKERS > 1
 
 /*----------------------------------------------------------------------------------------------------------------------
- - pthread worker glue (a reference host implementation of the EmbeddedRenderWorkers contract)
+ - pthread worker glue (a reference host implementation of the ERWorkers contract)
  ---------------------------------------------------------------------------------------------------------------------*/
 
 typedef struct
@@ -397,7 +397,7 @@ static const char* keyboard_shift_idle(void)
 
 int main(void)
 {
-    embedded_renderer_set_backend(NULL); /* initialises every worker's render contexts */
+    er_set_backend(NULL); /* initialises every worker's render contexts */
 
     /* ---- Inline path: with no workers installed a fork is exactly fn(0). ---- */
     s_active = 1;
@@ -421,14 +421,14 @@ int main(void)
             return fail("pthread_create failed");
     }
 
-    EmbeddedRenderWorkers hooks = {
+    ERWorkers hooks = {
         .count = WORKER_COUNT,
         .dispatch = host_dispatch,
         .sync = host_sync,
         .worker_id = host_worker_id,
         .context = NULL,
     };
-    embedded_renderer_set_workers(&hooks);
+    er_set_workers(&hooks);
     if (er_render_workers_active() != WORKER_COUNT)
         return fail("installed: active workers must equal the build cap");
 
@@ -464,8 +464,8 @@ int main(void)
      * composites and captures are exercised, not just plain fills.
      * ================================================================================ */
     {
-        static const EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
-        embedded_renderer_set_backend(&backend); /* re-inits worker contexts; workers stay installed */
+        static const ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, NULL};
+        er_set_backend(&backend); /* re-inits worker contexts; workers stay installed */
 
         ERNode* root = new_scene();
         const ERProps base = auto_props(); /* AUTO-initialised template for the children */
@@ -533,7 +533,7 @@ int main(void)
         memcpy(parallel_framebuffer, s_framebuffer, sizeof(s_framebuffer));
 
         /* Same scene, single-core. */
-        embedded_renderer_set_workers(NULL);
+        er_set_workers(NULL);
         memset(s_framebuffer, 0, sizeof(s_framebuffer));
         er_force_full_repaint();
         er_commit();
@@ -543,7 +543,7 @@ int main(void)
             return fail("equivalence: parallel and serial framebuffers differ (full repaint)");
 
         /* ---- Partial damage: a prop change rendered parallel vs serial. ---- */
-        embedded_renderer_set_workers(&hooks);
+        er_set_workers(&hooks);
         tile_props.background_color = 0xFF7E22CEU;
         er_node_set_props(tile, &tile_props);
         er_commit(); /* damage-clipped (~40 rows), still forks */
@@ -551,7 +551,7 @@ int main(void)
             return fail("equivalence: damage-clipped commit did not take the parallel fork");
         memcpy(parallel_framebuffer, s_framebuffer, sizeof(s_framebuffer));
 
-        embedded_renderer_set_workers(NULL);
+        er_set_workers(NULL);
         tile_props.background_color = 0xFFB91C1CU; /* back... */
         er_node_set_props(tile, &tile_props);
         er_commit();
@@ -561,7 +561,7 @@ int main(void)
         if (memcmp(parallel_framebuffer, s_framebuffer, sizeof(s_framebuffer)) != 0)
             return fail("equivalence: parallel and serial framebuffers differ (partial damage)");
 
-        embedded_renderer_set_workers(&hooks); /* restore for the uninstall test below */
+        er_set_workers(&hooks); /* restore for the uninstall test below */
     }
 
     /* ---- A reset ends the old scene's hold on single-core rendering. ---- */
@@ -601,16 +601,16 @@ int main(void)
         if (er_parallel_frames() == forks)
             return fail("keyboard: the shift did not take the parallel fork");
 
-        embedded_renderer_set_workers(NULL);
+        er_set_workers(NULL);
         failure = keyboard_shift_idle();
-        embedded_renderer_set_workers(&hooks);
+        er_set_workers(&hooks);
         if (failure)
             return fail(failure);
     }
 #endif
 
     /* ---- Uninstall: back to the exact single-core path. ---- */
-    embedded_renderer_set_workers(NULL);
+    er_set_workers(NULL);
     if (er_render_workers_active() != 1)
         return fail("uninstall: active workers must return to 1");
     s_active = 1;

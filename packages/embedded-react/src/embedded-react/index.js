@@ -59,6 +59,8 @@ export {
   updateVector,
   updateText,
   scrollTo,
+  focus,
+  blur,
   setKeyboardConfig,
 } from './imperative.mts';
 export {StyleSheet} from './StyleSheet.mts';

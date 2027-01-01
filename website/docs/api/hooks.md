@@ -415,5 +415,7 @@ loads the package again.
 `setTimeout`, `setInterval`, `clearTimeout` and `clearInterval` are the web ones, driven by the
 engine's clock and serviced once per frame. `Date.now()` and `performance.now()` read the same
 clock; `Date.now()` counts from boot until the firmware sets the wall clock from an RTC or NTP.
-There are no `Date` objects in the runtime's default profile. **Flow B:** timestamps are 64-bit
+`new Date()` and `new Date(ms)` are read through `getHours`, `getMinutes`, `getSeconds`, `getDay`, `getDate`,
+`getMonth` and `getFullYear`, in the time zone the firmware sets; the rest of `Date` isn't in the runtime's
+default profile. **Flow B:** a `Date` is read at once and not kept, and timestamps are 64-bit
 integers with the arithmetic rules in [the AOT subset](../guides/aot-subset.md#state-hooks-and-lists).

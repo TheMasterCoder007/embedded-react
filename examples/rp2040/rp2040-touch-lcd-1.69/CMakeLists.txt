@@ -44,20 +44,54 @@ set(ER_PACKAGE_SLOT_A_OFFSET 0x100000)
 set(ER_PACKAGE_SLOT_B_OFFSET 0x180000)
 set(ER_PACKAGE_SLOT_BYTES 0x80000)
 
+# --- Display: a band of rows, or a framebuffer -----------------------------------------------------
+# Banded (the default): the engine draws each change through a band of ER_BACKEND_BANDED_ROWS rows, and the
+# panel's own memory keeps the frame. 80 rows are 38 KB. Fewer rows free more RAM and cut a tall change into
+# more strips, each a walk of the tree: a full-width scroll takes 36 ms a frame at 40 rows, 30 ms at 80 and
+# 28 ms at 120. -DER_BACKEND_BANDED=0 keeps a 240x280 RGB565 framebuffer instead, 131 KB of the 264 KB, where
+# that scroll takes 27 ms, and the pools shrink to fit beside it.
+if(NOT DEFINED ER_BACKEND_BANDED)
+    set(ER_BACKEND_BANDED 1)
+endif()
+if(NOT DEFINED ER_BACKEND_BANDED_ROWS)
+    set(ER_BACKEND_BANDED_ROWS 80)
+endif()
+if(ER_BACKEND_BANDED)
+    math(EXPR ER_DISPLAY_BUFFER_BYTES "240 * ${ER_BACKEND_BANDED_ROWS} * 2")
+    # A node is about 0.8 KB of .bss with its layout work arrays: 168 of them are 130 KB. The vector pools are
+    # the profile's, 13 KB more than the cut ones below, enough for a small <Svg>. About 19 KB stays free. A
+    # band of other rows needs ERUI_MAX_NODES set to match: the link fails if the band doesn't fit.
+    set(ER_BOARD_POOLS ERUI_MAX_NODES=168)
+else()
+    math(EXPR ER_DISPLAY_BUFFER_BYTES "240 * 280 * 2")
+    # The two-page pager (watch face + level page) is 38 nodes. The watch face uses no <Svg>, so the vector pools
+    # are cut to the floor, just enough that they exist: the edge pool and its three edge-sized work arrays are
+    # the largest .bss cost after the node pool.
+    set(ER_BOARD_POOLS
+        ERUI_MAX_NODES=84
+        ERUI_MAX_VECTOR_POINTS=64
+        ERUI_MAX_VECTOR_EDGES=256
+        ERUI_MAX_VECTOR_NODES=1
+        ERUI_MAX_VECTOR_TAPE=64
+        ERUI_MAX_VECTOR_PAINTS=8
+        ERUI_MAX_VECTOR_GRADIENTS=1
+    )
+endif()
+
 # --- embedded-react engine, RAM-tuned for the RP2040 (264 KB SRAM, no FPU) -------------------------
-# The 240x280 RGB565 framebuffer is 131.3 KB, so every static pool must fit in what's left. Same
-# philosophy as the no-PSRAM CYD example (examples/esp32/esp32-2432s028r): shadows / 3D / gradients /
-# keyboard off, node pool sized to the watch-face demo (38 nodes) with headroom, vector pools sized
-# for its two <Svg> layers (the 60-segment tick ring is the big one).
+# Every static pool must fit beside the band or the framebuffer. Same philosophy as the no-PSRAM CYD example
+# (examples/esp32/esp32-2432s028r): shadows / 3D / gradients / keyboard off.
 set(E "${EMBEDDED_REACT_SRC_DIR}/engine")
 add_library(er_engine STATIC
     "${E}/core/native_renderer.c"
     "${E}/core/er_parallel.c"
     "${E}/core/er_display.c"
+    "${E}/core/er_diagnostics.c"
     "${E}/core/er_fault_record.c"
     "${E}/scene/arc_widget.c"
     "${E}/scene/compositor.c"
     "${E}/scene/damage.c"
+    "${E}/scene/focus.c"
     "${E}/scene/hit_test.c"
     "${E}/layout/layout_engine.c"
     "${E}/rendering/arc.c"
@@ -88,37 +122,26 @@ target_include_directories(er_engine PUBLIC "${E}/include")
 target_include_directories(er_engine PRIVATE
     "${E}/core" "${E}/scene" "${E}/layout" "${E}/rendering" "${E}/text" "${E}/animation" "${E}/font")
 
-# PUBLIC so dependents (the runtime, main) agree on struct layout (er_scene.h).
-target_compile_definitions(er_engine PUBLIC
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_engine_flags(er_engine
     ERUI_SHADOWS=0
     ERUI_BORDER_AA=1
     ERUI_3D_TRANSFORMS=0
     ERUI_BILINEAR_SCALE=0
     ERUI_GRADIENT=0
     ERUI_ONSCREEN_KEYBOARD=0
-    ERUI_TRANSFORMS_TRANSLATE_ONLY=1
-    ERUI_PROFILE_MCU=1 # the pools for a board with no external RAM (engine/include/er_pools.h)
-    ERUI_MAX_NODES=88  # two-page pager (watch face + level page) is 38 nodes; each node is ~0.7 KB of .bss
-                       # (plus per-node layout work-arrays), so keep this trimmed to fit beside the framebuffer
-)
-# Vector rasterizer pools (internal to vector.c → PRIVATE), below the profile's. The current digital watch
-# face uses NO <Svg>, so these are sized to the floor — just enough that the pools exist. Bump them if a demo
-# brings back vector art (e.g. an analog dial): the edge pool + its three edge-sized work arrays are the
-# second-biggest .bss cost after the node pool, so shrinking them here buys back a lot of headroom beside
-# the framebuffer.
-target_compile_definitions(er_engine PRIVATE
-    ERUI_VECTOR_MAX_POINTS=64
-    ERUI_VECTOR_MAX_EDGES=256
-    ERUI_MAX_VECTOR_NODES=1
-    ER_PERF_OVERLAY=0
-)
-# The per-node STORAGE caps are PUBLIC, unlike the rasterizer scratch above: er_scene.h documents them as
-# the sizes a CALLER marshals into, so anything linking the engine has to see the values this board was
-# actually built with rather than the header's defaults.
-target_compile_definitions(er_engine PUBLIC
-    ERUI_VECTOR_TAPE_MAX=64
-    ERUI_VECTOR_PAINTS_MAX=8
-    ERUI_VECTOR_GRADIENTS_MAX=1
+    ERUI_TRANSFORMS=TRANSLATE_ONLY
+    ERUI_PROFILE=MCU   # the pools for a board with no external RAM (engine/include/er_pools.h)
+    ${ER_BOARD_POOLS}  # the node and vector pools, sized above by what the display leaves
+
+    # The built-in font sizes the watch face uses, beside 16 px, which is on by default.
+    ERUI_FONT_INTER_10=1
+    ERUI_FONT_INTER_12=1
+    ERUI_FONT_INTER_20=1
+    ERUI_FONT_INTER_24=1
+    ERUI_FONT_INTER_48=1
+
+    ERUI_PERF_OVERLAY=0
 )
 
 # --- Flow B runtime --------------------------------------------------------------------------------
@@ -140,21 +163,22 @@ add_library(er_runtime STATIC
 )
 target_include_directories(er_runtime PUBLIC "${R}")
 target_link_libraries(er_runtime PUBLIC er_engine)
-# How large an app this firmware accepts: most of these size the verifier's fixed scratch, beside the framebuffer.
-# PUBLIC, since erb_internal.h sizes structs by them.
-target_compile_definitions(er_runtime PUBLIC
+# How large an app this firmware accepts: most of these size the verifier's fixed scratch.
+# -DERB_DEBUG_HOOK=1 adds the VM's hook for breakpoints and stepping from GDB. Beside a framebuffer it holds 8
+# places and keeps no logged lines or trace for the debugger: the defaults, 16 places, 1024 bytes and 64 entries,
+# don't fit there.
+set(debug_flags "")
+if(ERB_DEBUG_HOOK AND NOT ER_BACKEND_BANDED)
+    set(debug_flags ERB_DEBUG_STOPS=8u ERB_DEBUG_LOG_BYTES=0u ERB_DEBUG_TRACE_ENTRIES=0u)
+endif()
+er_runtime_flags(er_runtime
     ERB_MAX_FUNCTIONS=64
     ERB_MAX_FUNCTION_WORDS=4096
     ERB_MAX_LOOPS=16
     ERB_REPORT_PLACES=16
+    ${debug_flags}
 )
-# -DERB_DEBUG_HOOK=1 adds the VM's hook for breakpoints and stepping from GDB. It holds 8 places and keeps no
-# logged lines or trace for the debugger: the defaults, 16 places, 1024 bytes and 64 entries, don't fit beside the
-# framebuffer.
-if(ERB_DEBUG_HOOK)
-    target_compile_definitions(er_runtime PUBLIC ERB_DEBUG_HOOK=1 ERB_DEBUG_STOPS=8u ERB_DEBUG_LOG_BYTES=0u ERB_DEBUG_TRACE_ENTRIES=0u)
-endif()
-# The VM's dispatch loop stays in flash: at about 12 KB it doesn't fit in SRAM beside the framebuffer.
+# The VM's dispatch loop stays in flash: at about 12 KB it doesn't fit in SRAM beside a framebuffer.
 
 # --- firmware --------------------------------------------------------------------------------------
 add_executable(embedded-react-watch
@@ -173,6 +197,7 @@ target_link_libraries(embedded-react-watch
     er_engine
     er_runtime
     pico_stdlib
+    pico_rand
     hardware_adc
     hardware_flash
     hardware_spi
@@ -184,11 +209,11 @@ target_link_libraries(embedded-react-watch
 
 # Core 0's stack is 8 KB: all of SCRATCH_Y here, plus SCRATCH_X, which main.c claims as its lower half
 # (core 1 never runs). The watch face peaks at ~3.1 KB; the rest is headroom for deeper apps. main.c also puts a 2 KB
-# MPU guard between the stack and the heap, so an overflow faults instead of corrupting the framebuffer;
+# MPU guard between the stack and the heap, so an overflow faults instead of corrupting the band or the framebuffer;
 # stack_guard.ld fails the link if .data/.bss ever grow into that guard.
 set(ER_STACK_GUARD_BYTES 2048)
-math(EXPR ER_FRAMEBUFFER_BYTES "240 * 280 * 2") # malloc'd at boot, so the link checks it fits: see stack_guard.ld
-set(ER_HEAP_RESERVE_BYTES 64) # malloc's chunk header and smallest chunk beside the framebuffer, with room to spare
+# The band or the framebuffer is malloc'd at boot, so the link checks it fits: see stack_guard.ld.
+set(ER_HEAP_RESERVE_BYTES 64) # malloc's chunk header and smallest chunk beside it, with room to spare
 target_compile_definitions(embedded-react-watch PRIVATE
     PICO_STACK_SIZE=0x1000
     STACK_GUARD_BYTES=${ER_STACK_GUARD_BYTES}U
@@ -198,34 +223,32 @@ target_compile_definitions(embedded-react-watch PRIVATE
 )
 target_link_options(embedded-react-watch PRIVATE
     "LINKER:--defsym=__stack_guard_bytes=${ER_STACK_GUARD_BYTES}"
-    "LINKER:--defsym=__framebuffer_bytes=${ER_FRAMEBUFFER_BYTES}"
+    "LINKER:--defsym=__framebuffer_bytes=${ER_DISPLAY_BUFFER_BYTES}"
     "LINKER:--defsym=__heap_reserve_bytes=${ER_HEAP_RESERVE_BYTES}"
     "LINKER:--defsym=__package_slots_offset=${ER_PACKAGE_SLOT_A_OFFSET}"
     "${CMAKE_CURRENT_LIST_DIR}/stack_guard.ld"
 )
 
+er_flags(embedded-react-watch PRIVATE ER_BACKEND_BANDED ER_BACKEND_BANDED_ROWS)
+
 # Ordered dither in the backend where ARGB8888 is reduced to RGB565, so a slow colour change shows no steps:
-# 1 = on, 0 = off (default). Build with -DER_LCD_DITHER=1 to compare.
-if(NOT DEFINED ER_LCD_DITHER)
-    set(ER_LCD_DITHER 0)
-endif()
-target_compile_definitions(embedded-react-watch PRIVATE ER_LCD_DITHER=${ER_LCD_DITHER})
+# 1 = on, 0 = off (default). Build with -DER_BACKEND_DITHER=1 to compare.
+er_flags(embedded-react-watch PRIVATE ER_BACKEND_DITHER=0)
 
 # Bring-up debug aids (see main.c): -DER_BOARD_DEBUG=1 waits for USB + heartbeat-logs; =2 also holds
 # a color-bar test pattern at boot.
-if(DEFINED ER_BOARD_DEBUG)
-    target_compile_definitions(embedded-react-watch PRIVATE ER_BOARD_DEBUG=${ER_BOARD_DEBUG})
-endif()
+er_flags(embedded-react-watch PRIVATE ER_BOARD_DEBUG)
 
 # On-device hot reload over the USB serial port (dev only): `embedded-react dev --device <port> --aot`. A release
-# firmware shouldn't carry the receiver, so it is off unless you build with -DER_HOTRELOAD=1.
-option(ER_HOTRELOAD "Enable on-device hot reload over USB (dev only)" OFF)
-target_compile_definitions(embedded-react-watch PRIVATE ER_HOTRELOAD=$<BOOL:${ER_HOTRELOAD}>)
+# firmware shouldn't carry the receiver, so it is off unless you build with -DER_BOARD_HOTRELOAD=1.
+option(ER_BOARD_HOTRELOAD "Enable on-device hot reload over USB (dev only)" OFF)
+target_compile_definitions(embedded-react-watch PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${ER_BOARD_HOTRELOAD}>)
 
 # A forced failure, to check the error screen on hardware (see main.c): 1 = a hard fault, 2 = a hang.
-if(DEFINED ER_BOARD_CRASH_TEST)
-    target_compile_definitions(embedded-react-watch PRIVATE ER_BOARD_CRASH_TEST=${ER_BOARD_CRASH_TEST})
-endif()
+er_flags(embedded-react-watch PRIVATE ER_BOARD_CRASH_TEST)
+
+# The Flow B arena and font table, and the build's limits in er_limits.json.
+er_board_limits(embedded-react-watch er_engine er_runtime ARENA_BYTES 4096 FONT_COUNT 16 SCREEN 240x280)
 
 # Log over USB CDC (the board's only exposed port); UART pins aren't broken out usefully here.
 pico_enable_stdio_usb(embedded-react-watch 1)

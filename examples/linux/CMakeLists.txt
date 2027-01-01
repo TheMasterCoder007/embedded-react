@@ -38,6 +38,11 @@ set(ERUI_ONSCREEN_KEYBOARD ON             CACHE BOOL   "Built-in on-screen softw
 set(ERUI_TRANSFORMS        "FULL"         CACHE STRING "FULL 2D affine transform path"              FORCE)
 set(ERUI_PROFILE           "DESKTOP"      CACHE STRING "Engine pool sizes"                          FORCE)
 
+# Every size of the built-in font.
+foreach (size RANGE 8 48 2)
+    set(ERUI_FONT_INTER_${size} ON CACHE BOOL "" FORCE)
+endforeach ()
+
 add_subdirectory(
         ${CMAKE_CURRENT_SOURCE_DIR}/../../engine
         ${CMAKE_CURRENT_BINARY_DIR}/engine
@@ -60,7 +65,7 @@ add_subdirectory(
 # The desktop demo — Flow A, uploaded-config model. main.c + host.c are the "firmware": they ship NO
 # app and NO baked assets, and at boot load a config container (app.erpkg) from the slot next to the
 # exe. This is the end-to-end "JSX on embedded" preview with only the backend swapped to SDL, and it
-# mirrors how the MCU loads a separately-uploaded config (peer to examples/esp32/esp32-s3).
+# mirrors how the MCU loads a separately-uploaded config (peer to examples/esp32/esp32-s3a).
 # ---------------------------------------------------------------------------
 add_executable(embedded-react-desktop main.c host.c desktop_natives.c storage_ram.c)
 # The device package's generated headers.

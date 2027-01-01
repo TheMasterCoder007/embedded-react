@@ -25,6 +25,12 @@ import {
   emitPackageContainer,
 } from '../assets/emit-container.mts';
 import {
+  projectBoard,
+  projectBoardConfigs,
+  resolveBoard,
+  slotsFromPartitionsCsv,
+} from '../boards.mts';
+import {
   BOARDS,
   SLOT_HEADER_BYTES,
   boardByName,
@@ -371,6 +377,24 @@ describe('flashing', () => {
     expect(board.calls[0]).toEqual(
       expect.arrayContaining(['--chip', 'esp32', '--port', '/dev/cu.test']),
     );
+  });
+
+  it.each([
+    ['esp32-p4', true],
+    ['esp32-s3', false],
+  ])('ends every command on the %s with a watchdog reset: %s', (name, does) => {
+    const board = fakeBoard({0x8000: partitionTable(espSlots)});
+    flashSlot({
+      packageBytes: packageBytes(),
+      board: BOARDS[name],
+      port: '/dev/cu.test',
+      run: board.run,
+    });
+    expect(board.writes).toHaveLength(2);
+    for (const call of board.calls) {
+      const after = call.indexOf('--after');
+      expect(after >= 0 && call[after + 1] === 'watchdog-reset').toBe(does);
+    }
   });
 
   it('never leaves the newest sequence on a partial package', () => {
@@ -721,22 +745,25 @@ describe('flashing', () => {
         board: BOARDS['esp32-s3'],
         run: noSlots.run,
       }),
-    ).toThrow(/Flash this example's Flow B firmware first/);
+    ).toThrow(/Flash a firmware that has them first/);
     expect(noSlots.writes).toHaveLength(0);
 
     const small = fakeBoard({
       0x8000: partitionTable([
-        ['erb_a', 0x200000, 0x100],
-        ['erb_b', 0x300000, 0x100],
+        ['erb_a', 0x200000, 0x2000],
+        ['erb_b', 0x300000, 0x2000],
       ]),
     });
+    const bigPackage = Buffer.from(
+      emitPackageContainer({program: Buffer.alloc(0x2000, 0x5a)}).bytes,
+    );
     expect(() =>
       flashSlot({
-        packageBytes: packageBytes(),
+        packageBytes: bigPackage,
         board: BOARDS['esp32-s3'],
         run: small.run,
       }),
-    ).toThrow(/slots hold 256 B/);
+    ).toThrow(/slots hold 8192 B/);
     expect(small.writes).toHaveLength(0);
   });
 
@@ -1017,9 +1044,9 @@ describe('packing', () => {
         sequence: 3,
         outDir: outputDirectory,
       });
-      expect(packed.address).toBe(0x810000);
+      expect(packed.address).toBe(0x988000);
       expect(packed.file.endsWith('app.slot-b.bin')).toBe(true);
-      expect(readSlotSequence(readFileSync(packed.file), 0x500000)).toBe(3);
+      expect(readSlotSequence(readFileSync(packed.file), 0x678000)).toBe(3);
     }));
 
   it('writes an RP2040 slot image as a UF2, at the slot', () =>
@@ -1095,7 +1122,8 @@ describe('boards', () => {
 
   it.each([
     ['esp32-2432s028r', 'esp32/esp32-2432s028r/partitions.csv'],
-    ['esp32-s3', 'esp32/esp32-s3/partitions.csv'],
+    ['esp32-s3', 'esp32/esp32-s3a/partitions.csv'],
+    ['esp32-s3', 'esp32/esp32-s3b/partitions.csv'],
     ['esp32-p4', 'esp32/esp32-p4/partitions.csv'],
   ])('%s matches %s', (name, csvPath) => {
     const lines = readFileSync(resolve(examples, csvPath), 'utf8').split('\n');
@@ -1128,6 +1156,341 @@ describe('boards', () => {
       },
     ]);
   });
+});
+
+const PARTITIONS_CSV = `# Name,   Type, SubType, Offset,   Size, Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+factory,  app,  factory, 0x10000,  2M,     # the firmware
+erb_a,    data, 0x41,    0x210000, 512K,
+erb_b,    data, 0x41,    0x290000, 0x80000,
+`;
+const CSV_SLOTS = [
+  {address: 0x210000, bytes: 0x80000},
+  {address: 0x290000, bytes: 0x80000},
+];
+const PICO_SLOTS = [
+  {address: 0x10200000, bytes: 0x40000},
+  {address: 0x10240000, bytes: 0x40000},
+];
+
+/** Runs @p body in a project folder holding the given files. */
+async function inProject(files, body) {
+  const project = mkdtempSync(join(tmpdir(), 'er-boards-'));
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      writeFileSync(join(project, name), text);
+    }
+    return await body(project);
+  } finally {
+    rmSync(project, {recursive: true, force: true});
+  }
+}
+
+describe('a partitions.csv', () => {
+  it('gives the slots, past comments and size suffixes', () => {
+    expect(slotsFromPartitionsCsv(PARTITIONS_CSV, 'partitions.csv')).toEqual(
+      CSV_SLOTS,
+    );
+  });
+
+  it('refuses a table without both slots, or a slot with no offset', () => {
+    expect(() =>
+      slotsFromPartitionsCsv('erb_a, data, 0x41, 0x210000, 512K,', 'p.csv'),
+    ).toThrow(/p\.csv has no erb_b partition/);
+    expect(() =>
+      slotsFromPartitionsCsv(
+        'erb_a, data, 0x41, , 512K,\nerb_b, data, 0x41, , 512K,',
+        'p.csv',
+      ),
+    ).toThrow(/erb_a has no offset/);
+    expect(() =>
+      slotsFromPartitionsCsv(
+        'erb_a, data, 0x41, here, 512K,\nerb_b, data, 0x41, 0x0, 1M,',
+        'p.csv',
+      ),
+    ).toThrow(/aren't numbers/);
+  });
+});
+
+describe('a board described by options', () => {
+  it('flashes an ESP32 from its chip alone, reading the slots from the board', async () => {
+    const {board, name} = await resolveBoard({chip: 'esp32c6'}, tmpdir());
+    expect(name).toBe('esp32c6');
+    expect(board).toEqual({tool: 'esptool', chip: 'esp32c6'});
+    const fake = fakeBoard({
+      0x8000: partitionTable([
+        ['erb_a', 0x210000, 0x80000],
+        ['erb_b', 0x290000, 0x80000],
+      ]),
+    });
+    const written = flashSlot({
+      packageBytes: packageBytes(),
+      board,
+      run: fake.run,
+    });
+    expect(written).toEqual({
+      address: 0x210000,
+      sequence: 1,
+      slot: 'a',
+      lastGood: null,
+    });
+    expect(fake.calls[0].slice(0, 3)).toEqual(['esptool', '--chip', 'esp32c6']);
+  });
+
+  it('refuses slots on the board that overlap or miss a sector', async () => {
+    const {board} = await resolveBoard({chip: 'esp32c6'}, tmpdir());
+    const flashWith = entries => {
+      const fake = fakeBoard({0x8000: partitionTable(entries)});
+      expect(() =>
+        flashSlot({packageBytes: packageBytes(), board, run: fake.run}),
+      ).toThrow(/The board's partition table: /);
+      expect(fake.writes).toHaveLength(0);
+    };
+    flashWith([
+      ['erb_a', 0x210000, 0x80000],
+      ['erb_b', 0x250000, 0x80000],
+    ]);
+    flashWith([
+      ['erb_a', 0x210100, 0x80000],
+      ['erb_b', 0x290000, 0x80000],
+    ]);
+  });
+
+  it('packs an ESP32 from its partitions.csv', () =>
+    inProject({'partitions.csv': PARTITIONS_CSV}, async project => {
+      const {board, name} = await resolveBoard(
+        {chip: 'esp32s3', partitions: 'partitions.csv', flowA: true},
+        project,
+      );
+      expect(board).toEqual({
+        tool: 'esptool',
+        chip: 'esp32s3',
+        slots: CSV_SLOTS,
+        flowA: true,
+      });
+      const packed = packSlot({
+        packageBytes: packageBytes(),
+        board,
+        boardName: name,
+        slotName: 'b',
+        outDir: project,
+      });
+      expect(packed.address).toBe(0x290000);
+      expect(readFileSync(packed.file)).toEqual(slotImage(packageBytes(), 1));
+    }));
+
+  it('says what pack is missing when an ESP32 has no slots', async () => {
+    const {board, name} = await resolveBoard({chip: 'esp32'}, tmpdir());
+    expect(() =>
+      packSlot({
+        packageBytes: packageBytes(),
+        board,
+        boardName: name,
+        outDir: tmpdir(),
+      }),
+    ).toThrow(/no board to read esp32's slots from.*--partitions/);
+  });
+
+  it('flashes and packs an RP2040 from its slot options', () =>
+    inProject({}, async project => {
+      const {board, name} = await resolveBoard(
+        {
+          chip: 'rp2040',
+          slotA: '0x10200000',
+          slotB: '0x10240000',
+          slotBytes: '256K',
+        },
+        project,
+      );
+      expect(board).toEqual({tool: 'picotool', slots: PICO_SLOTS});
+      const fake = fakeBoard({});
+      const written = flashSlot({
+        packageBytes: packageBytes(),
+        board,
+        run: fake.run,
+      });
+      expect(written.address).toBe(0x10200000);
+      const packed = packSlot({
+        packageBytes: packageBytes(),
+        board,
+        boardName: name,
+        outDir: project,
+      });
+      expect(packed.file).toMatch(/app\.slot-a\.uf2$/);
+      expect(packed.address).toBe(0x10200000);
+    }));
+
+  it('resets an ESP32-P4 through its watchdog', async () => {
+    const {board} = await resolveBoard({chip: 'esp32p4'}, tmpdir());
+    expect(board).toEqual({
+      tool: 'esptool',
+      chip: 'esp32p4',
+      resetAfter: 'watchdog-reset',
+    });
+  });
+
+  it.each([
+    [{board: 'esp32-s3', chip: 'esp32s3'}, /--board names a board, and --chip/],
+    [{partitions: 'partitions.csv'}, /--partitions.*add --chip/],
+    [{flowA: true}, /--flow-a.*add --chip/],
+    [{}, /No board given.*esp32-s3.*--chip/],
+    [{chip: 'stm32h7'}, /no tool here flashes the chip "stm32h7"/],
+    [{chip: 'rp2040'}, /an RP2040 has no partition table/],
+    [
+      {chip: 'esp32', partitions: 'p.csv', slotA: '0x1000'},
+      /--partitions, or --slot-a/,
+    ],
+    [{chip: 'esp32', slotA: '0x10000'}, /go together/],
+    [
+      {chip: 'esp32', slotA: '0x10000', slotB: '0x20000', slotBytes: 'lots'},
+      /multiple of 4096/,
+    ],
+    [
+      {chip: 'esp32', slotA: '0x10100', slotB: '0x20000', slotBytes: '0x10000'},
+      /address is a multiple of 4096/,
+    ],
+    [
+      {chip: 'esp32', slotA: '0x10000', slotB: '0x20000', slotBytes: '4096'},
+      /more than its 4096 B header/,
+    ],
+    [
+      {chip: 'esp32', slotA: '0x10000', slotB: '0x18000', slotBytes: '0x10000'},
+      /slots a and b overlap/,
+    ],
+    [
+      {chip: 'rp2040', slotA: '0x100000', slotB: '0x180000', slotBytes: '512K'},
+      /memory addresses, from 0x10000000.*0x100000/,
+    ],
+    [{chip: 'esp32', partitions: 'missing.csv'}, /no partitions file at/],
+  ])('refuses %j', async (options, message) => {
+    await expect(resolveBoard(options, tmpdir())).rejects.toThrow(message);
+  });
+});
+
+describe('a board the project declares', () => {
+  const CONFIG = `export default {
+  'my-panel': {chip: 'esp32s3', partitions: 'partitions.csv', flowA: true},
+  'my-bare-esp': {chip: 'esp32c3', resetAfter: 'no-reset'},
+  'my-pico': {
+    chip: 'rp2040',
+    slots: [
+      {address: 0x10200000, bytes: 0x40000},
+      {address: 0x10240000, bytes: 0x40000},
+    ],
+  },
+};
+`;
+  const files = {'boards.config.js': CONFIG, 'partitions.csv': PARTITIONS_CSV};
+
+  it('is found by --board, and flashes and packs', () =>
+    inProject(files, async project => {
+      const {board, name} = await resolveBoard({board: 'my-panel'}, project);
+      expect(name).toBe('my-panel');
+      expect(board).toEqual({
+        tool: 'esptool',
+        chip: 'esp32s3',
+        slots: CSV_SLOTS,
+        flowA: true,
+      });
+      const fake = fakeBoard({
+        0x8000: partitionTable([
+          ['erb_a', 0x210000, 0x80000],
+          ['erb_b', 0x290000, 0x80000],
+        ]),
+      });
+      const written = flashSlot({
+        packageBytes: packageBytes(),
+        board,
+        run: fake.run,
+      });
+      expect(written.address).toBe(0x210000);
+      const packed = packSlot({
+        packageBytes: packageBytes(),
+        board,
+        boardName: name,
+        outDir: project,
+      });
+      expect(packed.address).toBe(0x210000);
+
+      const pico = await resolveBoard({board: 'my-pico'}, project);
+      expect(pico.board).toEqual({tool: 'picotool', slots: PICO_SLOTS});
+      expect(
+        packSlot({
+          packageBytes: packageBytes(),
+          board: pico.board,
+          boardName: pico.name,
+          outDir: project,
+        }).address,
+      ).toBe(0x10200000);
+
+      const bare = await resolveBoard({board: 'my-bare-esp'}, project);
+      expect(bare.board).toEqual({
+        tool: 'esptool',
+        chip: 'esp32c3',
+        resetAfter: 'no-reset',
+      });
+    }));
+
+  it('sits next to the built-in boards', () =>
+    inProject(files, async project => {
+      const builtIn = await resolveBoard({board: 'esp32-s3'}, project);
+      expect(builtIn.board).toBe(BOARDS['esp32-s3']);
+      await expect(resolveBoard({board: 'nope'}, project)).rejects.toThrow(
+        /Unknown board "nope".*esp32-s3.*my-panel, my-bare-esp, my-pico/,
+      );
+    }));
+
+  it.each([
+    [[], /export the boards by name/],
+    [{'esp32-s3': {chip: 'esp32s3'}}, /esp32-s3: a built-in board has this/],
+    [{mine: 'esp32s3'}, /mine: a board is an object/],
+    [{mine: {}}, /mine: name its chip/],
+    [{mine: {chip: 'esp32', tool: 'esptool'}}, /no "tool" in a board/],
+    [
+      {mine: {chip: 'esp32', partitions: 'p.csv', slots: CSV_SLOTS}},
+      /slots or partitions, not both/,
+    ],
+    [{mine: {chip: 'esp32', slots: [CSV_SLOTS[0]]}}, /two slots, a and b/],
+    [{mine: {chip: 'rp2040'}}, /mine: an RP2040 has no partition table/],
+    [{mine: {chip: 'avr'}}, /mine: no tool here flashes the chip "avr"/],
+  ])('refuses %j', (config, message) => {
+    expect(() => {
+      const declared = projectBoardConfigs(config);
+      projectBoard('mine', declared.mine, tmpdir());
+    }).toThrow(message);
+  });
+
+  it('leaves a partitions file alone until a pack of its board needs it', () =>
+    inProject(
+      {
+        'boards.config.js': `export default {
+  'no-file': {chip: 'esp32s3', partitions: 'missing.csv'},
+  'other': {chip: 'esp32c3'},
+};
+`,
+      },
+      async project => {
+        const flashed = await resolveBoard({board: 'no-file'}, project, false);
+        expect(flashed.board).toEqual({tool: 'esptool', chip: 'esp32s3'});
+        const other = await resolveBoard({board: 'other'}, project);
+        expect(other.board).toEqual({tool: 'esptool', chip: 'esp32c3'});
+        await expect(resolveBoard({board: 'no-file'}, project)).rejects.toThrow(
+          /no-file: no partitions file at/,
+        );
+      },
+    ));
+
+  it('loads a CommonJS config', () =>
+    inProject(
+      {
+        'package.json': '{"type": "commonjs"}',
+        'boards.config.js': `module.exports = {mine: {chip: 'esp32c3'}};\n`,
+      },
+      async project => {
+        const {board} = await resolveBoard({board: 'mine'}, project);
+        expect(board).toEqual({tool: 'esptool', chip: 'esp32c3'});
+      },
+    ));
 });
 
 describe('the stamp of a flash', () => {

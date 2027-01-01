@@ -40,7 +40,7 @@ typedef struct
 typedef struct
 {
     bool registering;         /**< Register each image and font; else only check and count. */
-    ErAssetsStorage* storage; /**< Registering: where each font's BitmapFont comes from. */
+    ErAssetsStorage* storage; /**< Registering: where each font's ERBitmapFont comes from. */
     ErAssetsInfo info;        /**< Counts so far. */
     uint32_t* image_names;    /**< Non-NULL: receives each image's name record, as an offset into the pack. */
     uint32_t image_capacity;  /**< Length of image_names; later images are counted but not listed. */

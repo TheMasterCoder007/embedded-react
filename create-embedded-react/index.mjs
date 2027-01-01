@@ -97,7 +97,7 @@ const BOARDS = {
         '-c',
         'init; reset halt',
       ],
-      elf: 'build-flow-b-debug/embedded-react-esp32.elf',
+      elf: 'build-debug/embedded-react-esp32.elf',
     },
   },
   'esp32-2432s028r': {
@@ -556,7 +556,12 @@ console.log('  npm install');
 console.log(
   '  npm run dev         # WASM simulator with hot reload → http://localhost:3333',
 );
-console.log('  npm run dev:device  # or hot reload on a real board over USB');
+console.log(
+  '  npm run dev:aot     # as a Flow B package, the way a microcontroller runs it',
+);
+console.log(
+  '  npm run dev:device  # or hot reload on a real board over USB (Flow A; add -- --aot for Flow B)',
+);
 console.log(
   '                      #   port auto-detected on ESP32-S3/C3; other boards: npm run dev:device -- <port>\n',
 );

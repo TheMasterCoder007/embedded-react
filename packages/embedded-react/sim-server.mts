@@ -26,7 +26,7 @@
 import {createServer} from 'node:http';
 import type {Server, ServerResponse} from 'node:http';
 import {readFile} from 'node:fs/promises';
-import {existsSync, readFileSync, statSync} from 'node:fs';
+import {existsSync, readFileSync, rmSync, statSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {basename, dirname, extname, relative, resolve} from 'node:path';
@@ -39,10 +39,13 @@ const HERE = dirname(
 const require = createRequire(import.meta.url);
 const esbuild: typeof import('esbuild') = require('esbuild');
 const {bakeAssetPack} = await import('./assets/index.mts');
-const {resolveFontJobs} = await import('./assets/font-config.mts');
+const {resolveBuiltinSizes, resolveFontJobs} =
+  await import('./assets/font-config.mts');
+const {POSITION_MAP, positionMapPath, readBundleLocator} =
+  await import('./assets/bundle-positions.mts');
 const {analyzeFontSizes, fontSizeSignature, warnFontSizes} =
   await import('./assets/font-sizes.mts');
-const {textSignature, warnMissingGlyphs} =
+const {textCodepoints, textSignature, warnMissingGlyphs} =
   await import('./assets/glyph-coverage.mts');
 const {imageAssetName, registerSvgVectorLoader} =
   await import('./assets/svg-loader.mts');
@@ -112,7 +115,10 @@ function createBundle({
 
   async function bakePack() {
     const bundleSource = readFileSync(bundlePath, 'utf8');
-    const usedSizes = analyzeFontSizes(bundleSource);
+    const usedSizes = analyzeFontSizes(
+      bundleSource,
+      readBundleLocator(bundlePath),
+    );
 
     let assetsConfig: AssetsConfig = {};
     const assetsConfigPath = resolve(projectRoot, 'assets.config.js');
@@ -124,9 +130,15 @@ function createBundle({
           )
         ).default || {};
     const fontConfig = assetsConfig.fonts || {};
+    const builtinSizes = resolveBuiltinSizes(assetsConfig);
     const imageConfig = assetsConfig.images || {};
 
-    const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
+    const fontJobs = resolveFontJobs(
+      fonts,
+      fontConfig,
+      usedSizes.sizes,
+      textCodepoints(bundleSource),
+    );
     const imageJobs = [...images.entries()].map(([name, path]) => ({
       path,
       name,
@@ -138,6 +150,7 @@ function createBundle({
     const assetSignature = JSON.stringify({
       text: textSignature(bundleSource),
       fontSizes: fontSizeSignature(usedSizes),
+      builtinSizes,
       images: imageJobs
         .map(job => [job.name, job.path, mtime(job.path), job.format])
         .sort(),
@@ -158,7 +171,7 @@ function createBundle({
     if (!imageJobs.length && !fontJobs.length) {
       // Built-in font only → no pack, but its glyph and size coverage still bind.
       warnMissingGlyphs({source: bundleSource});
-      warnFontSizes({used: usedSizes});
+      warnFontSizes({used: usedSizes, builtinSizes});
       return;
     }
 
@@ -169,6 +182,7 @@ function createBundle({
         outPath: packPath,
         source: bundleSource,
         usedSizes,
+        builtinSizes,
       });
       console.log(
         `  assets → ${summary.images} image(s), ${summary.fonts} font size(s), ${summary.bytes} B`,
@@ -191,6 +205,7 @@ function createBundle({
     define: {'process.env.NODE_ENV': '"production"'},
     legalComments: 'none',
     logLevel: 'silent',
+    ...POSITION_MAP,
     plugins: [
       {
         name: 'embedded-react-websim',
@@ -274,7 +289,7 @@ export async function buildApp({
   nodePaths,
   outDir,
 }: BundleOptions): Promise<void> {
-  const {options} = createBundle({
+  const {options, bundlePath} = createBundle({
     entry,
     projectRoot,
     libSrc,
@@ -283,6 +298,7 @@ export async function buildApp({
     persist: false,
   });
   await esbuild.build(options);
+  rmSync(positionMapPath(bundlePath)); // only the build's warnings read it
 }
 
 /**

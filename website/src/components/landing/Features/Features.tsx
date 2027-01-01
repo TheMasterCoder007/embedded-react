@@ -22,12 +22,12 @@ const features: {icon: IconName; title: string; body: string}[] = [
   {
     icon: 'split',
     title: 'One app, two flows',
-    body: 'Run a real React reconciler on QuickJS, or compile the same JSX ahead of time to a package. It is a build flag, not a rewrite.',
+    body: 'Compile your JSX ahead of time to a package for a microcontroller, or run full React on QuickJS on a Linux-class device. It is a build flag, not a rewrite.',
   },
   {
     icon: 'feather',
-    title: 'Fits chips with no external RAM',
-    body: 'The ahead-of-time flow leaves no JavaScript engine and no garbage collector on the device, so small MCUs are in reach.',
+    title: 'No heap, and checked before it runs',
+    body: 'The ahead-of-time flow leaves no JavaScript engine and no heap on the device. A package is verified whole at load, and every fault has a defined outcome.',
   },
   {
     icon: 'bolt',

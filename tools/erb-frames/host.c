@@ -35,11 +35,12 @@
  * given. "!restart" loads the app again, as a power cycle does: what is stored stays.
  */
 
+#include "er_host.h"
 #include "er_perf.h"
 #include "er_runtime.h"
 #include "er_scene.h"
 #include "erb_runtime.h"
-#include "native_renderer.h"
+#include "font_registry.h"
 #include "probe_module.h"
 #include "software_backend.h"
 #include "storage_ram.h"
@@ -60,6 +61,9 @@
 
 /** @brief Date.now() as the app sees it, so a run doesn't depend on the host's clock. */
 #define WALL_CLOCK_MS 1767225600000LL
+
+/** @brief The time zone the app's Date getters read in: one with a half hour, so the minutes move too. */
+#define TIME_ZONE_MINUTES 330
 
 /** @brief The finger every tap and drag uses. */
 #define TOUCH_FINGER 0
@@ -91,6 +95,18 @@ static bool s_resize_refused;
 /** @brief The app, kept for a "!restart". */
 static const uint32_t* s_app;
 static size_t s_app_bytes;
+
+/** @brief A Flow A bundle's asset pack, "<app>.pack" beside it, or NULL when it has none. */
+static uint32_t* s_asset_pack;
+static size_t s_asset_pack_bytes;
+
+/** @brief Room for a path. */
+#define PATH_BYTES 1024
+
+/** @brief The fonts an app may import, one for each family at each size: all the engine holds. */
+#define APP_FONTS (FONT_REGISTRY_MAX * FONT_FAMILY_MAX_SIZES)
+static ERBitmapFont s_fonts[APP_FONTS];
+static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = APP_FONTS};
 
 /** @brief The firmware has no storage module. */
 static bool s_no_storage;
@@ -415,7 +431,7 @@ static void frame(void)
     probe_post_named();
     probe_post_located();
     probe_post(PROBE_IDLE, NULL);
-    embedded_renderer_tick(FRAME_MS);
+    er_tick(FRAME_MS);
     if (s_flow_a)
     {
         er_runtime_pump();
@@ -462,6 +478,53 @@ static void set_clock(void)
 }
 
 static void restart(void);
+
+/** @brief A key step's name in a tap script, and what it does. */
+typedef struct
+{
+    const char* name;
+    bool activates;
+    ERFocusMove move;
+} FocusStep;
+
+static const FocusStep FOCUS_STEPS[] = {
+    {"!next", false, ER_FOCUS_NEXT},
+    {"!previous", false, ER_FOCUS_PREVIOUS},
+    {"!up", false, ER_FOCUS_UP},
+    {"!down", false, ER_FOCUS_DOWN},
+    {"!left", false, ER_FOCUS_LEFT},
+    {"!right", false, ER_FOCUS_RIGHT},
+    {"!press", true, ER_FOCUS_NEXT},
+};
+
+/** @brief Runs the key step a script is at, and moves past it. @return true when it was at one. */
+static bool focus_step(const char** cursor)
+{
+    const char* at = *cursor;
+    while (*at == ' ')
+    {
+        at++;
+    }
+    for (size_t index = 0; index < sizeof(FOCUS_STEPS) / sizeof(FOCUS_STEPS[0]); index++)
+    {
+        const FocusStep* step = &FOCUS_STEPS[index];
+        const size_t length = strlen(step->name);
+        if (strncmp(at, step->name, length) == 0 && (at[length] == ' ' || at[length] == '\0'))
+        {
+            if (step->activates)
+            {
+                er_focus_activate();
+            }
+            else
+            {
+                er_focus_move(step->move);
+            }
+            *cursor = at + length;
+            return true;
+        }
+    }
+    return false;
+}
 
 /** @brief Runs the taps, drags, holds, resizes, counts, clock sets and restarts in @p taps ("x,y x,y>x2,y2 x,y_ @WxH
  * !clock !restart ..."). */
@@ -512,6 +575,11 @@ static void run_taps(const char* taps)
             s_layout_passes_before = er_layout_pass_count();
             continue;
         }
+        if (focus_step(&cursor))
+        {
+            frame();
+            continue;
+        }
         characters_read = 0;
         if (sscanf(cursor, " !restart%n", &characters_read) == 0 && characters_read)
         {
@@ -552,7 +620,7 @@ static void run_taps(const char* taps)
         {
             cursor++;
         }
-        embedded_renderer_touch(TOUCH_FINGER, ER_TOUCH_DOWN, x, y);
+        er_touch(TOUCH_FINGER, ER_TOUCH_DOWN, x, y);
         frame();
         if (hold)
         {
@@ -560,11 +628,10 @@ static void run_taps(const char* taps)
         }
         for (int step = 1; drag && step <= steps; step++)
         {
-            embedded_renderer_touch(
-                TOUCH_FINGER, ER_TOUCH_MOVE, x + (end_x - x) * step / steps, y + (end_y - y) * step / steps);
+            er_touch(TOUCH_FINGER, ER_TOUCH_MOVE, x + (end_x - x) * step / steps, y + (end_y - y) * step / steps);
             frame();
         }
-        embedded_renderer_touch(TOUCH_FINGER, ER_TOUCH_UP, end_x, end_y);
+        er_touch(TOUCH_FINGER, ER_TOUCH_UP, end_x, end_y);
         frame();
     }
 }
@@ -582,6 +649,7 @@ static void settle(uint32_t settle_ms)
 static int load_flow_b(void)
 {
     erb_set_wall_clock(WALL_CLOCK_MS);
+    erb_set_time_zone(TIME_ZONE_MINUTES);
     const ErbConfig config = {
         .arena = s_arena,
         .arena_bytes = sizeof(s_arena),
@@ -589,6 +657,7 @@ static int load_flow_b(void)
         .screen_height = (uint16_t)s_height,
         .natives = s_natives,
         .native_count = native_count(),
+        .fonts = &s_font_storage,
         .log = log_line,
     };
     ErbError error;
@@ -606,6 +675,12 @@ static int load_flow_b(void)
 static int load_flow_a(void)
 {
     er_runtime_set_wall_clock(WALL_CLOCK_MS);
+    er_runtime_set_time_zone(TIME_ZONE_MINUTES);
+    if (s_asset_pack && !er_assets_load_pack(s_asset_pack, s_asset_pack_bytes))
+    {
+        fprintf(stderr, "the asset pack didn't load\n");
+        return EXIT_APP_FAILED;
+    }
     if (!er_runtime_load_source((const char*)s_app, s_app_bytes, "app.js"))
     {
         fprintf(stderr, "the bundle didn't load: %s\n", er_runtime_last_error());
@@ -723,6 +798,12 @@ int main(int argc, char** argv)
     }
     const size_t path_length = strlen(argv[4]);
     s_flow_a = path_length > 3 && strcmp(argv[4] + path_length - 3, ".js") == 0;
+    if (s_flow_a)
+    {
+        char pack_path[PATH_BYTES];
+        snprintf(pack_path, sizeof(pack_path), "%s.pack", argv[4]);
+        s_asset_pack = read_package(pack_path, &s_asset_pack_bytes);
+    }
     s_width = width;
     s_height = height;
     s_app = package;

@@ -22,8 +22,8 @@
 
 #include "er_error_screen.h"
 #include "er_fault_cortex_m.h"
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -152,7 +152,7 @@ static void on_touch_move(ERNode* node, const EREventData* data, void* user_data
 
 static void use_backend(int band_rows)
 {
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = record_fill;
     backend.copy_rect = record_copy;
@@ -163,7 +163,7 @@ static void use_backend(int band_rows)
         backend.band_begin = record_band_begin;
         backend.band_flush = record_band_flush;
     }
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 }
 
 /** @brief A full-screen opaque view that counts touches. */
@@ -220,16 +220,16 @@ static void test_paints_over_the_scene(void)
     commit();
     CHECK(s_recorded.operation_count == 0, "a second commit paints nothing");
 
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_UP, 10, 10);
     CHECK(s_touch_starts == 0, "the app gets no touches");
 
     er_error_screen_hide();
     CHECK(!er_error_screen_active(), "the screen is down");
     commit();
     CHECK(s_recorded.scene_fills > 0 && s_recorded.full_screen_error_fills == 0, "the scene repaints after it");
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(0, ER_TOUCH_UP, 10, 10);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_UP, 10, 10);
     CHECK(s_touch_starts == 1, "and gets touches again");
 }
 
@@ -238,8 +238,8 @@ static void test_ends_a_gesture_in_progress(void)
     use_backend(0);
     build_scene();
     commit();
-    embedded_renderer_touch(0, ER_TOUCH_DOWN, 10, 10);
-    embedded_renderer_touch(0, ER_TOUCH_MOVE, 30, 30);
+    er_touch(0, ER_TOUCH_DOWN, 10, 10);
+    er_touch(0, ER_TOUCH_MOVE, 30, 30);
     CHECK(er_touch_active_count() == 1, "a finger is down with a move parked");
 
     er_error_screen_show(SCREEN_WIDTH, SCREEN_HEIGHT, &s_screen);
@@ -328,9 +328,9 @@ static void test_fault_record(void)
     record.program_counter ^= 1u;
     CHECK(!er_fault_recorded(&record), "a changed record fails its check");
     record.program_counter ^= 1u;
-    record.stack[ER_FAULT_STACK_WORDS - 1] ^= 1u;
+    record.stack[ERUI_FAULT_STACK_WORDS - 1] ^= 1u;
     CHECK(!er_fault_recorded(&record), "in any field");
-    record.stack[ER_FAULT_STACK_WORDS - 1] ^= 1u;
+    record.stack[ERUI_FAULT_STACK_WORDS - 1] ^= 1u;
 
     const uint32_t status[] = {0x00008200u, 0x40000000u, 0u, 0x20u, 0xDEADu};
     er_fault_record_registers(&record, ER_FAULT_CORE_CORTEX_M, 0x10000235u, 0x20001000u, status, 5u);
@@ -340,14 +340,15 @@ static void test_fault_record(void)
           "and are kept");
     CHECK(record.status[0] == 0x00008200u && record.status[3] == 0x20u, "with the status words that fit");
 
-    uint32_t words[ER_FAULT_STACK_WORDS + 4];
-    for (unsigned index = 0u; index < ER_FAULT_STACK_WORDS + 4u; index++)
+    uint32_t words[ERUI_FAULT_STACK_WORDS + 4];
+    for (unsigned index = 0u; index < ERUI_FAULT_STACK_WORDS + 4u; index++)
     {
         words[index] = 0x1000u + index;
     }
-    er_fault_record_stack(&record, words, ER_FAULT_STACK_WORDS + 4u, false);
-    CHECK(er_fault_recorded(&record) && record.stack_count == ER_FAULT_STACK_WORDS, "stack words are cut to fit");
-    CHECK(record.stack[0] == 0x1000u && record.stack[ER_FAULT_STACK_WORDS - 1] == 0x1000u + ER_FAULT_STACK_WORDS - 1u,
+    er_fault_record_stack(&record, words, ERUI_FAULT_STACK_WORDS + 4u, false);
+    CHECK(er_fault_recorded(&record) && record.stack_count == ERUI_FAULT_STACK_WORDS, "stack words are cut to fit");
+    CHECK(record.stack[0] == 0x1000u
+              && record.stack[ERUI_FAULT_STACK_WORDS - 1] == 0x1000u + ERUI_FAULT_STACK_WORDS - 1u,
           "and kept in order");
     er_fault_record_stack(&record, words, 3u, true);
     CHECK(record.stack_count == 3u && (record.flags & ER_FAULT_FLAG_CALLERS), "callers are flagged");
@@ -440,7 +441,8 @@ static void test_cortex_m_fault(void)
     frame[7] = 0x01000200u;
     er_cortex_m_fault_fill(&config, frame, 0xFFFFFFE9u, NULL);
     CHECK(record.stack_pointer == (uint32_t)(uintptr_t)(frame + 27), "float registers and padding are stepped over");
-    CHECK(record.stack_count == ER_FAULT_STACK_WORDS && record.stack[0] == frame[27], "a deep stack fills the record");
+    CHECK(record.stack_count == ERUI_FAULT_STACK_WORDS && record.stack[0] == frame[27],
+          "a deep stack fills the record");
     CHECK(strcmp(record.reason, "hard fault") == 0 && record.status[0] == 0u, "a core without status has none");
 
     /* A stack pointer outside the stack is never read. */

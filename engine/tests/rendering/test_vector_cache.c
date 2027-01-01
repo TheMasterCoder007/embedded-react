@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "native_renderer.h"
+#include "er_host.h"
 #include "vector.h"
 
 #include <math.h>
@@ -134,13 +134,14 @@ matches_reference(int slot, int move_x, int move_y, int clip_left, int clip_top,
  * @brief Checks that a cached drawing painted from its coverage runs matches the uncached render.
  *
  * Covers a translucent even-odd fill with a translucent stroke, a gradient fill, a round-capped partial arc,
- * a translucent disc and a large opaque one, whole, moved and under clips that cut rows and runs.
+ * a translucent disc and a large opaque one, and a wide fill in a vertical gradient, whole, moved and under
+ * clips that cut rows and runs.
  */
 static int test_runs(void)
 {
     TestCtx test_context = {s_framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
     er_vector_reset();
 
     const float tape[] = {/* a star that crosses itself, even-odd */
@@ -206,29 +207,56 @@ static int test_runs(void)
                           21.5f,
                           0.0f,
                           6.2832f,
-                          0};
+                          0,
+                          /* a wide quad in a vertical gradient, over the arcs */
+                          ER_VECTOR_OP_SHAPE,
+                          5,
+                          ER_VECTOR_OP_MOVE,
+                          8.4f,
+                          100.2f,
+                          ER_VECTOR_OP_LINE,
+                          120.3f,
+                          96.0f,
+                          ER_VECTOR_OP_LINE,
+                          112.0f,
+                          125.5f,
+                          ER_VECTOR_OP_LINE,
+                          20.6f,
+                          122.1f,
+                          ER_VECTOR_OP_CLOSE};
     const int tape_count = (int)(sizeof(tape) / sizeof(tape[0]));
-    const ERVectorPaint paints[5] = {
+    const ERVectorPaint paints[6] = {
         {0x803355AAU, 0xA0FFFFFFU, 3.0f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_EVENODD, 0, 0},
         {0x00000000U, 0xFF101010U, 1.5f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 1, 0},
         {0x00000000U, 0xC022CC44U, 7.0f, 0.0f, ER_VECTOR_CAP_ROUND, ER_VECTOR_JOIN_ROUND, ER_VECTOR_FILL_NONZERO, 0, 0},
         {0xFF884422U, 0xFFDDDDDDU, 4.0f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 0, 0},
         {0x6020A0F0U, 0x90FFFF00U, 2.5f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 0, 0},
+        {0x00000000U, 0x00000000U, 0.0f, 0.0f, ER_VECTOR_CAP_BUTT, ER_VECTOR_JOIN_MITER, ER_VECTOR_FILL_NONZERO, 2, 0},
     };
-    ERVectorGradient gradient;
-    memset(&gradient, 0, sizeof(gradient));
-    gradient.type = ER_GRADIENT_LINEAR;
-    gradient.stop_count = 2;
-    gradient.stops[0].color = 0xFFFF0000U;
-    gradient.stops[0].position = 0.0f;
-    gradient.stops[1].color = 0x400000FFU;
-    gradient.stops[1].position = 1.0f;
-    gradient.ax = 66.0f;
-    gradient.ay = 8.0f;
-    gradient.bx = 121.0f;
-    gradient.by = 49.0f;
+    ERVectorGradient gradients[2];
+    memset(gradients, 0, sizeof(gradients));
+    gradients[0].type = ER_GRADIENT_LINEAR;
+    gradients[0].stop_count = 2;
+    gradients[0].stops[0].color = 0xFFFF0000U;
+    gradients[0].stops[0].position = 0.0f;
+    gradients[0].stops[1].color = 0x400000FFU;
+    gradients[0].stops[1].position = 1.0f;
+    gradients[0].ax = 66.0f;
+    gradients[0].ay = 8.0f;
+    gradients[0].bx = 121.0f;
+    gradients[0].by = 49.0f;
+    gradients[1].type = ER_GRADIENT_LINEAR;
+    gradients[1].stop_count = 2;
+    gradients[1].stops[0].color = 0xC000FF80U;
+    gradients[1].stops[0].position = 0.0f;
+    gradients[1].stops[1].color = 0x10FFFFFFU;
+    gradients[1].stops[1].position = 1.0f;
+    gradients[1].ax = 64.0f;
+    gradients[1].ay = 97.0f;
+    gradients[1].bx = 64.0f;
+    gradients[1].by = 124.0f;
 
-    const int slot = er_vector_store(-1, tape, tape_count, paints, 5, &gradient, 1);
+    const int slot = er_vector_store(-1, tape, tape_count, paints, 6, gradients, 2);
     if (slot < 0)
         return fail("runs: no storage slot");
 
@@ -242,9 +270,9 @@ static int test_runs(void)
         if (!matches_reference(slot, 0, 0, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT))
             return fail("runs: a whole render differs from the reference");
 #if RUNS_ON
-    /* Two replays of the star's fill and stroke, the quad's stroke and three arcs, plus the quad's fill where
-     * gradients are built in. */
-    if (er_vector_run_pass_count() != 12U && er_vector_run_pass_count() != 14U)
+    /* Two replays of the star's fill and stroke, the quad's stroke and three arcs, plus the fills of both
+     * gradient quads where gradients are built in. */
+    if (er_vector_run_pass_count() != 12U && er_vector_run_pass_count() != 16U)
         return fail("runs: a replay did not paint every pass from its runs");
 #else
     if (er_vector_run_pass_count() != 0U)
@@ -343,13 +371,144 @@ static int test_runs(void)
  *
  * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
  */
+static uint32_t s_random_state;
+
+/** @brief A repeatable random number in [0, limit). */
+static uint32_t random_below(uint32_t limit)
+{
+    s_random_state = s_random_state * 1664525U + 1013904223U;
+    return (s_random_state >> 8) % limit;
+}
+
+/** @brief A random coordinate, a quarter pixel apart, from left of and above the framebuffer to well inside it. */
+static float random_coordinate(void)
+{
+    return (float)random_below(480U) * 0.25f - 12.0f;
+}
+
+/** @brief A random colour: opaque, translucent or none. */
+static uint32_t random_color(void)
+{
+    const uint32_t kind = random_below(3U);
+    const uint32_t alpha = kind == 0U ? 255U : kind == 1U ? 1U + random_below(254U) : 0U;
+    return (alpha << 24) | (random_below(256U) << 16) | (random_below(256U) << 8) | random_below(256U);
+}
+
+#define RANDOM_SHAPES_MAX 3
+#define RANDOM_TAPE_MAX 160
+
+/** @brief Fills @p tape and @p paints with a random drawing of lines, curves and arcs. @return The tape length. */
+static int random_drawing(float* tape, ERVectorPaint* paints, int* paint_count)
+{
+    int length = 0;
+    const int shape_count = 1 + (int)random_below(RANDOM_SHAPES_MAX);
+    for (int shape = 0; shape < shape_count; shape++)
+    {
+        ERVectorPaint* paint = &paints[shape];
+        memset(paint, 0, sizeof(*paint));
+        paint->fill = random_color();
+        paint->stroke = random_color();
+        paint->stroke_width = 0.5f + (float)random_below(34U) * 0.25f;
+        paint->cap = (uint8_t)random_below(3U);
+        paint->join = (uint8_t)random_below(3U);
+        paint->fill_rule = (uint8_t)random_below(2U);
+        tape[length++] = ER_VECTOR_OP_SHAPE;
+        tape[length++] = (float)shape;
+        tape[length++] = ER_VECTOR_OP_MOVE;
+        tape[length++] = random_coordinate();
+        tape[length++] = random_coordinate();
+        const int op_count = 2 + (int)random_below(5U);
+        for (int op = 0; op < op_count; op++)
+        {
+            const uint32_t kind = random_below(8U);
+            int coordinates = 2;
+            if (kind == 5U)
+            {
+                tape[length++] = ER_VECTOR_OP_QUAD;
+                coordinates = 4;
+            }
+            else if (kind == 6U)
+            {
+                tape[length++] = ER_VECTOR_OP_CUBIC;
+                coordinates = 6;
+            }
+            else if (kind == 7U)
+            {
+                tape[length++] = ER_VECTOR_OP_ARC;
+                tape[length++] = random_coordinate();
+                tape[length++] = random_coordinate();
+                tape[length++] = 2.0f + (float)random_below(112U) * 0.25f;
+                tape[length++] = (float)random_below(628U) * 0.01f;
+                tape[length++] = (float)random_below(628U) * 0.01f;
+                tape[length++] = (float)random_below(2U);
+                continue;
+            }
+            else
+            {
+                tape[length++] = ER_VECTOR_OP_LINE;
+            }
+            for (int coordinate = 0; coordinate < coordinates; coordinate++)
+                tape[length++] = random_coordinate();
+        }
+        if (random_below(2U) == 0U)
+            tape[length++] = ER_VECTOR_OP_CLOSE;
+    }
+    *paint_count = shape_count;
+    return length;
+}
+
+/**
+ * @brief Checks that random drawings come out of the cache as the tape renders them, pixel for pixel.
+ *
+ * Each is drawn at one origin through the plain render, the recording one and two replays, then replayed under a
+ * clip that cuts it. Some of each drawing's ink is left of and above the framebuffer.
+ */
+static int test_random_drawings(void)
+{
+    TestCtx test_context = {s_framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
+    static float tape[RANDOM_TAPE_MAX];
+    ERVectorPaint paints[RANDOM_SHAPES_MAX];
+    s_random_state = 0x2545F491U;
+    for (int drawing = 0; drawing < 1500; drawing++)
+    {
+        int paint_count = 0;
+        const int tape_length = random_drawing(tape, paints, &paint_count);
+        const int clip_left = (int)random_below(40U), clip_top = (int)random_below(40U);
+        const int clip_right = FRAMEBUFFER_WIDTH - (int)random_below(40U);
+        const int clip_bottom = FRAMEBUFFER_HEIGHT - (int)random_below(40U);
+        er_vector_reset();
+        const int slot = er_vector_store(-1, tape, tape_length, paints, paint_count, NULL, 0);
+        if (slot < 0)
+            return fail("random drawings: no slot");
+        test_context.framebuffer = s_reference;
+        memset(s_reference, 0, sizeof(s_reference));
+        er_vector_render(
+            tape, tape_length, paints, paint_count, NULL, 0, 0, 0, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT);
+        test_context.framebuffer = s_framebuffer;
+        for (int render = 0; render < 4; render++)
+            if (!matches_reference(slot, 0, 0, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT))
+                return fail("random drawings: a cached render differs from the tape render");
+        test_context.framebuffer = s_reference;
+        memset(s_reference, 0, sizeof(s_reference));
+        er_vector_render(
+            tape, tape_length, paints, paint_count, NULL, 0, 0, 0, clip_left, clip_top, clip_right, clip_bottom);
+        test_context.framebuffer = s_framebuffer;
+        if (!matches_reference(slot, 0, 0, clip_left, clip_top, clip_right, clip_bottom))
+            return fail("random drawings: a clipped cached render differs from the clipped tape render");
+    }
+    er_vector_reset();
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     static uint32_t framebuffer[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     static uint32_t reference[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     TestCtx test_context = {framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     er_vector_reset();
     er_vector_cache_stats_reset();
@@ -678,7 +837,9 @@ int main(void)
 
     if (test_runs() != EXIT_SUCCESS)
         return EXIT_FAILURE;
-    embedded_renderer_set_backend(&backend);
+    if (test_random_drawings() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    er_set_backend(&backend);
 
     /* --- empty / invalid slots are safe no-ops --- */
     er_vector_render_slot(-1, 0, 0, NULL, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT);

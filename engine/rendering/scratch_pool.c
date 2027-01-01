@@ -151,6 +151,11 @@ bool er_scratch_avail(void)
     return pc()->depth < ER_SLOTS_PER_WORKER;
 }
 
+int er_scratch_depth(void)
+{
+    return ER_SLOTS_PER_WORKER;
+}
+
 bool er_scratch_push(int x, int y, int width, int height)
 {
     if (pc()->depth >= ER_SLOTS_PER_WORKER)

@@ -17,8 +17,8 @@
 #include "dma2d_backend.h"
 
 #include "er_debug.h"
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <string.h>
 
@@ -124,7 +124,7 @@ typedef struct
  ---------------------------------------------------------------------------------------------------------------------*/
 
 static Dma2dCtx s_ctx;
-static EmbeddedRenderBackend s_backend;
+static ERBackend s_backend;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private (pixel helpers)
@@ -830,7 +830,7 @@ bool er_dma2d_backend_init(const ErDma2dBackendConfig* config)
         s_backend.band_flush = band_flush_cb;
     }
 
-    embedded_renderer_set_backend(&s_backend);
+    er_set_backend(&s_backend);
     show_debug_screen();
     return true;
 }

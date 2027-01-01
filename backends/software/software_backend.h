@@ -28,7 +28,7 @@ extern "C"
     /*
      * Software (CPU) render backend.
      *
-     * A platform-independent EmbeddedRenderBackend that composites the engine's fill/copy/blend ops into a
+     * A platform-independent ERBackend that composites the engine's fill/copy/blend ops into a
      * plain ARGB8888 framebuffer in RAM — no GPU, no OS, no display. It is the reference compositor: it runs
      * the identical primitive code the device runs, so its output is pixel-accurate to a hardware ARGB
      * target. The framebuffer it owns can be handed to any present layer (a window blit, a PNG dump, or the
@@ -45,7 +45,7 @@ extern "C"
     /**
      * @brief Allocates the framebuffer and registers the software backend with the engine.
      *
-     * Calls embedded_renderer_set_backend() internally (which also brings up the font subsystem), so it must
+     * Calls er_set_backend() internally (which also brings up the font subsystem), so it must
      * be called once before any rendering. The framebuffer is cleared to opaque black.
      *
      * Set the display rotation first: the panel buffer takes its shape from it.

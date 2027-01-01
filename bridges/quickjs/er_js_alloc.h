@@ -47,7 +47,7 @@
  * malloc_usable_size(): a host that replaces malloc with its own heap (tlsf, FreeRTOS, a static pool)
  * usually leaves newlib's malloc_usable_size in place, which would then read a header that isn't
  * there. Hosts that know their heap can pass the zero-overhead call via
- * ErRuntimeConfig.malloc_functions (see examples/esp32/esp32-s3/main/main.c) or force
+ * ErRuntimeConfig.malloc_functions (see examples/esp32/esp32-s3a/main/js_heap.c) or force
  * -DER_BRIDGE_JS_USABLE_SIZE=native.
  */
 

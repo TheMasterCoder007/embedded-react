@@ -16,9 +16,9 @@
 
 #include "native_ui_bridge.h"
 
+#include "er_host.h"
 #include "er_perf.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -66,7 +66,7 @@
  * bracket by hand — so the macro renames the body and puts a timed shim in front of it. With the
  * instrumentation compiled out it expands to the plain signature and nothing is generated at all.
  */
-#if ER_PERF_STATS
+#if ERUI_PERF_STATS
 #define ER_BRIDGE_MARSHAL_FN(name)                                                                                     \
     static JSValue name##_body(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);                   \
     static JSValue name(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)                           \
@@ -542,6 +542,22 @@ static int clamp_u8(int value)
         return UINT8_MAX;
     }
     return value;
+}
+
+/**
+ * @brief Clamps an integer to the uint16_t range.
+ *
+ * @param[in] value  Value to clamp.
+ *
+ * @return value clamped to [0, 65535].
+ */
+static uint16_t clamp_u16(int32_t value)
+{
+    if (value < 0)
+    {
+        return 0;
+    }
+    return value > UINT16_MAX ? UINT16_MAX : (uint16_t)value;
 }
 
 /**
@@ -1037,14 +1053,6 @@ static uint8_t map_border_style(const char* token)
 /** @brief Maps an ellipsizeMode string to ERTextEllipsize. @param[in] token String. @return Enum value. */
 static uint8_t map_ellipsize(const char* token)
 {
-    if (strcmp(token, "head") == 0)
-    {
-        return ER_TEXT_ELLIPSIZE_HEAD;
-    }
-    if (strcmp(token, "middle") == 0)
-    {
-        return ER_TEXT_ELLIPSIZE_MIDDLE;
-    }
     if (strcmp(token, "clip") == 0)
     {
         return ER_TEXT_ELLIPSIZE_CLIP;
@@ -1232,6 +1240,9 @@ typedef enum
     PROP_OVERFLOW,
     PROP_POINTER_EVENTS,
     PROP_DELAY_LONG_PRESS,
+    PROP_FOCUSABLE,
+    PROP_FOCUS_RING,
+    PROP_AUTO_FOCUS,
     PROP_HORIZONTAL,
     PROP_PAGING_ENABLED,
     PROP_SNAP_TO_INTERVAL,
@@ -1291,6 +1302,7 @@ typedef enum
     PROP_RETURN_KEY_TYPE,
     PROP_MULTILINE,
     PROP_SUBMIT_BEHAVIOR,
+    PROP_DEFAULT_VALUE,
     PROP_VISIBLE,
     PROP_BACKDROP_COLOR,
     PROP_MIN,
@@ -1364,6 +1376,9 @@ static const char* const k_prop_names[PROP_COUNT_] = {
     [PROP_OVERFLOW] = "overflow",
     [PROP_POINTER_EVENTS] = "pointerEvents",
     [PROP_DELAY_LONG_PRESS] = "delayLongPress",
+    [PROP_FOCUSABLE] = "focusable",
+    [PROP_FOCUS_RING] = "focusRing",
+    [PROP_AUTO_FOCUS] = "autoFocus",
     [PROP_HORIZONTAL] = "horizontal",
     [PROP_PAGING_ENABLED] = "pagingEnabled",
     [PROP_SNAP_TO_INTERVAL] = "snapToInterval",
@@ -1423,6 +1438,7 @@ static const char* const k_prop_names[PROP_COUNT_] = {
     [PROP_RETURN_KEY_TYPE] = "returnKeyType",
     [PROP_MULTILINE] = "multiline",
     [PROP_SUBMIT_BEHAVIOR] = "submitBehavior",
+    [PROP_DEFAULT_VALUE] = "defaultValue",
     [PROP_VISIBLE] = "visible",
     [PROP_BACKDROP_COLOR] = "backdropColor",
     [PROP_MIN] = "min",
@@ -1655,6 +1671,20 @@ static bool enum_from_slot(JSContext* ctx, JSValueConst value, PropId id, uint8_
             if (JS_ToInt32(ctx, &_number, _value) == 0)                                                                \
             {                                                                                                          \
                 props.field = (uint8_t)clamp_u8(_number);                                                              \
+            }                                                                                                          \
+        }                                                                                                              \
+    } while (0)
+
+#define ER_U16(id, field)                                                                                              \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        JSValueConst _value = s_prop_slots[id];                                                                        \
+        if (!JS_IsUndefined(_value))                                                                                   \
+        {                                                                                                              \
+            int32_t _number;                                                                                           \
+            if (JS_ToInt32(ctx, &_number, _value) == 0)                                                                \
+            {                                                                                                          \
+                props.field = clamp_u16(_number);                                                                      \
             }                                                                                                          \
         }                                                                                                              \
     } while (0)
@@ -2379,6 +2409,17 @@ static void apply_props(JSContext* ctx, int32_t slot, JSValueConst object)
         }
     }
 
+    /* Focus: `focusable` left out lets the node decide by what it is, and `focusRing` is on unless false. */
+    if (!JS_IsUndefined(s_prop_slots[PROP_FOCUSABLE]) && !JS_IsNull(s_prop_slots[PROP_FOCUSABLE]))
+    {
+        props.focusable = JS_ToBool(ctx, s_prop_slots[PROP_FOCUSABLE]) > 0 ? ER_FOCUSABLE_YES : ER_FOCUSABLE_NO;
+    }
+    if (JS_IsBool(s_prop_slots[PROP_FOCUS_RING]) && JS_ToBool(ctx, s_prop_slots[PROP_FOCUS_RING]) == 0)
+    {
+        props.focus_ring_off = 1U;
+    }
+    props.auto_focus = JS_ToBool(ctx, s_prop_slots[PROP_AUTO_FOCUS]) > 0 ? 1U : 0U;
+
     /* ScrollView: `horizontal` lays the content out in a row, and the two snap props settle a released drag. */
     if (JS_ToBool(ctx, s_prop_slots[PROP_HORIZONTAL]) > 0)
     {
@@ -2435,13 +2476,18 @@ static void apply_props(JSContext* ctx, int32_t slot, JSValueConst object)
 
     /* Text. */
     /* The engine reads these two where they are, so they are held past this call. */
-    const char* text = JS_IsUndefined(s_prop_slots[PROP_TEXT]) ? NULL : JS_ToCString(ctx, s_prop_slots[PROP_TEXT]);
+    /* A TextInput with no text of its own may have one to start with. */
+    const bool text_is_default =
+        JS_IsUndefined(s_prop_slots[PROP_TEXT]) && !JS_IsUndefined(s_prop_slots[PROP_DEFAULT_VALUE]);
+    JSValueConst text_value = s_prop_slots[text_is_default ? PROP_DEFAULT_VALUE : PROP_TEXT];
+    const char* text = JS_IsUndefined(text_value) ? NULL : JS_ToCString(ctx, text_value);
+    props.text_is_default = text_is_default ? 1U : 0U;
     const char* font_family =
         JS_IsUndefined(s_prop_slots[PROP_FONT_FAMILY]) ? NULL : JS_ToCString(ctx, s_prop_slots[PROP_FONT_FAMILY]);
     props.text = text;
     props.font_family = font_family;
     ER_COL(PROP_COLOR, color);
-    ER_U8(PROP_FONT_SIZE, font_size);
+    ER_U16(PROP_FONT_SIZE, font_size);
     apply_font_weight(ctx, s_prop_slots[PROP_FONT_WEIGHT], &props);
     ER_ENUM(PROP_FONT_STYLE, font_style, map_font_style);
     ER_ENUM(PROP_TEXT_ALIGN, text_align, map_text_align);
@@ -2554,6 +2600,7 @@ static void apply_props(JSContext* ctx, int32_t slot, JSValueConst object)
 #undef ER_COL
 #undef ER_ENUM
 #undef ER_U8
+#undef ER_U16
 #undef ER_STR
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -2710,6 +2757,17 @@ static JSValue build_event_object(JSContext* ctx, EREventType type, const EREven
         JS_SetPropertyStr(ctx, native_event, "layout", JS_DupValue(ctx, layout));
         JS_SetPropertyStr(ctx, event, "nativeEvent", native_event);
         JS_SetPropertyStr(ctx, event, "layout", layout);
+    }
+    else if (type == ER_EVENT_PRESS || type == ER_EVENT_LONG_PRESS || type == ER_EVENT_PRESS_IN
+             || type == ER_EVENT_PRESS_OUT)
+    {
+        // Where the press is, as React Native reads it: on the pressed node, and on the screen.
+        JSValue native_event = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, native_event, "locationX", JS_NewInt32(ctx, data->location_x));
+        JS_SetPropertyStr(ctx, native_event, "locationY", JS_NewInt32(ctx, data->location_y));
+        JS_SetPropertyStr(ctx, native_event, "pageX", JS_NewInt32(ctx, data->x));
+        JS_SetPropertyStr(ctx, native_event, "pageY", JS_NewInt32(ctx, data->y));
+        JS_SetPropertyStr(ctx, event, "nativeEvent", native_event);
     }
     else if (type == ER_EVENT_CHANGE_TEXT && data->changed_text)
     {
@@ -3163,7 +3221,7 @@ static void bridge_pump_body(JSContext* ctx)
      * the touch flush is ~20 us against ~1 ms of drain. So the drains carry the RECONCILE span, and
      * DISPATCH keeps what is left: the touch flush, the timers, and the app callbacks they run. */
     ER_PERF_JS_BEGIN(ER_PERF_JS_DISPATCH);
-    embedded_renderer_flush_touch();
+    er_flush_touch();
     ER_PERF_JS_BEGIN(ER_PERF_JS_RECONCILE);
     bridge_run_microtasks(ctx);
     ER_PERF_JS_END(ER_PERF_JS_RECONCILE);
@@ -3192,7 +3250,7 @@ static void bridge_pump_body(JSContext* ctx)
  */
 static bool bridge_pump_has_js_work(JSContext* ctx)
 {
-    if (embedded_renderer_has_pending_touch() || JS_IsJobPending(JS_GetRuntime(ctx)))
+    if (er_has_pending_touch() || JS_IsJobPending(JS_GetRuntime(ctx)))
     {
         return true;
     }
@@ -3231,7 +3289,7 @@ static JSValue js_run_pump_body(JSContext* ctx, JSValueConst this_val, int argc,
  - Functions: Private — NativeUI methods
  ---------------------------------------------------------------------------------------------------------------------*/
 
-#if ER_PERF_STATS
+#if ERUI_PERF_STATS
 /*
  * Splitting the JS phase into "the callback" and "React's render" cannot be done from C: the render
  * runs whenever React decides to flush, which is not reliably the batcher call this code can see
@@ -3336,11 +3394,7 @@ ER_BRIDGE_MARSHAL_FN(js_create_node)
 
     if (!node)
     {
-        if (!s_create_failure_logged)
-        {
-            fprintf(stderr, "createNode: node pool full, raise ERUI_MAX_NODES\n");
-            s_create_failure_logged = true;
-        }
+        /* The engine has said which pool is full. */
         return JS_NewInt32(ctx, ER_BRIDGE_HANDLE_INVALID);
     }
     const int32_t handle = handle_alloc(node);
@@ -3684,7 +3738,7 @@ ER_BRIDGE_MARSHAL_FN(js_set_text_spans)
             int32_t font_size = 0;
             if (JS_ToInt32(ctx, &font_size, value) == 0 && font_size > 0)
             {
-                span->font_size = (uint8_t)(font_size > UINT8_MAX ? UINT8_MAX : font_size);
+                span->font_size = clamp_u16(font_size);
             }
             JS_FreeValue(ctx, value);
         }
@@ -3984,7 +4038,7 @@ static JSValue js_set_keyboard_config(JSContext* ctx, JSValueConst this_val, int
     kbd_color(ctx, config_object, "labelColor", &config->label_color);
     config->font_family = kbd_intern_prop(ctx, config_object, "fontFamily");
     if (kbd_int(ctx, config_object, "fontSize", &number))
-        config->font_size_px = (uint8_t)number;
+        config->font_size_px = clamp_u16(number);
     if (kbd_int(ctx, config_object, "rowHeight", &number))
         config->row_height_px = (uint16_t)number;
     if (kbd_int(ctx, config_object, "keyGap", &number))
@@ -4101,6 +4155,23 @@ void er_bridge_screen_changed(JSContext* ctx)
     JS_FreeValue(ctx, listener);
 }
 
+/** @brief JS `focus(handle)` — gives a node the focus, or with no handle takes it from the node that has it. */
+static JSValue js_focus(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
+{
+    (void)this_val;
+    if (argc < 1 || JS_IsUndefined(argv[0]) || JS_IsNull(argv[0]))
+    {
+        er_focus_set(NULL);
+        return JS_UNDEFINED;
+    }
+    ERNode* node = node_arg(ctx, argv[0]);
+    if (node)
+    {
+        er_focus_set(node);
+    }
+    return JS_UNDEFINED;
+}
+
 /** @brief JS `dismissKeyboard()` — takes the focus from the focused TextInput, which hides the keyboard. */
 static JSValue js_dismiss_keyboard(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
 {
@@ -4137,19 +4208,19 @@ static JSValue js_keyboard_frame(JSContext* ctx, JSValueConst this_val, int argc
  * (e.g. to stage a large imported SVG on a build whose engine caps were raised separately); the asserts hold
  * the "at least the engine's" rule either way. */
 #ifndef VEC_BRIDGE_MAX_OPS
-#define VEC_BRIDGE_MAX_OPS ERUI_VECTOR_TAPE_MAX
+#define VEC_BRIDGE_MAX_OPS ERUI_MAX_VECTOR_TAPE
 #endif
 #ifndef VEC_BRIDGE_MAX_PAINTS
-#define VEC_BRIDGE_MAX_PAINTS ERUI_VECTOR_PAINTS_MAX
+#define VEC_BRIDGE_MAX_PAINTS ERUI_MAX_VECTOR_PAINTS
 #endif
 #ifndef VEC_BRIDGE_MAX_GRADS
-#define VEC_BRIDGE_MAX_GRADS ERUI_VECTOR_GRADIENTS_MAX
+#define VEC_BRIDGE_MAX_GRADS ERUI_MAX_VECTOR_GRADIENTS
 #endif
-_Static_assert(VEC_BRIDGE_MAX_OPS >= ERUI_VECTOR_TAPE_MAX, "VEC_BRIDGE_MAX_OPS must be >= ERUI_VECTOR_TAPE_MAX");
-_Static_assert(VEC_BRIDGE_MAX_PAINTS >= ERUI_VECTOR_PAINTS_MAX,
-               "VEC_BRIDGE_MAX_PAINTS must be >= ERUI_VECTOR_PAINTS_MAX");
-_Static_assert(VEC_BRIDGE_MAX_GRADS >= ERUI_VECTOR_GRADIENTS_MAX,
-               "VEC_BRIDGE_MAX_GRADS must be >= ERUI_VECTOR_GRADIENTS_MAX");
+_Static_assert(VEC_BRIDGE_MAX_OPS >= ERUI_MAX_VECTOR_TAPE, "VEC_BRIDGE_MAX_OPS must be >= ERUI_MAX_VECTOR_TAPE");
+_Static_assert(VEC_BRIDGE_MAX_PAINTS >= ERUI_MAX_VECTOR_PAINTS,
+               "VEC_BRIDGE_MAX_PAINTS must be >= ERUI_MAX_VECTOR_PAINTS");
+_Static_assert(VEC_BRIDGE_MAX_GRADS >= ERUI_MAX_VECTOR_GRADIENTS,
+               "VEC_BRIDGE_MAX_GRADS must be >= ERUI_MAX_VECTOR_GRADIENTS");
 /* JS paint record (kept in sync with svg-ops.mts PAINT_STRIDE): the 7 base fields + fill_gradient + stroke_gradient. */
 #define VEC_PAINT_FILL 0
 #define VEC_PAINT_STROKE 1
@@ -5365,7 +5436,7 @@ static JSValue js_tick(JSContext* ctx, JSValueConst this_val, int argc, JSValueC
     {
         delta = 0;
     }
-    embedded_renderer_tick((uint32_t)delta);
+    er_tick((uint32_t)delta);
     /* Advancing the engine clock can make timers due; pump so a JS-driven loop or test that
        only calls tick() still runs Promises and setTimeout/setInterval callbacks. */
     er_bridge_pump(ctx);
@@ -5386,6 +5457,38 @@ uint64_t er_bridge_now_ms(void)
     return er_now_ms64();
 }
 
+uint32_t er_bridge_next_frame_ms(JSContext* ctx)
+{
+    uint32_t wait_ms = er_next_frame_ms();
+    if (!ctx)
+    {
+        return wait_ms;
+    }
+    if (JS_IsJobPending(JS_GetRuntime(ctx)))
+    {
+        return 0U;
+    }
+    const uint32_t now_ms = er_now_ms();
+    for (int slot = 0; slot < ER_BRIDGE_MAX_TIMERS; slot++)
+    {
+        if (!s_timers[slot].active)
+        {
+            continue;
+        }
+        /* Wrap-safe, as in bridge_fire_due_timers. */
+        const int32_t timer_wait_ms = (int32_t)(s_timers[slot].due_ms - now_ms);
+        if (timer_wait_ms <= 0)
+        {
+            return 0U;
+        }
+        if ((uint32_t)timer_wait_ms < wait_ms)
+        {
+            wait_ms = (uint32_t)timer_wait_ms;
+        }
+    }
+    return wait_ms;
+}
+
 /**
  * @brief Runs one host pump: dispatches pending touch-moves, drains microtasks, fires due timers, then drains again.
  *
@@ -5394,7 +5497,7 @@ uint64_t er_bridge_now_ms(void)
  * host loop (after advancing the engine clock).
  *
  * The touch-move flush leads because it is the frame's first piece of JS: the engine coalesces a
- * drag's moves to the newest one per frame (see embedded_renderer_touch), and running it here rather
+ * drag's moves to the newest one per frame (see er_touch), and running it here rather
  * than at er_commit() lets whatever the handler schedules — a Promise continuation, a timer — settle
  * inside the same pump, so a drag never pays a frame of latency for being coalesced.
  *
@@ -5534,9 +5637,10 @@ void er_bridge_install(JSContext* ctx)
     JS_SetPropertyStr(ctx, native_ui, "maxVectorGrads", JS_NewInt32(ctx, VEC_BRIDGE_MAX_GRADS));
     JS_SetPropertyStr(ctx, native_ui, "setEvent", JS_NewCFunction(ctx, js_set_event, "setEvent", 3));
     JS_SetPropertyStr(ctx, native_ui, "scrollTo", JS_NewCFunction(ctx, js_scroll_to, "scrollTo", 4));
+    JS_SetPropertyStr(ctx, native_ui, "focus", JS_NewCFunction(ctx, js_focus, "focus", 1));
     JS_SetPropertyStr(ctx, native_ui, "commit", JS_NewCFunction(ctx, js_commit, "commit", 0));
     JS_SetPropertyStr(ctx, native_ui, "setBatcher", JS_NewCFunction(ctx, js_set_batcher, "setBatcher", 1));
-#if ER_PERF_STATS
+#if ERUI_PERF_STATS
     JS_SetPropertyStr(
         ctx, native_ui, "perfCallbackBegin", JS_NewCFunction(ctx, js_perf_callback_begin, "perfCallbackBegin", 0));
     JS_SetPropertyStr(

@@ -35,6 +35,13 @@ import {
   RuntimeLeaf,
 } from './static-eval.mts';
 import {ALERT_CALL, raiseAlert, withAlertBase} from './alerts.mts';
+import {
+  BLUR_CALL,
+  FOCUS_CALL,
+  isFocusCall,
+  lowerBlur,
+  lowerFocus,
+} from './focus-calls.mts';
 import {KEYBOARD_DISMISS_CALL} from './keyboard-dismiss.mts';
 import {fieldsUnder} from './list-items.mts';
 import {
@@ -117,6 +124,7 @@ import {
   knownTest,
   eitherNullishOf,
   statePresenceOf,
+  foundItemOf,
 } from './expressions.mts';
 import {nullishOf, splitFallback} from './nullable-states.mts';
 import {isFn} from './collect.mts';
@@ -2697,6 +2705,14 @@ function lowerHandlerExprImpl(
     return [{kind: 'dismissKeyboard'}];
   }
 
+  // focus(ref.current) and blur() — move or drop the focus.
+  if (isFocusCall(expression, FOCUS_CALL)) {
+    return [lowerFocus(expression as t.CallExpression, environment)];
+  }
+  if (isFocusCall(expression, BLUR_CALL)) {
+    return [lowerBlur(expression as t.CallExpression)];
+  }
+
   // setInterval / setTimeout(cb, ms) → register a host-tick timer (the returned id is discarded here).
   if (
     expression.type === 'CallExpression' &&
@@ -3563,8 +3579,8 @@ function lowerStoreMethod(
 }
 
 /**
- * Binds a `const` that holds no number, boolean or string of its own: a function, which later statements store; a
- * callback list, which they read by the name; or `handlers.indexOf(handler)`, a search of one.
+ * Binds a `const` that holds no number, boolean or string of its own: a function, which later statements store; the
+ * item a `find` gives; a callback list, which they read by the name; or `handlers.indexOf(handler)`, a search of one.
  *
  * @param name  The name declared.
  * @param declarator  The declaration.
@@ -3599,6 +3615,19 @@ function bindStored(
     // The function reads the names around it, its own included.
     functions.set(name, {name, node: init, environment: bound, state});
     return {statements: [{kind: 'debugName', name}], environment: bound};
+  }
+
+  // `const found = items.find(…)`: the item it finds, read by the name.
+  const foundItem = foundItemOf(init, environment);
+  if (foundItem) {
+    mustBeConst('an item a find gives');
+    return {
+      statements: [{kind: 'debugName', name}],
+      environment: {
+        ...environment,
+        locals: locals.set(name, {...foundItem, name}),
+      },
+    };
   }
   if (!environment.storedCallbacks) return null;
 

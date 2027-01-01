@@ -32,10 +32,12 @@
 #define ER_SCROLL_FRICTION 0.002f      /**< Velocity decay per millisecond (≈ React Native deceleration:0.998/frame). */
 #define ER_SCROLL_VELOCITY_STOP 0.001f /**< Velocity magnitude below which momentum scrolling stops. */
 #define ER_SCROLL_VELOCITY_WINDOW_MS                                                                                   \
-    200U                              /**< Maximum age in ms of the last recorded move used for velocity estimation. */
-#define ER_SCROLL_SETTLE_MS 300U      /**< Time a snap or an animated scroll takes to ease to its target. */
-#define ER_SCROLL_FLICK_VELOCITY 0.3f /**< Release speed in px/ms above which a snapping drag is a flick. */
-#define ER_SCROLL_MAX_SETTLES 4U      /**< ScrollViews that ease at once; one more jumps to its target. */
+    200U                               /**< Maximum age in ms of the last recorded move used for velocity estimation. */
+#define ER_SCROLL_RELEASE_REST_MS 100U /**< A finger still for longer than this before it lifts leaves no fling. */
+#define ER_SCROLL_CATCH_VELOCITY 0.05f /**< Coasting speed in px/ms above which a touch only stops the content. */
+#define ER_SCROLL_SETTLE_MS 300U       /**< Time a snap or an animated scroll takes to ease to its target. */
+#define ER_SCROLL_FLICK_VELOCITY 0.3f  /**< Release speed in px/ms above which a snapping drag is a flick. */
+#define ER_SCROLL_MAX_SETTLES 4U       /**< ScrollViews that ease at once; one more jumps to its target. */
 #define ER_ARC_HIT_GATE_MARGIN                                                                                         \
     16 /**< Pixels past an Arc's box and knob reach that still enter its precise hit test.                             \
         */
@@ -143,6 +145,10 @@ static ERTouchState s_touches[ER_MAX_TOUCHES];
 /** @brief The eases in progress. */
 static ERScrollSettle s_settles[ER_SCROLL_MAX_SETTLES];
 
+/** @brief A ScrollView may be coasting or owe a momentum-end event. While clear, er_input_tick skips its
+ *         pass over the node pool. */
+static bool s_momentum_watch;
+
 /** @brief Per-finger move coalescing buffer, drained by er_input_flush_moves(). */
 static ERPendingMove s_pending_moves[ER_MAX_TOUCHES];
 
@@ -240,29 +246,36 @@ static bool node_is_invisible(const ERNode* node)
 }
 
 /**
- * @brief Returns whether a point lies inside a node's strict computed rectangle.
+ * @brief Returns whether a point lies where a node's children can be painted.
  *
- * @param[in] node  Node whose computed rectangle should be tested.
- * @param[in] x     X coordinate in framebuffer pixels.
- * @param[in] y     Y coordinate in framebuffer pixels.
+ * A node that clips its children cuts them at the inside of its border and at its rounded corners; any
+ * other node leaves them whole.
  *
- * @return true when the point is inside node's strict bounds.
+ * @param[in] node  Node whose children are about to be tested.
+ * @param[in] x     X coordinate in the space of the node's computed rectangle.
+ * @param[in] y     Y coordinate in the space of the node's computed rectangle.
+ *
+ * @return true when a child can be showing at the point.
  */
-static bool point_inside_node(const ERNode* node, int x, int y)
+static bool point_inside_child_clip(const ERNode* node, int x, int y)
 {
-    const int left = node->computed.x;
-    const int top = node->computed.y;
-    const int right = left + node->computed.width;
-    const int bottom = top + node->computed.height;
+    if (!er_node_clips_children(node))
+        return true;
 
-    return x >= left && y >= top && x < right && y < bottom;
+    return er_node_child_clip_contains(node,
+                                       (int)node->computed.x,
+                                       (int)node->computed.y,
+                                       (int)node->computed.width,
+                                       (int)node->computed.height,
+                                       x,
+                                       y);
 }
 
 /**
  * @brief Returns whether a point lies inside a node's hit-slop-extended rectangle.
  *
  * Each edge is extended outward by the corresponding hit_slop field on the node.
- * When all slop values are zero this is identical to point_inside_node().
+ * When all slop values are zero this is the node's strict computed rectangle.
  *
  * @param[in] node  Node to test.
  * @param[in] x     X coordinate in framebuffer pixels.
@@ -510,7 +523,7 @@ static void accumulate_scroll_offsets(const ERNode* node, int* out_x, int* out_y
 /**
  * @brief Recursively finds the topmost deepest hittable node under a point.
  *
- * Respects pointer_events, hitSlop, and overflow:hidden / overflow:scroll clipping.
+ * Respects pointer_events, hitSlop, and the rect a clipping node cuts its children to.
  * For ScrollView nodes the hit coordinates are adjusted into content space before
  * recursing, so children are tested at their layout-computed positions regardless of
  * the current scroll offset.
@@ -558,10 +571,8 @@ static ERNode* hit_test_node(ERNode* node, int x, int y)
     /* Recurse into children unless box-only. */
     if (pointer_events != ER_POINTER_EVENTS_BOX_ONLY)
     {
-        /* overflow:hidden and overflow:scroll clip child hit-testing to strict bounds. */
-        const bool clips = (node->layout.overflow == ER_OVERFLOW_HIDDEN || node->layout.overflow == ER_OVERFLOW_SCROLL);
-
-        if (!clips || point_inside_node(node, local_x, local_y))
+        /* Children take the touch only where they are painted. */
+        if (point_inside_child_clip(node, local_x, local_y))
         {
             /* Translate query point into content space for ScrollView nodes so that
              * children are tested against their layout-computed positions. */
@@ -686,7 +697,9 @@ static ERNode* find_scroll_view_ancestor(ERNode* node)
 }
 
 /**
- * @brief Invokes a node event handler if one is registered.
+ * @brief Invokes a node's press event handler if one is registered.
+ *
+ * The payload also says where on the node the touch is, measured from its top-left corner.
  *
  * @param[in] node   Target node.
  * @param[in] event  Event type.
@@ -701,6 +714,12 @@ static void dispatch_to_node(ERNode* node, EREventType event, int x, int y)
     EREventData data = {0};
     data.x = x;
     data.y = y;
+    int local_x = 0, local_y = 0;
+    if (map_point_through_ancestors(node, x, y, &local_x, &local_y))
+    {
+        data.location_x = local_x - (int)node->computed.x;
+        data.location_y = local_y - (int)node->computed.y;
+    }
     node->events[event].callback(node, &data, node->events[event].user_data);
 }
 
@@ -896,8 +915,9 @@ static ERNode* negotiate_responder(uint16_t* chain,
 /** @brief Whether a ScrollView's content is larger than its viewport, so a drag can move it. */
 static bool scroll_view_can_scroll(const ERNode* scroll_view)
 {
-    return scroll_view->scroll_content_height > scroll_view->computed.height
-           || scroll_view->scroll_content_width > scroll_view->computed.width;
+    int viewport_width, viewport_height;
+    er_scroll_viewport_size(scroll_view, &viewport_width, &viewport_height);
+    return scroll_view->scroll_content_height > viewport_height || scroll_view->scroll_content_width > viewport_width;
 }
 
 /** @brief Whether a node is a ScrollView or a FlatList. */
@@ -910,6 +930,71 @@ static bool node_scrolls(const ERNode* node)
 static bool scroll_view_snaps(const ERNode* scroll_view)
 {
     return (scroll_view->scroll_flags & ER_SCROLL_FLAG_PAGING) != 0U || scroll_view->scroll_snap_interval > 0U;
+}
+
+/**
+ * @brief Finds the touch dragging a ScrollView.
+ *
+ * @param[in] scroll_view  ScrollView to look up.
+ *
+ * @return Its touch slot, or NULL when no finger drags it.
+ */
+static const ERTouchState* scroll_view_drag(const ERNode* scroll_view)
+{
+    for (int finger_index = 0; finger_index < ER_MAX_TOUCHES; finger_index++)
+    {
+        const ERTouchState* touch = &s_touches[finger_index];
+        if (touch->active && er_node_deref(touch->responder) == scroll_view)
+            return touch;
+    }
+    return NULL;
+}
+
+/**
+ * @brief Gets the speed a ScrollView's content is coasting at.
+ *
+ * An axis with nowhere left to go in its direction does not count.
+ *
+ * @param[in] scroll_view  ScrollView to measure.
+ *
+ * @return Speed of the faster axis in px/ms.
+ */
+static float coasting_speed(const ERNode* scroll_view)
+{
+    ERScrollOffset offset;
+    er_scroll_view_get_offset(scroll_view, &offset);
+    const float velocity_x = scroll_view->scroll_velocity_x;
+    const float velocity_y = scroll_view->scroll_velocity_y;
+    const bool can_move_x = velocity_x < 0.0f ? offset.x > 0.0f : offset.x < offset.max_x;
+    const bool can_move_y = velocity_y < 0.0f ? offset.y > 0.0f : offset.y < offset.max_y;
+    return fmaxf(can_move_x ? fabsf(velocity_x) : 0.0f, can_move_y ? fabsf(velocity_y) : 0.0f);
+}
+
+/**
+ * @brief Stops the coasting content under a new touch.
+ *
+ * Content another finger is dragging is left alone.
+ *
+ * @param[in] node  Node the finger landed on.
+ *
+ * @return The ScrollView that takes the touch, or NULL when none was coasting fast enough to see.
+ */
+static ERNode* catch_coasting_scroll_view(ERNode* node)
+{
+    ERNode* caught = NULL;
+    for (ERNode* scroll_view = find_scroll_view_ancestor(node); scroll_view;
+         scroll_view = find_scroll_view_ancestor(er_get_node(scroll_view->parent_tag)))
+    {
+        if (scroll_view_drag(scroll_view))
+            continue;
+
+        const float speed = coasting_speed(scroll_view);
+        scroll_view->scroll_velocity_x = 0.0f;
+        scroll_view->scroll_velocity_y = 0.0f;
+        if (!caught && speed >= ER_SCROLL_CATCH_VELOCITY)
+            caught = scroll_view;
+    }
+    return caught;
 }
 
 /**
@@ -946,6 +1031,7 @@ static void scroll_settle_start(ERNode* scroll_view, float target_x, float targe
     scroll_view->scroll_velocity_x = 0.0f;
     scroll_view->scroll_velocity_y = 0.0f;
     scroll_view->scroll_flags |= ER_SCROLL_FLAG_END_PENDING;
+    s_momentum_watch = true;
 
     ERScrollOffset offset;
     er_scroll_view_get_offset(scroll_view, &offset);
@@ -1039,14 +1125,17 @@ static void scroll_view_release(ERNode* scroll_view, const ERTouchState* touch, 
         return;
 
     scroll_view->scroll_flags |= ER_SCROLL_FLAG_END_PENDING;
+    s_momentum_watch = true;
     if (!scroll_view_snaps(scroll_view))
         return;
 
     ERScrollOffset offset;
     er_scroll_view_get_offset(scroll_view, &offset);
     const bool has_interval = scroll_view->scroll_snap_interval > 0U;
-    const float interval_x = (float)(has_interval ? scroll_view->scroll_snap_interval : scroll_view->computed.width);
-    const float interval_y = (float)(has_interval ? scroll_view->scroll_snap_interval : scroll_view->computed.height);
+    int viewport_width, viewport_height;
+    er_scroll_viewport_size(scroll_view, &viewport_width, &viewport_height);
+    const float interval_x = (float)(has_interval ? scroll_view->scroll_snap_interval : viewport_width);
+    const float interval_y = (float)(has_interval ? scroll_view->scroll_snap_interval : viewport_height);
     scroll_settle_start(scroll_view,
                         scroll_snap_point(touch->initial_scroll_x, offset.x, velocity_x, interval_x, offset.max_x),
                         scroll_snap_point(touch->initial_scroll_y, offset.y, velocity_y, interval_y, offset.max_y));
@@ -1356,6 +1445,7 @@ void er_input_reset(void)
         }
     }
     memset(s_settles, 0, sizeof(s_settles));
+    s_momentum_watch = false;
 }
 
 void er_input_forget_node(uint16_t tag)
@@ -1368,6 +1458,32 @@ void er_input_forget_node(uint16_t tag)
                 walk->tags[entry_index] = ER_INVALID_TAG;
         }
     }
+}
+
+uint32_t er_input_next_frame_ms(void)
+{
+    if (s_momentum_watch || er_input_has_pending_moves())
+        return 0U;
+    for (uint8_t settle_index = 0U; settle_index < (uint8_t)ER_SCROLL_MAX_SETTLES; settle_index++)
+    {
+        if (s_settles[settle_index].active)
+            return 0U;
+    }
+
+    uint32_t wait_ms = ER_NEXT_FRAME_NEVER;
+    for (int finger_index = 0; finger_index < ER_MAX_TOUCHES; finger_index++)
+    {
+        const ERTouchState* touch = &s_touches[finger_index];
+        if (!touch->active || touch->long_press_fired || touch->long_press_cancelled || !touch->inside)
+            continue;
+        const ERNode* press_target = er_node_deref(touch->press_target);
+        const uint32_t threshold =
+            (press_target && press_target->long_press_ms) ? press_target->long_press_ms : ER_LONG_PRESS_MS;
+        const uint32_t hold_left_ms = touch->elapsed_ms >= threshold ? 0U : threshold - touch->elapsed_ms;
+        if (hold_left_ms < wait_ms)
+            wait_ms = hold_left_ms;
+    }
+    return wait_ms;
 }
 
 void er_input_tick(uint32_t delta_ms)
@@ -1431,13 +1547,29 @@ void er_input_tick(uint32_t delta_ms)
     const float decay_factor = 1.0f - ER_SCROLL_FRICTION * (float)delta_ms;
     const float factor = decay_factor < 0.0f ? 0.0f : decay_factor;
 
+    /* The usual frame: nothing is coasting or waiting to report its stop. */
+    if (!s_momentum_watch)
+        return;
+    s_momentum_watch = false;
+
     for (uint16_t tag = 0U; tag < (uint16_t)ERUI_MAX_NODES; tag++)
     {
         ERNode* scroll_view = er_get_node(tag);
         if (!scroll_view || (scroll_view->type != ER_NODE_SCROLL_VIEW && scroll_view->type != ER_NODE_FLAT_LIST))
             continue;
 
-        if (scroll_view->scroll_velocity_x != 0.0f || scroll_view->scroll_velocity_y != 0.0f)
+        const bool moving = scroll_view->scroll_velocity_x != 0.0f || scroll_view->scroll_velocity_y != 0.0f;
+        const ERTouchState* drag = moving ? scroll_view_drag(scroll_view) : NULL;
+        if (drag)
+        {
+            /* Content under a finger does not coast, and a finger that rests leaves no fling. */
+            if (er_now_ms() - drag->previous_move_time_ms > ER_SCROLL_RELEASE_REST_MS)
+            {
+                scroll_view->scroll_velocity_x = 0.0f;
+                scroll_view->scroll_velocity_y = 0.0f;
+            }
+        }
+        else if (moving)
         {
             scroll_view->scroll_velocity_x *= factor;
             scroll_view->scroll_velocity_y *= factor;
@@ -1456,7 +1588,10 @@ void er_input_tick(uint32_t delta_ms)
             scroll_view = er_node_deref(scroll_view_ref);
             ERScrollOffset offset;
             if (!scroll_view || !er_scroll_view_get_offset(scroll_view, &offset))
+            {
+                s_momentum_watch = s_momentum_watch || scroll_view != NULL;
                 continue;
+            }
 
             /* Content held at an end of its range has nowhere left to coast. */
             if ((scroll_view->scroll_velocity_x < 0.0f && offset.x <= 0.0f)
@@ -1481,6 +1616,14 @@ void er_input_tick(uint32_t delta_ms)
                 handler->callback(scroll_view, &data, handler->user_data);
             }
         }
+
+        /* Still moving, or its stop still unreported: the next tick comes back. The handler is app code
+         * and may have destroyed the node, so it is read again. */
+        scroll_view = er_get_node(tag);
+        if (scroll_view && (scroll_view->type == ER_NODE_SCROLL_VIEW || scroll_view->type == ER_NODE_FLAT_LIST)
+            && (scroll_view->scroll_velocity_x != 0.0f || scroll_view->scroll_velocity_y != 0.0f
+                || (scroll_view->scroll_flags & ER_SCROLL_FLAG_END_PENDING) != 0U))
+            s_momentum_watch = true;
     }
 }
 
@@ -1558,6 +1701,62 @@ void er_input_set_move_coalescing(bool enabled)
     s_coalesce_moves = enabled;
 }
 
+/**
+ * @brief Flips a Switch as a press does: starts the thumb animation and tells its value handler.
+ *
+ * @param[in] node  Switch node. The handler may destroy it.
+ * @param[in] x,y   Point reported to the handler.
+ */
+static void toggle_switch(ERNode* node, int x, int y)
+{
+    const uint8_t new_value = node->props.switch_props.value ? 0U : 1U;
+    node->props.switch_props.value = new_value;
+    ERAnimationConfig config;
+    memset(&config, 0, sizeof(config));
+    config.type = ER_ANIMATION_TIMING;
+    config.easing = ER_EASE_EASE_IN_OUT;
+    config.duration_ms = ER_SWITCH_THUMB_MS;
+    er_animation_start(node, ER_PROP_SWITCH_THUMB, new_value ? 1.0f : 0.0f, &config);
+    er_mark_dirty_upward(node);
+    /* onValueChange: the new value, so a host needs no PRESS-then-guess round-trip. */
+    const EREventHandler* value_handler = &node->events[ER_EVENT_VALUE_CHANGE];
+    if (value_handler->callback)
+    {
+        EREventData value_data = {0};
+        value_data.x = x;
+        value_data.y = y;
+        value_data.value = new_value ? 1.0f : 0.0f;
+        value_data.value_start = value_data.value;
+        value_handler->callback(node, &value_data, value_handler->user_data);
+    }
+}
+
+void er_input_click(ERNode* node)
+{
+    if (!node)
+        return;
+    /* The point a tap at the middle of the node would report. */
+    int scroll_x = 0, scroll_y = 0;
+    accumulate_scroll_offsets(node, &scroll_x, &scroll_y);
+    const int x = (int)node->computed.x + (int)node->computed.width / 2 - scroll_x;
+    const int y = (int)node->computed.y + (int)node->computed.height / 2 - scroll_y;
+
+    /* Each handler is app code that may destroy the node. */
+    const ERNodeRef ref = er_node_ref(node);
+    dispatch_to_node(node, ER_EVENT_PRESS_IN, x, y);
+    node = er_node_deref(ref);
+    if (node)
+        dispatch_to_node(node, ER_EVENT_PRESS_OUT, x, y);
+    node = er_node_deref(ref);
+    if (node && node->type == ER_NODE_SWITCH)
+    {
+        toggle_switch(node, x, y);
+        node = er_node_deref(ref);
+    }
+    if (node)
+        dispatch_to_node(node, ER_EVENT_PRESS, x, y);
+}
+
 void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 {
     if (finger_id >= ER_MAX_TOUCHES)
@@ -1584,9 +1783,14 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
         case ER_TOUCH_DOWN:
         {
             cancel_touch(touch, finger_id, x, y, chain);
+            er_focus_touched();
 
             ERNode* hit = hit_test(x, y);
-            ERNode* press_target = nearest_press_target(hit);
+            /* A touch that stops coasting content is the ScrollView's, and presses nothing. */
+            ERNode* caught = catch_coasting_scroll_view(hit);
+            const bool catches = caught != NULL;
+            const ERNodeRef caught_ref = er_node_ref(caught);
+            ERNode* press_target = catches ? NULL : nearest_press_target(hit);
 
             touch->active = hit != NULL;
             if (press_target)
@@ -1626,7 +1830,10 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
              * under the finger never presses, so it must not be handed a press-in to take back. A claim
              * won by bubbling is the deepest node that wanted the gesture, and leaves the press alone:
              * that is how a Pressable inside a claiming container still reports its own taps. */
-            if (hit)
+            caught = er_node_deref(caught_ref);
+            if (caught)
+                grant_responder(touch, caught, &gesture);
+            else if (hit)
             {
                 ERClaimPhase claim_phase = ER_CLAIM_NONE;
                 ERNode* claimant = negotiate_responder(
@@ -1671,7 +1878,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
 
             /* The grant and the press-in are app code too: a node unmounted by either starts no drag. */
             hit = er_node_deref(touch->touch_target);
-            if (hit)
+            if (hit && !catches)
             {
                 /* Built-in Arc drag-to-set: an adjustable Arc under the finger takes the gesture natively —
                  * over a JS claimant and ahead of any ScrollView's auto-scroll — and jumps to the touched
@@ -1857,6 +2064,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                     {
                         active->scroll_velocity_x = -touch->velocity_x;
                         active->scroll_velocity_y = -touch->velocity_y;
+                        s_momentum_watch = true;
                     }
 
                     er_scroll_view_set_offset(
@@ -1905,27 +2113,8 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                      * ER_EVENT_PRESS handler (if any) runs immediately after. */
                     if (press_target->type == ER_NODE_SWITCH)
                     {
-                        const uint8_t new_value = press_target->props.switch_props.value ? 0U : 1U;
-                        press_target->props.switch_props.value = new_value;
-                        ERAnimationConfig config;
-                        memset(&config, 0, sizeof(config));
-                        config.type = ER_ANIMATION_TIMING;
-                        config.easing = ER_EASE_EASE_IN_OUT;
-                        config.duration_ms = ER_SWITCH_THUMB_MS;
-                        er_animation_start(press_target, ER_PROP_SWITCH_THUMB, new_value ? 1.0f : 0.0f, &config);
-                        er_mark_dirty_upward(press_target);
-                        /* onValueChange: the new value, so a host needs no PRESS-then-guess round-trip. */
-                        const EREventHandler* value_handler = &press_target->events[ER_EVENT_VALUE_CHANGE];
-                        if (value_handler->callback)
-                        {
-                            EREventData value_data = {0};
-                            value_data.x = x;
-                            value_data.y = y;
-                            value_data.value = new_value ? 1.0f : 0.0f;
-                            value_data.value_start = value_data.value;
-                            value_handler->callback(press_target, &value_data, value_handler->user_data);
-                            press_target = er_node_deref(press_ref);
-                        }
+                        toggle_switch(press_target, x, y);
+                        press_target = er_node_deref(press_ref);
                     }
                     /* A long press that reached a handler REPLACES the tap: the gesture already did its
                      * job, so releasing must not also run onPress. */
@@ -1942,10 +2131,7 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                 dispatch_to_node_data(responder, ER_EVENT_RESPONDER_RELEASE, &gesture);
                 responder = er_node_deref(touch->responder);
 
-                /* Final velocity update for ScrollView responders: if real time elapsed
-                 * between the last MOVE and this UP (finger held still before release),
-                 * re-sample to capture deceleration.  Velocity was already set during the
-                 * last MOVE and is kept unchanged when elapsed == 0. */
+                /* The last move set the content's speed; the release may update it. */
                 if (responder && (responder->type == ER_NODE_SCROLL_VIEW || responder->type == ER_NODE_FLAT_LIST))
                 {
                     const uint32_t now_ms = er_now_ms();
@@ -1970,10 +2156,21 @@ void er_dispatch_touch(uint8_t finger_id, ERTouchPhase phase, int x, int y)
                     }
                     else
                     {
-                        if (elapsed > 0U && elapsed <= ER_SCROLL_VELOCITY_WINDOW_MS)
+                        /* A release at a new point measures the speed again. One at the same point keeps
+                         * the drag's speed, unless the finger rested there first. */
+                        const bool moved = x != touch->previous_move_x || y != touch->previous_move_y;
+                        const uint32_t fling_window_ms =
+                            moved ? ER_SCROLL_VELOCITY_WINDOW_MS : ER_SCROLL_RELEASE_REST_MS;
+                        if (elapsed > fling_window_ms)
+                        {
+                            responder->scroll_velocity_x = 0.0f;
+                            responder->scroll_velocity_y = 0.0f;
+                        }
+                        else if (elapsed > 0U && moved)
                         {
                             responder->scroll_velocity_x = -(float)(x - touch->previous_move_x) / (float)elapsed;
                             responder->scroll_velocity_y = -(float)(y - touch->previous_move_y) / (float)elapsed;
+                            s_momentum_watch = true;
                         }
                         scroll_view_release(responder, touch, 0.0f, 0.0f);
                     }

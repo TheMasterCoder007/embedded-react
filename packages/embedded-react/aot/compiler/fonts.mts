@@ -19,6 +19,7 @@
  * bakes each imported font at exactly these sizes.
  */
 
+import {FONT_SIZE_MAX} from '../../assets/font-limits.mts';
 import type {IrKeyboard} from './ir/keyboard.mts';
 import type {IrNode} from './ir/nodes.mts';
 import type {Out} from './out.mts';
@@ -34,9 +35,8 @@ const INPUT_FONT_SIZE = 16;
 /** The size the engine draws a keyboard label at when the config names none. */
 const KEYBOARD_FONT_SIZE = 16;
 
-/** The range the engine clamps a font size into before it looks a font up. */
+/** The smallest size the engine draws text at; FONT_SIZE_MAX is the largest. */
 const MIN_FONT_SIZE = 8;
-const MAX_FONT_SIZE = 96;
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Implementation
@@ -52,7 +52,7 @@ export function recordFontUse(node: IrNode, output: Out): void {
   const sizes: number[] = [];
   const add = (size: unknown): void => {
     if (typeof size === 'number' && size > 0) {
-      sizes.push(Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, size)));
+      sizes.push(Math.min(FONT_SIZE_MAX, Math.max(MIN_FONT_SIZE, size)));
     }
   };
 
@@ -94,10 +94,10 @@ export function recordKeyboardFontUse(keyboard: IrKeyboard, output: Out): void {
     return;
   }
 
-  // The package carries the size as one byte, and the engine reads 0 as its default.
-  const size = (keyboard.fontSize ?? 0) & 0xff || KEYBOARD_FONT_SIZE;
+  // The engine reads 0 as its default.
+  const size = Math.max(keyboard.fontSize || 0, 0) || KEYBOARD_FONT_SIZE;
   fontSizesOf(output, keyboard.fontFamily).sizes.add(
-    Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, size)),
+    Math.min(FONT_SIZE_MAX, Math.max(MIN_FONT_SIZE, size)),
   );
 }
 

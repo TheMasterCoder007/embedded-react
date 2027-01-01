@@ -6,8 +6,7 @@ idf_component_register(
         REQUIRES engine esp_lcd esp_driver_ppa esp_mm
 )
 
-# PPA fills and framebuffer copies: on by default, -DER_DSI_PPA=0 to draw with the CPU only.
-if (NOT DEFINED ER_DSI_PPA)
-    set(ER_DSI_PPA 1)
-endif ()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_DSI_PPA=${ER_DSI_PPA})
+# PPA fills and framebuffer copies: on by default, -DER_BACKEND_PPA=0 to draw with the CPU only.
+include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
+er_flags(${COMPONENT_LIB} PRIVATE ER_BACKEND_PPA=1 ER_BACKEND_PPA_FILL_MIN_PIXELS ER_BACKEND_PPA_COPY_MIN_PIXELS
+        ER_BACKEND_BUFFER_SYNC)

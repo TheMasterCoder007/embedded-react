@@ -17,7 +17,7 @@
 // What the Flow A dev loop reads from the board's log lines.
 
 import {describe, it, expect} from 'vitest';
-import {awaitPushReply, parsePushReply} from '../dev-device.mts';
+import {awaitPushReply, parsePushReply, refusesLoad} from '../dev-device.mts';
 import type {PushOutcome} from '../dev-device.mts';
 
 const FRAME_BYTES = 3_400_000;
@@ -118,5 +118,37 @@ describe('awaitPushReply', () => {
     expect(
       await awaitPushReply(sending, Promise.resolve<PushOutcome>('timeout')),
     ).toBe('timeout');
+  });
+});
+
+describe('refusesLoad', () => {
+  const ASKS_FOR_WHOLE_APP = [
+    "hot reload: built against an asset pack this firmware doesn't keep (1234 bytes)",
+    'hot reload: needs the framework, which no container has loaded (1234 bytes)',
+    'hot reload: needs the whole app, as the last one failed to start (1234 bytes)',
+  ];
+
+  it('takes a failed load as final for a code save and a package', () => {
+    const line = 'hot reload: app load failed (1234 bytes)';
+    expect(refusesLoad(line, false)).toBe(true);
+    expect(refusesLoad(line, true)).toBe(true);
+  });
+
+  it('takes a request for the whole app as final only for a package', () => {
+    for (const line of ASKS_FOR_WHOLE_APP) {
+      expect(refusesLoad(line, false)).toBe(false);
+      expect(refusesLoad(line, true)).toBe(true);
+    }
+  });
+
+  it('leaves a load, a dropped frame and a log line alone', () => {
+    for (const line of [
+      'hot reload: ok (1234 bytes)',
+      'dropped frame: bad crc',
+      'I (5120) js: React mounted at 800x480',
+    ]) {
+      expect(refusesLoad(line, false)).toBe(false);
+      expect(refusesLoad(line, true)).toBe(false);
+    }
   });
 });

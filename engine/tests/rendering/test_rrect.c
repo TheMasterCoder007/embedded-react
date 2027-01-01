@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-#include "native_renderer.h"
+#include "er_host.h"
+#include "renderer_internal.h"
 #include "rrect.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -52,9 +53,27 @@ typedef struct
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * @brief Composites a straight-alpha color over an opaque-or-empty framebuffer pixel.
+ * @brief A straight-alpha color premultiplied, as a backend does a translucent fill's.
  *
- * @param[in] source       Straight-alpha ARGB8888 color.
+ * @param[in] argb  Straight-alpha ARGB8888 color.
+ *
+ * @return The premultiplied pixel.
+ */
+static uint32_t premultiply(uint32_t argb)
+{
+    const uint32_t alpha = argb >> 24;
+    uint32_t result = alpha << 24;
+    for (int shift = 0; shift < 24; shift += 8)
+        result |= ((((argb >> shift) & 0xFFU) * alpha + 127U) / 255U) << shift;
+    return result;
+}
+
+/**
+ * @brief Composites a premultiplied pixel over an opaque-or-empty framebuffer pixel, as a backend does.
+ *
+ * A translucent fill and a copied pixel both come through here, so the two round alike.
+ *
+ * @param[in] source       Premultiplied ARGB8888 pixel.
  * @param[in] destination  Pixel already in the framebuffer.
  *
  * @return The blended pixel, alpha kept as the larger of the two.
@@ -65,9 +84,9 @@ static uint32_t over(uint32_t source, uint32_t destination)
     uint32_t result = (alpha > (destination >> 24) ? alpha : (destination >> 24)) << 24;
     for (int shift = 0; shift < 24; shift += 8)
     {
-        const uint32_t source_channel = (source >> shift) & 0xFFU;
         const uint32_t destination_channel = (destination >> shift) & 0xFFU;
-        result |= ((source_channel * alpha + destination_channel * (255U - alpha) + 127U) / 255U) << shift;
+        const uint32_t channel = ((source >> shift) & 0xFFU) + (destination_channel * (255U - alpha) + 127U) / 255U;
+        result |= (channel > 255U ? 255U : channel) << shift;
     }
     return result;
 }
@@ -96,30 +115,57 @@ static void fill_cb(uint32_t argb, int x, int y, int width, int height, void* ct
         for (int column = x; column < x + width; column++)
         {
             uint32_t* pixel = &test_context->framebuffer[row * test_context->framebuffer_width + column];
-            *pixel = test_context->blend ? over(argb, *pixel) : argb;
+            *pixel = test_context->blend ? over(premultiply(argb), *pixel) : argb;
         }
 }
 
 /**
- * @brief Backend copy_rect callback — no-op stub.
+ * @brief Backend copy_rect callback: draws each covered pixel as fill_cb does a one-pixel fill of its color.
  *
- * @param[in] source  Source pixel buffer (unused).
- * @param[in] stride  Source stride in bytes (unused).
- * @param[in] x       Destination X coordinate (unused).
- * @param[in] y       Destination Y coordinate (unused).
- * @param[in] width   Width in pixels (unused).
- * @param[in] height  Height in pixels (unused).
- * @param[in] ctx     Opaque context (unused).
+ * A rounded rect's corners arrive this way, as premultiplied blocks whose uncovered pixels have no alpha.
+ *
+ * @param[in] source  Premultiplied ARGB8888 source buffer.
+ * @param[in] stride  Source stride in bytes.
+ * @param[in] x       Destination X coordinate.
+ * @param[in] y       Destination Y coordinate.
+ * @param[in] width   Width in pixels.
+ * @param[in] height  Height in pixels.
+ * @param[in] ctx     Pointer to the TestCtx to update.
  */
 static void copy_cb(const void* source, int stride, int x, int y, int width, int height, void* ctx)
 {
-    (void)source;
-    (void)stride;
-    (void)x;
-    (void)y;
-    (void)width;
-    (void)height;
-    (void)ctx;
+    TestCtx* test_context = ctx;
+    if (x < 0 || y < 0 || x + width > test_context->framebuffer_width || y + height > test_context->framebuffer_height)
+    {
+        test_context->out_of_bounds++;
+        return;
+    }
+    for (int row = 0; row < height; row++)
+    {
+        const uint32_t* source_row = (const uint32_t*)((const uint8_t*)source + (size_t)row * (size_t)stride);
+        for (int column = 0; column < width; column++)
+        {
+            const uint32_t premultiplied = source_row[column];
+            const uint32_t alpha = premultiplied >> 24;
+            if (alpha == 0U)
+                continue;
+            test_context->pixels++;
+            uint32_t* pixel = &test_context->framebuffer[(y + row) * test_context->framebuffer_width + x + column];
+            if (test_context->blend)
+            {
+                *pixel = over(premultiplied, *pixel);
+                continue;
+            }
+            /* Stored as the straight-alpha color fill_cb stores. */
+            uint32_t argb = alpha << 24;
+            for (int shift = 0; shift < 24; shift += 8)
+            {
+                const uint32_t channel = (((premultiplied >> shift) & 0xFFU) * 255U + alpha / 2U) / alpha;
+                argb |= (channel > 255U ? 255U : channel) << shift;
+            }
+            *pixel = argb;
+        }
+    }
 }
 
 /**
@@ -211,8 +257,8 @@ int main(void)
 {
     static uint32_t framebuffer[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     TestCtx test_context = {framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT, 0, 0};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     /* --- er_rrect_clamp_radii is total: no input produces a negative radius ---
      *
@@ -835,6 +881,43 @@ int main(void)
             return fail("AA fringe: produced out-of-bounds fills");
     }
 #endif
+
+    /* --- the straight sides of a translucent ring and box are a few rects, and the same pixels as row by row --- */
+    {
+        static uint32_t whole[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+        const int box_width = 90;
+        const int box_height = 110;
+        int whole_fills = 0;
+        test_context.blend = true;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            reset(&test_context);
+            er_rrect_fill(0xFF406080U, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT, 0);
+            test_context.fills = 0;
+            /* The second pass draws through a clip of one row at a time, which cuts every rect into rows. */
+            for (int row = 0; row < (pass == 0 ? 1 : box_height); row++)
+            {
+                if (pass == 1)
+                    er_push_clip_rect(0, 6 + row, FRAMEBUFFER_WIDTH, 1);
+                er_rrect_fill_ring(0x80E0E0E0U, 6, 6, box_width, box_height, 12, 12, 12, 12, 2);
+                er_rrect_fill_corners(0x80FFFFFFU, 8, 8, box_width - 4, box_height - 4, 10, 10, 4, 0);
+                if (pass == 1)
+                    er_pop_clip_rect();
+            }
+            if (pass == 0)
+            {
+                whole_fills = test_context.fills;
+                memcpy(whole, framebuffer, sizeof(whole));
+                continue;
+            }
+            if (memcmp(whole, framebuffer, sizeof(whole)) != 0)
+                return fail("translucent ring: drawn whole it differs from drawn a row at a time");
+            /* 86 straight rows of two sides and 92 of the box become three rects. */
+            if (test_context.fills - whole_fills < 2 * 86 + 92 - 3)
+                return fail("translucent ring: the straight rows were filled a row at a time");
+        }
+        test_context.blend = false;
+    }
 
     return EXIT_SUCCESS;
 }

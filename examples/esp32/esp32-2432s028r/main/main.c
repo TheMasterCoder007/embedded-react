@@ -28,21 +28,23 @@
 
 #include "board.h"
 #include "er_error_screen.h"
+#include "er_host.h"
 #include "er_scene.h"
 #include "erb_package_slots_esp32.h"
 #include "erb_runtime.h"
 #include "esp32_spi_lcd_backend.h"
 #include "fault_record.h"
+#include "frame_log.h"
 #include "native_modules.h"
-#include "native_renderer.h"
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 #include "driver/uart.h"
 #include "erb_package_reload.h"
 #endif
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -53,23 +55,23 @@
 static const char* TAG = "embedded-react";
 
 /** @brief The app's mutable state. A package states what it needs, and the thermostat takes under 1 KB. */
-#ifndef ERB_ARENA_BYTES
-#define ERB_ARENA_BYTES (4 * 1024)
+#ifndef ER_BOARD_ARENA_BYTES
+#define ER_BOARD_ARENA_BYTES (4 * 1024)
 #endif
 
-static uint32_t s_arena[ERB_ARENA_BYTES / sizeof(uint32_t)];
+static uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 
 /**
- * @brief Fonts a package may bring, one per family and size. Each takes a BitmapFont here; its glyph tables and
+ * @brief Fonts a package may bring, one per family and size. Each takes a ERBitmapFont here; its glyph tables and
  *        bitmaps stay in flash. 0 leaves the storage out.
  */
-#ifndef ERB_FONT_COUNT
-#define ERB_FONT_COUNT 16
+#ifndef ER_BOARD_FONT_COUNT
+#define ER_BOARD_FONT_COUNT 16
 #endif
 
-#if ERB_FONT_COUNT > 0
-static BitmapFont s_fonts[ERB_FONT_COUNT];
-static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ERB_FONT_COUNT};
+#if ER_BOARD_FONT_COUNT > 0
+static ERBitmapFont s_fonts[ER_BOARD_FONT_COUNT];
+static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
 #endif
 
 /** @brief Longest a rejected package's reason or a fault stays on screen at boot; a tap ends it sooner. */
@@ -106,7 +108,7 @@ static void host_log(const char* line, void* context)
     ESP_LOGI(TAG, "%s", line);
 }
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
 /* The UART moves to the host's speed once the board is up, so the console reads at this rate from then on. Its RX ring
  * is drained as a chunk comes in, and the host waits for each reply, so nothing arrives while flash is being written.
  */
@@ -218,7 +220,7 @@ static void load_package(bool touch)
     const ErbConfig config = {
         .arena = s_arena,
         .arena_bytes = sizeof(s_arena),
-#if ERB_FONT_COUNT > 0
+#if ER_BOARD_FONT_COUNT > 0
         .fonts = &s_font_storage,
 #endif
         .screen_width = BOARD_LCD_WIDTH,
@@ -227,6 +229,8 @@ static void load_package(bool touch)
         .native_count = native_module_count,
         .log = host_log,
     };
+    /* Math.random() gives the same numbers every boot unless it is seeded. */
+    erb_seed_random(esp_random());
     ErbPackageSlotBoot boot;
     const bool running = erb_package_slots_boot(&slots, &config, &boot);
     if (boot.error.status != ERB_OK)
@@ -259,7 +263,7 @@ static void load_package(bool touch)
             hold_error_screen(touch);
         }
     }
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
     ErbPackageReload* reload = malloc(sizeof(*reload));
     uint32_t* reload_buffer = malloc(ERB_PACKAGE_RELOAD_BUFFER_BYTES(RELOAD_CHUNK_BYTES));
     const bool installed =
@@ -308,6 +312,7 @@ static void run_app(void)
     show_reset_fault(touch);
     native_modules_init();
     load_package(touch);
+    frame_log_init();
 
     /* The software keyboard is compiled in via ERUI_ONSCREEN_KEYBOARD=1 (components/engine/CMakeLists.txt)
      * and auto-shows whenever a TextInput is focused — no runtime call needed. Customise its layout/colours
@@ -324,6 +329,7 @@ static void run_app(void)
     while (true)
     {
         const int64_t frame_start_us = esp_timer_get_time();
+        frame_log_begin();
 
         if (touch)
         {
@@ -333,16 +339,16 @@ static void run_app(void)
             {
                 if (pressed)
                 {
-                    embedded_renderer_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
+                    er_touch(0, touch_down ? ER_TOUCH_MOVE : ER_TOUCH_DOWN, touch_x, touch_y);
                     touch_down = true;
                     last_touch_x = touch_x;
                     last_touch_y = touch_y;
                 }
                 else if (touch_down)
                 {
-                    embedded_renderer_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
+                    er_touch(0, ER_TOUCH_UP, last_touch_x, last_touch_y);
                     touch_down = false;
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
                     if (s_reload)
                     {
                         erb_package_reload_tap(s_reload);
@@ -352,21 +358,30 @@ static void run_app(void)
             }
         }
 
-        er_commit();
+        /* Nothing to draw: the commit is skipped. The ticks below still run, so the app's timers keep time. */
+        if (erb_next_frame_ms() == 0U)
+        {
+            er_commit();
+        }
+        frame_log_present_begin();
         er_esp32_spi_lcd_present();
+        frame_log_present_end();
 
         const uint32_t now = now_ms();
         const uint32_t delta_ms = now - previous_ms;
-        embedded_renderer_tick(delta_ms);
+        frame_log_tick_begin();
+        er_tick(delta_ms);
         erb_tick(delta_ms); /* advance the app's timers (setInterval/setTimeout); no-op if the app has none */
+        frame_log_tick_end();
         previous_ms = now;
         native_modules_frame(now);
+        frame_log_end();
 
 #ifdef ER_BOARD_CRASH_TEST
         crash_test(now - boot_ms);
 #endif
 
-#if ER_HOTRELOAD
+#if ER_BOARD_HOTRELOAD
         reload_poll();
 #endif
 

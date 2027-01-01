@@ -25,9 +25,9 @@
  * it paints nothing.
  */
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 
 #include <stdint.h>
@@ -282,7 +282,7 @@ static void apply_step(Step step)
 
 static void begin_run(int buffer_count, bool with_sync)
 {
-    static EmbeddedRenderBackend backend;
+    static ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = fill_rect;
     backend.copy_rect = copy_rect;
@@ -292,7 +292,7 @@ static void begin_run(int buffer_count, bool with_sync)
     er_reset();
     er_set_reserved_rect(0, 0, 0, 0);
     er_set_display_rotation(ER_ROTATION_0, PANEL_WIDTH, PANEL_HEIGHT);
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     er_set_display_buffer_count(buffer_count);
 
     for (int buffer = 0; buffer < BUFFERS_MAX; buffer++)

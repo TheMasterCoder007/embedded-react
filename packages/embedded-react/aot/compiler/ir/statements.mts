@@ -341,6 +341,18 @@ export interface IrDismissKeyboard {
   kind: 'dismissKeyboard';
 }
 
+/** `focus(ref.current)`: gives the focus to the node a ref is on. */
+export interface IrFocus {
+  kind: 'focus';
+  /** The node ref's slot. */
+  node: string;
+}
+
+/** `blur()`: takes the focus from whichever node has it. */
+export interface IrBlurFocus {
+  kind: 'blurFocus';
+}
+
 /** `console.log(…)`, `warn` or `error`: one line for the host's log. */
 export interface IrLog {
   kind: 'log';
@@ -412,6 +424,8 @@ export type IrStmt = {
   | IrSplitItems
   | IrScrollTo
   | IrDismissKeyboard
+  | IrFocus
+  | IrBlurFocus
   | IrWriteRef
   | IrStepRef
   | IrStopAnimations

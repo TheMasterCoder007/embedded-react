@@ -51,8 +51,6 @@ These change names, formats, or behavior that 1.0 then holds stable.
 - **One naming scheme for build flags** ([#585](https://github.com/TheMasterCoder007/embedded-react/issues/585)).
 - **One prefix and a defined set of headers for the public C API** ([#586](https://github.com/TheMasterCoder007/embedded-react/issues/586)).
 - **Review the package format before the freeze** ([#590](https://github.com/TheMasterCoder007/embedded-react/issues/590)).
-- **Settle the open API decisions** ([#588](https://github.com/TheMasterCoder007/embedded-react/issues/588)): `Animated` without the native driver, a
-  controlled `TextInput` `value`, and `Modal` `transparent`.
 - **Decide the text scope for 1.0** ([#594](https://github.com/TheMasterCoder007/embedded-react/issues/594)).
 - **Write the 1.0 stability policy** ([#587](https://github.com/TheMasterCoder007/embedded-react/issues/587)).
 
@@ -83,14 +81,6 @@ ESP32-P4, ESP32-2432S028R, RP2040 and desktop examples run end-to-end (see the
 - **OpenGL ES backend and example** (Raspberry Pi) ([#30](https://github.com/TheMasterCoder007/embedded-react/issues/30)).
 - **STM32F746G-DISCO example**: the `dma2d` backend is done; this is a public board
   project that wires it to a panel end to end ([#602](https://github.com/TheMasterCoder007/embedded-react/issues/602)).
-- **Ship or remove the README-only examples** (`examples/stm32h7`,
-  `examples/raspberry-pi`, `examples/dashboard-demo`, `examples/marine-display`)
-  ([#600](https://github.com/TheMasterCoder007/embedded-react/issues/600)).
-- **ESP32-S3 example: Flow B by default** ([#626](https://github.com/TheMasterCoder007/embedded-react/issues/626)).
-
-### Docs
-
-- **Lead with Flow B, and say when to pick Flow A** ([#625](https://github.com/TheMasterCoder007/embedded-react/issues/625)).
 
 ---
 
@@ -119,8 +109,6 @@ Not needed for 1.0.
 
 - **Canvas API** (`canvas_bindings.c`) — deliberately a stub; land only if the bundled
   React surface needs it.
-- **Ellipsize modes** — `tail` and `clip` ship; `head` and `middle` are deferred.
-- **`textAlign: justify`** — left/center/right ship; justified text deferred.
 
 ### Tooling
 
@@ -143,7 +131,7 @@ highest-impact first.
 - **Cache blurred shadow buffers** keyed on geometry (shadows are fully re-blurred every
   repaint).
 - **Cache scaled images** instead of re-sampling every repaint.
-- **Resolve `BitmapFont*` once** when text props are set and cache on the node, instead
+- **Resolve `ERBitmapFont*` once** when text props are set and cache on the node, instead
   of a registry lookup per text op.
 - **Batch anti-aliased corner blits** into a per-row buffer, one `copy`/`blend` per row,
   instead of per-pixel / per-span.
@@ -207,5 +195,15 @@ Deliberately out of scope:
   a window at all. A native recycling list node is the only version worth building, and it
   is not worth it here: these panels show a few dozen rows, not thousands. Paginate, or
   window by hand against a scroll offset you hold in state.
+- **Right-to-left text and complex shaping** — Arabic, Hebrew and the Indic scripts. `<Text>`
+  draws one glyph per character, left to right, with no bidi, joining or reordering. Doing it
+  properly needs a shaping engine and its tables on the device.
+- **Dictionary line breaking** — Thai, Lao and Khmer have no spaces between words, and breaking
+  them correctly needs a word list on the device. Their text breaks at the character that
+  overflows; put a `\n` where a line should end.
+- **`textAlign: 'justify'`** — `left`, `center` and `right` ship.
+- **`ellipsizeMode` `head` and `middle`** — `tail` and `clip` ship.
+- **Kerning and ligatures in `<Text>`** — glyphs are baked bitmaps placed by their advance.
+  `<SvgText>` applies kerning, since it is baked as outlines.
 - **Pitching as a general-purpose multi-runtime UI engine.** Non-React frontends *could*
   live in `bridges/` later, but React is the supported path.

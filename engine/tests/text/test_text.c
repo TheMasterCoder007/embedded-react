@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
+#include "renderer_internal.h"
 #include "text_renderer.h"
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +47,14 @@ typedef struct
     int min_y;         /**< Topmost y coordinate seen across all draw calls. */
     int max_y;         /**< Bottommost y+h coordinate seen across all draw calls. */
 } TestCtx;
+
+/** @brief The glyph the encodings are compared on. Its widest run takes a long token. */
+#define SAMPLE_WIDTH 200
+#define SAMPLE_HEIGHT 24
+#define SAMPLE_BYTES_MAX (SAMPLE_WIDTH * SAMPLE_HEIGHT * 3)
+
+/** @brief Runs shorter than this are packed with the pixels around them. */
+#define SAMPLE_RUN_MIN 3
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Private
@@ -170,6 +180,316 @@ static int fail(const char* message)
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
+ * @brief Coverage level of one pixel of the sample glyph: a ring with soft edges, and a few plain rows.
+ *
+ * @param[in] column     Pixel column.
+ * @param[in] row        Pixel row.
+ * @param[in] max_level  Level of a solid pixel.
+ *
+ * @return The level, 0 to max_level.
+ */
+static int sample_level(int column, int row, int max_level)
+{
+    if (row < 2)
+        return max_level;
+    if (row < 4)
+        return 0;
+    if (row < 8)
+        return (column * 7 + row) % (max_level + 1);
+    const int from_edge = (column < SAMPLE_WIDTH / 2) ? column - row : SAMPLE_WIDTH - 1 - column - row;
+    if (from_edge < 0 || from_edge > 70)
+        return 0;
+    return (from_edge == 0 || from_edge == 70) ? (max_level + 1) / 2 : max_level;
+}
+
+/** @brief Packs pixels of a sample row, the first in the high bits, and returns the bytes written. */
+static size_t pack_sample(uint8_t* bytes, int bits_per_pixel, int row, int first_column, int count)
+{
+    const size_t byte_count = (size_t)(count * bits_per_pixel + 7) / 8;
+    memset(bytes, 0, byte_count);
+    for (int offset = 0; offset < count; offset++)
+    {
+        const int bit = offset * bits_per_pixel;
+        const int level = sample_level(first_column + offset, row, (1 << bits_per_pixel) - 1);
+        bytes[bit / 8] |= (uint8_t)(level << (8 - bits_per_pixel - bit % 8));
+    }
+    return byte_count;
+}
+
+/** @brief Pixels from a column on that share its level, when that is empty or solid; else 0. */
+static int sample_run(int bits_per_pixel, int row, int column)
+{
+    const int max_level = (1 << bits_per_pixel) - 1;
+    const int level = sample_level(column, row, max_level);
+    int length = 0;
+    if (level != 0 && level != max_level)
+        return 0;
+    while (column + length < SAMPLE_WIDTH && sample_level(column + length, row, max_level) == level)
+        length++;
+    return length;
+}
+
+/** @brief Stores the sample glyph as runs, and returns the bytes written. */
+static size_t encode_sample(uint8_t* bytes, int bits_per_pixel)
+{
+    size_t length = SAMPLE_HEIGHT * ER_GLYPH_ROW_OFFSET_BYTES;
+    size_t previous_start = 0;
+    size_t previous_length = 0;
+    for (int row = 0; row < SAMPLE_HEIGHT; row++)
+    {
+        size_t start = length;
+        for (int column = 0; column < SAMPLE_WIDTH;)
+        {
+            const int run = sample_run(bits_per_pixel, row, column);
+            if (run >= SAMPLE_RUN_MIN)
+            {
+                const bool solid = sample_level(column, row, 1) != 0;
+                if (run > ER_GLYPH_TOKEN_LENGTH_MASK + 1)
+                {
+                    bytes[length++] = (uint8_t)(ER_GLYPH_TOKEN_LONG | (solid ? ER_GLYPH_TOKEN_LONG_SOLID : 0U)
+                                                | (unsigned)(run - 1) >> 8);
+                    bytes[length++] = (uint8_t)(run - 1);
+                }
+                else
+                {
+                    bytes[length++] =
+                        (uint8_t)((solid ? ER_GLYPH_TOKEN_SOLID : ER_GLYPH_TOKEN_EMPTY) | (unsigned)(run - 1));
+                }
+                column += run;
+                continue;
+            }
+            int count = 1;
+            while (count <= (int)ER_GLYPH_TOKEN_LENGTH_MASK && column + count < SAMPLE_WIDTH
+                   && sample_run(bits_per_pixel, row, column + count) < SAMPLE_RUN_MIN)
+                count++;
+            bytes[length++] = (uint8_t)(ER_GLYPH_TOKEN_PIXELS | (unsigned)(count - 1));
+            length += pack_sample(&bytes[length], bits_per_pixel, row, column, count);
+            column += count;
+        }
+        /* A row the same as the one above shares its bytes. */
+        if (row > 0 && length - start == previous_length
+            && memcmp(&bytes[start], &bytes[previous_start], previous_length) == 0)
+        {
+            length = start;
+            start = previous_start;
+        }
+        else
+        {
+            previous_start = start;
+            previous_length = length - start;
+        }
+        bytes[row * ER_GLYPH_ROW_OFFSET_BYTES] = (uint8_t)start;
+        bytes[row * ER_GLYPH_ROW_OFFSET_BYTES + 1] = (uint8_t)(start >> 8);
+    }
+    return length;
+}
+
+/** @brief Pixels the encoding tests draw into. */
+static uint32_t s_canvas[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+
+/** @brief Backend calls the canvas has taken. */
+static int s_canvas_calls;
+
+/** @brief Blends one premultiplied pixel over the canvas, if it is on it. */
+static void canvas_blend(uint32_t source, int x, int y)
+{
+    if (x < 0 || y < 0 || x >= FRAMEBUFFER_WIDTH || y >= FRAMEBUFFER_HEIGHT)
+        return;
+    uint32_t* destination = &s_canvas[y * FRAMEBUFFER_WIDTH + x];
+    uint32_t blended = 0;
+    for (int shift = 0; shift < 32; shift += 8)
+        blended |= (((source >> shift) & 0xFFU) + ((*destination >> shift) & 0xFFU) * (255U - (source >> 24)) / 255U)
+                   << shift;
+    *destination = blended;
+}
+
+/** @brief Backend fill_rect callback that blends a straight-alpha color into the canvas. */
+static void canvas_fill_cb(uint32_t argb, int x, int y, int width, int height, void* ctx)
+{
+    (void)ctx;
+    s_canvas_calls++;
+    const uint32_t alpha = argb >> 24;
+    const uint32_t source = (alpha << 24) | ((argb >> 16 & 0xFFU) * alpha / 255U) << 16
+                            | ((argb >> 8 & 0xFFU) * alpha / 255U) << 8 | (argb & 0xFFU) * alpha / 255U;
+    for (int pixel = 0; pixel < width * height; pixel++)
+        canvas_blend(source, x + pixel % width, y + pixel / width);
+}
+
+/** @brief Backend copy_rect callback that blends premultiplied pixels into the canvas. */
+static void canvas_copy_cb(const void* source, int stride, int x, int y, int width, int height, void* ctx)
+{
+    (void)ctx;
+    s_canvas_calls++;
+    for (int row = 0; row < height; row++)
+        for (int column = 0; column < width; column++)
+            canvas_blend(((const uint32_t*)source)[row * (stride / 4) + column], x + column, y + row);
+}
+
+/**
+ * @brief Verifies a glyph stored as runs draws the same pixels as one stored raw, in every format and style.
+ *
+ * @return 0 on success, 1 on failure.
+ */
+static int test_glyph_encodings(void)
+{
+    static uint8_t raw[SAMPLE_BYTES_MAX];
+    static uint8_t runs[SAMPLE_BYTES_MAX];
+    static uint32_t expected[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+    static const uint32_t colors[] = {0xFFFF8040U, 0x80FF8040U};
+    static const ERRect clips[] = {{0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT}, {0, 9, 131, 7}, {-90, -9, 250, 60}};
+    ERBackend backend = {0};
+    backend.fill_rect = canvas_fill_cb;
+    backend.copy_rect = canvas_copy_cb;
+    er_set_backend(&backend);
+
+    for (int bits_per_pixel = 1; bits_per_pixel <= 8; bits_per_pixel *= 2)
+    {
+        size_t raw_length = 0;
+        for (int row = 0; row < SAMPLE_HEIGHT; row++)
+            raw_length += pack_sample(&raw[raw_length], bits_per_pixel, row, 0, SAMPLE_WIDTH);
+        if (encode_sample(runs, bits_per_pixel) >= raw_length)
+            return fail("the sample glyph did not shrink as runs");
+
+        ERGlyphInfo glyphs[] = {{.width = SAMPLE_WIDTH, .height = SAMPLE_HEIGHT, .x_offset = 3, .advance = 210},
+                                {.width = SAMPLE_WIDTH, .height = SAMPLE_HEIGHT, .x_offset = 3, .advance = 210}};
+        glyphs[1].encoding = ER_GLYPH_RLE;
+        ERBitmapFont fonts[2];
+        for (int encoding = 0; encoding < 2; encoding++)
+            fonts[encoding] = (ERBitmapFont){.bitmap = encoding ? runs : raw,
+                                             .glyphs = &glyphs[encoding],
+                                             .first = 'A',
+                                             .last = 'A',
+                                             .pixel_size = 24,
+                                             .line_height = 24,
+                                             .baseline = 24,
+                                             .format = (uint8_t)bits_per_pixel};
+        er_font_clear();
+        er_font_register("Raw", &fonts[0]);
+        er_font_register("Runs", &fonts[1]);
+
+        for (int variant = 0; variant < 2 * 2 * 2 * 3; variant++)
+        {
+            ERTextRenderParams params;
+            memset(&params, 0, sizeof(params));
+            params.text = "A";
+            params.font_size = 24;
+            params.font_style = (variant & 1) ? ER_FONT_STYLE_ITALIC : ER_FONT_STYLE_NORMAL;
+            params.font_weight = (variant >> 1) & 1;
+            params.color = colors[(variant >> 2) & 1];
+            params.clip = clips[variant >> 3];
+            for (int encoding = 0; encoding < 2; encoding++)
+            {
+                for (int pixel = 0; pixel < FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT; pixel++)
+                    s_canvas[pixel] = 0xFF204060U;
+                params.font_family = encoding ? "Runs" : "Raw";
+                er_text_render(&params);
+                if (encoding == 0)
+                    memcpy(expected, s_canvas, sizeof(expected));
+            }
+            if (memcmp(expected, s_canvas, sizeof(expected)) != 0)
+            {
+                fprintf(stderr, "%d bits, variant %d: ", bits_per_pixel, variant);
+                return fail("a glyph stored as runs did not draw as the raw one does");
+            }
+        }
+    }
+    er_font_clear();
+    return 0;
+}
+
+/**
+ * @brief Verifies a glyph sent to the backend in blocks of rows draws the same pixels as one sent row by row.
+ *
+ * The sample glyph is too wide for blocks, so drawn whole it goes row by row. Cut to a narrow clip it goes in
+ * blocks, and must match the whole draw inside the clip and leave the canvas alone outside it.
+ *
+ * @return 0 on success, 1 on failure.
+ */
+static int test_glyph_blocks(void)
+{
+    static uint8_t bitmaps[2][SAMPLE_BYTES_MAX];
+    static uint32_t whole[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+    static const uint32_t colors[] = {0xFFFF8040U, 0x80FF8040U};
+    static const ERRect clips[] = {{0, 0, 16, 60}, {8, 3, 16, 14}, {186, 5, 16, 60}, {40, 0, 60, 60}};
+    const uint32_t background = 0xFF204060U;
+    ERBackend backend = {0};
+    backend.fill_rect = canvas_fill_cb;
+    backend.copy_rect = canvas_copy_cb;
+    er_set_backend(&backend);
+
+    for (int bits_per_pixel = 2; bits_per_pixel <= 8; bits_per_pixel *= 2)
+    {
+        size_t raw_length = 0;
+        for (int row = 0; row < SAMPLE_HEIGHT; row++)
+            raw_length += pack_sample(&bitmaps[0][raw_length], bits_per_pixel, row, 0, SAMPLE_WIDTH);
+        encode_sample(bitmaps[1], bits_per_pixel);
+
+        for (int encoding = 0; encoding < 2; encoding++)
+        {
+            const ERGlyphInfo glyph = {.width = SAMPLE_WIDTH,
+                                       .height = SAMPLE_HEIGHT,
+                                       .x_offset = 3,
+                                       .advance = 210,
+                                       .encoding = encoding ? ER_GLYPH_RLE : ER_GLYPH_RAW};
+            const ERBitmapFont font = {.bitmap = bitmaps[encoding],
+                                       .glyphs = &glyph,
+                                       .first = 'A',
+                                       .last = 'A',
+                                       .pixel_size = 24,
+                                       .line_height = 24,
+                                       .baseline = 24,
+                                       .format = (uint8_t)bits_per_pixel};
+            er_font_clear();
+            er_font_register("Sample", &font);
+
+            for (int variant = 0; variant < 2 * 4; variant++)
+            {
+                const ERRect clip = clips[variant >> 1];
+                ERTextRenderParams params;
+                memset(&params, 0, sizeof(params));
+                params.text = "A";
+                params.font_size = 24;
+                params.font_family = "Sample";
+                params.color = colors[variant & 1];
+                params.clip = (ERRect){0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
+                for (int pixel = 0; pixel < FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT; pixel++)
+                    s_canvas[pixel] = background;
+                er_text_render(&params);
+                memcpy(whole, s_canvas, sizeof(whole));
+
+                for (int pixel = 0; pixel < FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT; pixel++)
+                    s_canvas[pixel] = background;
+                s_canvas_calls = 0;
+                er_push_clip_rect(clip.x, clip.y, clip.width, clip.height);
+                er_text_render(&params);
+                er_pop_clip_rect();
+
+                for (int y = 0; y < FRAMEBUFFER_HEIGHT; y++)
+                    for (int x = 0; x < FRAMEBUFFER_WIDTH; x++)
+                    {
+                        const bool inside =
+                            x >= clip.x && x < clip.x + clip.width && y >= clip.y && y < clip.y + clip.height;
+                        const uint32_t expected = inside ? whole[y * FRAMEBUFFER_WIDTH + x] : background;
+                        if (s_canvas[y * FRAMEBUFFER_WIDTH + x] != expected)
+                        {
+                            fprintf(stderr, "%d bits, encoding %d, variant %d: ", bits_per_pixel, encoding, variant);
+                            return fail("a glyph drawn in blocks did not match the one drawn row by row");
+                        }
+                    }
+                /* The 16 pixel clips fit blocks of 8 rows in every profile. */
+                if (clip.width == 16 && s_canvas_calls > 3)
+                {
+                    fprintf(stderr, "%d bits, encoding %d, variant %d: ", bits_per_pixel, encoding, variant);
+                    return fail("a narrow glyph took a backend call per row");
+                }
+            }
+        }
+    }
+    er_font_clear();
+    return 0;
+}
+
+/**
  * @brief Test entry point — exercises er_text_measure() and er_text_render() features.
  *
  * Verifies:
@@ -290,6 +610,89 @@ int main(void)
             return fail("measure_lines: spans did not break the way the joined string does");
     }
 
+    /* CJK text breaks between its characters, never before closing punctuation or after an opening bracket. */
+    {
+        static const struct
+        {
+            const char* name;
+            const char* text;
+            const char* fits;   /* the width to break at is the width of this text */
+            const char* first;  /* what the first line must draw */
+            const char* second; /* what the second line must draw */
+        } cases[] = {
+            {"mixed text",
+             "Hello \u4E16\u754C\u4E16\u754C",
+             "Hello \u4E16\u754C",
+             "Hello \u4E16\u754C",
+             "\u4E16\u754C"},
+            {"ideographs", "\u4E16\u754C\u4E16\u754C", "\u4E16\u754C", "\u4E16\u754C", "\u4E16\u754C"},
+            {"kana", "\u304B\u306A\u30AB\u30CA", "\u304B\u306A", "\u304B\u306A", "\u30AB\u30CA"},
+            {"hangul", "\uD55C\uAE00\uD55C\uAE00", "\uD55C\uAE00", "\uD55C\uAE00", "\uD55C\uAE00"},
+            {"latin then CJK", "ab\u4E16\u754C", "ab\u4E16", "ab\u4E16", "\u754C"},
+            {"CJK then latin", "\u4E16\u754Cab", "\u4E16\u754Ca", "\u4E16\u754C", "ab"},
+            {"full stop", "\u4E16\u754C\u3002\u4E16", "\u4E16\u754C", "\u4E16", "\u754C\u3002"},
+            {"comma", "\u4E16\u754C\u3001\u4E16", "\u4E16\u754C", "\u4E16", "\u754C\u3001"},
+            {"fullwidth bracket", "\u4E16\u754C\uFF09\u4E16", "\u4E16\u754C", "\u4E16", "\u754C\uFF09"},
+            {"ASCII full stop", "\u4E16\u754C.\u4E16\u754C", "\u4E16\u754C", "\u4E16", "\u754C."},
+            {"two closers", "\u4E16\u754C\u300D\u3002\u4E16", "\u4E16\u754C\u300D", "\u4E16", "\u754C\u300D\u3002"},
+            {"opening bracket", "\u4E16\u300C\u754C\u4E16", "\u4E16\u300C", "\u4E16", "\u300C\u754C"},
+            {"ASCII opening bracket", "\u4E16(\u754C\u4E16", "\u4E16(", "\u4E16", "(\u754C"},
+            {"only closers", "\u3002\u3002\u3002", "\u3002\u3002", "\u3002\u3002", "\u3002"},
+            {"latin word", "abcdef", "abc", "abc", "def"},
+            {"space wins", "ab \u4E16\u754C", "ab ", "ab", "\u4E16\u754C"},
+            {"ideographic space",
+             "\u4E16\u754C\u3000\u4E16\u754C",
+             "\u4E16\u754C\u3000",
+             "\u4E16\u754C\u3000",
+             "\u4E16\u754C"},
+            {"ideographic space stays", "\u4E16\u754C\u3000\u4E16", "\u4E16\u754C", "\u4E16", "\u754C\u3000"},
+            {"space before a closer",
+             "\u4E16\u754C\u4E16 \u3002",
+             "\u4E16\u754C\u4E16",
+             "\u4E16\u754C",
+             "\u4E16 \u3002"},
+            {"only break is a space", "\u4E16 \u3002\u4E16", "\u4E16", "\u4E16", "\u3002"},
+            {"space before an ASCII closer", "ab cd .e", "ab cd", "ab cd", ".e"},
+        };
+        ERTextRenderParams cjk_params;
+        memset(&cjk_params, 0, sizeof(cjk_params));
+        cjk_params.font_size = 14;
+        for (size_t case_index = 0; case_index < sizeof(cases) / sizeof(cases[0]); case_index++)
+        {
+            int fit_width = 0;
+            er_text_measure(cases[case_index].fits, 14, NULL, 0, 0, &fit_width, &dummy);
+            const char* expected[2] = {cases[case_index].first, cases[case_index].second};
+            const char* position = cases[case_index].text;
+            for (int line_index = 0; line_index < 2; line_index++)
+            {
+                const char* line_start = NULL;
+                int line_length = 0;
+                position = er_text_next_line(&cjk_params, fit_width, position, &line_start, &line_length);
+                if (!position || (size_t)line_length != strlen(expected[line_index])
+                    || memcmp(line_start, expected[line_index], (size_t)line_length) != 0)
+                {
+                    printf("CJK break case: %s, line %d\n", cases[case_index].name, line_index + 1);
+                    return fail("CJK text did not break where expected");
+                }
+            }
+
+            /* Measuring counts the lines the breaker makes. */
+            int measured_lines = 0, walked_lines = 0, measured_width = 0;
+            cjk_params.text = cases[case_index].text;
+            er_text_measure_lines(&cjk_params, fit_width, &measured_width, &measured_lines);
+            position = cases[case_index].text;
+            const char* line_start = NULL;
+            int line_length = 0;
+            while ((position = er_text_next_line(&cjk_params, fit_width, position, &line_start, &line_length)) != NULL)
+                walked_lines++;
+            if (measured_lines != walked_lines || measured_width > fit_width)
+            {
+                printf("CJK break case: %s\n", cases[case_index].name);
+                return fail("CJK text measured differently from how it breaks");
+            }
+        }
+    }
+
     /* UTF-8: 2-byte sequence measures wider than the plain ASCII baseline. */
     int plain_width = 0, symbol_width = 0;
     er_text_measure("23C", 16, NULL, 0, 0, &plain_width, &dummy);
@@ -321,8 +724,8 @@ int main(void)
     /* ---- Backend setup ---- */
     TestCtx test_context;
     ctx_reset(&test_context);
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     /* ---- Basic render produces in-bounds pixels ---- */
     ERTextRenderParams params;
@@ -343,7 +746,7 @@ int main(void)
     /* ---- Narrow clip: no out-of-bounds fills ---- */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     params.clip = (ERRect){0, 0, 4, FRAMEBUFFER_HEIGHT};
     er_text_render(&params);
     if (test_context.out_of_bounds != 0)
@@ -354,14 +757,14 @@ int main(void)
 
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     params.text_align = ER_TEXT_ALIGN_LEFT;
     er_text_render(&params);
     const int left_min_x = test_context.min_x;
 
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     params.text_align = ER_TEXT_ALIGN_CENTER;
     er_text_render(&params);
     const int center_min_x = test_context.min_x;
@@ -372,7 +775,7 @@ int main(void)
     /* ---- textAlign RIGHT must be further right than CENTER ---- */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     params.text_align = ER_TEXT_ALIGN_RIGHT;
     er_text_render(&params);
     const int right_min_x = test_context.min_x;
@@ -383,7 +786,7 @@ int main(void)
     /* ---- numberOfLines=1 + TAIL ellipsis: all pixels must stay within clip ---- */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     memset(&params, 0, sizeof(params));
     params.text = "This is a long string that should get truncated with an ellipsis";
     params.clip = (ERRect){0, 0, 120, 40};
@@ -401,7 +804,7 @@ int main(void)
     /* ---- Word-boundary wrapping: wide text in narrow clip spans more lines ---- */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     memset(&params, 0, sizeof(params));
     params.text = "Hello World How Are You Today";
     params.clip = (ERRect){0, 0, 80, 200};
@@ -414,7 +817,7 @@ int main(void)
     /* Single-line render of the same text (unlimited width) for comparison. */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     params.clip = (ERRect){0, 0, FRAMEBUFFER_WIDTH, 200};
     er_text_render(&params);
     const int single_max_y = test_context.max_y;
@@ -429,7 +832,7 @@ int main(void)
     /* ---- letter_spacing during render stays in bounds ---- */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     memset(&params, 0, sizeof(params));
     params.text = "Spaced";
     params.clip = (ERRect){10, 5, 200, 40};
@@ -445,7 +848,7 @@ int main(void)
     /* ---- textDecoration UNDERLINE produces extra pixels below baseline ---- */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     memset(&params, 0, sizeof(params));
     params.text = "Underline";
     params.clip = (ERRect){0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
@@ -457,7 +860,7 @@ int main(void)
 
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     params.text_decoration = ER_TEXT_DECORATION_NONE;
     er_text_render(&params);
     const int plain_max_y = test_context.max_y;
@@ -471,7 +874,7 @@ int main(void)
      * "Hello", so typing past a space in a TextInput appeared to do nothing. */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     memset(&params, 0, sizeof(params));
     params.text = "Hello world";
     params.clip = (ERRect){0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
@@ -484,7 +887,7 @@ int main(void)
 
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     params.text = "Hello";
     er_text_render(&params);
     const int one_word_max_x = test_context.max_x;
@@ -495,7 +898,7 @@ int main(void)
     /* ---- Regression: trailing whitespace should still be trimmed at EOF ---- */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     params.text = "Hello   ";
     er_text_render(&params);
     const int trailing_space_max_x = test_context.max_x;
@@ -506,7 +909,7 @@ int main(void)
     /* ---- fontWeight bold: bold text must render wider than normal ---- */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     memset(&params, 0, sizeof(params));
     params.text = "Bold";
     params.clip = (ERRect){0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
@@ -522,7 +925,7 @@ int main(void)
 
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     params.font_weight = 0;
     er_text_render(&params);
     const int normal_max_x = test_context.max_x;
@@ -533,7 +936,7 @@ int main(void)
     /* ---- fontStyle italic: italic must render in-bounds ---- */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     memset(&params, 0, sizeof(params));
     params.text = "Italic";
     params.clip = (ERRect){0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
@@ -549,7 +952,7 @@ int main(void)
     /* ---- bold-italic: combined must also render in-bounds ---- */
     ctx_reset(&test_context);
     backend.context = &test_context;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
     params.font_weight = 1;
     params.font_style = 1;
     er_text_render(&params);
@@ -563,7 +966,7 @@ int main(void)
         /* Render the merged string in plain mode. */
         ctx_reset(&test_context);
         backend.context = &test_context;
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
         memset(&params, 0, sizeof(params));
         params.text = "HelloWorld";
         params.clip = (ERRect){0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
@@ -578,7 +981,7 @@ int main(void)
         /* Render the same content via two spans — no style overrides (all inherit). */
         ctx_reset(&test_context);
         backend.context = &test_context;
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
 
         ERTextSpan plain_spans[2];
         memset(plain_spans, 0, sizeof(plain_spans));
@@ -616,7 +1019,7 @@ int main(void)
         /* Single-span in red produces some pixels. */
         ctx_reset(&test_context);
         backend.context = &test_context;
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
 
         ERTextSpan color_spans[2];
         memset(color_spans, 0, sizeof(color_spans));
@@ -656,7 +1059,7 @@ int main(void)
     {
         ctx_reset(&test_context);
         backend.context = &test_context;
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
 
         ERTextSpan bold_spans[2];
         memset(bold_spans, 0, sizeof(bold_spans));
@@ -702,14 +1105,14 @@ int main(void)
 
         ctx_reset(&test_context);
         backend.context = &test_context;
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
         er_text_render(&params);
         if (test_context.max_y > line_height)
             return fail("regular text exactly as wide as its box did not fit on one line");
 
         ctx_reset(&test_context);
         backend.context = &test_context;
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
         params.font_weight = 1;
         er_text_render(&params);
         if (test_context.max_y <= line_height)
@@ -725,7 +1128,7 @@ int main(void)
 
         ctx_reset(&test_context);
         backend.context = &test_context;
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
         params.font_weight = 0;
         params.text = NULL;
         params.span_count = 1;
@@ -770,7 +1173,7 @@ int main(void)
 
         ctx_reset(&test_context);
         backend.context = &test_context;
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
         er_text_render(&params);
         if (test_context.out_of_bounds != 0)
             return fail("letter-spaced span render emitted out-of-bounds pixels");
@@ -784,14 +1187,14 @@ int main(void)
 
         ctx_reset(&test_context);
         backend.context = &test_context;
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
         params.text_align = ER_TEXT_ALIGN_LEFT;
         er_text_render(&params);
         const int spaced_left_min_x = test_context.min_x;
 
         ctx_reset(&test_context);
         backend.context = &test_context;
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
         params.text_align = ER_TEXT_ALIGN_RIGHT;
         er_text_render(&params);
         if (test_context.min_x - spaced_left_min_x != 200 - spaced_spans_width)
@@ -799,12 +1202,63 @@ int main(void)
 
         ctx_reset(&test_context);
         backend.context = &test_context;
-        embedded_renderer_set_backend(&backend);
+        er_set_backend(&backend);
         params.text_align = ER_TEXT_ALIGN_CENTER;
         er_text_render(&params);
         if (test_context.min_x - spaced_left_min_x != (200 - spaced_spans_width) / 2)
             return fail("centered letter-spaced span was not placed at its drawn width");
     }
+
+    /* ---- A glyph larger than a byte's worth of pixels: its last row and column draw in place ---- */
+    {
+        enum
+        {
+            GLYPH_WIDTH = 300,
+            GLYPH_HEIGHT = 400,
+            ROW_BYTES = (GLYPH_WIDTH + 7) / 8
+        };
+        static uint8_t bitmap[ROW_BYTES * GLYPH_HEIGHT]; /* one pixel set: the bottom right one */
+        bitmap[sizeof(bitmap) - 1] = (uint8_t)(0x80U >> ((GLYPH_WIDTH - 1) & 7));
+        static const ERGlyphInfo glyphs[1] = {
+            {.width = GLYPH_WIDTH, .height = GLYPH_HEIGHT, .x_offset = 5, .y_offset = -200, .advance = 310}};
+        const ERBitmapFont large_font = {.bitmap = bitmap,
+                                         .glyphs = glyphs,
+                                         .first = 'A',
+                                         .last = 'A',
+                                         .pixel_size = 500,
+                                         .line_height = 605,
+                                         .baseline = 480,
+                                         .format = ER_FONT_FORMAT_1BIT};
+        ctx_reset(&test_context);
+        backend.context = &test_context;
+        er_set_backend(&backend);
+        er_font_register("Large", &large_font);
+
+        er_text_measure("A", 500, "Large", 0, 0, &width, &height);
+        if (width != 310 || height != 605)
+            return fail("a 500 px font did not measure at its own metrics");
+        er_text_measure("A", 9000, "Large", 0, 0, &width, &height);
+        if (width != 310 || height != 605)
+            return fail("a size past the maximum did not measure as the maximum");
+
+        memset(&params, 0, sizeof(params));
+        params.text = "A";
+        params.clip = (ERRect){0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT};
+        params.color = 0xFFFFFFFFU;
+        params.font_size = 500;
+        params.font_family = "Large";
+        er_text_render(&params);
+        if (test_context.pixels_drawn != 1 || test_context.min_x != 5 + GLYPH_WIDTH - 1
+            || test_context.min_y != GLYPH_HEIGHT - 200 - 1)
+            return fail("a large glyph's last pixel was not drawn in place");
+        er_font_clear();
+    }
+
+    if (test_glyph_encodings() != 0)
+        return EXIT_FAILURE;
+
+    if (test_glyph_blocks() != 0)
+        return EXIT_FAILURE;
 
     return EXIT_SUCCESS;
 }

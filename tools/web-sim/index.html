@@ -222,6 +222,7 @@
         const resize = Module.cwrap('er_web_resize', 'number', ['number', 'number', 'number']);
         const pump = Module.cwrap('er_web_pump', null, ['number']);
         const touch = Module.cwrap('er_web_touch', null, ['number', 'number', 'number']);
+        const key = Module.cwrap('er_web_key', null, ['number']);
         const framebuffer = Module.cwrap('er_web_framebuffer', 'number', []);
         const framebufferWidth = Module.cwrap('er_web_framebuffer_width', 'number', []);
         const framebufferHeight = Module.cwrap('er_web_framebuffer_height', 'number', []);
@@ -441,6 +442,18 @@
         };
         canvas.addEventListener('pointerup', release);
         canvas.addEventListener('pointercancel', release);
+
+        // Keys stand in for a device's buttons or encoder: Tab and Shift+Tab step the focus, the arrows move it,
+        // and Enter or Space activates. The numbers are the ones er_web_key() takes.
+        const FOCUS_KEYS = { ArrowUp: 2, ArrowDown: 3, ArrowLeft: 4, ArrowRight: 5, Enter: 6, ' ': 6 };
+        window.addEventListener('keydown', (event) => {
+          // The panel's own controls keep their keys.
+          if (event.target instanceof Element && event.target.closest('input, select, button, textarea')) return;
+          const code = event.key === 'Tab' ? (event.shiftKey ? 1 : 0) : FOCUS_KEYS[event.key];
+          if (code === undefined || event.ctrlKey || event.metaKey || event.altKey) return;
+          event.preventDefault();
+          if (code !== 6 || !event.repeat) key(code);
+        });
 
         // The engine clock advances by elapsed wall-clock time, the way a device host drives it (from
         // esp_timer_get_time / SDL_GetTicks deltas). Frame cadence is not a clock: the browser throttles

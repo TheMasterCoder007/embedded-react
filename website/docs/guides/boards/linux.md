@@ -1,13 +1,15 @@
 ---
 title: 'Linux and desktop'
 sidebar_label: 'Linux'
-description: 'The desktop host: the same engine and bridge as the boards, in an SDL2 window, for either flow.'
+description: 'The desktop host: the same engine and runtimes as the boards, in an SDL2 window, for either flow.'
 ---
 
 The desktop host is the analogue of a phone emulator, and the on-desktop peer of the boards: the
-same QuickJS bridge and C engine, with SDL2 as the backend. It is where the C side of a project can be
+same C engine, Flow B runtime and QuickJS bridge, with SDL2 as the backend. It is where the C side of a project can be
 learned before hardware arrives, and where the engine's own tests run. It builds on Linux, macOS and
-Windows; the folder is called `linux` for its origins.
+Windows; the folder is called `linux` for its origins. A Raspberry Pi running a desktop builds and runs it the
+same way. A Linux board like it is what Flow A, full React on a JavaScript engine, is meant for, and a Raspberry Pi
+example of its own is planned.
 
 ## Flow A: `examples/linux`
 
@@ -77,6 +79,10 @@ app upright, the frames go to the panel through `er_rotate_copy()`, and the mous
 in the panel's coordinates. In the simulator and `examples/linux-aot`, **T** turns the panel a quarter
 turn while the app runs: the window takes the app's new shape and the app keeps its state
 (`er_host_set_rotation()` in the simulator, `erb_set_screen_size()` in Flow B).
+
+The keyboard stands in for a device's keys or encoder: **Tab** and **Shift+Tab** step the
+[focus](../../api/components.md#focus), the arrows move it by direction, and **Enter** or **Space** activates
+it (`er_sdl_focus_key()`).
 
 Both desktop hosts register the watch face demo's `chip` [native module](../native-modules.md), from
 `examples/linux/desktop_natives.c`, so its package loads and the parity harness can compare the two flows. The [CYD](./esp32-cyd.md) and [RP2040](./rp2040.md) firmware

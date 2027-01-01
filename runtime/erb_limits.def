@@ -1,0 +1,147 @@
+/*
+ * Copyright 2026 Cory Lamming
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+ * A firmware's limits, for erb_limits.cmake to read: it runs the compiler's preprocessor over this file with the
+ * firmware's flags, and writes each `er_limit` line below to the limits file as the number it comes to.
+ * `embedded-react build --aot --limits <file>` then checks an app against them.
+ *
+ * Not C, and never compiled.
+ */
+
+#include "erb_runtime.h"
+#include "font_registry.h"
+
+/* The defaults the engine's sources give the flags no header sets. */
+#ifndef ERUI_RENDER_WORKERS
+#define ERUI_RENDER_WORKERS 1
+#endif
+#ifndef ERUI_TRANSFORMS_FULL
+#define ERUI_TRANSFORMS_FULL 0
+#endif
+#ifndef ERUI_FONT_INTER_8
+#define ERUI_FONT_INTER_8 0
+#endif
+#ifndef ERUI_FONT_INTER_10
+#define ERUI_FONT_INTER_10 0
+#endif
+#ifndef ERUI_FONT_INTER_12
+#define ERUI_FONT_INTER_12 0
+#endif
+#ifndef ERUI_FONT_INTER_14
+#define ERUI_FONT_INTER_14 0
+#endif
+#ifndef ERUI_FONT_INTER_16
+#define ERUI_FONT_INTER_16 1
+#endif
+#ifndef ERUI_FONT_INTER_18
+#define ERUI_FONT_INTER_18 0
+#endif
+#ifndef ERUI_FONT_INTER_20
+#define ERUI_FONT_INTER_20 0
+#endif
+#ifndef ERUI_FONT_INTER_22
+#define ERUI_FONT_INTER_22 0
+#endif
+#ifndef ERUI_FONT_INTER_24
+#define ERUI_FONT_INTER_24 0
+#endif
+#ifndef ERUI_FONT_INTER_26
+#define ERUI_FONT_INTER_26 0
+#endif
+#ifndef ERUI_FONT_INTER_28
+#define ERUI_FONT_INTER_28 0
+#endif
+#ifndef ERUI_FONT_INTER_30
+#define ERUI_FONT_INTER_30 0
+#endif
+#ifndef ERUI_FONT_INTER_32
+#define ERUI_FONT_INTER_32 0
+#endif
+#ifndef ERUI_FONT_INTER_34
+#define ERUI_FONT_INTER_34 0
+#endif
+#ifndef ERUI_FONT_INTER_36
+#define ERUI_FONT_INTER_36 0
+#endif
+#ifndef ERUI_FONT_INTER_38
+#define ERUI_FONT_INTER_38 0
+#endif
+#ifndef ERUI_FONT_INTER_40
+#define ERUI_FONT_INTER_40 0
+#endif
+#ifndef ERUI_FONT_INTER_42
+#define ERUI_FONT_INTER_42 0
+#endif
+#ifndef ERUI_FONT_INTER_44
+#define ERUI_FONT_INTER_44 0
+#endif
+#ifndef ERUI_FONT_INTER_46
+#define ERUI_FONT_INTER_46 0
+#endif
+#ifndef ERUI_FONT_INTER_48
+#define ERUI_FONT_INTER_48 0
+#endif
+
+#define ER_LIMIT(flag) er_limit #flag flag
+
+ER_LIMIT(ERUI_MAX_NODES)
+ER_LIMIT(ERUI_MAX_TEXT_INPUTS)
+ER_LIMIT(ERUI_MAX_IMAGE_REGISTRY)
+ER_LIMIT(ERUI_MAX_FONT_FAMILIES)
+ER_LIMIT(ERUI_MAX_FONT_SIZES)
+ER_LIMIT(ERUI_MAX_ANIMATION_VALUES)
+ER_LIMIT(ERUI_MAX_ANIMATIONS)
+ER_LIMIT(ERUI_MAX_ANIMATION_GROUPS)
+ER_LIMIT(ERUI_MAX_VALUE_BINDINGS)
+ER_LIMIT(ERUI_MAX_OPACITY_DEPTH)
+ER_LIMIT(ERUI_RENDER_WORKERS)
+ER_LIMIT(ERUI_TRANSFORMS_FULL)
+ER_LIMIT(ERUI_TRANSFORM_WIDTH)
+ER_LIMIT(ERUI_TRANSFORM_HEIGHT)
+ER_LIMIT(ERUI_MAX_VECTOR_NODES)
+ER_LIMIT(ERUI_MAX_VECTOR_PAINTS)
+ER_LIMIT(ERUI_MAX_VECTOR_TAPE)
+ER_LIMIT(ERUI_MAX_VECTOR_GRADIENTS)
+ER_LIMIT(ERUI_FONT_INTER_8)
+ER_LIMIT(ERUI_FONT_INTER_10)
+ER_LIMIT(ERUI_FONT_INTER_12)
+ER_LIMIT(ERUI_FONT_INTER_14)
+ER_LIMIT(ERUI_FONT_INTER_16)
+ER_LIMIT(ERUI_FONT_INTER_18)
+ER_LIMIT(ERUI_FONT_INTER_20)
+ER_LIMIT(ERUI_FONT_INTER_22)
+ER_LIMIT(ERUI_FONT_INTER_24)
+ER_LIMIT(ERUI_FONT_INTER_26)
+ER_LIMIT(ERUI_FONT_INTER_28)
+ER_LIMIT(ERUI_FONT_INTER_30)
+ER_LIMIT(ERUI_FONT_INTER_32)
+ER_LIMIT(ERUI_FONT_INTER_34)
+ER_LIMIT(ERUI_FONT_INTER_36)
+ER_LIMIT(ERUI_FONT_INTER_38)
+ER_LIMIT(ERUI_FONT_INTER_40)
+ER_LIMIT(ERUI_FONT_INTER_42)
+ER_LIMIT(ERUI_FONT_INTER_44)
+ER_LIMIT(ERUI_FONT_INTER_46)
+ER_LIMIT(ERUI_FONT_INTER_48)
+ER_LIMIT(ERB_EVENT_BUDGET)
+ER_LIMIT(ERB_MAX_FUNCTIONS)
+ER_LIMIT(ERB_MAX_FUNCTION_WORDS)
+ER_LIMIT(ERB_MAX_LOOPS)
+ER_LIMIT(ERB_MAX_IMPORTS)
+ER_LIMIT(ERB_MAX_NATIVE_EVENTS)
+ER_LIMIT(ERB_MAX_KEYBOARD_KEYS)
+ER_LIMIT(ERB_MAX_TEMPLATE_DEPTH)

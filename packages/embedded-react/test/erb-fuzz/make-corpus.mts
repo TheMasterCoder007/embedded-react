@@ -29,6 +29,9 @@ const OUT_DIR = join(ROOT, 'tools/erb-fuzz/corpus/seeds');
 // As erb-frames.mts compiles it to fit the engine's default vector nodes.
 const LIST_CAPS: Record<string, number> = {'svg-rows': 4};
 
+// The size a seed's imported fonts are baked at: large enough to be stored as runs, small enough to keep.
+const FONT_SIZE = 48;
+
 /** One package to compile into the corpus. */
 interface Seed {
   name: string;
@@ -77,7 +80,22 @@ async function compileSeed(seed: Seed): Promise<Uint8Array> {
     name: image.name,
     path: resolve(sourceDirectory, image.importPath),
   }));
-  const assets = images.length ? bakeAssetPackBytes({images}) : undefined;
+  // A family with no file is the firmware's own.
+  const fonts = packaged.fonts.flatMap(({family, importPath}) =>
+    importPath
+      ? [
+          {
+            family,
+            path: resolve(sourceDirectory, importPath),
+            sizes: [FONT_SIZE],
+          },
+        ]
+      : [],
+  );
+  const assets =
+    images.length || fonts.length
+      ? bakeAssetPackBytes({images, fonts})
+      : undefined;
   return packPackage(packaged, assets).bytes;
 }
 

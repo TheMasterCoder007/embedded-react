@@ -134,7 +134,7 @@ void er_damage_set_add(ERDamageSet* set, int x, int y, int width, int height)
     /* Merge with everything the input touches (disjointness invariant), cascading. */
     absorb_touching(set, &accumulated);
 
-    if (set->count < (uint8_t)ER_DAMAGE_RECTS_MAX)
+    if (set->count < (uint8_t)ERUI_MAX_DAMAGE_RECTS)
     {
         set->rects[set->count++] = accumulated;
         return;

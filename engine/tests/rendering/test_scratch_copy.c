@@ -24,8 +24,8 @@
  * directly with a known partial-alpha pixel — no font rendering needed — so it stays deterministic.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -82,7 +82,7 @@ int main(void)
 {
     /* No backend is needed: with a scratch buffer active the blit writes into it directly and never
      * forwards to the backend. Reset state so the clip stack starts empty. */
-    embedded_renderer_set_backend(NULL);
+    er_set_backend(NULL);
 
     enum
     {

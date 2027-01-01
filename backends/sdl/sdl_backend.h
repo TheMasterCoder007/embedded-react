@@ -71,6 +71,16 @@ extern "C"
     bool er_sdl_backend_resize(int framebuffer_width, int framebuffer_height);
 
     /**
+     * @brief Moves the focus by a desktop key, as a device's keys or encoder would: Tab and Shift+Tab step
+     *        through the focusable nodes, the arrows move by direction, and Return or Space activates.
+     *
+     * @param[in] event  An event from SDL_PollEvent().
+     *
+     * @return true when the event was one of those keys.
+     */
+    bool er_sdl_focus_key(const SDL_Event* event);
+
+    /**
      * @brief Composites the persistent framebuffer onto the screen and presents it.
      *
      * Blits the internal render-target texture to the SDL renderer, then calls
@@ -95,7 +105,7 @@ extern "C"
     void er_sdl_set_show_dirty_rect(bool enable, float scale);
 
     /**
-     * @brief Turns a point in the window into the panel point under it, for embedded_renderer_touch().
+     * @brief Turns a point in the window into the panel point under it, for er_touch().
      *
      * The window shows the panel as it is mounted, so a mouse point is turned into the panel's own
      * coordinates, as a touch controller on the glass reports them. Unchanged at 0 degrees.

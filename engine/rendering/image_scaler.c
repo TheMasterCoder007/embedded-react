@@ -26,6 +26,9 @@
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
 
+/** @brief Rows of a tiled image drawn across its width before moving down. */
+#define REPEAT_STRIP_ROWS 8
+
 /** @brief The alpha byte of a fully opaque ARGB8888 pixel. */
 #define ARGB_OPAQUE_ALPHA 0xFF000000u
 
@@ -260,6 +263,15 @@ static bool visible_part(int x, int y, int width, int height, int* x0, int* y0, 
             *x1 = clip_x + clip_width - x;
         if (clip_y + clip_height - y < *y1)
             *y1 = clip_y + clip_height - y;
+    }
+    /* A band strip only takes its own rows, so the others aren't scaled. */
+    int band_top, band_bottom;
+    if (er_band_emit_rows(&band_top, &band_bottom))
+    {
+        if (band_top - y > *y0)
+            *y0 = band_top - y;
+        if (band_bottom - y < *y1)
+            *y1 = band_bottom - y;
     }
     return *x0 < *x1 && *y0 < *y1;
 }
@@ -1000,32 +1012,32 @@ static ER_NOINLINE void sample_inside(const ImageEntry* image,
 
 void er_image_load(const char* name, const void* argb_pixels, int width, int height)
 {
-    image_registry_store(name, argb_pixels, width, height, ER_IMAGE_ARGB8888);
+    er_image_registry_store(name, argb_pixels, width, height, ER_IMAGE_ARGB8888);
 }
 
 void er_image_load_rgb565(const char* name, const void* rgb565_pixels, int width, int height)
 {
-    image_registry_store(name, rgb565_pixels, width, height, ER_IMAGE_RGB565);
+    er_image_registry_store(name, rgb565_pixels, width, height, ER_IMAGE_RGB565);
 }
 
 void er_image_load_argb8888(const char* name, const void* argb_pixels, int width, int height, bool opaque)
 {
-    image_registry_store_known(name, argb_pixels, width, height, ER_IMAGE_ARGB8888, opaque);
+    er_image_registry_store_known(name, argb_pixels, width, height, ER_IMAGE_ARGB8888, opaque);
 }
 
 bool er_image_unload(const char* name)
 {
-    return image_registry_remove(name);
+    return er_image_registry_remove(name);
 }
 
 bool er_image_exists(const char* name)
 {
-    return name && image_registry_get(name) != NULL;
+    return name && er_image_registry_get(name) != NULL;
 }
 
 void er_image_clear(void)
 {
-    image_registry_init();
+    er_image_registry_init();
 }
 
 void er_image_render(const ERImageProps* props, int x, int y, int width, int height, const ERRect* box)
@@ -1033,7 +1045,7 @@ void er_image_render(const ERImageProps* props, int x, int y, int width, int hei
     if (!props || width <= 0 || height <= 0)
         return;
 
-    const ImageEntry* image = image_registry_get(props->image_name);
+    const ImageEntry* image = er_image_registry_get(props->image_name);
     if (!image || image->width <= 0 || image->height <= 0)
         return;
 
@@ -1048,23 +1060,35 @@ void er_image_render(const ERImageProps* props, int x, int y, int width, int hei
 
     if ((ERResizeMode)props->resize_mode == ER_RESIZE_REPEAT)
     {
-        /* Tile the image at original size across the destination rect. */
-        for (int tile_y = 0; tile_y < height; tile_y += image->height)
+        /* Tile the image at original size across the destination rect, from the first tile in sight. The
+         * tiles go out a few rows at a time across the whole width, so the framebuffer is written from the
+         * top down once: a tile at a time, each row of tiles would go back over the same rows of it. */
+        int visible_x0, visible_y0, visible_x1, visible_y1;
+        if (!visible_part(x, y, width, height, &visible_x0, &visible_y0, &visible_x1, &visible_y1))
+            return;
+        const int first_tile_x = visible_x0 - visible_x0 % image->width;
+        int strip_height = 0;
+        for (int strip_y = visible_y0; strip_y < visible_y1; strip_y += strip_height)
         {
-            const int tile_height = (tile_y + image->height <= height) ? image->height : (height - tile_y);
-            for (int tile_x = 0; tile_x < width; tile_x += image->width)
+            const int source_y = strip_y % image->height;
+            strip_height = image->height - source_y;
+            if (strip_height > REPEAT_STRIP_ROWS)
+                strip_height = REPEAT_STRIP_ROWS;
+            if (strip_height > visible_y1 - strip_y)
+                strip_height = visible_y1 - strip_y;
+            for (int tile_x = first_tile_x; tile_x < visible_x1; tile_x += image->width)
             {
                 const int tile_width = (tile_x + image->width <= width) ? image->width : (width - tile_x);
                 render_region(image,
                               &mask,
                               0,
-                              0,
+                              source_y,
                               tile_width,
-                              tile_height,
+                              strip_height,
                               x + tile_x,
-                              y + tile_y,
+                              y + strip_y,
                               tile_width,
-                              tile_height,
+                              strip_height,
                               has_tint,
                               tint_red,
                               tint_green,
@@ -1092,6 +1116,27 @@ void er_image_render(const ERImageProps* props, int x, int y, int width, int hei
                   tint_blue);
 }
 
+bool er_image_opaque_rect(const ERImageProps* props, int x, int y, int width, int height, ERRect* rect)
+{
+    if (!props || width <= 0 || height <= 0 || props->opacity != ER_ALPHA_OPAQUE)
+        return false;
+
+    const ImageEntry* image = er_image_registry_get(props->image_name);
+    if (!image || !image->opaque || image->width <= 0 || image->height <= 0)
+        return false;
+
+    /* `repeat` places as `stretch`: both fill the content box. */
+    ImgPlacement placement;
+    place_image(image, (ERResizeMode)props->resize_mode, x, y, width, height, &placement);
+    if (placement.destination_width <= 0 || placement.destination_height <= 0)
+        return false;
+    rect->x = placement.destination_x;
+    rect->y = placement.destination_y;
+    rect->width = placement.destination_width;
+    rect->height = placement.destination_height;
+    return true;
+}
+
 #if ERUI_TRANSFORMS_FULL
 
 void er_image_render_transformed(const ERImageProps* props,
@@ -1113,7 +1158,7 @@ void er_image_render_transformed(const ERImageProps* props,
     if (!props || width <= 0 || height <= 0)
         return;
 
-    const ImageEntry* image = image_registry_get(props->image_name);
+    const ImageEntry* image = er_image_registry_get(props->image_name);
     if (!image || image->width <= 0 || image->height <= 0)
         return;
 

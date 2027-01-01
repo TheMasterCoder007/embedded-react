@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -269,8 +269,8 @@ int main(void)
 {
     static uint32_t framebuffer[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
     TestCtx test_context = {framebuffer, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT, 0, 0};
-    EmbeddedRenderBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
-    embedded_renderer_set_backend(&backend);
+    ERBackend backend = {fill_cb, copy_cb, blend_cb, NULL, NULL, &test_context};
+    er_set_backend(&backend);
 
     /* -----------------------------------------------------------------------
      * opacity=255: no scratch path, background fills directly via fill_rect.
@@ -640,6 +640,11 @@ int main(void)
             return fail("depth fallback: red channel should be 255");
         if (green < 245 || green > 249)
             return fail("depth fallback: 5th nesting level must still dim (multiplied-alpha fallback)");
+        /* Counted only in a build whose depth the five levels pass. */
+        ERPoolLimits pool_limits;
+        er_pool_limits(&pool_limits);
+        if (pool_limits.opacity_depth < 5U && er_limit_hits(ER_LIMIT_OPACITY_DEPTH) == 0U)
+            return fail("depth fallback: the refused fade was not counted");
 
         er_tree_remove_child(level[4], leaf);
         er_node_destroy(leaf);

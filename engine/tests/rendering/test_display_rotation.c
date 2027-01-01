@@ -24,8 +24,8 @@
  *   - er_display_rect_to_panel() turns a logical rect the same way.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -350,16 +350,16 @@ static int check_touch(void)
         int panel_x, panel_y;
         s_press_count = 0;
         logical_to_panel(rotation, button.x + 3, button.y + 8, &panel_x, &panel_y);
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, panel_x, panel_y);
-        embedded_renderer_touch(0, ER_TOUCH_UP, panel_x, panel_y);
+        er_touch(0, ER_TOUCH_DOWN, panel_x, panel_y);
+        er_touch(0, ER_TOUCH_UP, panel_x, panel_y);
         if (s_press_count != 1)
             return fail("a touch on the button's panel position did not press it", rotation);
 
         /* The opposite corner of the logical frame holds nothing. */
         s_press_count = 0;
         logical_to_panel(rotation, 4, LOGICAL_HEIGHT - 4, &panel_x, &panel_y);
-        embedded_renderer_touch(0, ER_TOUCH_DOWN, panel_x, panel_y);
-        embedded_renderer_touch(0, ER_TOUCH_UP, panel_x, panel_y);
+        er_touch(0, ER_TOUCH_DOWN, panel_x, panel_y);
+        er_touch(0, ER_TOUCH_UP, panel_x, panel_y);
         if (s_press_count != 0)
             return fail("a touch away from the button pressed it", rotation);
     }
@@ -397,7 +397,7 @@ static void damage_two_corners(ERRect* rects, int* rect_count, ERRect* bounds)
     er_node_set_props(second, &props);
     er_commit();
 
-    *rect_count = er_get_dirty_rects(rects, ER_DAMAGE_RECTS_MAX);
+    *rect_count = er_get_dirty_rects(rects, ERUI_MAX_DAMAGE_RECTS);
     er_get_dirty_rect(bounds);
 }
 
@@ -408,7 +408,7 @@ static void damage_two_corners(ERRect* rects, int* rect_count, ERRect* bounds)
  */
 static int check_dirty_rects(void)
 {
-    ERRect logical_rects[ER_DAMAGE_RECTS_MAX];
+    ERRect logical_rects[ERUI_MAX_DAMAGE_RECTS];
     ERRect logical_bounds;
     ERRect logical_collapsed;
     int logical_count = 0;
@@ -421,7 +421,7 @@ static int check_dirty_rects(void)
     for (int rotation_index = 1; rotation_index < ROTATION_COUNT; rotation_index++)
     {
         const ERDisplayRotation rotation = s_rotations[rotation_index];
-        ERRect panel_rects[ER_DAMAGE_RECTS_MAX];
+        ERRect panel_rects[ERUI_MAX_DAMAGE_RECTS];
         ERRect panel_bounds;
         int panel_count = 0;
         set_rotation(rotation);
@@ -478,14 +478,25 @@ static void fill_nothing(uint32_t argb, int x, int y, int width, int height, voi
     (void)ctx;
 }
 
+static void copy_nothing(const void* source, int stride, int x, int y, int width, int height, void* ctx)
+{
+    (void)source;
+    (void)stride;
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+    (void)ctx;
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Main
  ---------------------------------------------------------------------------------------------------------------------*/
 
 int main(void)
 {
-    static const EmbeddedRenderBackend backend = {fill_nothing, NULL, NULL, NULL, NULL, NULL};
-    embedded_renderer_set_backend(&backend);
+    static const ERBackend backend = {fill_nothing, copy_nothing, NULL, NULL, NULL, NULL};
+    er_set_backend(&backend);
 
     if (check_setting() != EXIT_SUCCESS || check_rotate_copy() != EXIT_SUCCESS || check_touch() != EXIT_SUCCESS
         || check_dirty_rects() != EXIT_SUCCESS || check_rect_to_panel() != EXIT_SUCCESS)

@@ -73,9 +73,9 @@
 
 /**
  * @brief Most images a package's asset pack may have: as many as the engine's image registry holds. Sizes the
- *        verifier's image name index (4 bytes each). It follows ERUI_IMAGE_REGISTRY_MAX; set that, not this.
+ *        verifier's image name index (4 bytes each). It follows ERUI_MAX_IMAGE_REGISTRY; set that, not this.
  */
-#define ERB_MAX_IMAGES ERUI_IMAGE_REGISTRY_MAX
+#define ERB_MAX_IMAGES ERUI_MAX_IMAGE_REGISTRY
 
 /** @brief Most keys a package's keyboard layouts may have, in all their layers. Sizes the runtime's copy of the layout
  *         when the engine has its on-screen keyboard (24 bytes a key on a 32-bit MCU). */
@@ -149,6 +149,8 @@ typedef enum
     ERB_ERROR_OTHER_ASSETS, /**< Sent without its asset pack, and the firmware doesn't keep that pack. */
     /* Run, added later too */
     ERB_ERROR_NO_FUNCTION, /**< A call through a function reference that names no function. */
+    /* Load */
+    ERB_ERROR_SIGNATURE, /**< The firmware's verify hook refused the package. */
     ERB_STATUS_COUNT_,
 } ErbStatus;
 
@@ -188,13 +190,16 @@ typedef struct
     ErAssetsStorage*
         fonts;       /**< Room for the asset pack's fonts, one per family and size; NULL if packages have none. */
     uint32_t budget; /**< Instructions per run; 0 means ERB_EVENT_BUDGET. */
-    void (*log)(const char* line, void* context);           /**< Reports and console.* lines, one each; may be NULL. */
+    /** Reports, console.* lines, engine warnings and the fault that stops the app, one each; may be NULL. */
+    void (*log)(const char* line, void* context);
     void (*on_fault)(const ErbError* error, void* context); /**< NULL: erb_show_error(). */
     void* context;                                          /**< Passed to natives, log and on_fault. */
     /** The asset pack a package that left its own out uses, 4-byte aligned and kept while such an app runs; NULL if
         the firmware has none. erb_package_assets() finds the one in a package. */
     const void* assets;
     uint32_t assets_bytes; /**< Its length. */
+    /** Checks a package's signature, before anything else in it is read; NULL loads any package. Takes context. */
+    ErContainerVerify verify;
 } ErbConfig;
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -224,15 +229,32 @@ void erb_unload(void);
  *
  * @param[in]  package        The container, 4-byte aligned.
  * @param[in]  package_bytes  Its length, or an upper bound.
+ * @param[in]  config         The firmware's config, for its verify hook, which must take the package. NULL for no hook.
  * @param[out] assets         Receives the pack, in place in the package.
  * @param[out] assets_bytes   Receives its length.
  *
  * @return true when @p package is a whole Flow B package with an asset pack.
  */
-bool erb_package_assets(const void* package, size_t package_bytes, const void** assets, uint32_t* assets_bytes);
+bool erb_package_assets(
+    const void* package, size_t package_bytes, const ErbConfig* config, const void** assets, uint32_t* assets_bytes);
 
 /** @brief Advances the app's timers. Call each frame, before er_commit(). */
 void erb_tick(uint32_t elapsed_ms);
+
+/**
+ * @brief Reports how long the firmware may wait before its next frame, for a main loop that sleeps between them.
+ *
+ * It is er_next_frame_ms() with the app's own waits added: its timers (`setTimeout`, `setInterval`) and the
+ * delays of its animations. Call it after the frame's er_commit(), er_tick() and erb_tick(). The time is counted
+ * from the last erb_tick(), and the tick that follows the wait is given the whole time that passed.
+ *
+ * A touch, a native event or new package bytes can bring the next frame forward, so ask again after handing one
+ * to the app.
+ *
+ * @return 0 when a frame is due now, ER_NEXT_FRAME_NEVER when nothing is waiting, otherwise the milliseconds
+ *         until the next frame is due.
+ */
+uint32_t erb_next_frame_ms(void);
 
 /**
  * @brief Gives the running app a new screen size with its state kept, after a live rotation
@@ -248,8 +270,8 @@ void erb_tick(uint32_t elapsed_ms);
  * @param[in] width   The app's new width; 0 takes er_get_display_size().
  * @param[in] height  The app's new height.
  *
- * @return false, with the app left as it was, when the size picks another layout or the package was built before
- *         format minor 17: load the package again for the new size. Also false when no app runs (an error screen
+ * @return false, with the app left as it was, when the size picks another layout: load the package again for the
+ *         new size. Also false when no app runs (an error screen
  *         that is up takes the size), when there is no size to take, and from inside a native call.
  */
 bool erb_set_screen_size(int width, int height);
@@ -291,6 +313,24 @@ bool erb_native_post(int native, const int32_t* arguments);
 
 /** @brief Sets the wall clock DATENOW reads, in ms since the epoch, and runs the update. */
 void erb_set_wall_clock(int64_t epoch_ms);
+
+/**
+ * @brief Sets the time zone the Date getters (`getHours()` …) read in, and runs the update. UTC until it is called.
+ *
+ * Call it from the frame loop, as erb_set_wall_clock() is called, not from inside a native function.
+ *
+ * @param[in] offset_minutes  Local time minus UTC, in minutes: 60 for UTC+1, -420 for UTC-7. Set it again when
+ *                            daylight saving starts or ends.
+ */
+void erb_set_time_zone(int32_t offset_minutes);
+
+/**
+ * @brief Seeds `Math.random()`. Without it every boot gives the same numbers, so seed from a hardware random
+ *        source, an ADC's noise or the time, at boot.
+ *
+ * @param[in] seed  Any value.
+ */
+void erb_seed_random(uint32_t seed);
 
 /** @brief Replaces the scene with the error screen for @p error. Draws with no app state and no allocation. */
 void erb_show_error(const ErbError* error);

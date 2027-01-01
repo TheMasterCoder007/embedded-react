@@ -15,8 +15,10 @@
  */
 
 #include "shadow.h"
+#include "er_diagnostics.h"
 #include "er_limits.h"
 #include "renderer_internal.h"
+#include <math.h>
 #include <string.h>
 
 #if ERUI_SHADOWS
@@ -171,6 +173,27 @@ static void vblur(int active_width, int active_height, int blur_radius)
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
+int er_shadow_reach(const ERViewProps* view_props)
+{
+#if ERUI_SHADOWS
+    /* The same choice er_shadow_render() makes: explicit props first, then elevation. */
+    if (view_props->shadow_opacity > 0.0f)
+    {
+        const int offset_x = (int)(fabsf(view_props->shadow_offset_x) + 0.5f);
+        const int offset_y = (int)(fabsf(view_props->shadow_offset_y) + 0.5f);
+        return (int)view_props->shadow_radius + (offset_x > offset_y ? offset_x : offset_y);
+    }
+    if (view_props->elevation > 0)
+    {
+        const float offset_y = (float)view_props->elevation * SHADOW_ELEVATION_OFFSET_PER_DP;
+        return (int)view_props->elevation + (int)(offset_y + 0.5f);
+    }
+#else
+    (void)view_props;
+#endif
+    return 0;
+}
+
 void er_shadow_render(const ERViewProps* view_props, int x, int y, int width, int height)
 {
 #if ERUI_SHADOWS
@@ -208,7 +231,16 @@ void er_shadow_render(const ERViewProps* view_props, int x, int y, int width, in
 
     /* Skip gracefully when the node alone already exceeds the scratch buffer. */
     if (width > ERUI_SCRATCH_WIDTH || height > ERUI_SCRATCH_HEIGHT)
+    {
+        ERUI_LIMIT_HIT(ER_LIMIT_SHADOW_BUFFER,
+                       "embedded-react shadow: a %dx%d node is larger than the scratch buffer (%dx%d) - its shadow "
+                       "is not drawn; raise ERUI_SCRATCH_WIDTH and ERUI_SCRATCH_HEIGHT, or shrink the node.",
+                       width,
+                       height,
+                       (int)ERUI_SCRATCH_WIDTH,
+                       (int)ERUI_SCRATCH_HEIGHT);
         return;
+    }
 
     /* Clamp blur radius so the padded shadow fits inside the scratch buffer. */
     int max_radius_x = (ERUI_SCRATCH_WIDTH - width) / 2;

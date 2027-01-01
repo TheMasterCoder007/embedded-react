@@ -42,6 +42,22 @@
  */
 void er_image_render(const ERImageProps* props, int x, int y, int width, int height, const ERRect* box);
 
+/**
+ * @brief Finds the rectangle an Image node's bitmap fills at full alpha, ignoring its corner radii.
+ *
+ * The content box for `stretch`, `cover` and `repeat`; the placed bitmap for `contain` and `center`.
+ *
+ * @param[in]  props   Image node props carrying the asset name, resize_mode and opacity.
+ * @param[in]  x       Content box left edge in framebuffer pixels.
+ * @param[in]  y       Content box top edge in framebuffer pixels.
+ * @param[in]  width   Content box width in pixels.
+ * @param[in]  height  Content box height in pixels.
+ * @param[out] rect    Receives the filled rectangle.
+ *
+ * @return false when the asset is not registered, has a pixel that is not opaque, or the node is faded.
+ */
+bool er_image_opaque_rect(const ERImageProps* props, int x, int y, int width, int height, ERRect* rect);
+
 #if ERUI_TRANSFORMS_FULL
 
 /**

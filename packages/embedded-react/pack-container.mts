@@ -40,22 +40,20 @@ import {
   writeFileSync,
   mkdirSync,
 } from 'node:fs';
-import {bakeImage} from './assets/bake-image.mts';
+import {bakeImages} from './assets/bake-image.mts';
 import {bakeFont} from './assets/bake-font.mts';
-import {resolveFontJobs} from './assets/font-config.mts';
+import {resolveBuiltinSizes, resolveFontJobs} from './assets/font-config.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
+import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes, warnFontSizes} from './assets/font-sizes.mts';
-import {warnMissingGlyphs} from './assets/glyph-coverage.mts';
+import {textCodepoints, warnMissingGlyphs} from './assets/glyph-coverage.mts';
 import {emitAssetPack} from './assets/emit-pack.mts';
-import {emitContainer} from './assets/emit-container.mts';
+import {emitContainer, QUICKJS_TAG} from './assets/emit-container.mts';
 import {imageAssetName, registerSvgVectorLoader} from './assets/svg-loader.mts';
 import {findCompileBin, compileBinHelp} from './compile-bin.mts';
 import {loadAppFile, loadDependencyFile} from './aot/app-file-loader.mts';
 import {demoFile} from './aot/demo-file.mts';
 
-// QuickJS release the bytecode targets — MUST match the FetchContent pin in
-// bridges/quickjs/CMakeLists.txt and ER_QUICKJS_TAG in er_runtime.c. The loader rejects a mismatch.
-const QUICKJS_TAG = 'v0.15.0';
 const BYTES_PER_KILOBYTE = 1024;
 
 const here = dirname(fileURLToPath(import.meta.url)); // packages/embedded-react
@@ -145,6 +143,7 @@ await build({
   define: {'process.env.NODE_ENV': '"production"'},
   legalComments: 'none',
   logLevel: 'info',
+  ...POSITION_MAP,
 });
 console.log(`Bundled demo "${demo}" -> dist/app.bundle.js`);
 
@@ -161,26 +160,32 @@ const bytecode = readFileSync(bytecodePath);
 
 // --- Bake imported assets into an ERPK pack (same sizing rules as build.mts / sim.mts) ----------
 const bundleSource = readFileSync(bundlePath, 'utf8');
-const usedSizes = analyzeFontSizes(bundleSource);
+const usedSizes = analyzeFontSizes(bundleSource, readBundleLocator(bundlePath));
 
 let config: AssetsConfig = {};
 const configPath = resolve(demoDir, 'assets.config.js');
 if (existsSync(configPath))
   config = (await import(pathToFileURL(configPath).href)).default || {};
 const fontConfig = config.fonts || {};
+const builtinSizes = resolveBuiltinSizes(config);
 const imageConfig = config.images || {};
 
-const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
+const fontJobs = resolveFontJobs(
+  fonts,
+  fontConfig,
+  usedSizes.sizes,
+  textCodepoints(bundleSource),
+);
 const imageJobs = [...images.entries()].map(([name, path]) => ({
   path,
   name,
   format: imageConfig[name]?.format,
 }));
 
-const bakedImages = imageJobs.map(imageJob => bakeImage(imageJob));
+const bakedImages = bakeImages(imageJobs);
 const bakedFonts = fontJobs.map(fontJob => bakeFont(fontJob));
 warnMissingGlyphs({source: bundleSource, fonts: bakedFonts});
-warnFontSizes({used: usedSizes, fonts: bakedFonts});
+warnFontSizes({used: usedSizes, fonts: bakedFonts, builtinSizes});
 const assetPack =
   bakedImages.length || bakedFonts.length
     ? emitAssetPack({images: bakedImages, fonts: bakedFonts})

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include "er_diagnostics.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
 #include "renderer_internal.h"
@@ -328,7 +329,7 @@ static float la_apply_easing(
                 return 1.0f;
             const float period = 0.3f;
             const float phase_shift = period / 4.0f;
-            return (float)pow(2.0, -10.0 * progress) * (float)sin((progress - phase_shift) * LA_ELASTIC_TWO_PI / period)
+            return powf(2.0f, -10.0f * progress) * sinf((progress - phase_shift) * LA_ELASTIC_TWO_PI / period)
                    + 1.0f;
         }
         case ER_EASE_BEZIER:
@@ -511,6 +512,10 @@ static void la_post_layout_node(ERNode* node, bool has_pending, const ERLayoutAn
         else
         {
             /* Pool exhausted — snap immediately. */
+            ERUI_LIMIT_HIT(ER_LIMIT_LAYOUT_ANIMATIONS,
+                           "embedded-react animation: ERUI_MAX_LAYOUT_ANIMATIONS (%d) exhausted - this node and "
+                           "any further one jumps to its new layout; raise it.",
+                           (int)ERUI_MAX_LAYOUT_ANIMATIONS);
             node->animated = current;
         }
     }

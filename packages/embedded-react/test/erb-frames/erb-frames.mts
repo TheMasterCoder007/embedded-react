@@ -19,7 +19,8 @@
 // Each scenario is compiled to a package. tools/erb-frames builds a headless host around the Flow B runtime, which
 // runs the scenario's taps through the engine and the software backend, and its last frame must match the scenario's
 // golden image in golden/, as `npm run erb:frames:record [filter]` last recorded it. A scenario marked `flowA` is also
-// bundled for Flow A, which the host runs on QuickJS, and that frame must match the same golden image. One marked
+// bundled for Flow A, which the host runs on QuickJS, and that frame must match the same golden image. Both take the
+// app's imported fonts. One marked
 // `mocks` is bundled again on its native modules' mocks, as the simulators run it, and must match too. Each channel
 // may be off by one: an image is recorded on one machine and checked on others, whose float rounding differs. Each
 // package's resource report is printed as it is built.
@@ -54,6 +55,10 @@ import {
   resourceReport,
 } from '../../aot/compile.mts';
 import {bakeAssetPackBytes} from '../../assets/index.mts';
+import {resolveFontJobs} from '../../assets/font-config.mts';
+import {analyzeFontSizes} from '../../assets/font-sizes.mts';
+import type {FontJob} from '../../assets/bake-font.mts';
+import type {PackageResult} from '../../aot/compiler/package/assemble.mts';
 import type {Screen} from '../../aot/compiler/options.mts';
 
 /** A panel size, in pixels. */
@@ -107,6 +112,8 @@ const GOLDEN_TOLERANCE = 1;
 const EXE_SUFFIX = process.platform === 'win32' ? '.exe' : '';
 // The panel most scenarios run at.
 const PORTRAIT: Size = [240, 320];
+// A panel large text fits.
+const LARGE: Size = [1024, 600];
 // Opaque black, what a golden pixel's color is ORed into, since a PNG here keeps no alpha.
 const OPAQUE_BLACK = 0xff000000;
 // Magenta, marking a differing pixel in a diff frame.
@@ -123,7 +130,7 @@ const everySize = (name: string, file: string, sizes: Size[]): Scenario[] =>
     everySize: true,
   }));
 
-// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag (of 8 moves, or of N with "/N" after it), "x,y_" is a press that is never released, "~N" runs the app for N ms, "#" starts the count of repainted pixels that `damage` limits, "^" starts the count of layout passes that `layouts` gives, and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
+// `taps` is "x,y x,y ..."; "x,y>x2,y2" is a drag (of 8 moves, or of N with "/N" after it), "x,y_" is a press that is never released, "!next", "!previous", "!up", "!down", "!left" and "!right" move the focus as a key would and "!press" activates it, "~N" runs the app for N ms, "#" starts the count of repainted pixels that `damage` limits, "^" starts the count of layout passes that `layouts` gives, and "@WxH" gives the running app a new screen size. `settle` is how many ms the host runs after the last tap before it
 // takes the frame (500 when it is left out), so a scenario can sample an animation as it runs. `release` builds the
 // package for release, without its debug table.
 const SCENARIOS: Scenario[] = [
@@ -136,6 +143,20 @@ const SCENARIOS: Scenario[] = [
   ]),
   {name: 'layout', file: fixture('layout'), screen: PORTRAIT},
   {name: 'text', file: fixture('text'), screen: PORTRAIT},
+  // Glyphs wider and taller than 255 px, then the press: a digit more in one text, other digits in both.
+  {
+    name: 'large-text',
+    file: fixture('large-text'),
+    screen: LARGE,
+    flowA: true,
+  },
+  {
+    name: 'large-text-pressed',
+    file: fixture('large-text'),
+    screen: LARGE,
+    taps: '500,300',
+    flowA: true,
+  },
   {name: 'strings', file: fixture('strings'), screen: PORTRAIT},
   // + twice to 22.5, then - to 22.25: halves that toFixed rounds up, in text, a local and the list.
   {
@@ -1148,6 +1169,39 @@ const SCENARIOS: Scenario[] = [
     taps: '32,48 84,48 32,132 32,132 84,48 84,48',
     flowA: true,
   },
+  // Five large pages, each in a function of its own: the first page, counted once.
+  {
+    name: 'pages',
+    file: fixture('pages'),
+    screen: PORTRAIT,
+    taps: '78,20',
+    flowA: true,
+  },
+  // The third page, counted three times, with its note.
+  {
+    name: 'pages-third',
+    file: fixture('pages'),
+    screen: PORTRAIT,
+    taps: '26,20 26,20 78,20 78,20 78,20',
+    flowA: true,
+  },
+  // The popup over the second page, and a count both show.
+  {
+    name: 'pages-popup',
+    file: fixture('pages'),
+    screen: PORTRAIT,
+    taps: '26,20 130,20 78,20 78,20',
+    flowA: true,
+  },
+  // Every page shown in turn and the popup opened and closed leaves the first page as it was.
+  {
+    name: 'pages-around',
+    file: fixture('pages'),
+    screen: PORTRAIT,
+    taps: '26,20 26,20 26,20 26,20 26,20 130,20 78,20 130,20',
+    sameAs: 'pages',
+    flowA: true,
+  },
   // A picker between two screens, with a frame's children under it.
   {
     name: 'remount-picks',
@@ -1286,6 +1340,117 @@ const SCENARIOS: Scenario[] = [
     file: fixture('themes'),
     screen: PORTRAIT,
     taps: '50,26 30,190 50,26',
+    flowA: true,
+  },
+  // Style array entries a condition switches on: the second row selected.
+  {
+    name: 'style-entries',
+    file: fixture('style-entries'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The fourth row picked, and the button held down.
+  {
+    name: 'style-entries-pressed',
+    file: fixture('style-entries'),
+    screen: PORTRAIT,
+    taps: '120,160 120,208_',
+    flowA: true,
+  },
+  // One press sent, then the button disabled, where a press sends nothing.
+  {
+    name: 'style-entries-disabled',
+    file: fixture('style-entries'),
+    screen: PORTRAIT,
+    taps: '120,208 120,260 120,208',
+    flowA: true,
+  },
+  // String calls on a name: its length, trims, case, searches and the numbers it reads as.
+  {
+    name: 'string-calls',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The name with spaces around a number and a unit, then read in the handler: parseInt and parseFloat stop at it.
+  {
+    name: 'string-calls-unit',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '64,94 176,94',
+    flowA: true,
+  },
+  // A number with an exponent and spaces around it, which all three read.
+  {
+    name: 'string-calls-exponent',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '64,94 64,94 176,94',
+    flowA: true,
+  },
+  // A 0x number, which only Number reads.
+  {
+    name: 'string-calls-hex',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '64,94 64,94 64,94 176,94',
+    flowA: true,
+  },
+  // Capitals and small letters with spaces around them, none of it a number.
+  {
+    name: 'string-calls-case',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '64,94 64,94 64,94 64,94 176,94',
+    flowA: true,
+  },
+  // A space the handler trims away, then "12.x1": not a number, and a sixth character is refused.
+  {
+    name: 'string-calls-typed',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 24,275 72,275 120,275 168,275 216,275 72,275 120,275',
+    settle: 750,
+    flowA: true,
+  },
+  // "12.2" typed, read as a number.
+  {
+    name: 'string-calls-amount',
+    file: fixture('string-calls'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 24,275 72,275 120,275 168,275 120,275',
+    settle: 750,
+    flowA: true,
+  },
+  // List calls that give one value, on a cart of three items with the second picked.
+  {
+    name: 'list-calls',
+    file: fixture('list-calls'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The picked item marked done, so every item is, then the handler's own calls.
+  {
+    name: 'list-calls-all',
+    file: fixture('list-calls'),
+    screen: PORTRAIT,
+    taps: '92,27 204,27',
+    flowA: true,
+  },
+  // An id no item has: find gives nothing and findIndex -1, in render and in the handler.
+  {
+    name: 'list-calls-none',
+    file: fixture('list-calls'),
+    screen: PORTRAIT,
+    taps: '36,27 36,27 204,27',
+    flowA: true,
+  },
+  // The picked item dropped, then the first one picked and dropped too.
+  {
+    name: 'list-calls-dropped',
+    file: fixture('list-calls'),
+    screen: PORTRAIT,
+    taps: '148,27 204,27 36,27 36,27 36,27 148,27',
     flowA: true,
   },
   // Buttons: count, add a row, and a disabled one; a picture with text over it; a section of state rows and a fixed one.
@@ -1969,6 +2134,34 @@ const SCENARIOS: Scenario[] = [
     settle: 750,
     flowA: true,
   },
+  // "ab" typed, the handler locked, then two more keys it does not take up. A press outside takes the focus, so
+  // the input is tapped again first.
+  {
+    name: 'input-value-refused',
+    file: fixture('input-value'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 60,275 180,275 60,76 120,30 ~250 60,275 180,275',
+    settle: 750,
+    flowA: true,
+  },
+  // "ab" typed, the value cleared from code, then a "b".
+  {
+    name: 'input-value-cleared',
+    file: fixture('input-value'),
+    screen: PORTRAIT,
+    taps: '120,30 ~250 60,275 180,275 180,76 120,30 ~250 180,275',
+    settle: 750,
+    flowA: true,
+  },
+  // An "a" typed after the starting text, which the update that follows does not put back.
+  {
+    name: 'input-value-default',
+    file: fixture('input-value'),
+    screen: PORTRAIT,
+    taps: '120,122 ~250 60,275 60,76',
+    settle: 750,
+    flowA: true,
+  },
   {
     name: 'keyboard-look',
     file: fixture('keyboard-look'),
@@ -2103,7 +2296,28 @@ const SCENARIOS: Scenario[] = [
     screen: PORTRAIT,
     taps: '14,62 226,62',
   },
+  // Stacked dials whose clear tracks leave the ones under them showing.
+  {
+    name: 'dial-clear-track',
+    file: fixture('dial-clear-track'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
   {name: 'modal', file: fixture('modal'), screen: PORTRAIT},
+  // The default dim, then the modal whose backdrop is transparent.
+  {
+    name: 'modal-backdrop',
+    file: fixture('modal-backdrop'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  {
+    name: 'modal-backdrop-none',
+    file: fixture('modal-backdrop'),
+    screen: PORTRAIT,
+    taps: '120,160',
+    flowA: true,
+  },
   {
     name: 'modal-open',
     file: fixture('modal'),
@@ -2192,6 +2406,21 @@ const SCENARIOS: Scenario[] = [
     taps: '100,32',
     flowA: true,
   },
+  // Text aligned each way, a centred paragraph and a Button's label.
+  {
+    name: 'text-align',
+    file: fixture('text-align'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // move, which sends the last line to the right
+  {
+    name: 'text-align-moved',
+    file: fixture('text-align'),
+    screen: PORTRAIT,
+    taps: '36,32',
+    flowA: true,
+  },
   // A spinner's angle moves with the clock, so two frames apart differ.
   {name: 'activity', file: fixture('activity'), screen: PORTRAIT},
   {
@@ -2260,6 +2489,63 @@ const SCENARIOS: Scenario[] = [
     taps: '120,30 ~250 140,247 177,217',
     flowA: true,
   },
+  // The button that asks for the focus has it, with no ring until a key moves it.
+  {name: 'focus-start', file: fixture('focus'), screen: PORTRAIT, flowA: true},
+  // Next shows the ring, next moves to the switch, and a press flips it.
+  {
+    name: 'focus-switch',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !next !press',
+    flowA: true,
+  },
+  // On the dial a press starts editing, three turns raise it, and a press leaves.
+  {
+    name: 'focus-dial',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !next !next !press !next !next !next !press',
+    flowA: true,
+  },
+  // Still editing: the ring is drawn twice as wide, and a turn back lowers the dial.
+  {
+    name: 'focus-dial-editing',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !next !next !press !previous',
+    flowA: true,
+  },
+  // Previous wraps to Drop, left is Back, whose press gives the focus to Save from code.
+  {
+    name: 'focus-call',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !previous !left !press',
+    flowA: true,
+  },
+  // Drop draws no ring, and its press drops the focus: nothing has it, and Save's onBlur ran once.
+  {
+    name: 'focus-blur',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !previous !press',
+    flowA: true,
+  },
+  // A touch takes the ring away and the focus with it.
+  {
+    name: 'focus-touched',
+    file: fixture('focus'),
+    screen: PORTRAIT,
+    taps: '!next !next 200,300',
+    flowA: true,
+  },
+  // A press runs forty focus() pairs in a loop: Right has the focus, and each handler ran at most once.
+  {
+    name: 'focus-loop',
+    file: fixture('focus-loop'),
+    screen: PORTRAIT,
+    taps: '!next !press',
+  },
   // A scrollTo fires onScroll: the text and the indicator follow, and the header hides.
   {
     name: 'scroll-events-jump',
@@ -2284,6 +2570,61 @@ const SCENARIOS: Scenario[] = [
     screen: PORTRAIT,
     taps: '168,255>168,0',
     settle: 1000,
+    flowA: true,
+  },
+  // A tap on the bar fills it to the tap, and reports the point on the bar and on the screen.
+  {
+    name: 'press-location',
+    file: fixture('press-location'),
+    screen: PORTRAIT,
+    taps: '128,50',
+    flowA: true,
+  },
+  // The pad is under a scrolled list and moved by a transform: the press goes in at one point and out at another.
+  {
+    name: 'press-location-pad',
+    file: fixture('press-location'),
+    screen: PORTRAIT,
+    taps: '20,250>20,220/60 ~600 70,215>150,215',
+    flowA: true,
+  },
+  // A press held on the pad reports where it is held.
+  {
+    name: 'press-location-held',
+    file: fixture('press-location'),
+    screen: PORTRAIT,
+    taps: '100,240_ ~700',
+    flowA: true,
+  },
+  // A Date's parts in the host's time zone, five and a half hours ahead: a fixed time, and the year at boot.
+  {
+    name: 'date-parts',
+    file: fixture('date-parts'),
+    screen: PORTRAIT,
+    flowA: true,
+  },
+  // The clock read in a handler, and its minute shown.
+  {
+    name: 'date-parts-now',
+    file: fixture('date-parts'),
+    screen: PORTRAIT,
+    taps: '42,28',
+    flowA: true,
+  },
+  // 25 hours added twice: the weekday and the date move on.
+  {
+    name: 'date-parts-later',
+    file: fixture('date-parts'),
+    screen: PORTRAIT,
+    taps: '118,28 118,28',
+    flowA: true,
+  },
+  // A dice rolled five times, each roll from 1 to 6.
+  {
+    name: 'date-parts-rolls',
+    file: fixture('date-parts'),
+    screen: PORTRAIT,
+    taps: '194,28 194,28 194,28 194,28 194,28',
     flowA: true,
   },
   {
@@ -2529,6 +2870,14 @@ const SCENARIOS: Scenario[] = [
     taps: '32,20',
     fault: 'update loop at update-loop.tsx:18',
   },
+  // The interval's handler runs past the instruction budget: the error screen names the loop.
+  {
+    name: 'timer-budget',
+    file: fixture('timer-budget'),
+    screen: PORTRAIT,
+    settle: 600,
+    fault: 'instruction budget exceeded at timer-budget.tsx:13',
+  },
 ];
 
 /** Runs a command, throwing with its output when it fails. */
@@ -2617,6 +2966,14 @@ function diffFrames(
   return {differing, marks};
 }
 
+/** A compiled scenario's imported fonts, each at the sizes its text is drawn at. */
+const fontJobs = (packaged: PackageResult, directory: string): FontJob[] =>
+  packaged.fonts.flatMap(({family, importPath, sizes}) =>
+    importPath === null
+      ? []
+      : [{family, path: resolve(directory, importPath), sizes}],
+  );
+
 /**
  * Compiles a scenario to a package.
  *
@@ -2641,9 +2998,12 @@ async function compileScenario(
     name: image.name,
     path: resolve(sourceDirectory, image.importPath),
   }));
+  const fonts = fontJobs(packaged, sourceDirectory);
   const file = packPackage(
     packaged,
-    images.length ? bakeAssetPackBytes({images}) : undefined,
+    images.length || fonts.length
+      ? bakeAssetPackBytes({images, fonts})
+      : undefined,
   );
   const packagePath = join(BUILD_DIR, `${scenario.name}.erpkg`);
   writeFileSync(packagePath, file.bytes);
@@ -2666,6 +3026,7 @@ async function bundleScenario(
     `${scenario.name}${mocks ? '.mocks' : ''}.js`,
   );
   const fixtures = dirname(scenario.file);
+  const fonts = new Map<string, string>();
   await build({
     stdin: {
       contents:
@@ -2688,6 +3049,14 @@ async function bundleScenario(
       {
         name: 'app-files',
         setup(pluginBuild) {
+          pluginBuild.onLoad({filter: /\.ttf$/}, args => {
+            const family = basename(args.path, '.ttf');
+            fonts.set(family, args.path);
+            return {
+              contents: `module.exports = ${JSON.stringify(family)};`,
+              loader: 'js',
+            };
+          });
           // As the CLI does: the fixture package in fixtures/node_modules is a dependency.
           pluginBuild.onLoad({filter: /\.tsx?$/}, args =>
             args.path.startsWith(fixtures) &&
@@ -2699,6 +3068,16 @@ async function bundleScenario(
       },
     ],
   });
+  // The host loads the pack beside the bundle.
+  const packPath = `${bundlePath}.pack`;
+  rmSync(packPath, {force: true});
+  if (fonts.size) {
+    const {sizes} = analyzeFontSizes(readFileSync(bundlePath, 'utf8'));
+    writeFileSync(
+      packPath,
+      bakeAssetPackBytes({fonts: resolveFontJobs(fonts, {}, sizes)}),
+    );
+  }
   return bundlePath;
 }
 
@@ -2763,7 +3142,8 @@ function compareScenario(
     }
   } else {
     const stopped = spawnSync(host(), hostArgs, {encoding: 'utf8'});
-    const expected = `the app stopped: ${scenario.fault}\n`;
+    // The runtime's own log line, as a board prints it, then the host's.
+    const expected = `ERB: ERB: fault: ${scenario.fault}\nthe app stopped: ${scenario.fault}\n`;
     if (stopped.status !== 1 || stopped.stderr !== expected) {
       return `expected "${expected.trim()}", got exit ${stopped.status}: ${stopped.stderr.trim()}`;
     }

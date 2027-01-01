@@ -32,8 +32,10 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {dirname, resolve, basename} from 'node:path';
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {bakeAssets} from './assets/index.mts';
-import {resolveFontJobs} from './assets/font-config.mts';
+import {resolveBuiltinSizes, resolveFontJobs} from './assets/font-config.mts';
+import {textCodepoints} from './assets/glyph-coverage.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
+import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes} from './assets/font-sizes.mts';
 import {imageAssetName, registerSvgVectorLoader} from './assets/svg-loader.mts';
 import {loadAppFile, loadDependencyFile} from './aot/app-file-loader.mts';
@@ -128,6 +130,7 @@ await build({
   define: {'process.env.NODE_ENV': '"production"'},
   legalComments: 'none',
   logLevel: 'info',
+  ...POSITION_MAP,
 });
 
 console.log(`Bundled demo "${demo}" -> dist/app.bundle.js`);
@@ -137,7 +140,7 @@ console.log(`Bundled demo "${demo}" -> dist/app.bundle.js`);
 // fontSize values the bundle uses — constants and token scales folded, not just literals. A size that
 // only exists at runtime can't be discovered; the bake reports those rather than snapping silently.
 const bundleSource = readFileSync(bundlePath, 'utf8');
-const usedSizes = analyzeFontSizes(bundleSource);
+const usedSizes = analyzeFontSizes(bundleSource, readBundleLocator(bundlePath));
 
 // Optional per-demo overrides: demos/<demo>/assets.config.js
 //   export default { fonts: { 'Family': { sizes: [..], bpp: 4, glyphs: 'ascii'|'common'|[cps],
@@ -148,9 +151,15 @@ if (existsSync(configPath)) {
   config = (await import(pathToFileURL(configPath).href)).default || {};
 }
 const fontConfig = config.fonts || {};
+const builtinSizes = resolveBuiltinSizes(config);
 const imageConfig = config.images || {};
 
-const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
+const fontJobs = resolveFontJobs(
+  fonts,
+  fontConfig,
+  usedSizes.sizes,
+  textCodepoints(bundleSource),
+);
 const imageJobs = [...images.entries()].map(([name, path]) => ({
   path,
   name,
@@ -163,6 +172,7 @@ const summary = bakeAssets({
   outDir: distDir,
   source: bundleSource,
   usedSizes,
+  builtinSizes,
 });
 const fontDescription = fontJobs.length
   ? fontJobs

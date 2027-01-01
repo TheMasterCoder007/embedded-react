@@ -128,7 +128,28 @@ describe('buildProps', () => {
   it('forwards a <TextInput secureTextEntry> prop', () => {
     expect(
       buildProps('TextInput', {style: {}, value: 'pw', secureTextEntry: true}),
-    ).toEqual({value: 'pw', secureTextEntry: true});
+    ).toEqual({text: 'pw', secureTextEntry: true});
+  });
+
+  it("gives the engine a <TextInput value> as the input's text, the empty one included", () => {
+    expect(buildProps('TextInput', {style: {}, value: ''})).toEqual({text: ''});
+    expect(buildProps('TextInput', {style: {}, value: 12})).toEqual({
+      text: '12',
+    });
+    expect(buildProps('TextInput', {style: {}, value: null})).toEqual({});
+    expect(buildProps('TextInput', {style: {}})).toEqual({});
+  });
+
+  it('gives it a defaultValue only when the input has no value', () => {
+    expect(buildProps('TextInput', {style: {}, defaultValue: 'ab'})).toEqual({
+      defaultValue: 'ab',
+    });
+    expect(
+      buildProps('TextInput', {style: {}, value: 'cd', defaultValue: 'ab'}),
+    ).toEqual({text: 'cd'});
+    expect(buildProps('Switch', {style: {}, value: true})).toEqual({
+      value: true,
+    });
   });
 
   it("forwards a <TextInput maxLength>, and a returnKeyType as the engine's number for it", () => {

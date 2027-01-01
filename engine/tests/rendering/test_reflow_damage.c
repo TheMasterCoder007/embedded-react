@@ -28,8 +28,8 @@
  *   - and a container that paints nothing and does not clip adds no damage when it moves or resizes.
  */
 
+#include "er_host.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 #include "renderer_internal.h" /* er_force_full_repaint */
 
 #include <stdint.h>
@@ -78,6 +78,24 @@ static void fb_fill(uint32_t argb, int x, int y, int width, int height, void* ct
             *destination = 0xFF000000U | ((div255(source_red * alpha) + div255(destination_red * inverse_alpha)) << 16)
                            | ((div255(source_green * alpha) + div255(destination_green * inverse_alpha)) << 8)
                            | (div255(source_blue * alpha) + div255(destination_blue * inverse_alpha));
+        }
+    }
+}
+
+/** @brief Backend copy_rect: replaces the pixels with the source's. */
+static void fb_copy(const void* source, int stride, int x, int y, int width, int height, void* ctx)
+{
+    (void)ctx;
+    s_fill_count++;
+    for (int row = 0; row < height; row++)
+    {
+        const uint32_t* source_row = (const uint32_t*)((const uint8_t*)source + (size_t)row * (size_t)stride);
+        for (int column = 0; column < width; column++)
+        {
+            const int destination_x = x + column, destination_y = y + row;
+            if (destination_x < 0 || destination_x >= SCREEN || destination_y < 0 || destination_y >= SCREEN)
+                continue;
+            s_framebuffer[destination_y * SCREEN + destination_x] = source_row[column];
         }
     }
 }
@@ -473,8 +491,8 @@ static int check_border_colour_decides(void)
 
 int main(void)
 {
-    static const EmbeddedRenderBackend k_backend = {.fill_rect = fb_fill};
-    embedded_renderer_set_backend(&k_backend);
+    static const ERBackend k_backend = {.fill_rect = fb_fill, .copy_rect = fb_copy};
+    er_set_backend(&k_backend);
 
     int (*const cases[])(void) = {
         check_no_move_no_damage,

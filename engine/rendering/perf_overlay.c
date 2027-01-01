@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-#include "perf_overlay.h"
+#include "er_perf.h"
 
-#if ER_PERF_OVERLAY
+#if ERUI_PERF_OVERLAY
 
 #include "renderer_internal.h" /* er_blit_fill */
 #include "text_renderer.h"     /* er_text_render / er_text_measure */
@@ -67,7 +67,7 @@ static void draw_line(const ERRect* panel, const char* line, int line_index, int
     params.clip.width = panel->width - ER_PERF_PADDING * 2;
     params.clip.height = line_height;
     params.color = ER_PERF_FOREGROUND;
-    params.font_size = (uint8_t)ER_PERF_FONT_SIZE;
+    params.font_size = (uint16_t)ER_PERF_FONT_SIZE;
     params.font_family = NULL;
     er_text_render(&params);
 }
@@ -124,7 +124,7 @@ static void draw_area_on_screen(const ERRect* area,
                                 int screen_width,
                                 int screen_height)
 {
-    const EmbeddedRenderBackend* backend = er_backend();
+    const ERBackend* backend = er_backend();
     if (!er_backend_bands_by_pixels(backend))
     {
         draw_area(area, panel, lines, line_count, line_index, line_height);
@@ -222,7 +222,7 @@ void er_perf_overlay_draw(int screen_width,
         }
         int width = 0;
         int height = 0;
-        er_text_measure(lines[line_index], (uint8_t)ER_PERF_FONT_SIZE, NULL, 0, 0, &width, &height);
+        er_text_measure(lines[line_index], (uint16_t)ER_PERF_FONT_SIZE, NULL, 0, 0, &width, &height);
         if (width > max_width)
         {
             max_width = width;
@@ -295,7 +295,7 @@ void er_perf_overlay_reset(void)
     s_drawn_panel = (ERRect){0, 0, 0, 0};
 }
 
-#else /* ER_PERF_OVERLAY == 0 : compiled out */
+#else /* ERUI_PERF_OVERLAY == 0 : compiled out */
 
 void er_perf_overlay_draw(int screen_width,
                           int screen_height,

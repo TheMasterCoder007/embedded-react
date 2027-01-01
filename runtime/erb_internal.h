@@ -186,25 +186,6 @@ typedef struct
     uint32_t counting[ERB_BIT_WORDS(ERB_MAX_FUNCTIONS)]; /**< Entry points whose worst case exceeds the budget. */
 } ErbProgram;
 
-/** @brief The size of the package's keyboard table header. */
-static inline uint32_t erb_keyboard_header_size(const ErbProgram* program)
-{
-    if (program->format_minor >= ERB_FORMAT_MINOR_KEY_LOOK)
-    {
-        return ERB_KEYBOARD_HEADER_SIZE;
-    }
-    if (program->format_minor >= ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS)
-    {
-        return ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_LOOK;
-    }
-    if (program->format_minor >= ERB_FORMAT_MINOR_KEY_REPEAT)
-    {
-        return ERB_KEYBOARD_HEADER_SIZE_BEFORE_LAYOUTS;
-    }
-    return program->format_minor >= ERB_FORMAT_MINOR_KEY_PRESSED ? ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_REPEAT
-                                                                 : ERB_KEYBOARD_HEADER_SIZE_BEFORE_KEY_PRESSED;
-}
-
 /** @brief A keyboard table's counts, and where each run of its records starts. */
 typedef struct
 {
@@ -213,27 +194,22 @@ typedef struct
     uint32_t layers;         /**< Every layout's. */
     uint16_t rows;
     uint16_t keys;
-    uint32_t key_size; /**< Bytes a key record takes. */
     const uint8_t* layout_groups;
     const uint8_t* layer_groups;
     const uint8_t* row_groups;
     const uint8_t* key_records;
 } ErbKeyboardTable;
 
-/** @brief Reads a keyboard table's header. The table must be at least erb_keyboard_header_size() long. */
-static inline ErbKeyboardTable erb_keyboard_table(const ErbProgram* program, const uint8_t* table)
+/** @brief Reads a keyboard table's header. The table must be at least ERB_KEYBOARD_HEADER_SIZE long. */
+static inline ErbKeyboardTable erb_keyboard_table(const uint8_t* table)
 {
-    const bool has_layouts = program->format_minor >= ERB_FORMAT_MINOR_KEYBOARD_LAYOUTS;
     ErbKeyboardTable keyboard;
-    keyboard.layouts = has_layouts ? erb_u16(table + ERB_KEYBOARD_LAYOUT_COUNT_AT) : 0u;
+    keyboard.layouts = erb_u16(table + ERB_KEYBOARD_LAYOUT_COUNT_AT);
     keyboard.default_layers = erb_u16(table + ERB_KEYBOARD_LAYER_COUNT_AT);
-    keyboard.layers =
-        (uint32_t)keyboard.default_layers + (has_layouts ? erb_u16(table + ERB_KEYBOARD_LAYOUT_LAYER_COUNT_AT) : 0u);
+    keyboard.layers = (uint32_t)keyboard.default_layers + erb_u16(table + ERB_KEYBOARD_LAYOUT_LAYER_COUNT_AT);
     keyboard.rows = erb_u16(table + ERB_KEYBOARD_ROW_COUNT_AT);
     keyboard.keys = erb_u16(table + ERB_KEYBOARD_KEY_COUNT_AT);
-    keyboard.key_size = program->format_minor >= ERB_FORMAT_MINOR_KEY_LOOK ? ERB_KEYBOARD_KEY_SIZE
-                                                                           : ERB_KEYBOARD_KEY_SIZE_BEFORE_KEY_LOOK;
-    keyboard.layout_groups = table + erb_keyboard_header_size(program);
+    keyboard.layout_groups = table + ERB_KEYBOARD_HEADER_SIZE;
     keyboard.layer_groups = keyboard.layout_groups + (uint32_t)keyboard.layouts * ERB_KEYBOARD_GROUP_SIZE;
     keyboard.row_groups = keyboard.layer_groups + keyboard.layers * ERB_KEYBOARD_GROUP_SIZE;
     keyboard.key_records = keyboard.row_groups + (uint32_t)keyboard.rows * ERB_KEYBOARD_GROUP_SIZE;
@@ -396,8 +372,8 @@ typedef struct
     int16_t delta_y;   /**< Touch dy, or layout height. */
     float motion_x;    /**< vx, or scroll x. */
     float motion_y;    /**< vy, or scroll y. */
-    float value;       /**< value. */
-    float value_start; /**< value_start. */
+    float value;       /**< value, or a press's x on its node. */
+    float value_start; /**< value_start, or a press's y on its node. */
 } ErbEvent;
 
 /** @brief What a queued event runs. */
@@ -460,6 +436,8 @@ typedef struct
     ErbEvent event;          /**< The current event's data. */
     int64_t wall_clock_base; /**< Epoch ms at wall_clock_set_ms. */
     uint64_t wall_clock_set_ms;
+    int32_t time_zone_minutes; /**< Local time minus UTC, which DATEPART adds. */
+    uint32_t random_state;     /**< RANDOM's generator; 0 until first used or seeded. */
     ErbError error;
 } ErbRuntime;
 
@@ -499,6 +477,30 @@ ErbStatus erb_vm_run(uint16_t function, const int32_t* arguments, int32_t* resul
  */
 uint32_t erb_float_digits(float value, int32_t* exponent);
 
+/** @brief The first byte of a three-byte character's continuation range, as in U+3000 (E3 80 80). */
+#define UTF8_FIRST_CONTINUATION 0x80u
+
+/**
+ * @brief How many bytes the JS whitespace character at the start of @p text takes (erb_float.c): what trim() removes
+ *        and Number() skips.
+ *
+ * @param[in] text  NUL-terminated UTF-8.
+ *
+ * @return 1 to 3, or 0 when the text doesn't start with whitespace.
+ */
+uint32_t erb_space_bytes(const char* text);
+
+/**
+ * @brief The number @p text spells (erb_float.c), read as Number(), parseInt(text, 10) or parseFloat() reads it and
+ *        rounded to a float.
+ *
+ * @param[in] text  NUL-terminated UTF-8.
+ * @param[in] how   An ERB_NUMBER_ code.
+ *
+ * @return The number, or NaN when the text spells none.
+ */
+float erb_text_number(const char* text, uint32_t how);
+
 /** @brief The props scratch: PROPS starts it, PSET fills it, COMMIT hands it to a node. BUILD reuses it. */
 extern ERProps g_erb_props;
 
@@ -523,6 +525,13 @@ void erb_rt_set_paint(uint8_t paint, uint8_t field, const int32_t* cell);
 void erb_rt_set_gradient(uint8_t gradient, uint8_t field, const int32_t* cell);
 void erb_rt_commit_tape(ERNode* node, uint16_t tape, const float* floats, bool own_paints);
 ErbStatus erb_rt_queue_effect(uint16_t function);
+
+/**
+ * @brief Notes the node a FOCUS instruction focused, so its blur in the same run is not told to the app.
+ *
+ * @param[in] node  The node the instruction gave the focus.
+ */
+void erb_rt_focus_given(const ERNode* node);
 int32_t erb_rt_timer_start(uint16_t function, int32_t interval_ms, bool repeat);
 void erb_rt_timer_clear(int32_t timer_id);
 void erb_rt_timer_stop(uint16_t function);

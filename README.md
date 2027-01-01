@@ -51,22 +51,28 @@ framebuffer or SPI display**, with no operating system underneath. You write the
 `Animated` API, and the same flexbox styles you would use on iOS or Android, and the app runs on an
 ESP32, STM32, or RP2040 instead of a phone.
 
-The same app reaches the device through one of two flows, both driving the same engine:
+The same app reaches the device through one of two flows, both driving the same engine. **Flow B is the
+flow for every microcontroller**: no JavaScript engine and no heap, a package checked whole
+before it runs, and a defined outcome for every fault. **Flow A is full React for Linux-class devices**
+such as a Raspberry Pi.
 
-|                  | Flow A — runtime                                                                | Flow B — ahead of time                                                      |
-| ---------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| How it runs      | A real React reconciler on [QuickJS](https://bellard.org/quickjs/), on the chip | JSX compiled to a package, which a fixed runtime checks and runs from flash |
-| Needs            | External RAM for the JS heap: PSRAM on an ESP32-S3, SDRAM on an STM32H7         | Internal RAM only; no JS engine on the device                               |
-| Update the UI by | Replacing `app.erpkg`, no firmware rebuild                                      | Replacing `app.erpkg`, no firmware rebuild                                  |
-| Trade-off        | RAM and per-frame dispatch                                                      | A [subset of the API](https://embedded-react.dev/guides/aot-subset)         |
+|                  | Flow B — ahead of time                                                      | Flow A — runtime                                                                  |
+| ---------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| How it runs      | JSX compiled to a package, which a fixed runtime checks and runs from flash | A real React reconciler on [QuickJS](https://bellard.org/quickjs/), on the device |
+| Needs            | Internal RAM is enough; no JS engine or heap on a device                    | Megabytes of RAM for the JS heap                                                  |
+| Update the UI by | Replacing `app.erpkg`, no firmware rebuild                                  | Replacing `app.erpkg`, no firmware rebuild                                        |
+| Trade-off        | A [subset of the API](https://embedded-react.dev/guides/aot-subset)         | RAM, a garbage collector, and more time per frame                                 |
 
 Choosing is a build flag, not a rewrite. [The two flows](https://embedded-react.dev/concepts/two-flows) goes deeper.
+Embedded React is not certified to any safety standard: Flow B's properties are what it is designed around, for
+you to weigh against your own requirements.
 
 ## Quick start
 
 ```
 npm create embedded-react@latest my-app          # add -- --ts for TypeScript
 cd my-app && npm install && npm run dev          # the browser simulator, with hot reload
+npm run dev:aot                                  # or, in place of dev: the app as a Flow B package, as a board runs it
 ```
 
 Or try it with nothing installed in the [playground](https://embedded-react.dev/playground).
@@ -74,33 +80,34 @@ Or try it with nothing installed in the [playground](https://embedded-react.dev/
 
 ## Status
 
-Beta. The engine, both flows, the hardware backends and the simulators are built and verified; from
+Beta. The engine, both flows, the hardware backends, and the simulators are built and verified; from
 here the work is fixes and features, tracked in [`ROADMAP.md`](ROADMAP.md).
 
 | Board                                                     | Flow    | Status                                      | Guide                                                             |
 | --------------------------------------------------------- | ------- | ------------------------------------------- | ----------------------------------------------------------------- |
-| Waveshare ESP32-S3-Touch-LCD-7 (800×480 RGB)              | A       | Verified on hardware                        | [ESP32-S3](https://embedded-react.dev/guides/boards/esp32-s3)     |
+| Waveshare ESP32-S3-Touch-LCD-7 (800×480 RGB)              | B or A  | Verified on hardware                        | [ESP32-S3](https://embedded-react.dev/guides/boards/esp32-s3)     |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (1024×600 MIPI-DSI) | B       | Verified on hardware                        | [ESP32-P4](https://embedded-react.dev/guides/boards/esp32-p4)     |
 | ESP32-2432S028R "Cheap Yellow Display" (no PSRAM, SPI)    | B       | Verified on hardware                        | [ESP32 CYD](https://embedded-react.dev/guides/boards/esp32-cyd)   |
 | Waveshare RP2040-Touch-LCD-1.69 (240×280 SPI)             | B       | Verified on hardware                        | [RP2040](https://embedded-react.dev/guides/boards/rp2040)         |
-| Linux / macOS / Windows desktop (SDL)                     | A and B | Working                                     | [Linux](https://embedded-react.dev/guides/boards/linux)           |
-| Browser (WebAssembly simulator)                           | A       | Working                                     | [Simulator](https://embedded-react.dev/getting-started/simulator) |
-| STM32H7 with SDRAM (Chrom-ART backend)                    | A       | Running on hardware; public example planned | [STM32H7](https://embedded-react.dev/guides/boards/stm32h7)       |
+| Linux / macOS / Windows desktop (SDL)                     | B and A | Working                                     | [Linux](https://embedded-react.dev/guides/boards/linux)           |
+| Browser (WebAssembly simulator)                           | B and A | Working                                     | [Simulator](https://embedded-react.dev/getting-started/simulator) |
+| STM32H7 (Chrom-ART backend)                               | B       | Running on hardware; public example planned | [STM32H7](https://embedded-react.dev/guides/boards/stm32h7)       |
 
 ## Documentation
 
 - [Introduction](https://embedded-react.dev/intro) — what it is and isn't
-- [Getting started](https://embedded-react.dev/getting-started) — install, the simulator, your first board
+- [Getting started](https://embedded-react.dev/getting-started) — install, the simulator, a Flow B app on your first board
 - [Concepts](https://embedded-react.dev/concepts) — the two flows, the engine and backends, the rendering pipeline, layout, assets
 - [Guides](https://embedded-react.dev/guides) — per-board setup, hot reload, the AOT subset, performance, memory, the demo apps
 - [API reference](https://embedded-react.dev/api) — components, hooks, styles, `Animated`, the NativeUI bridge, the C engine
 - [Internals](https://embedded-react.dev/internals) — architecture, engine internals, writing a backend, testing, releasing, contributing
+- [Stability policy](https://embedded-react.dev/stability) — what 1.0 freezes, and what a major, minor, and patch release may change
 
 ## Install
 
 Everything ships at one lockstep version (the same `vX.Y.Z` on every channel).
 
-**npm** — the component API and reconciler (Flow A), the Flow B compiler, and the simulator CLI:
+**npm** — the component API, the Flow B compiler, the reconciler (Flow A), and the simulator CLI:
 
 ```
 npm install embedded-react react@18.3.1     # embedded-react pins React to 18.3.1
@@ -127,7 +134,7 @@ target_link_libraries(my_firmware PRIVATE erb-runtime)
 ```
 
 **ESP-IDF** — the [board examples](examples/esp32) use `FetchContent`, which also brings in the Flow B runtime, the
-display backend and, for Flow A, QuickJS. The runtime is also on the component registry, and brings the engine with it:
+display backend, and, for Flow A, QuickJS. The runtime is also on the component registry, and brings the engine with it:
 
 ```
 idf.py add-dependency "TheMasterCoder007/embedded-react-runtime^0.31.0"
@@ -169,9 +176,10 @@ Each folder's README says how to build what is in it and points at the relevant 
 ## Contributing and releasing
 
 Contributions are welcome on any layer. The rules are in
-[Contributing](https://embedded-react.dev/internals/contributing) (summarised in
+[Contributing](https://embedded-react.dev/internals/contributing) (summarized in
 [`CONTRIBUTING.md`](CONTRIBUTING.md)), the release process in
-[Releasing](https://embedded-react.dev/internals/releasing), and what is planned or known-broken in
+[Releasing](https://embedded-react.dev/internals/releasing), what counts as a breaking change in the
+[Stability policy](https://embedded-react.dev/stability), and what is planned or known-broken in
 [`ROADMAP.md`](ROADMAP.md).
 
 ## License

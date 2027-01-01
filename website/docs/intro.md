@@ -1,6 +1,6 @@
 ---
 title: 'Introduction'
-description: 'What Embedded React is and is not, the two flows, and the current status.'
+description: 'What Embedded React is and is not, the two flows and which to start with, and the current status.'
 slug: /intro
 ---
 
@@ -49,15 +49,24 @@ use on iOS or Android. Your app runs on an ESP32, STM32, or RP2040 instead of a 
 The same JSX reaches the device through one of two flows. Both target the same C engine; the
 difference is _when_ the dynamism is resolved.
 
-|             | Flow A: runtime                                                                         | Flow B: ahead of time                                                          |
-| ----------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| How it runs | A real React reconciler on [QuickJS](https://bellard.org/quickjs/), on the chip         | JSX compiled to a package that a small runtime runs                            |
-| You get     | Full runtime dynamism, hot reload on the device, UI updates without reflashing firmware | No JavaScript engine, no garbage collector, a smaller and deterministic binary |
-| Needs       | External RAM for the JavaScript heap: PSRAM on an ESP32-S3, SDRAM on an STM32H7         | Nothing extra: runs in internal RAM on MCUs with no external memory            |
-| Trade-off   | RAM and per-frame dispatch cost                                                         | A [subset of the API](./guides/aot-subset.md)                                  |
+**Flow B is the flow for every microcontroller.** Your app is compiled ahead of time to a
+package, and a small fixed runtime on the chip checks it and runs it. There is no JavaScript engine
+and no heap, a package is checked whole before it runs, and every fault has a defined outcome.
+
+**Flow A is full React for Linux-class devices.** A real React reconciler runs on
+[QuickJS](https://bellard.org/quickjs/) on the device. It is meant for a board such as a Raspberry
+Pi, where there is RAM to spare for a JavaScript heap.
+
+|             | Flow B: ahead of time                                                 | Flow A: runtime                                                              |
+| ----------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| How it runs | JSX compiled to a package that a small runtime checks and runs        | A real React reconciler on QuickJS, on the device                            |
+| You get     | No JavaScript engine, no heap, less work per frame, bounded behaviour | Everything React and JavaScript can express, and hot reload that keeps state |
+| Needs       | Nothing extra: runs in internal RAM on MCUs with no external memory   | Megabytes of RAM for the JavaScript heap                                     |
+| Trade-off   | A [subset of the API](./guides/aot-subset.md)                         | RAM, a garbage collector, and more time per frame                            |
 
 Choosing between them is a build flag, not a rewrite. [The two flows](./concepts/two-flows.md) goes
-deeper.
+deeper, and lists what Flow B is [designed for](./concepts/two-flows.md#what-flow-b-is-designed-for). Embedded React
+is not certified to any safety standard.
 
 ## Status
 
@@ -67,17 +76,17 @@ tracked in the [roadmap](./roadmap.md).
 
 | Target                                       | Flow    | Status                                                   |
 | -------------------------------------------- | ------- | -------------------------------------------------------- |
-| ESP32-S3 with an 800×480 RGB panel           | A       | Verified on hardware                                     |
+| ESP32-S3 with an 800×480 RGB panel           | B or A  | Verified on hardware                                     |
+| ESP32-P4 with a 1024×600 MIPI-DSI panel      | B       | Verified on hardware                                     |
 | ESP32 "Cheap Yellow Display" (no PSRAM, SPI) | B       | Verified on hardware                                     |
 | RP2040 with a 240×280 SPI display            | B       | Verified on hardware                                     |
-| Linux, macOS or Windows desktop (SDL)        | A and B | Working                                                  |
-| Browser (WebAssembly simulator)              | A       | Working                                                  |
-| STM32H7 with SDRAM (Chrom-ART backend)       | A       | Running on hardware; a public example project is planned |
-| Raspberry Pi                                 |         | Planned                                                  |
+| Linux, macOS or Windows desktop (SDL)        | B and A | Working                                                  |
+| Browser simulator (WebAssembly)              | B and A | Working                                                  |
+| STM32H7 (Chrom-ART backend)                  | B       | Running on hardware; a public example project is planned |
 
 ## Where to go next
 
-- [Getting started](./getting-started/index.md): create a project and see it running in your browser in a
-  couple of minutes, with no hardware.
+- [Getting started](./getting-started/index.md): create a project, see it running in your browser in a
+  couple of minutes with no hardware, then put it on a board with Flow B.
 - [Playground](/playground): try it without installing anything.
 - [Concepts](./concepts/index.md): how the engine, the flows, and the rendering pipeline fit together.

@@ -20,9 +20,9 @@
  * tens of thousands of pixels across would stall a frame painting off screen.
  */
 
+#include "er_host.h"
 #include "er_node_internal.h"
 #include "er_scene.h"
-#include "native_renderer.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -116,12 +116,12 @@ static ERNode* commit_scene(int side)
 
 int main(void)
 {
-    EmbeddedRenderBackend backend;
+    ERBackend backend;
     memset(&backend, 0, sizeof(backend));
     backend.fill_rect = fill_cb;
     backend.copy_rect = copy_cb;
     backend.blend_rect = blend_cb;
-    embedded_renderer_set_backend(&backend);
+    er_set_backend(&backend);
 
     er_set_screen_bounds(BOUNDS_WIDTH, BOUNDS_HEIGHT);
     ERNode* root = commit_scene(HUGE_SIDE);

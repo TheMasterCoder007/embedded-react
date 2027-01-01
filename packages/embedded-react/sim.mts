@@ -29,10 +29,11 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {dirname, resolve, basename, relative} from 'node:path';
 import {existsSync, readFileSync, statSync} from 'node:fs';
 import {bakeAssetPack} from './assets/index.mts';
-import {resolveFontJobs} from './assets/font-config.mts';
+import {resolveBuiltinSizes, resolveFontJobs} from './assets/font-config.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
+import {POSITION_MAP, readBundleLocator} from './assets/bundle-positions.mts';
 import {analyzeFontSizes, fontSizeSignature} from './assets/font-sizes.mts';
-import {textSignature} from './assets/glyph-coverage.mts';
+import {textCodepoints, textSignature} from './assets/glyph-coverage.mts';
 import {imageAssetName, registerSvgVectorLoader} from './assets/svg-loader.mts';
 import {transformPersist} from './persist-transform.mts';
 import {loadAppFile, loadDependencyFile} from './aot/app-file-loader.mts';
@@ -94,7 +95,10 @@ let lastAssetSignature: string | null = null; // skip re-baking the pack on pure
 async function bakePack() {
   // Font sizes: bake exactly the sizes the bundle uses, constants folded (engine has no rasterizer).
   const bundleSource = readFileSync(bundlePath, 'utf8');
-  const usedSizes = analyzeFontSizes(bundleSource);
+  const usedSizes = analyzeFontSizes(
+    bundleSource,
+    readBundleLocator(bundlePath),
+  );
 
   let assetsConfig: AssetsConfig = {};
   const assetsConfigPath = resolve(demoDir, 'assets.config.js');
@@ -106,9 +110,15 @@ async function bakePack() {
         )
       ).default || {};
   const fontConfig = assetsConfig.fonts || {};
+  const builtinSizes = resolveBuiltinSizes(assetsConfig);
   const imageConfig = assetsConfig.images || {};
 
-  const fontJobs = resolveFontJobs(fonts, fontConfig, usedSizes.sizes);
+  const fontJobs = resolveFontJobs(
+    fonts,
+    fontConfig,
+    usedSizes.sizes,
+    textCodepoints(bundleSource),
+  );
   const imageJobs = [...images.entries()].map(([name, path]) => ({
     path,
     name,
@@ -121,6 +131,7 @@ async function bakePack() {
   const assetSignature = JSON.stringify({
     text: textSignature(bundleSource),
     fontSizes: fontSizeSignature(usedSizes),
+    builtinSizes,
     images: imageJobs
       .map(job => [job.name, job.path, mtime(job.path), job.format])
       .sort(),
@@ -146,6 +157,7 @@ async function bakePack() {
       outPath: packPath,
       source: bundleSource,
       usedSizes,
+      builtinSizes,
     });
     console.log(
       `  assets → ${summary.images} image(s), ${summary.fonts} font size(s), ${summary.bytes} B → dist/assets.pack`,
@@ -229,6 +241,7 @@ const buildContext = await context({
   define: {'process.env.NODE_ENV': '"production"'},
   legalComments: 'none',
   logLevel: 'silent',
+  ...POSITION_MAP,
 });
 
 await buildContext.rebuild(); // initial build → bundle + pack

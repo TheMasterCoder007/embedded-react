@@ -465,6 +465,7 @@ const HANDLER_READS: Record<string, string> = {
   layout: 'its layout',
   ref: 'a ref',
   clock: 'the clock',
+  random: 'a random number',
 };
 
 /**
@@ -826,7 +827,7 @@ function bindingOf(name: string, environment: Env): unknown[] {
  *
  * @returns The names.
  */
-function namesReadIn(root: t.Node): Set<string> {
+export function namesReadIn(root: t.Node): Set<string> {
   const names = new Set<string>();
   const skipped = new Set([
     'loc',
