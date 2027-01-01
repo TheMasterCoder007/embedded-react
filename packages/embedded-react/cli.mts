@@ -62,6 +62,7 @@ import {
 import {DebugAdapter} from './debug-adapter.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
 import type {Screen} from './aot/compiler/options.mts';
+import type {Limits} from './aot/size-report.mts';
 
 /** Where a flag sits in the arguments, and its value. */
 interface FlagValue<Value> {
@@ -590,7 +591,12 @@ async function compileAppPackage(
   {
     screens = null,
     release = false,
-  }: {screens?: Screen[] | null; release?: boolean} = {},
+    limits = null,
+  }: {
+    screens?: Screen[] | null;
+    release?: boolean;
+    limits?: Limits | null;
+  } = {},
 ) {
   const {compilePackage, packPackage, readApp} =
     await import('./aot/compile.mts');
@@ -625,6 +631,7 @@ async function compileAppPackage(
     appDir,
     assetsConfig,
     app.locate,
+    limits,
   );
   const file = packPackage(result, assetPack);
   // The same package for a board that already keeps this asset pack.
@@ -681,7 +688,7 @@ async function buildAot(
     parseLimits,
   } = await import('./aot/size-report.mts');
   // The firmware's limits are read before the compile, so a bad file fails at once.
-  let limits = null;
+  let limits: Limits | null = null;
   if (limitsPath) {
     try {
       limits = parseLimits(readFileSync(limitsPath, 'utf8'), limitsPath);
@@ -698,7 +705,11 @@ async function buildAot(
   const appPath = resolveAppComponent(cwd, explicit);
   let compiled;
   try {
-    compiled = await compileAppPackage(cwd, appPath, {screens, release});
+    compiled = await compileAppPackage(cwd, appPath, {
+      screens,
+      release,
+      limits,
+    });
   } catch (error: any) {
     console.error(
       error && error.aotLoc ? error.message : error?.message || String(error),

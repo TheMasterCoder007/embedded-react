@@ -84,11 +84,10 @@ export interface SizeGap {
   baked: number[];
 }
 
-/** A family baked past the engine's per-family limit: the sizes that register and the ones that never do. */
-export interface DroppedSizes {
+/** A family baked at more sizes than the firmware holds of one. */
+export interface CrowdedFamily {
   family: string;
-  registered: number[];
-  ignored: number[];
+  sizes: number[];
 }
 
 /** An object or array whose properties are candidate lists. */
@@ -116,8 +115,12 @@ interface FoldScope {
   resolving: Set<string>;
 }
 
-/** Sizes one family may register before the engine starts dropping them (FONT_FAMILY_MAX_SIZES). */
-export const MAX_BAKED_SIZES = 16;
+/** The imported font families each engine profile holds, and the sizes of each (engine/include/er_pools.h). */
+export const PROFILE_FONT_LIMITS = {
+  MCU: {families: 8, sizes: 16},
+  MCU_PSRAM: {families: 16, sizes: 64},
+  DESKTOP: {families: 32, sizes: 128},
+};
 
 /** A folded value below this isn't a size. */
 const MIN_PX = 1;
@@ -936,7 +939,7 @@ export function pickBakedSize(
  * built-in one is checked against `defaultFamilySizes`. A build that knows which family draws each size
  * passes `usedBy`, and each font is then checked against its own sizes.
  *
- * @returns `gaps` are sizes that will snap; `dropped` are the families baked past the engine's limit.
+ * @returns `gaps` are sizes that will snap; `crowded` are the families baked at more sizes than `maxSizes`.
  */
 export function findSizeGaps({
   sizes = [],
@@ -944,6 +947,7 @@ export function findSizeGaps({
   fonts = [],
   usedBy,
   builtinSizes = BUILTIN_DEFAULT_SIZES,
+  maxSizes = PROFILE_FONT_LIMITS.MCU.sizes,
 }: {
   /** Sizes the app uses (from analyzeFontSizes). */
   sizes?: number[];
@@ -955,7 +959,9 @@ export function findSizeGaps({
   usedBy?: ReadonlyMap<string, readonly number[]>;
   /** The built-in sizes the firmware has (from resolveBuiltinSizes). */
   builtinSizes?: readonly number[];
-}): {gaps: SizeGap[]; dropped: DroppedSizes[]} {
+  /** The sizes of one family the firmware holds. */
+  maxSizes?: number;
+}): {gaps: SizeGap[]; crowded: CrowdedFamily[]} {
   const checked = fonts.map(font => ({
     family: font.family,
     baked: bakedSizes(font),
@@ -972,29 +978,17 @@ export function findSizeGaps({
   });
 
   const gaps: SizeGap[] = [];
-  const dropped: DroppedSizes[] = [];
+  const crowded: CrowdedFamily[] = [];
   for (const {family, baked, drawn} of checked) {
     if (!baked.length) continue;
-    // Registration stops at the limit, so anything past it is not merely unbaked but unreachable. The
-    // built-in font is not registered, so it has none.
-    const live =
-      family === BUILTIN_FAMILY ? baked : baked.slice(0, MAX_BAKED_SIZES);
-    if (baked.length > live.length)
-      dropped.push({
-        family,
-        registered: live,
-        ignored: baked.slice(MAX_BAKED_SIZES),
-      });
+    // The built-in font is not registered, so the limit is not for it.
+    if (family !== BUILTIN_FAMILY && baked.length > maxSizes)
+      crowded.push({family, sizes: baked});
     for (const size of drawn)
-      if (!live.includes(size))
-        gaps.push({
-          size,
-          family,
-          snapsTo: pickBakedSize(live, size),
-          baked: live,
-        });
+      if (!baked.includes(size))
+        gaps.push({size, family, snapsTo: pickBakedSize(baked, size), baked});
   }
-  return {gaps: gaps.sort((left, right) => left.size - right.size), dropped};
+  return {gaps: gaps.sort((left, right) => left.size - right.size), crowded};
 }
 
 const MAX_LISTED = 8;
@@ -1007,6 +1001,12 @@ const sizeList = (sizes: Iterable<number>) =>
 const configKey = (family: string) =>
   /^[A-Za-z_$][\w$]*$/.test(family) ? family : JSON.stringify(family);
 
+/** What each profile holds of one limit, for a warning. */
+const profileLimits = (limit: 'families' | 'sizes') =>
+  `By default the MCU profile holds ${PROFILE_FONT_LIMITS.MCU[limit]}, MCU_PSRAM ` +
+  `${PROFILE_FONT_LIMITS.MCU_PSRAM[limit]} and DESKTOP ${PROFILE_FONT_LIMITS.DESKTOP[limit]}. ` +
+  `A firmware refuses an app with more than it holds.`;
+
 /**
  * Renders the size check as a developer-facing warning, ending with the change that fixes it.
  *
@@ -1014,23 +1014,33 @@ const configKey = (family: string) =>
  */
 export function formatFontSizeReport({
   gaps = [],
-  dropped = [],
+  crowded = [],
   dynamic = [],
   oversized = [],
   fonts = [],
+  maxFamilies = PROFILE_FONT_LIMITS.MCU.families,
 }: {
   /** From findSizeGaps(). */
   gaps?: SizeGap[];
   /** From findSizeGaps(). */
-  dropped?: DroppedSizes[];
+  crowded?: CrowdedFamily[];
   /** From analyzeFontSizes(). */
   dynamic?: DynamicSize[];
   /** From analyzeFontSizes(). */
   oversized?: OversizedSize[];
   /** The same fonts, for the suggested config line. */
   fonts?: SizedFont[];
+  /** The font families the firmware holds. */
+  maxFamilies?: number;
 }): string {
   const blocks: string[] = [];
+  const fontCount = fonts.reduce(
+    (count, font) => count + bakedSizes(font).length,
+    0,
+  );
+  const fontRoom =
+    `In Flow B, give ErbConfig::fonts room for ${fontCount} fonts too\n` +
+    `       (ER_BOARD_FONT_COUNT=${fontCount} in the board examples).`;
 
   if (oversized.length) {
     const lines = oversized.slice(0, MAX_LISTED).map(entry => {
@@ -1079,12 +1089,26 @@ export function formatFontSizeReport({
     );
   }
 
-  for (const droppedFamily of dropped) {
+  if (crowded.length) {
+    const lines = crowded.map(
+      ({family, sizes}) =>
+        `  ${family} at ${sizes.length} sizes: ${sizes.join(', ')}`,
+    );
+    const most = Math.max(...crowded.map(({sizes}) => sizes.length));
     blocks.push(
-      `embedded-react: ${droppedFamily.family} is baked at more than ${MAX_BAKED_SIZES} sizes — the engine ` +
-        `registers the first ${MAX_BAKED_SIZES} and ignores ${sizeList(droppedFamily.ignored)}, so text at ` +
-        `those sizes snaps to one that did register.\n  fix: choose the ${MAX_BAKED_SIZES} that ` +
-        `matter — assets.config.js → fonts: {${configKey(droppedFamily.family)}: {sizes: ${sizeList(droppedFamily.registered)}}}`,
+      `embedded-react: more sizes of one font than every firmware holds:\n${lines.join('\n')}\n` +
+        `  ${profileLimits('sizes')}\n` +
+        `  fix: build a firmware that holds fewer with ERUI_MAX_FONT_SIZES=${most}. ${fontRoom}\n` +
+        `       Or pin fewer sizes: assets.config.js → fonts: {${configKey(crowded[0].family)}: {sizes: [...]}}`,
+    );
+  }
+
+  if (fonts.length > maxFamilies) {
+    blocks.push(
+      `embedded-react: more imported font families than every firmware holds:\n` +
+        `  ${fonts.length} families: ${fonts.map(font => font.family).join(', ')}\n` +
+        `  ${profileLimits('families')}\n` +
+        `  fix: build a firmware that holds fewer with ERUI_MAX_FONT_FAMILIES=${fonts.length}. ${fontRoom}`,
     );
   }
 
@@ -1143,6 +1167,8 @@ export function warnFontSizes({
   fonts = [],
   usedBy,
   builtinSizes,
+  maxSizes,
+  maxFamilies,
   log = console.warn,
 }: {
   /** analyzeFontSizes() result. */
@@ -1153,30 +1179,36 @@ export function warnFontSizes({
   usedBy?: ReadonlyMap<string, readonly number[]>;
   /** The built-in sizes the firmware has (see findSizeGaps). */
   builtinSizes?: readonly number[];
+  /** The sizes of one family the firmware holds (see findSizeGaps). */
+  maxSizes?: number;
+  /** The font families the firmware holds. */
+  maxFamilies?: number;
   /** Sink for the warning. */
   log?: (text: string) => void;
-}): {gaps: SizeGap[]; dropped: DroppedSizes[]} {
+}): {gaps: SizeGap[]; crowded: CrowdedFamily[]} {
   const {
     sizes = [],
     defaultFamilySizes = [],
     dynamic = [],
     oversized = [],
   } = used ?? {};
-  const {gaps, dropped} = findSizeGaps({
+  const {gaps, crowded} = findSizeGaps({
     sizes,
     defaultFamilySizes,
     fonts,
     usedBy,
     builtinSizes,
+    maxSizes,
   });
   const text = formatFontSizeReport({
     gaps,
-    dropped,
+    crowded,
     dynamic,
     oversized,
     fonts,
+    maxFamilies,
   });
   if (text && text !== lastWarning) log(text);
   lastWarning = text || null;
-  return {gaps, dropped};
+  return {gaps, crowded};
 }

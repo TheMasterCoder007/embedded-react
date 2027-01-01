@@ -18,19 +18,13 @@
 #define EMBEDDED_REACT_FONT_REGISTRY_H
 
 #include "er_font.h"
+#include "er_pools.h"
 #include <stdbool.h>
 #include <stdint.h>
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Constants
  ---------------------------------------------------------------------------------------------------------------------*/
-
-#ifndef ERUI_MAX_FONT_FAMILIES
-#define ERUI_MAX_FONT_FAMILIES 8
-#endif
-#ifndef ERUI_MAX_FONT_SIZES
-#define ERUI_MAX_FONT_SIZES 16
-#endif
 
 /** @brief Maximum number of distinct font families that can be registered. */
 #define FONT_REGISTRY_MAX ((unsigned)(ERUI_MAX_FONT_FAMILIES))

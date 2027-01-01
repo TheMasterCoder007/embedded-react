@@ -75,6 +75,13 @@
 #ifndef ERUI_MAX_VALUE_BINDINGS
 #define ERUI_MAX_VALUE_BINDINGS 4
 #endif
+/* Imported font families, and the sizes of each: families x (36 + 4 x sizes) B. */
+#ifndef ERUI_MAX_FONT_FAMILIES
+#define ERUI_MAX_FONT_FAMILIES 8
+#endif
+#ifndef ERUI_MAX_FONT_SIZES
+#define ERUI_MAX_FONT_SIZES 16
+#endif
 #ifndef ERUI_FONT_POOL_BYTES
 #define ERUI_FONT_POOL_BYTES 0
 #endif
@@ -162,6 +169,12 @@
 #ifndef ERUI_MAX_VALUE_BINDINGS
 #define ERUI_MAX_VALUE_BINDINGS 4
 #endif
+#ifndef ERUI_MAX_FONT_FAMILIES
+#define ERUI_MAX_FONT_FAMILIES 16
+#endif
+#ifndef ERUI_MAX_FONT_SIZES
+#define ERUI_MAX_FONT_SIZES 64
+#endif
 #ifndef ERUI_FONT_POOL_BYTES
 #define ERUI_FONT_POOL_BYTES 0
 #endif
@@ -236,6 +249,12 @@
 #endif
 #ifndef ERUI_MAX_VALUE_BINDINGS
 #define ERUI_MAX_VALUE_BINDINGS 16
+#endif
+#ifndef ERUI_MAX_FONT_FAMILIES
+#define ERUI_MAX_FONT_FAMILIES 32
+#endif
+#ifndef ERUI_MAX_FONT_SIZES
+#define ERUI_MAX_FONT_SIZES 128
 #endif
 #ifndef ERUI_FONT_POOL_BYTES
 #define ERUI_FONT_POOL_BYTES 1048576

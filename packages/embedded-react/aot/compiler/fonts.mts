@@ -20,10 +20,22 @@
  */
 
 import {FONT_SIZE_MAX} from '../../assets/font-limits.mts';
+import {pickedNumbers} from './picked-numbers.mts';
 import type {IrKeyboard} from './ir/keyboard.mts';
-import type {IrNode} from './ir/nodes.mts';
+import type {IrNode, IrPropValue} from './ir/nodes.mts';
 import type {Out} from './out.mts';
 import type {FontUse} from './types.mts';
+
+/*----------------------------------------------------------------------------------------------------------------------
+ - Interfaces
+ ---------------------------------------------------------------------------------------------------------------------*/
+
+/** What lowering has recorded of the sizes text is drawn at in one font family. */
+export interface FontSizes {
+  sizes: Set<number>;
+  /** Sizes worked out at boot or from state, and the size drawn where one comes to 0. */
+  values: {value: IrPropValue; unsized: number}[];
+}
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Constants
@@ -49,38 +61,57 @@ const MIN_FONT_SIZE = 8;
  * @param output  Everything emitted so far.
  */
 export function recordFontUse(node: IrNode, output: Out): void {
-  const sizes: number[] = [];
-  const add = (size: unknown): void => {
-    if (typeof size === 'number' && size > 0) {
-      sizes.push(Math.min(FONT_SIZE_MAX, Math.max(MIN_FONT_SIZE, size)));
-    }
-  };
-
-  // A size state drives can't be listed here. A <Text> that names no size asks the engine for the smallest there
-  // is: an imported font is baked at it, and the built-in font, which has its own sizes, adds none.
-  const open = node.stateProps.some(prop => prop.field === 'font_size');
-  if (!open) {
-    const unsized =
-      node.type === 'ER_NODE_TEXT_INPUT'
-        ? INPUT_FONT_SIZE
-        : node.fontFamily
-          ? MIN_FONT_SIZE
-          : 0;
-    add(
-      node.constantProps.find(prop => prop.field === 'font_size')?.value ||
-        unsized,
-    );
-  }
-  // A span with no size of its own takes its text's.
-  node.spans?.forEach(span => add(span.font_size));
-
   // A family state picks could be any imported one.
   const use =
     node.fontFamily?.kind === 'value'
       ? output.anyFontSizes
       : fontSizesOf(output, node.fontFamily?.name ?? '');
-  sizes.forEach(size => use.sizes.add(size));
-  use.open ||= open;
+
+  // A <Text> that names no size asks the engine for the smallest there is: an imported font is baked at it, and
+  // the built-in font, which has its own sizes, adds none.
+  const unsized =
+    node.type === 'ER_NODE_TEXT_INPUT'
+      ? INPUT_FONT_SIZE
+      : node.fontFamily
+        ? MIN_FONT_SIZE
+        : 0;
+  const driven = node.stateProps.find(prop => prop.field === 'font_size');
+  if (driven) {
+    use.values.push({value: driven.value, unsized});
+  } else {
+    addSize(
+      use.sizes,
+      node.constantProps.find(prop => prop.field === 'font_size')?.value ||
+        unsized,
+    );
+  }
+  // A span with no size of its own takes its text's.
+  node.spans?.forEach(span => addSize(use.sizes, span.font_size));
+}
+
+/**
+ * Adds a size as the engine draws it, if it is one.
+ *
+ * @param sizes  The sizes to add to.
+ * @param size  The size.
+ */
+function addSize(sizes: Set<number>, size: unknown): void {
+  if (typeof size === 'number' && size > 0) {
+    sizes.add(Math.min(FONT_SIZE_MAX, Math.max(MIN_FONT_SIZE, size)));
+  }
+}
+
+/**
+ * The sizes a runtime `fontSize` picks between.
+ *
+ * @param value  The value.
+ *
+ * @returns The sizes in whole pixels, or null when the build can't know them.
+ */
+function pickedSizes(value: IrPropValue): number[] | null {
+  return value.kind === 'dimension'
+    ? (pickedNumbers(value.value)?.map(Math.round) ?? null)
+    : null;
 }
 
 /**
@@ -96,14 +127,12 @@ export function recordKeyboardFontUse(keyboard: IrKeyboard, output: Out): void {
 
   // The engine reads 0 as its default.
   const size = Math.max(keyboard.fontSize || 0, 0) || KEYBOARD_FONT_SIZE;
-  fontSizesOf(output, keyboard.fontFamily).sizes.add(
-    Math.min(FONT_SIZE_MAX, Math.max(MIN_FONT_SIZE, size)),
-  );
+  addSize(fontSizesOf(output, keyboard.fontFamily).sizes, size);
 }
 
 /**
  * The fonts an app's text is drawn in, each with its sizes: the built-in font, the imported fonts it reaches, and
- * any family it names without importing.
+ * any family it names without importing. Call it once the typing pass has run.
  *
  * @param output  Everything the app emitted.
  * @param fontFamilies  The imported fonts: family name → source-relative path.
@@ -115,20 +144,30 @@ export function fontUses(
   fontFamilies: Map<string, string>,
 ): FontUse[] {
   const {anyFontSizes} = output;
-  if (anyFontSizes.sizes.size > 0 || anyFontSizes.open) {
+  if (anyFontSizes.sizes.size > 0 || anyFontSizes.values.length > 0) {
     for (const family of fontFamilies.keys()) {
       const use = fontSizesOf(output, family);
       anyFontSizes.sizes.forEach(size => use.sizes.add(size));
-      use.open ||= anyFontSizes.open;
+      use.values.push(...anyFontSizes.values);
     }
   }
 
-  return [...output.fontSizes].map(([family, use]) => ({
-    family,
-    importPath: fontFamilies.get(family) ?? null,
-    sizes: [...use.sizes].sort((left, right) => left - right),
-    openSizes: use.open,
-  }));
+  return [...output.fontSizes].map(([family, use]) => {
+    const sizes = new Set(use.sizes);
+    let openSizes = false;
+    for (const {value, unsized} of use.values) {
+      const picked = pickedSizes(value);
+      picked?.forEach(size => addSize(sizes, size || unsized));
+      openSizes ||= !picked;
+    }
+
+    return {
+      family,
+      importPath: fontFamilies.get(family) ?? null,
+      sizes: [...sizes].sort((left, right) => left - right),
+      openSizes,
+    };
+  });
 }
 
 /**
@@ -139,13 +178,10 @@ export function fontUses(
  *
  * @returns The family's sizes.
  */
-function fontSizesOf(
-  output: Out,
-  family: string,
-): {sizes: Set<number>; open: boolean} {
+function fontSizesOf(output: Out, family: string): FontSizes {
   let use = output.fontSizes.get(family);
   if (!use) {
-    use = {sizes: new Set(), open: false};
+    use = {sizes: new Set(), values: []};
     output.fontSizes.set(family, use);
   }
 

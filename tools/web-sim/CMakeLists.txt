@@ -42,6 +42,8 @@ set(ERUI_PROFILE              "DESKTOP" CACHE STRING "" FORCE)
 set(ERUI_MAX_NODES            "4096"    CACHE STRING "" FORCE)
 set(ERUI_MAX_OPACITY_DEPTH    "16"      CACHE STRING "" FORCE)
 set(ERUI_MAX_ANIMATION_VALUES "256"     CACHE STRING "" FORCE)
+set(ERUI_MAX_FONT_FAMILIES    "64"      CACHE STRING "" FORCE)
+set(ERUI_MAX_FONT_SIZES       "500"     CACHE STRING "" FORCE)  # every size a font can be baked at (ER_FONT_SIZE_MAX)
 set(ERUI_SCRATCH_WIDTH        "1024"    CACHE STRING "" FORCE)  # opacity strip width / max transformed node width
 set(ERUI_SCRATCH_HEIGHT       "1024"    CACHE STRING "" FORCE)  # transform-source height (the ERUI_TRANSFORM_* sizes default to these)
 set(ERUI_SCRATCH_BAND_HEIGHT  "32"      CACHE STRING "" FORCE)  # strip height: exercises the same banded compositing path

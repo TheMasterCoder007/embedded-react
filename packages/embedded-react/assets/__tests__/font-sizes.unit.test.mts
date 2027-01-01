@@ -18,6 +18,7 @@
 // (a literal, a token scale, a responsive ternary, a scale handed down as a prop), which are
 // honestly reported as unreadable, and what the coverage check says about the sizes that are.
 import {describe, it, expect, vi} from 'vitest';
+import {readFileSync} from 'node:fs';
 import {BUILTIN_DEFAULT_SIZES, BUILTIN_SIZES} from '../bake-font.mts';
 import {resolveBuiltinSizes} from '../font-config.mts';
 import {BUILTIN_FAMILY} from '../glyph-coverage.mts';
@@ -27,6 +28,7 @@ import {
   fontSizeSignature,
   formatFontSizeReport,
   pickBakedSize,
+  PROFILE_FONT_LIMITS,
   warnFontSizes,
 } from '../font-sizes.mts';
 
@@ -433,7 +435,7 @@ describe('findSizeGaps', () => {
     // The per-family limit is for registered fonts.
     expect(findSizeGaps({sizes: [48], builtinSizes: BUILTIN_SIZES})).toEqual({
       gaps: [],
-      dropped: [],
+      crowded: [],
     });
   });
 
@@ -451,19 +453,25 @@ describe('findSizeGaps', () => {
     ]);
   });
 
-  it('reports sizes past the engine per-family limit as never registering', () => {
-    const baked = Array.from({length: 18}, (_, index) => 8 + index);
-    const {gaps, dropped} = findSizeGaps({
-      sizes: [25],
-      fonts: [{family: 'Inter', sizes: baked}],
+  it('reports a family baked at more sizes than a firmware holds', () => {
+    const baked = Array.from({length: 18}, (_, index) => index + 8); // 8..25
+    const fonts = [
+      {family: 'Inter', sizes: baked},
+      {family: 'Small', sizes: [12, 24]},
+    ];
+    const found = findSizeGaps({sizes: [12, 24], fonts});
+    expect(found).toEqual({
+      gaps: [],
+      crowded: [{family: 'Inter', sizes: baked}],
     });
-    expect(dropped).toEqual([
-      {family: 'Inter', registered: baked.slice(0, 16), ignored: [24, 25]},
-    ]);
-    // 25 is baked, but past the limit — so it still snaps, to the last size that did register.
-    expect(gaps).toEqual([
-      {size: 25, family: 'Inter', snapsTo: 23, baked: baked.slice(0, 16)},
-    ]);
+    expect(findSizeGaps({sizes: [12], fonts, maxSizes: 18}).crowded).toEqual(
+      [],
+    );
+    const text = formatFontSizeReport({...found, fonts});
+    expect(text).toContain(`Inter at 18 sizes: ${baked.join(', ')}`);
+    expect(text).toContain('ERUI_MAX_FONT_SIZES=18');
+    expect(text).toContain('ER_BOARD_FONT_COUNT=20');
+    expect(text).toContain('fonts: {Inter: {sizes: [...]}}');
   });
 
   it('checks each family against the sizes it draws when told them', () => {
@@ -525,7 +533,7 @@ describe('findSizeGaps', () => {
       }),
     ).toEqual({
       gaps: [],
-      dropped: [],
+      crowded: [],
     });
   });
 });
@@ -533,6 +541,38 @@ describe('findSizeGaps', () => {
 describe('formatFontSizeReport', () => {
   it('is empty when there is nothing to report', () => {
     expect(formatFontSizeReport({})).toBe('');
+  });
+
+  it("knows the engine profiles' font limits", () => {
+    const pools = readFileSync(
+      new URL('../../../../engine/include/er_pools.h', import.meta.url),
+      'utf8',
+    );
+    const values = (flag: string) =>
+      [...pools.matchAll(new RegExp(`#define ${flag} (\\d+)`, 'g'))].map(
+        ([, value]) => Number(value),
+      );
+    const profiles = Object.values(PROFILE_FONT_LIMITS);
+    expect(values('ERUI_MAX_FONT_FAMILIES')).toEqual(
+      profiles.map(profile => profile.families),
+    );
+    expect(values('ERUI_MAX_FONT_SIZES')).toEqual(
+      profiles.map(profile => profile.sizes),
+    );
+  });
+
+  it('names the flags to raise past the families a firmware holds', () => {
+    const fonts = Array.from({length: 9}, (_, index) => ({
+      family: `Face${index + 1}`,
+      sizes: [12, 16],
+    }));
+    const text = formatFontSizeReport({fonts});
+    expect(text).toContain('9 families: Face1, Face2');
+    expect(text).toContain('MCU profile holds 8, MCU_PSRAM 16 and DESKTOP 32');
+    expect(text).toContain('ERUI_MAX_FONT_FAMILIES=9');
+    expect(text).toContain('ER_BOARD_FONT_COUNT=18');
+    expect(formatFontSizeReport({fonts: fonts.slice(1)})).toBe('');
+    expect(formatFontSizeReport({fonts, maxFamilies: 9})).toBe('');
   });
 
   it('names the size, what it becomes, and the config line that fixes it', () => {
@@ -607,7 +647,7 @@ describe('warnFontSizes', () => {
       log,
     });
     expect(log).not.toHaveBeenCalled();
-    expect(found).toEqual({gaps: [], dropped: []});
+    expect(found).toEqual({gaps: [], crowded: []});
   });
 });
 

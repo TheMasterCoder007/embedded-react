@@ -25,8 +25,12 @@
 
 #include "er_assets.h"
 
-/** @brief Font families a walk tells apart; more than this counts as one more. */
+/** @brief Font families a walk tells apart: at least all the registry holds. Past it every font counts as a family. */
+#if ERUI_MAX_FONT_FAMILIES > 16
+#define ER_ASSETS_MAX_FAMILIES ((uint32_t)(ERUI_MAX_FONT_FAMILIES))
+#else
 #define ER_ASSETS_MAX_FAMILIES 16u
+#endif
 
 /** @brief A font family seen so far: its name in the pack (as far as the registry compares it), and its sizes. */
 typedef struct

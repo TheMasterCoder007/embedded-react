@@ -115,6 +115,7 @@ import type {IrCallback, IrStmt} from './ir/statements.mts';
 import {bindRenderValues} from './list-order.mts';
 import type {
   Env,
+  FontUse,
   FunctionProp,
   ListState,
   Local,
@@ -656,6 +657,10 @@ function lowerProgram(
     }
   });
 
+  // So are the sizes its text picks between.
+  const fonts: FontUse[] = [];
+  whenTyped(() => fonts.push(...fontUses(output, fontFamilies)));
+
   const stateRecords = [
     ...state.byName.values(),
     ...output.childStateRecords,
@@ -680,7 +685,7 @@ function lowerProgram(
       name,
       importPath,
     })),
-    fonts: fontUses(output, fontFamilies),
+    fonts,
     output,
   };
 }
