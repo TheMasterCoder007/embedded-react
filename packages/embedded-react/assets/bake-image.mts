@@ -126,6 +126,10 @@ export function bakeImage({
 
 const ALPHA_SHIFT = 24;
 
+/** An image's name as a key of assets.config.js, quoted when it is not an identifier. */
+const configKey = (name: string) =>
+  /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name);
+
 let lastOpaqueWarning: string | null = null; // dev loops re-bake on every save
 
 /**
@@ -153,8 +157,12 @@ export function bakeImages(
         opaqueByDefault
           .map(baked => `  - ${baked.name} (${baked.width}x${baked.height})`)
           .join('\n') +
-        `\nIn assets.config.js, set images: {${opaqueByDefault[0].name}: {format: 'rgb565'}} for a 16-bit ` +
-        `panel, or format: 'argb8888' to keep full colour.`;
+        `\nFor a 16-bit panel, set this in assets.config.js, or format: 'argb8888' to keep full colour:\n` +
+        `  images: {\n` +
+        opaqueByDefault
+          .map(baked => `    ${configKey(baked.name)}: {format: 'rgb565'},`)
+          .join('\n') +
+        `\n  }`;
   if (text && text !== lastOpaqueWarning) log(text);
   lastOpaqueWarning = text;
   return bakedImages;

@@ -148,6 +148,7 @@ describe('bakeImage', () => {
       const log = (text: string) => warnings.push(text);
       const jobs = [
         {path: opaquePath, name: 'photo'},
+        {path: opaquePath, name: 'my-logo'},
         {path: clearPath, name: 'icon'},
         {path: opaquePath, name: 'kept', format: 'argb8888' as const},
         {path: opaquePath, name: 'packed', format: 'rgb565' as const},
@@ -156,17 +157,21 @@ describe('bakeImage', () => {
         'argb8888',
         'argb8888',
         'argb8888',
+        'argb8888',
         'rgb565',
       ]);
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toMatch(/1 image\(s\)/);
+      expect(warnings[0]).toMatch(/2 image\(s\)/);
       expect(warnings[0]).toMatch(/- photo \(2x1\)/);
+      // Every image is in the suggested config, with a name that is not an identifier quoted.
+      expect(warnings[0]).toContain("    photo: {format: 'rgb565'},");
+      expect(warnings[0]).toContain(`    "my-logo": {format: 'rgb565'},`);
       expect(warnings[0]).not.toMatch(/icon|kept|packed/);
 
       // An unchanged warning is not repeated; a bake with nothing to report clears it.
       bakeImages(jobs, log);
       expect(warnings).toHaveLength(1);
-      bakeImages(jobs.slice(1), log);
+      bakeImages(jobs.slice(2), log);
       bakeImages(jobs, log);
       expect(warnings).toHaveLength(2);
     } finally {
