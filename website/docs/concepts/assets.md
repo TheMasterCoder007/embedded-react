@@ -28,6 +28,11 @@ traffic on every repaint, and the engine copies it through its opaque fast path 
 blending. The baker refuses to bake a non-opaque PNG as RGB565 rather than silently dropping its
 transparency.
 
+The build warns about an image with no transparent pixels that is left at the default, because a
+16-bit panel draws it slower than an RGB565 bake: the source is twice the size to read on every
+repaint. Set `format: 'rgb565'` for a 16-bit panel, or `format: 'argb8888'` to keep full colour on a
+24-bit one. Either setting silences the warning.
+
 **Fonts** are baked from TTF or OTF into bitmap glyphs, pre-rasterised at specific pixel sizes.
 Because the device cannot rasterise, the baker has to know every `fontSize` the app will use. It
 reads them from the source, folding constants, so a type scale like `const TYPE = {body: 14,

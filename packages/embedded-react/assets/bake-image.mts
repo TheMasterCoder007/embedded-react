@@ -123,3 +123,47 @@ export function bakeImage({
   }
   return {name, width, height, format, pixels};
 }
+
+const ALPHA_SHIFT = 24;
+
+/** An image's name as a key of assets.config.js, quoted when it is not an identifier. */
+const configKey = (name: string) =>
+  /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name);
+
+let lastOpaqueWarning: string | null = null; // dev loops re-bake on every save
+
+/**
+ * Bakes every image, and warns about the opaque ones left at the default format: a 16-bit panel
+ * draws them slower than an RGB565 bake. Setting either format in assets.config.js silences it.
+ * An unchanged warning is not repeated.
+ */
+export function bakeImages(
+  jobs: ImageJob[],
+  log: (text: string) => void = console.warn,
+): BakedImage[] {
+  const bakedImages = jobs.map(job => bakeImage(job));
+  const opaqueByDefault = bakedImages.filter(
+    (baked, index) =>
+      jobs[index].format === undefined &&
+      (baked.pixels as Uint32Array).every(
+        pixel => pixel >>> ALPHA_SHIFT === CHANNEL_MAX,
+      ),
+  );
+  const text =
+    opaqueByDefault.length === 0
+      ? null
+      : `embedded-react: ${opaqueByDefault.length} image(s) have no transparent pixels and are baked as ` +
+        `ARGB8888, which a 16-bit panel draws slower than RGB565:\n` +
+        opaqueByDefault
+          .map(baked => `  - ${baked.name} (${baked.width}x${baked.height})`)
+          .join('\n') +
+        `\nFor a 16-bit panel, set this in assets.config.js, or format: 'argb8888' to keep full colour:\n` +
+        `  images: {\n` +
+        opaqueByDefault
+          .map(baked => `    ${configKey(baked.name)}: {format: 'rgb565'},`)
+          .join('\n') +
+        `\n  }`;
+  if (text && text !== lastOpaqueWarning) log(text);
+  lastOpaqueWarning = text;
+  return bakedImages;
+}

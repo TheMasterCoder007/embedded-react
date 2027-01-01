@@ -19,7 +19,7 @@
 // after bundling; the example firmware compiles the .c and calls er_register_assets() at boot.
 import fs from 'node:fs';
 import path from 'node:path';
-import {bakeImage} from './bake-image.mts';
+import {bakeImage, bakeImages} from './bake-image.mts';
 import {bakeFont} from './bake-font.mts';
 import {emitAssetsC} from './emit-c.mts';
 import {emitAssetPack} from './emit-pack.mts';
@@ -63,7 +63,7 @@ export function bakeAssets({
   images: number;
   fonts: number;
 } {
-  const bakedImages = images.map(image => bakeImage(image));
+  const bakedImages = bakeImages(images);
   const bakedFonts = fonts.map(font => bakeFont(font));
   if (source) warnMissingGlyphs({source, fonts: bakedFonts});
   if (usedSizes)
@@ -121,7 +121,7 @@ export function bakeAssetPack({
   images: number;
   fonts: number;
 } {
-  const bakedImages = images.map(image => bakeImage(image));
+  const bakedImages = bakeImages(images);
   const bakedFonts = fonts.map(font => bakeFont(font));
   if (source) warnMissingGlyphs({source, fonts: bakedFonts});
   if (usedSizes)
