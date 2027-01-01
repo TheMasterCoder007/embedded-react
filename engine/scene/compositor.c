@@ -2315,6 +2315,10 @@ static void update_subtree_bounds(ERNode* node, bool descend)
     /* A knob wider than the ring paints past the box: widen the prune bounds by its reach. */
     int width = right - left, height = bottom - top;
     expand_for_arc(node, &left, &top, &width, &height);
+#if ERUI_SHADOWS
+    /* A shadow paints past the box too. */
+    expand_for_shadow(node, &left, &top, &width, &height);
+#endif
     right = left + width;
     bottom = top + height;
 
@@ -2358,10 +2362,14 @@ static void update_subtree_bounds(ERNode* node, bool descend)
         child_tag = child->next_sibling_tag;
     }
 
+    /* A shadow offset can reach past what the int16 fields hold. */
+    int bounds_width = right - left, bounds_height = bottom - top;
+    clip_rect_axis(&left, &bounds_width);
+    clip_rect_axis(&top, &bounds_height);
     node->subtree_x = (int16_t)left;
     node->subtree_y = (int16_t)top;
-    node->subtree_width = (int16_t)(right - left);
-    node->subtree_height = (int16_t)(bottom - top);
+    node->subtree_width = (int16_t)bounds_width;
+    node->subtree_height = (int16_t)bounds_height;
     node->subtree_prunable = prunable;
     node->subtree_moves_whole = moves_whole;
     node->subtree_complex_transform = complex_transform;
@@ -6075,6 +6083,10 @@ void er_props_default(ERProps* props)
  */
 static void copy_view_shadow_and_gradient(ERNode* node, const ERProps* props)
 {
+#if ERUI_SHADOWS
+    int reach_before = 0, unused_y = 0, unused_width = 0, unused_height = 0;
+    expand_for_shadow(node, &reach_before, &unused_y, &unused_width, &unused_height);
+#endif
     node->props.view.shadow_color = props->shadow_color;
     node->props.view.shadow_offset_x = er_px_offset(props->shadow_offset_x);
     node->props.view.shadow_offset_y = er_px_offset(props->shadow_offset_y);
@@ -6091,6 +6103,13 @@ static void copy_view_shadow_and_gradient(ERNode* node, const ERProps* props)
     node->props.view.shadow_opacity = props->shadow_opacity;
     node->props.view.shadow_radius = props->shadow_radius;
     node->props.view.elevation = props->elevation;
+#if ERUI_SHADOWS
+    /* The cached prune bounds hold the shadow's reach, and a shadow alone runs no layout pass to refresh them. */
+    int reach_after = 0;
+    expand_for_shadow(node, &reach_after, &unused_y, &unused_width, &unused_height);
+    if (reach_after != reach_before)
+        er_request_subtree_bounds_pass();
+#endif
     /* A type this build does not draw behind a view leaves it its background_color. */
 #if ERUI_GRADIENT_RADIAL
     const bool gradient_drawn =

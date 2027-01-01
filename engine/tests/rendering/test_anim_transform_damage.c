@@ -461,6 +461,103 @@ static int run_falling_cards(TestCtx* test_context)
     return EXIT_SUCCESS;
 }
 
+#if ERUI_SHADOWS
+
+/**
+ * @brief Recolours a dot lying under a card's shadow only, with the card at rest and then moved by a translate.
+ *
+ * The repaint misses the card's box and reaches its shadow, so the card must still be walked to lay the
+ * shadow back over the dot.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ */
+static int run_shadow_edge(TestCtx* test_context)
+{
+    static uint32_t incremental[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+
+    er_reset();
+    memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = FRAMEBUFFER_WIDTH;
+    root_props.height = FRAMEBUFFER_HEIGHT;
+    root_props.background_color = 0xFFF0F0F0U;
+    er_node_set_props(root, &root_props);
+
+    /* Right of the card's box, inside its shadow, before and after the card drops 20 px. */
+    ERNode* dot = er_node_create(ER_NODE_VIEW);
+    ERProps dot_props = props_default();
+    dot_props.position = ER_POSITION_ABSOLUTE;
+    dot_props.left = 134;
+    dot_props.top = 50;
+    dot_props.width = 4;
+    dot_props.height = 4;
+    dot_props.background_color = 0xFF4DA3FFU;
+    er_node_set_props(dot, &dot_props);
+
+    ERNode* card = er_node_create(ER_NODE_VIEW);
+    ERProps card_props = props_default();
+    card_props.position = ER_POSITION_ABSOLUTE;
+    card_props.left = 70;
+    card_props.top = 20;
+    card_props.width = 60;
+    card_props.height = 50;
+    card_props.background_color = 0xFFFFFFFFU;
+    card_props.shadow_color = 0xFF000000U;
+    card_props.shadow_opacity = 0.8f;
+    card_props.shadow_radius = 8;
+    card_props.shadow_offset_x = 4;
+    card_props.shadow_offset_y = 4;
+    er_node_set_props(card, &card_props);
+
+    er_tree_append_child(root, dot);
+    er_tree_append_child(root, card);
+    er_tree_set_root(root);
+    er_force_full_repaint();
+    er_commit();
+
+    ERAnimationConfig config = {0};
+    config.type = ER_ANIMATION_TIMING;
+    config.duration_ms = ANIMATION_MS;
+    config.easing = ER_EASE_LINEAR;
+    ERAnimationValueHandle drop = er_animation_value_create(0.0f);
+    er_animation_value_bind(drop, card, ER_PROP_TRANSLATE_Y);
+
+    static const uint32_t k_dot_colors[] = {0xFFCC44CCU, 0xFF3DDC84U};
+    for (size_t step_index = 0; step_index < sizeof(k_dot_colors) / sizeof(k_dot_colors[0]); step_index++)
+    {
+        const bool moved = step_index == 1;
+        if (moved)
+        {
+            er_animation_value_animate(drop, 20.0f, &config);
+            for (int frame_index = 0; frame_index < FRAMES; frame_index++)
+            {
+                er_tick(FRAME_MS);
+                er_commit();
+            }
+        }
+
+        dot_props.background_color = k_dot_colors[step_index];
+        er_node_set_props(dot, &dot_props);
+        er_commit();
+        memcpy(incremental, test_context->framebuffer, sizeof(incremental));
+
+        memset(test_context->framebuffer, 0, sizeof(incremental));
+        er_force_full_repaint();
+        er_commit();
+        if (memcmp(incremental, test_context->framebuffer, sizeof(incremental)) != 0)
+            return fail(moved ? "a repaint under a moved card's shadow differs from a full repaint"
+                              : "a repaint under a card's shadow differs from a full repaint");
+        memcpy(test_context->framebuffer, incremental, sizeof(incremental));
+    }
+    return EXIT_SUCCESS;
+}
+
+#endif /* ERUI_SHADOWS */
+
 #if ERUI_TRANSFORMS_FULL
 
 /**
@@ -615,6 +712,10 @@ int main(void)
         return EXIT_FAILURE;
     if (run_falling_cards(&test_context) != EXIT_SUCCESS)
         return EXIT_FAILURE;
+#if ERUI_SHADOWS
+    if (run_shadow_edge(&test_context) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+#endif
 #if ERUI_TRANSFORMS_FULL
     if (run_lift(&test_context) != EXIT_SUCCESS)
         return EXIT_FAILURE;
