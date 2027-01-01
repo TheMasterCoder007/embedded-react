@@ -469,7 +469,9 @@ describe('findSizeGaps', () => {
     );
     const text = formatFontSizeReport({...found, fonts});
     expect(text).toContain(`Inter at 18 sizes: ${baked.join(', ')}`);
-    expect(text).toContain('ERUI_MAX_FONT_SIZES=18');
+    expect(text).toContain(
+      'if your firmware holds fewer than 18, build it with ERUI_MAX_FONT_SIZES=18',
+    );
     expect(text).toContain('ER_BOARD_FONT_COUNT=20');
     expect(text).toContain('fonts: {Inter: {sizes: [...]}}');
   });
@@ -569,7 +571,9 @@ describe('formatFontSizeReport', () => {
     const text = formatFontSizeReport({fonts});
     expect(text).toContain('9 families: Face1, Face2');
     expect(text).toContain('MCU profile holds 8, MCU_PSRAM 16 and DESKTOP 32');
-    expect(text).toContain('ERUI_MAX_FONT_FAMILIES=9');
+    expect(text).toContain(
+      'if your firmware holds fewer than 9, build it with ERUI_MAX_FONT_FAMILIES=9',
+    );
     expect(text).toContain('ER_BOARD_FONT_COUNT=18');
     expect(formatFontSizeReport({fonts: fonts.slice(1)})).toBe('');
     expect(formatFontSizeReport({fonts, maxFamilies: 9})).toBe('');

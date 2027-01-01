@@ -1098,7 +1098,7 @@ export function formatFontSizeReport({
     blocks.push(
       `embedded-react: more sizes of one font than every firmware holds:\n${lines.join('\n')}\n` +
         `  ${profileLimits('sizes')}\n` +
-        `  fix: build a firmware that holds fewer with ERUI_MAX_FONT_SIZES=${most}. ${fontRoom}\n` +
+        `  fix: if your firmware holds fewer than ${most}, build it with ERUI_MAX_FONT_SIZES=${most}. ${fontRoom}\n` +
         `       Or pin fewer sizes: assets.config.js → fonts: {${configKey(crowded[0].family)}: {sizes: [...]}}`,
     );
   }
@@ -1108,7 +1108,7 @@ export function formatFontSizeReport({
       `embedded-react: more imported font families than every firmware holds:\n` +
         `  ${fonts.length} families: ${fonts.map(font => font.family).join(', ')}\n` +
         `  ${profileLimits('families')}\n` +
-        `  fix: build a firmware that holds fewer with ERUI_MAX_FONT_FAMILIES=${fonts.length}. ${fontRoom}`,
+        `  fix: if your firmware holds fewer than ${fonts.length}, build it with ERUI_MAX_FONT_FAMILIES=${fonts.length}. ${fontRoom}`,
     );
   }
 
