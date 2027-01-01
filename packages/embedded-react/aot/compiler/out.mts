@@ -34,6 +34,7 @@ import type {
 import type {IrPanResponder} from './ir/pan-responder.mts';
 import type {IrVectorData} from './ir/vectors.mts';
 import type {AlertSite} from './alerts.mts';
+import type {FontSizes} from './fonts.mts';
 import type {
   AnimRecord,
   FunctionNode,
@@ -97,12 +98,9 @@ export class Out {
   /** A dynamic image source was reached, so every imported image has to be baked. */
   bakeAllImages = false;
   /** The sizes text is drawn at, by font family; '' is the built-in font. */
-  readonly fontSizes = new Map<string, {sizes: Set<number>; open: boolean}>();
+  readonly fontSizes = new Map<string, FontSizes>();
   /** Sizes drawn in a family state picks, which every imported font has to be baked at. */
-  readonly anyFontSizes: {sizes: Set<number>; open: boolean} = {
-    sizes: new Set(),
-    open: false,
-  };
+  readonly anyFontSizes: FontSizes = {sizes: new Set(), values: []};
   /** Numbers the next inlined component instance (its storage prefix is `c<n>_`). */
   instanceCount = 0;
   /** Each inlined instance's component and the line of its element, by storage prefix. */

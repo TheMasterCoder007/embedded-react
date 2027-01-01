@@ -60,7 +60,7 @@
 #define ER_BOARD_ARENA_BYTES (32 * 1024)
 #endif
 #ifndef ER_BOARD_FONT_COUNT
-#define ER_BOARD_FONT_COUNT 16
+#define ER_BOARD_FONT_COUNT 64
 #endif
 #define ERROR_MESSAGE_BYTES 160
 
@@ -86,10 +86,10 @@
  - Variables: Private
  ---------------------------------------------------------------------------------------------------------------------*/
 
-// embedded-react arena and storage; the arena is in PSRAM, where the VM measured no slower
+// embedded-react arena and storage, both in PSRAM; the VM measured no slower with the arena there
 static EXT_RAM_BSS_ATTR uint32_t s_arena[ER_BOARD_ARENA_BYTES / sizeof(uint32_t)];
 #if ER_BOARD_FONT_COUNT > 0
-static ERBitmapFont s_fonts[ER_BOARD_FONT_COUNT];
+static EXT_RAM_BSS_ATTR ERBitmapFont s_fonts[ER_BOARD_FONT_COUNT];
 static ErAssetsStorage s_font_storage = {.fonts = s_fonts, .font_count = ER_BOARD_FONT_COUNT};
 #endif
 

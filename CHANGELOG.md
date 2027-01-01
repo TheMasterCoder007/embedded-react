@@ -146,6 +146,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - A `Dial` whose angles change, or whose band moves at both ends, repaints only the ends that moved.
   The ESP32-S3 example sets `ERUI_MAX_VECTOR_ROW=1536` and `ERUI_VECTOR_CACHE_NODES=12`.
 - A translucent border or rounded box draws its straight sides in fewer calls, with the same pixels.
+- The `MCU_PSRAM` profile holds 16 imported fonts at 64 sizes each, and `DESKTOP` 32 at 128. The ESP32-S3 and ESP32-P4
+  examples take 64 fonts from a Flow B package.
 - `dev --device` starts with a shorter banner. `--verbose` prints the rest.
 - `dev --device` prints a load that worked in green and one that failed in red.
 - The ESP32-S3 example logs its `alive:` line only when built with `ER_BOARD_PERF_DETAIL=1`.
@@ -159,6 +161,9 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 
 ### Fixed
 
+- An app can use more than 16 sizes of one font, and more than 8 imported fonts. The build warns and names the flags to
+  raise, `--limits` checks the firmware's own limits, and the simulators hold 64 fonts at every size.
+- Flow B: a `fontSize` picked by `screen.width` or by state bakes only the sizes it can pick.
 - The RP2040 example frees its touch and motion sensor bus after a transfer times out, where touch stopped for good.
 - Flow B: a fault that stops the running app is logged, with its source line.
 - Flow B: every `Easing` token runs its own curve, and an easing the engine does not have fails the build.

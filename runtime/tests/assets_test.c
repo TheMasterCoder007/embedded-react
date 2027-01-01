@@ -152,6 +152,23 @@ static void test_empty_rgb565_isnt_counted_as_odd(void)
     CHECK(info.empty_images == 1u && info.odd_rgb565 == 1u, "only the drawn image counts as odd");
 }
 
+static void test_a_family_counts_once_for_all_its_sizes(void)
+{
+    ERPoolLimits limits;
+    er_pool_limits(&limits);
+    const uint32_t font_count = limits.font_families * 2u;
+    tpack_begin(&s_pack, 0u, font_count);
+    for (uint32_t font_index = 0; font_index < font_count; font_index++)
+    {
+        const char family[] = {(char)('a' + font_index / 2u), '\0'};
+        tpack_font(&s_pack, family, ER_FONT_FORMAT_1BIT);
+    }
+    ErAssetsInfo info;
+    CHECK(er_assets_check_pack(s_pack.bytes, s_pack.length, &info), "the pack of families reads");
+    CHECK(info.font_families == limits.font_families, "each family the firmware holds counts once");
+    CHECK(info.largest_family == 2u, "with both its sizes");
+}
+
 /*----------------------------------------------------------------------------------------------------------------------
  - Main
  ---------------------------------------------------------------------------------------------------------------------*/
@@ -165,6 +182,7 @@ int main(void)
     test_copy_registers_nothing_on_failure();
     test_storage_that_doesnt_fit_registers_nothing();
     test_empty_rgb565_isnt_counted_as_odd();
+    test_a_family_counts_once_for_all_its_sizes();
 
     if (s_failed)
     {

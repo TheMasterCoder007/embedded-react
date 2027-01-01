@@ -25,11 +25,7 @@ import {bakeFont} from '../assets/bake-font.mts';
 import {bakeImages} from '../assets/bake-image.mts';
 import {emitAssetPack} from '../assets/emit-pack.mts';
 import {resolveBuiltinSizes, resolveFontJobs} from '../assets/font-config.mts';
-import {
-  analyzeFontSizes,
-  MAX_BAKED_SIZES,
-  warnFontSizes,
-} from '../assets/font-sizes.mts';
+import {analyzeFontSizes, warnFontSizes} from '../assets/font-sizes.mts';
 import {
   BUILTIN_FAMILY,
   textCodepoints,
@@ -40,6 +36,7 @@ import type {Locate} from '../assets/bundle-positions.mts';
 import type {ImageJob} from '../assets/bake-image.mts';
 import type {AssetsConfig} from '../assets/font-config.mts';
 import type {PackageResult} from './compiler/package/assemble.mts';
+import type {Limits} from './size-report.mts';
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Interfaces
@@ -56,25 +53,19 @@ export interface PackageAssets {
 }
 
 /*----------------------------------------------------------------------------------------------------------------------
- - Constants
- ---------------------------------------------------------------------------------------------------------------------*/
-
-/** The font families the engine's registry holds (FONT_REGISTRY_MAX). */
-const MAX_FAMILIES = 8;
-
-/*----------------------------------------------------------------------------------------------------------------------
  - Implementation
  ---------------------------------------------------------------------------------------------------------------------*/
 
 /**
- * Bakes the images and fonts a compiled app reaches. Throws when a file is missing, or the fonts are more than
- * the engine's font registry holds, which the runtime would refuse the package for.
+ * Bakes the images and fonts a compiled app reaches. Throws when a file is missing.
  *
  * @param result  The compiled app.
  * @param source  The app's source, which the glyph check reads.
  * @param appDirectory  The directory the app's imports are relative to.
  * @param assetsConfig  The app's assets.config.js.
  * @param locate  Names the file and line a position in `source` stands for.
+ * @param limits  The firmware's limits, when the build has them. The caller checks the fonts against them
+ *   (compareNeeds), so a limit they state is not warned about here.
  *
  * @returns The pack, and what went into it.
  */
@@ -84,6 +75,7 @@ export function bakePackageAssets(
   appDirectory: string,
   assetsConfig: AssetsConfig = {},
   locate?: Locate,
+  limits: Limits | null = null,
 ): PackageAssets {
   const imageJobs: ImageJob[] = result.images.map(image => ({
     name: image.name,
@@ -98,7 +90,7 @@ export function bakePackageAssets(
     }
   }
 
-  // A size state drives isn't known to the compiler, so such a family takes every size the source names too.
+  // A family with a size the compiler can't know takes every size the source names too.
   const used = analyzeFontSizes(source, locate);
   const usedBy = new Map<string, number[]>();
   const textGlyphs = textCodepoints(source, {jsx: true});
@@ -125,20 +117,8 @@ export function bakePackageAssets(
       sizes,
       textGlyphs,
     );
-    if (job.sizes.length > MAX_BAKED_SIZES) {
-      throw new Error(
-        `AOT: font "${font.family}" is drawn at ${job.sizes.length} sizes (${job.sizes.join(', ')}), ` +
-          `and the engine holds ${MAX_BAKED_SIZES} of one family. Use fewer sizes, or pin them: ` +
-          `assets.config.js → fonts: {${JSON.stringify(font.family)}: {sizes: [...]}}`,
-      );
-    }
     usedBy.set(font.family, sizes);
     fontJobs.push(job);
-  }
-  if (fontJobs.length > MAX_FAMILIES) {
-    throw new Error(
-      `AOT: the app draws text in ${fontJobs.length} imported fonts, and the engine holds ${MAX_FAMILIES} families`,
-    );
   }
 
   const bakedFonts = fontJobs.map(job => bakeFont(job));
@@ -153,6 +133,9 @@ export function bakePackageAssets(
     fonts: bakedFonts,
     usedBy,
     builtinSizes: resolveBuiltinSizes(assetsConfig),
+    maxSizes: limits?.ERUI_MAX_FONT_SIZES === undefined ? undefined : Infinity,
+    maxFamilies:
+      limits?.ERUI_MAX_FONT_FAMILIES === undefined ? undefined : Infinity,
   });
 
   return {

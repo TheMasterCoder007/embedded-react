@@ -55,8 +55,8 @@
 /** @brief The arena: more than a board reserves, so the simulator isn't what refuses an app. */
 #define ARENA_BYTES (1024u * 1024u)
 
-/** @brief Fonts a package may bring, one per family and size. */
-#define FONT_COUNT 128u
+/** @brief Fonts a package may bring: each family the engine holds, at every size. */
+#define FONT_COUNT (ERUI_MAX_FONT_FAMILIES * ER_FONT_SIZE_MAX)
 
 /** @brief A package's alignment in memory, as a board places it. */
 #define PACKAGE_ALIGNMENT 4u

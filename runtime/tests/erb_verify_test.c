@@ -2812,7 +2812,7 @@ static void test_image_index(void)
 }
 
 /** @brief Storage for as many one-glyph fonts as the font registry can be asked to hold, and more. */
-#define FONT_STORAGE_FONTS 32u
+#define FONT_STORAGE_FONTS 160u
 
 static void give_font_storage(void)
 {
@@ -2904,12 +2904,16 @@ static void test_fonts(void)
 
     ERPoolLimits limits;
     er_pool_limits(&limits);
-    static const char* const families[] = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n"};
-    if (limits.font_families + 1u > sizeof(families) / sizeof(families[0])
-        || limits.font_sizes + 1u > FONT_STORAGE_FONTS)
+    static char families[64][4];
+    const uint32_t name_count = sizeof(families) / sizeof(families[0]);
+    if (limits.font_families + 1u > name_count || limits.font_sizes + 1u > FONT_STORAGE_FONTS)
     {
         CHECK(false, "the test has enough family names and font storage for the registry's limits");
         return;
+    }
+    for (uint32_t name_index = 0; name_index < name_count; name_index++)
+    {
+        snprintf(families[name_index], sizeof(families[0]), "f%02u", (unsigned)(name_index % 100u));
     }
     base();
     give_font_storage();
