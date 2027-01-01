@@ -4,8 +4,9 @@ option(ER_BOARD_HOTRELOAD "Enable hot reload over USB (dev only)" OFF)
 
 set(common_dir "${EMBEDDED_REACT_SRC_DIR}/examples/esp32/common")
 
-set(host_srcs "main.c" "display.c" "touch.c" "render_worker.c" "fault_screen.c" "native_modules.c" "native_wifi.c"
-        "${common_dir}/network.c")
+set(host_srcs "main.c" "display.c" "touch.c" "render_worker.c" "fault_screen.c"
+        "native_modules.c" "native_screen_brightness.c" "native_wifi.c"
+        "${common_dir}/network.c" "${common_dir}/storage_nvs.c")
 if (ER_BOARD_HOTRELOAD)
     list(APPEND host_srcs "hot_reload.c")
 endif ()

@@ -255,7 +255,7 @@ ok(
   'create-embedded-react publishes the thermostat demo template (files whitelist)',
 );
 
-// 6b. Scaffold from the demo and verify it's a complete project (entry + App + component + baked asset).
+// 6b. Scaffold from the demo and verify it's a complete project (entry + App).
 const demoParent = mkdtempSync(join(tmpdir(), 'er-smoke-demo-'));
 run(
   'node',
@@ -268,14 +268,7 @@ run(
   demoParent,
 );
 const demoProjectDir = resolve(demoParent, 'smoke-therm');
-for (const file of [
-  'package.json',
-  'index.jsx',
-  'App.jsx',
-  'components/dial.jsx',
-  'components/weather.jsx',
-  'assets/wx_sun.png',
-]) {
+for (const file of ['package.json', 'index.tsx', 'App.tsx']) {
   ok(
     existsSync(resolve(demoProjectDir, file)),
     `scaffolded --template thermostat generated ${file}`,
@@ -292,8 +285,8 @@ writeFileSync(
   JSON.stringify(demoPackageJson, null, 2),
 );
 run('npm', ['install', '--no-audit', '--no-fund'], demoProjectDir);
-// Flow B (AOT) via the demo's own `build:aot` — exercises `embedded-react build --aot --screen 240x320`
-// (the responsive thermostat folds to its compact branch). Pure JS, so it runs without the wasm.
+run('npm', ['run', 'typecheck'], demoProjectDir);
+// Flow B (AOT) via the demo's own `build:aot`. Pure JS, so it runs without the wasm.
 run('npm', ['run', 'build:aot'], demoProjectDir);
 ok(
   existsSync(resolve(demoProjectDir, 'dist/app.erpkg')),

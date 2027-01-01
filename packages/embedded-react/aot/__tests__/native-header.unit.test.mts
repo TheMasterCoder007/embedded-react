@@ -69,6 +69,7 @@ describe('native-header', () => {
       'thermometer_module.h',
       'motion_module.h',
       'wifi_module.h',
+      'screen_brightness_module.h',
     ]);
     // Stale? node cli.mts native-header ../../examples/device --out ../../examples/device/include
     for (const header of headers) {

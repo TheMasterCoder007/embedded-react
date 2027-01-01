@@ -16,7 +16,9 @@
 
 #include "native_modules.h"
 
+#include "native_screen_brightness.h"
 #include "native_wifi.h"
+#include "storage_nvs.h"
 
 /*----------------------------------------------------------------------------------------------------------------------
  - Types
@@ -26,7 +28,9 @@
 enum
 {
     WIFI_FIRST,
-    NATIVE_COUNT = WIFI_FIRST + NATIVE_WIFI_COUNT
+    SCREEN_BRIGHTNESS_FIRST = WIFI_FIRST + NATIVE_WIFI_COUNT,
+    STORAGE_FIRST = SCREEN_BRIGHTNESS_FIRST + NATIVE_SCREEN_BRIGHTNESS_COUNT,
+    NATIVE_COUNT = STORAGE_FIRST + STORAGE_NVS_NATIVE_COUNT
 };
 
 /*----------------------------------------------------------------------------------------------------------------------
@@ -35,6 +39,8 @@ enum
 
 const ErbNative native_modules[NATIVE_COUNT] = {
     [WIFI_FIRST] = NATIVE_WIFI_ENTRIES,
+    [SCREEN_BRIGHTNESS_FIRST] = NATIVE_SCREEN_BRIGHTNESS_ENTRIES,
+    [STORAGE_FIRST] = STORAGE_NVS_NATIVES, // where an app's saved data is kept
 };
 
 const uint16_t native_module_count = NATIVE_COUNT;
@@ -43,7 +49,17 @@ const uint16_t native_module_count = NATIVE_COUNT;
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
 
+void native_modules_init()
+{
+    storage_nvs_init();
+}
+
 void native_modules_frame()
 {
     native_wifi_frame(WIFI_FIRST);
+}
+
+void native_modules_backlight_on()
+{
+    native_screen_brightness_on();
 }
