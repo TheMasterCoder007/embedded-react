@@ -1916,6 +1916,19 @@ static void test_worst_case_paths(void)
         set_code_types(FUNCTION_TIMER, types, 3, code, 7);
         CHECK(timer_worst_is(5), "a path ends at its return");
     }
+    {
+        /* Every pass returns, so nothing reaches the LOOP. */
+        const uint32_t code[] = {
+            OP_ABX(LOOPSET, 2, 10),
+            OP_ABX(LOADI, 1, 1),
+            OP_ABC(RET, 0, 0, 0),
+            OP_ABX(LOOP, 2, -3),
+            OP_ABC(RET, 0, 0, 0),
+        };
+        base();
+        set_code_types(FUNCTION_TIMER, types, 3, code, 5);
+        CHECK(timer_worst_is(21), "a loop every pass returns from still counts");
+    }
     for (uint32_t tests = 16; tests <= 17u; tests++)
     {
         /* Two instructions no path reaches, then `tests` branch targets ahead at once. */

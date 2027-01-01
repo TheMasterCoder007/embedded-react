@@ -3347,6 +3347,12 @@ static bool check_function(const ErbProgram* program, uint32_t index, ErbError* 
                     join_arrive(left, total, outer);
                 }
             }
+            if (!reached)
+            {
+                /* Every pass returned, so the function ends having run the loop. */
+                uint32_t* most = outer == NO_LOOP ? &longest : &s_loops[outer].leaving;
+                *most = total > *most ? total : *most;
+            }
             path = total;
         }
         if (!reached)

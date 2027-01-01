@@ -190,6 +190,22 @@ describe('a worst case', () => {
     expect(worstCases(program)).toEqual([5]);
   });
 
+  it('counts a loop every pass returns from', () => {
+    const program = programOf([
+      [
+        FunctionKind.timer,
+        [
+          word('LOOPSET', 2, 10),
+          word('LOADI', 1, 1),
+          RET,
+          word('LOOP', 2, -3),
+          RET,
+        ],
+      ],
+    ]);
+    expect(worstCases(program)).toEqual([21]);
+  });
+
   it('leaves out code no path reaches, and sums a function with too many branch targets ahead', () => {
     /** Two instructions a jump skips, then `tests` branches that each skip to a target of their own. */
     const codeOf = (tests: number): number[] => [

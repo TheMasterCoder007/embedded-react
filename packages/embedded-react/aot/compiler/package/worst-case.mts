@@ -246,6 +246,14 @@ export function worstCases(program: Program): number[] {
           joins.splice(joins.indexOf(left), 1);
           arrive(left.target, total, outer);
         }
+        if (!reached) {
+          // Every pass returned, so the function ends having run the loop.
+          if (outer) {
+            outer.leaving = Math.max(outer.leaving, total);
+          } else {
+            worst = Math.max(worst, total);
+          }
+        }
         path = total;
       }
       if (!reached) {
