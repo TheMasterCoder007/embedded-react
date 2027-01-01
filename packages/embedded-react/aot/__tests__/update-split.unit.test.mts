@@ -211,3 +211,33 @@ describe('the update of a page with many conditionals', () => {
     );
   });
 });
+
+describe('the update of a page with many conditional components that have effects', () => {
+  const marks =
+    "import {useEffect} from 'react';\n" +
+    'function Mark() {\n' +
+    '  useEffect(() => {\n' +
+    '    const timer = setInterval(() => {}, 1000);\n' +
+    '    return () => clearInterval(timer);\n' +
+    '  }, []);\n' +
+    '  return <View />;\n}\n' +
+    `const MARKS = ${numbers(100)};\n` +
+    'function Page({count}: {count: number; step: number}) {\n' +
+    '  return <View>{MARKS.map(mark => <View key={mark}>{count % (mark + 2) === 0 && <Mark />}</View>)}</View>;\n}\n';
+  const {functions, update} = lowered(HEAD + marks + appOf(2));
+  const ends = helpersOf(functions, 'the end of a branch');
+
+  it('ends the pages, and what is mounted in them, in a helper', () => {
+    expect(ends).toHaveLength(1);
+    expect(callsOf(functions[update])[0]).toBe(ends[0]);
+    expect(functions[ends[0]].code.length).toBeGreaterThan(512);
+  });
+
+  it('calls only helpers that come after the caller', () => {
+    functions.forEach((programFunction, index) =>
+      callsOf(programFunction).forEach(callee =>
+        expect(callee).toBeGreaterThan(index),
+      ),
+    );
+  });
+});

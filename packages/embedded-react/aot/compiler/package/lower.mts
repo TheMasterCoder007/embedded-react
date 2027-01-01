@@ -2403,8 +2403,15 @@ class UpdateParts {
    * @param key  Names the part.
    * @param what  What the part is, for an error and the debug file.
    * @param part  Lowers the part. It reads no register of the function it is part of.
+   * @param inline  Lowers the part where it is, when that differs: it may read the function's registers.
    */
-  emit(codegen: Codegen, key: string, what: string, part: UpdatePart): void {
+  emit(
+    codegen: Codegen,
+    key: string,
+    what: string,
+    part: UpdatePart,
+    inline: UpdatePart = part,
+  ): void {
     let split = this.split.get(key);
     if (split === undefined) {
       const builder = new FunctionBuilder(FunctionKind.helper, what);
@@ -2418,7 +2425,7 @@ class UpdateParts {
       this.split.set(key, split);
     }
     if (!split) {
-      part(codegen);
+      inline(codegen);
       return;
     }
     let helper = 0;
@@ -2574,13 +2581,23 @@ function updateFunctions(lowering: Lowering, index: number): ProgramFunction[] {
           within.scoped(() => {
             const choice = picked(within, branching);
             within.builder.branch('JT', kept, within.same(choice, built));
-            const root = within.builder.register('node');
-            within.builder.abx('GET64', root.index, branching.root.index);
-            within.builder.abc('DESTROY', root.index);
-            endMounts(within, branching, choice, lowering);
-            for (const each of [branching, ...branching.nested]) {
-              setConstant(within, each.built, 0);
-            }
+            const destroy = (target: Codegen, now: Register): void => {
+              const root = target.builder.register('node');
+              target.builder.abx('GET64', root.index, branching.root.index);
+              target.builder.abc('DESTROY', root.index);
+              endMounts(target, branching, now, lowering);
+              for (const each of [branching, ...branching.nested]) {
+                setConstant(target, each.built, 0);
+              }
+            };
+            // A helper works out the picked branch again, as it reads none of these registers.
+            parts.emit(
+              within,
+              `end ${branchings.indexOf(branching)}`,
+              'the end of a branch',
+              helper => destroy(helper, picked(helper, branching)),
+              inline => destroy(inline, choice),
+            );
             within.builder.branch('JMP', done);
           }),
         );
