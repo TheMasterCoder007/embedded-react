@@ -1,7 +1,8 @@
 add_executable(test_rrect test_rrect.c)
 target_link_libraries(test_rrect PRIVATE embedded-react)
-# test_rrect needs access to engine/rendering for rrect.h (a private engine header).
-target_include_directories(test_rrect PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering)
+# test_rrect needs engine/core for renderer_internal.h (the clip-stack API) and engine/rendering for rrect.h.
+target_include_directories(test_rrect PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../core
+                                              ${CMAKE_CURRENT_SOURCE_DIR}/../../rendering)
 add_test(NAME rendering_rrect COMMAND test_rrect)
 
 add_executable(test_image test_image.c)

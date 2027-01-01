@@ -611,6 +611,12 @@ static void fill_row(uint32_t argb, int x, int absolute_y, int width, const ERRR
 #endif
 }
 
+/** @brief The larger of two ints. */
+static int max_int(int first, int second)
+{
+    return first > second ? first : second;
+}
+
 void er_rrect_fill_corners(uint32_t argb,
                            int x,
                            int y,
@@ -626,10 +632,23 @@ void er_rrect_fill_corners(uint32_t argb,
 
     er_rrect_clamp_radii(width, height, &radius_top_left, &radius_top_right, &radius_bottom_right, &radius_bottom_left);
 
+    /* Rows clear of every corner are one rect, not a span a row. */
+    const int straight_top = max_int(radius_top_left, radius_top_right);
+    int straight_bottom = height - max_int(radius_bottom_left, radius_bottom_right);
+    if (straight_bottom > straight_top)
+        er_blit_fill(argb, x, y + straight_top, width, straight_bottom - straight_top);
+    else
+        straight_bottom = straight_top;
+
     int first_row, end_row;
     rows_in_clip(y, height, &first_row, &end_row);
     for (int row = first_row; row < end_row; row++)
     {
+        if (row >= straight_top && row < straight_bottom)
+            row = straight_bottom;
+        if (row >= end_row)
+            break;
+
         ERRRectRow span;
         er_rrect_row(
             width, height, radius_top_left, radius_top_right, radius_bottom_right, radius_bottom_left, row, &span);
@@ -1107,10 +1126,39 @@ void er_rrect_fill_ring_edges(int x,
     BandCtx band;
     band_init(&band, border, width, height, radius_top_left, radius_top_right, radius_bottom_right, radius_bottom_left);
 
+    /* Rows clear of every corner hold the two sides of a solid one-colour band: a rect each, not two spans a row. */
+    int straight_top = 0;
+    int straight_bottom = 0;
+    if (band.uniform && has_inner)
+    {
+        straight_top = max_int(max_int(radius_top_left, radius_top_right),
+                               band_top + max_int(inner_radius_top_left, inner_radius_top_right));
+        straight_bottom = height
+                          - max_int(max_int(radius_bottom_left, radius_bottom_right),
+                                    band_bottom + max_int(inner_radius_bottom_left, inner_radius_bottom_right));
+        if (straight_bottom > straight_top)
+        {
+            const int straight_height = straight_bottom - straight_top;
+            if (band_left > 0)
+                er_blit_fill(band.left_color, x, y + straight_top, band_left, straight_height);
+            if (band_right > 0)
+                er_blit_fill(band.left_color, x + width - band_right, y + straight_top, band_right, straight_height);
+        }
+        else
+        {
+            straight_bottom = straight_top;
+        }
+    }
+
     int first_row, end_row;
     rows_in_clip(y, height, &first_row, &end_row);
     for (int row = first_row; row < end_row; row++)
     {
+        if (row >= straight_top && row < straight_bottom)
+            row = straight_bottom;
+        if (row >= end_row)
+            break;
+
         ERRRectRow outer;
         er_rrect_row(
             width, height, radius_top_left, radius_top_right, radius_bottom_right, radius_bottom_left, row, &outer);
@@ -1240,12 +1288,6 @@ void er_rrect_fill_ring(uint32_t argb,
     const ERRRectBorder border = {band_width, band_width, band_width, band_width, argb, argb, argb, argb, 0};
     er_rrect_fill_ring_edges(
         x, y, width, height, radius_top_left, radius_top_right, radius_bottom_right, radius_bottom_left, &border);
-}
-
-/** @brief The larger of two ints. */
-static int max_int(int first, int second)
-{
-    return first > second ? first : second;
 }
 
 /**
