@@ -1567,12 +1567,7 @@ static void expand_for_shadow(const ERNode* node, int* x, int* y, int* width, in
     if (!(node->type == ER_NODE_VIEW || node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_PRESSABLE
           || (node->type == ER_NODE_MODAL && node->modal_visible)))
         return;
-    if (!(node->props.view.shadow_opacity > 0.0f || node->props.view.elevation > 0))
-        return;
-    const int radius = (int)node->props.view.shadow_radius;
-    const int offset_x = (int)(fabsf(node->props.view.shadow_offset_x) + 0.5f);
-    const int offset_y = (int)(fabsf(node->props.view.shadow_offset_y) + 0.5f);
-    const int reach = radius + (offset_x > offset_y ? offset_x : offset_y);
+    const int reach = er_shadow_reach(&node->props.view);
     *x -= reach;
     *y -= reach;
     *width += 2 * reach;
@@ -2305,6 +2300,14 @@ static void update_subtree_bounds(ERNode* node, bool descend)
     int right = left + node->computed.width;
     int bottom = top + node->computed.height;
     bool prunable = !node->has_transform;
+    /* Nothing below paints off its laid-out box, whatever this node's own transform does. */
+    bool moves_whole = true;
+    /* A Modal's backdrop covers the root, not this box: no bounds of its own say where it paints. */
+    if (node->type == ER_NODE_MODAL && modal_has_scrim(node))
+    {
+        prunable = false;
+        moves_whole = false;
+    }
 #if ERUI_TRANSFORMS_FULL
     bool complex_transform = er_node_has_complex_transform(node);
 #else
@@ -2313,6 +2316,10 @@ static void update_subtree_bounds(ERNode* node, bool descend)
     /* A knob wider than the ring paints past the box: widen the prune bounds by its reach. */
     int width = right - left, height = bottom - top;
     expand_for_arc(node, &left, &top, &width, &height);
+#if ERUI_SHADOWS
+    /* A shadow paints past the box too. */
+    expand_for_shadow(node, &left, &top, &width, &height);
+#endif
     right = left + width;
     bottom = top + height;
 
@@ -2348,16 +2355,24 @@ static void update_subtree_bounds(ERNode* node, bool descend)
             if (child->subtree_y + child->subtree_height > bottom)
                 bottom = child->subtree_y + child->subtree_height;
             if (!child->subtree_prunable)
+            {
                 prunable = false;
+                moves_whole = false;
+            }
         }
         child_tag = child->next_sibling_tag;
     }
 
+    /* A shadow offset can reach past what the int16 fields hold. */
+    int bounds_width = right - left, bounds_height = bottom - top;
+    clip_rect_axis(&left, &bounds_width);
+    clip_rect_axis(&top, &bounds_height);
     node->subtree_x = (int16_t)left;
     node->subtree_y = (int16_t)top;
-    node->subtree_width = (int16_t)(right - left);
-    node->subtree_height = (int16_t)(bottom - top);
+    node->subtree_width = (int16_t)bounds_width;
+    node->subtree_height = (int16_t)bounds_height;
     node->subtree_prunable = prunable;
+    node->subtree_moves_whole = moves_whole;
     node->subtree_complex_transform = complex_transform;
 }
 
@@ -2387,11 +2402,13 @@ static void refresh_subtree_bounds_from(ERNode* subtree)
         const int16_t before_x = ancestor->subtree_x, before_y = ancestor->subtree_y;
         const int16_t before_width = ancestor->subtree_width, before_height = ancestor->subtree_height;
         const bool before_prunable = ancestor->subtree_prunable;
+        const bool before_moves_whole = ancestor->subtree_moves_whole;
         const bool before_complex = ancestor->subtree_complex_transform;
         update_subtree_bounds(ancestor, false);
         if (before_x == ancestor->subtree_x && before_y == ancestor->subtree_y
             && before_width == ancestor->subtree_width && before_height == ancestor->subtree_height
-            && before_prunable == ancestor->subtree_prunable && before_complex == ancestor->subtree_complex_transform)
+            && before_prunable == ancestor->subtree_prunable && before_moves_whole == ancestor->subtree_moves_whole
+            && before_complex == ancestor->subtree_complex_transform)
             break;
     }
 }
@@ -4019,11 +4036,19 @@ static void render_tree(ERNode* node, bool parent_dirty, bool occluded, int tran
      * without touching their structs — the win that turns the per-commit walk from O(all nodes) into
      * O(nodes near the change). Only applies when bounds are trustworthy (s_prune_ok), the subtree has
      * no transform (subtree_prunable), and a clip is active (a full repaint pushes none, so this is a
-     * no-op then). Bounds are computed-space; subtract the scroll translation to compare in screen space. */
-    if (s_prune_ok && node->subtree_prunable)
+     * no-op then). Bounds are computed-space; subtract the scroll translation to compare in screen space.
+     * A node whose only transform is a plain translate takes its whole subtree with it, so its bounds are
+     * tested where the translate puts them: a moving card is not walked in a pass that repaints another. */
+    const bool moved_whole = node->subtree_moves_whole && er_node_has_offset_translate(node);
+    if (s_prune_ok && (node->subtree_prunable || moved_whole))
     {
-        const int bounds_left = (int)node->subtree_x - translate_x;
-        const int bounds_top = (int)node->subtree_y - translate_y;
+        int bounds_left = (int)node->subtree_x - translate_x;
+        int bounds_top = (int)node->subtree_y - translate_y;
+        if (moved_whole)
+        {
+            bounds_left += (int)node->transform_translate_x;
+            bounds_top += (int)node->transform_translate_y;
+        }
         const int bounds_right = bounds_left + (int)node->subtree_width;
         const int bounds_bottom = bounds_top + (int)node->subtree_height;
         int clip_x, clip_y, clip_width, clip_height;
@@ -4033,14 +4058,14 @@ static void render_tree(ERNode* node, bool parent_dirty, bool occluded, int tran
                 || bounds_top >= clip_y + clip_height)
                 return;
         }
-        /* Banded render: skip subtrees entirely outside the strip currently being emitted. Transformed
-         * subtrees are never prunable, so they still render in full each strip — keeping their offscreen
-         * scratch source complete across strip seams. */
+        /* Banded render: skip subtrees entirely outside the strip currently being emitted. Subtrees with a
+         * captured transform are never skipped, so they still render in full each strip — keeping their
+         * offscreen scratch source complete across strip seams. */
         int band_y, band_height;
         if (er_band_active(&band_y, &band_height) && (bounds_bottom <= band_y || bounds_top >= band_y + band_height))
             return;
         /* Banded opacity compositing: skip subtrees entirely outside the strip tile currently being
-         * composited (same never-prune-transformed rule as above). */
+         * composited (same rule for captured transforms as above). */
         if (cc()->tile_active
             && (bounds_right <= cc()->tile_x || bounds_bottom <= cc()->tile_y
                 || bounds_left >= cc()->tile_x + cc()->tile_width || bounds_top >= cc()->tile_y + cc()->tile_height))
@@ -6059,6 +6084,10 @@ void er_props_default(ERProps* props)
  */
 static void copy_view_shadow_and_gradient(ERNode* node, const ERProps* props)
 {
+#if ERUI_SHADOWS
+    int reach_before = 0, unused_y = 0, unused_width = 0, unused_height = 0;
+    expand_for_shadow(node, &reach_before, &unused_y, &unused_width, &unused_height);
+#endif
     node->props.view.shadow_color = props->shadow_color;
     node->props.view.shadow_offset_x = er_px_offset(props->shadow_offset_x);
     node->props.view.shadow_offset_y = er_px_offset(props->shadow_offset_y);
@@ -6075,6 +6104,13 @@ static void copy_view_shadow_and_gradient(ERNode* node, const ERProps* props)
     node->props.view.shadow_opacity = props->shadow_opacity;
     node->props.view.shadow_radius = props->shadow_radius;
     node->props.view.elevation = props->elevation;
+#if ERUI_SHADOWS
+    /* The cached prune bounds hold the shadow's reach, and a shadow alone runs no layout pass to refresh them. */
+    int reach_after = 0;
+    expand_for_shadow(node, &reach_after, &unused_y, &unused_width, &unused_height);
+    if (reach_after != reach_before)
+        er_request_subtree_bounds_pass();
+#endif
     /* A type this build does not draw behind a view leaves it its background_color. */
 #if ERUI_GRADIENT_RADIAL
     const bool gradient_drawn =
@@ -6608,8 +6644,14 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             if (node->props.view.opacity != props->opacity)
                 node->subtree_restyled = true;
             node->props.view.opacity = props->opacity;
-            node->modal_visible = props->modal_visible;
-            node->modal_backdrop_color = props->backdrop_color;
+            {
+                const bool had_scrim = modal_has_scrim(node);
+                node->modal_visible = props->modal_visible;
+                node->modal_backdrop_color = props->backdrop_color;
+                /* The cached prune flags follow the backdrop, and its colour alone runs no layout pass. */
+                if (modal_has_scrim(node) != had_scrim)
+                    er_request_subtree_bounds_pass();
+            }
             /* Propagate visibility to the layout so the modal takes no space when hidden. */
             node->layout.display = props->modal_visible ? ER_DISPLAY_FLEX : ER_DISPLAY_NONE;
             copy_view_shadow_and_gradient(node, props);

@@ -18,6 +18,7 @@
 #include "er_diagnostics.h"
 #include "er_limits.h"
 #include "renderer_internal.h"
+#include <math.h>
 #include <string.h>
 
 #if ERUI_SHADOWS
@@ -171,6 +172,27 @@ static void vblur(int active_width, int active_height, int blur_radius)
 /*----------------------------------------------------------------------------------------------------------------------
  - Functions: Public
  ---------------------------------------------------------------------------------------------------------------------*/
+
+int er_shadow_reach(const ERViewProps* view_props)
+{
+#if ERUI_SHADOWS
+    /* The same choice er_shadow_render() makes: explicit props first, then elevation. */
+    if (view_props->shadow_opacity > 0.0f)
+    {
+        const int offset_x = (int)(fabsf(view_props->shadow_offset_x) + 0.5f);
+        const int offset_y = (int)(fabsf(view_props->shadow_offset_y) + 0.5f);
+        return (int)view_props->shadow_radius + (offset_x > offset_y ? offset_x : offset_y);
+    }
+    if (view_props->elevation > 0)
+    {
+        const float offset_y = (float)view_props->elevation * SHADOW_ELEVATION_OFFSET_PER_DP;
+        return (int)view_props->elevation + (int)(offset_y + 0.5f);
+    }
+#else
+    (void)view_props;
+#endif
+    return 0;
+}
 
 void er_shadow_render(const ERViewProps* view_props, int x, int y, int width, int height)
 {
