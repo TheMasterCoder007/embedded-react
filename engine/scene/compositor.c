@@ -2302,6 +2302,12 @@ static void update_subtree_bounds(ERNode* node, bool descend)
     bool prunable = !node->has_transform;
     /* Nothing below paints off its laid-out box, whatever this node's own transform does. */
     bool moves_whole = true;
+    /* A Modal's backdrop covers the root, not this box: no bounds of its own say where it paints. */
+    if (node->type == ER_NODE_MODAL && modal_has_scrim(node))
+    {
+        prunable = false;
+        moves_whole = false;
+    }
 #if ERUI_TRANSFORMS_FULL
     bool complex_transform = er_node_has_complex_transform(node);
 #else
@@ -6638,8 +6644,14 @@ bool er_node_set_props(ERNode* node, const ERProps* props)
             if (node->props.view.opacity != props->opacity)
                 node->subtree_restyled = true;
             node->props.view.opacity = props->opacity;
-            node->modal_visible = props->modal_visible;
-            node->modal_backdrop_color = props->backdrop_color;
+            {
+                const bool had_scrim = modal_has_scrim(node);
+                node->modal_visible = props->modal_visible;
+                node->modal_backdrop_color = props->backdrop_color;
+                /* The cached prune flags follow the backdrop, and its colour alone runs no layout pass. */
+                if (modal_has_scrim(node) != had_scrim)
+                    er_request_subtree_bounds_pass();
+            }
             /* Propagate visibility to the layout so the modal takes no space when hidden. */
             node->layout.display = props->modal_visible ? ER_DISPLAY_FLEX : ER_DISPLAY_NONE;
             copy_view_shadow_and_gradient(node, props);

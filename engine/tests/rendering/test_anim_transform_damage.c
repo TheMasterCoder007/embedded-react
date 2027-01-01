@@ -461,6 +461,94 @@ static int run_falling_cards(TestCtx* test_context)
     return EXIT_SUCCESS;
 }
 
+/**
+ * @brief Recolours a dot under a Modal's backdrop, away from the Modal's box, at rest and moved by a translate.
+ *
+ * The backdrop covers the whole root, so a repaint that misses the Modal's box must still lay it over the dot.
+ *
+ * @param[in,out] test_context  TestCtx owning the framebuffer.
+ *
+ * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
+ */
+static int run_modal_backdrop(TestCtx* test_context)
+{
+    static uint32_t incremental[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+
+    er_reset();
+    memset(test_context->framebuffer, 0, sizeof(uint32_t) * FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT);
+
+    ERNode* root = er_node_create(ER_NODE_VIEW);
+    ERProps root_props = props_default();
+    root_props.width = FRAMEBUFFER_WIDTH;
+    root_props.height = FRAMEBUFFER_HEIGHT;
+    root_props.background_color = 0xFFF0F0F0U;
+    er_node_set_props(root, &root_props);
+
+    ERNode* dot = er_node_create(ER_NODE_VIEW);
+    ERProps dot_props = props_default();
+    dot_props.position = ER_POSITION_ABSOLUTE;
+    dot_props.left = 250;
+    dot_props.top = 90;
+    dot_props.width = 6;
+    dot_props.height = 6;
+    dot_props.background_color = 0xFF4DA3FFU;
+    er_node_set_props(dot, &dot_props);
+
+    ERNode* modal = er_node_create(ER_NODE_MODAL);
+    ERProps modal_props = props_default();
+    modal_props.position = ER_POSITION_ABSOLUTE;
+    modal_props.left = 40;
+    modal_props.top = 10;
+    modal_props.width = 80;
+    modal_props.height = 40;
+    modal_props.background_color = 0xFFFFFFFFU;
+    modal_props.modal_visible = 1;
+    modal_props.backdrop_color = 0x99000000U;
+    er_node_set_props(modal, &modal_props);
+
+    er_tree_append_child(root, dot);
+    er_tree_append_child(root, modal);
+    er_tree_set_root(root);
+    er_force_full_repaint();
+    er_commit();
+
+    ERAnimationConfig config = {0};
+    config.type = ER_ANIMATION_TIMING;
+    config.duration_ms = ANIMATION_MS;
+    config.easing = ER_EASE_LINEAR;
+    ERAnimationValueHandle drop = er_animation_value_create(0.0f);
+    er_animation_value_bind(drop, modal, ER_PROP_TRANSLATE_Y);
+
+    static const uint32_t k_dot_colors[] = {0xFFCC44CCU, 0xFF884422U, 0xFF3DDC84U};
+    for (size_t step_index = 0; step_index < sizeof(k_dot_colors) / sizeof(k_dot_colors[0]); step_index++)
+    {
+        const bool moved = step_index == 2;
+        if (moved)
+        {
+            er_animation_value_animate(drop, 20.0f, &config);
+            for (int frame_index = 0; frame_index < FRAMES; frame_index++)
+            {
+                er_tick(FRAME_MS);
+                er_commit();
+            }
+        }
+
+        dot_props.background_color = k_dot_colors[step_index];
+        er_node_set_props(dot, &dot_props);
+        er_commit();
+        memcpy(incremental, test_context->framebuffer, sizeof(incremental));
+
+        memset(test_context->framebuffer, 0, sizeof(incremental));
+        er_force_full_repaint();
+        er_commit();
+        if (memcmp(incremental, test_context->framebuffer, sizeof(incremental)) != 0)
+            return fail(moved ? "a repaint under a moved Modal's backdrop differs from a full repaint"
+                              : "a repaint under a Modal's backdrop differs from a full repaint");
+        memcpy(test_context->framebuffer, incremental, sizeof(incremental));
+    }
+    return EXIT_SUCCESS;
+}
+
 #if ERUI_SHADOWS
 
 /**
@@ -719,6 +807,8 @@ int main(void)
     if (run_slide(&test_context, true) != EXIT_SUCCESS)
         return EXIT_FAILURE;
     if (run_falling_cards(&test_context) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (run_modal_backdrop(&test_context) != EXIT_SUCCESS)
         return EXIT_FAILURE;
 #if ERUI_SHADOWS
     if (run_shadow_edge(&test_context, false) != EXIT_SUCCESS)
