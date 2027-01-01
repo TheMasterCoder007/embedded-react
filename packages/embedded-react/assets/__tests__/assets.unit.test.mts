@@ -25,7 +25,7 @@ import {resolve, dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {GLYPH_RLE} from '../glyph-encoding.mts';
 import {rasterize} from '../rasterize.mts';
-import {bakeImage} from '../bake-image.mts';
+import {bakeImage, bakeImages} from '../bake-image.mts';
 import {
   bakeFont,
   resolveExtras,
@@ -132,6 +132,47 @@ describe('bakeImage', () => {
     expect(() =>
       bakeImage({path: 'x.png', name: 'x', format: 'rgb888'}),
     ).toThrow(/unknown format/);
+  });
+
+  it('warns about an opaque image left at the default format', () => {
+    const opaque = new PNG({width: 2, height: 1});
+    opaque.data = Buffer.from([255, 0, 0, 255, 0, 255, 0, 255]);
+    const clear = new PNG({width: 2, height: 1});
+    clear.data = Buffer.from([255, 0, 0, 255, 0, 0, 255, 128]);
+    const opaquePath = join(os.tmpdir(), `er-bakewarn-${process.pid}.png`);
+    const clearPath = join(os.tmpdir(), `er-bakewarn-a-${process.pid}.png`);
+    fs.writeFileSync(opaquePath, PNG.sync.write(opaque));
+    fs.writeFileSync(clearPath, PNG.sync.write(clear));
+    try {
+      const warnings: string[] = [];
+      const log = (text: string) => warnings.push(text);
+      const jobs = [
+        {path: opaquePath, name: 'photo'},
+        {path: clearPath, name: 'icon'},
+        {path: opaquePath, name: 'kept', format: 'argb8888' as const},
+        {path: opaquePath, name: 'packed', format: 'rgb565' as const},
+      ];
+      expect(bakeImages(jobs, log).map(baked => baked.format)).toEqual([
+        'argb8888',
+        'argb8888',
+        'argb8888',
+        'rgb565',
+      ]);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(/1 image\(s\)/);
+      expect(warnings[0]).toMatch(/- photo \(2x1\)/);
+      expect(warnings[0]).not.toMatch(/icon|kept|packed/);
+
+      // An unchanged warning is not repeated; a bake with nothing to report clears it.
+      bakeImages(jobs, log);
+      expect(warnings).toHaveLength(1);
+      bakeImages(jobs.slice(1), log);
+      bakeImages(jobs, log);
+      expect(warnings).toHaveLength(2);
+    } finally {
+      fs.rmSync(opaquePath, {force: true});
+      fs.rmSync(clearPath, {force: true});
+    }
   });
 });
 

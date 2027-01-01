@@ -260,7 +260,7 @@ async function bakeAssets({
   locate: Locate;
   projectRoot: string;
 }): Promise<Buffer | null> {
-  const {bakeImage} = await import('../assets/bake-image.mts');
+  const {bakeImages} = await import('../assets/bake-image.mts');
   const {bakeFont} = await import('../assets/bake-font.mts');
   const {resolveBuiltinSizes, resolveFontJobs} =
     await import('../assets/font-config.mts');
@@ -296,7 +296,7 @@ async function bakeAssets({
     name,
     format: imageConfig[name]?.format,
   }));
-  const bakedImages = imageJobs.map(bakeImage);
+  const bakedImages = bakeImages(imageJobs);
   const bakedFonts = fontJobs.map(bakeFont);
   warnMissingGlyphs({source, fonts: bakedFonts});
   warnFontSizes({used: usedSizes, fonts: bakedFonts, builtinSizes});

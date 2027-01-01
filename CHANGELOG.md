@@ -21,6 +21,8 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - The simulators move the focus with Tab, the arrows and Enter.
 - `embedded-react flash` and `pack` work with a board that has no example: describe it with `--chip`, or declare
   it in the project's `boards.config.js`.
+- The build warns about an opaque image left at the default ARGB8888 format, which a 16-bit panel draws slower
+  than an RGB565 bake.
 - Flow B: the `textAlign` style on `Text`.
 - Flow B: a style array entry a condition switches on: `style={[styles.row, selected && styles.rowSelected]}`.
 - Flow B: `length`, `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `startsWith`, `endsWith` and `indexOf` on a

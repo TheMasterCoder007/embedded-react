@@ -40,7 +40,7 @@ import {
   writeFileSync,
   mkdirSync,
 } from 'node:fs';
-import {bakeImage} from './assets/bake-image.mts';
+import {bakeImages} from './assets/bake-image.mts';
 import {bakeFont} from './assets/bake-font.mts';
 import {resolveBuiltinSizes, resolveFontJobs} from './assets/font-config.mts';
 import type {AssetsConfig} from './assets/font-config.mts';
@@ -182,7 +182,7 @@ const imageJobs = [...images.entries()].map(([name, path]) => ({
   format: imageConfig[name]?.format,
 }));
 
-const bakedImages = imageJobs.map(imageJob => bakeImage(imageJob));
+const bakedImages = bakeImages(imageJobs);
 const bakedFonts = fontJobs.map(fontJob => bakeFont(fontJob));
 warnMissingGlyphs({source: bundleSource, fonts: bakedFonts});
 warnFontSizes({used: usedSizes, fonts: bakedFonts, builtinSizes});

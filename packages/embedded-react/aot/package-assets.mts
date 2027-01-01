@@ -22,7 +22,7 @@
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {bakeFont} from '../assets/bake-font.mts';
-import {bakeImage} from '../assets/bake-image.mts';
+import {bakeImages} from '../assets/bake-image.mts';
 import {emitAssetPack} from '../assets/emit-pack.mts';
 import {resolveBuiltinSizes, resolveFontJobs} from '../assets/font-config.mts';
 import {
@@ -159,7 +159,7 @@ export function bakePackageAssets(
     assetPack:
       imageJobs.length || bakedFonts.length
         ? emitAssetPack({
-            images: imageJobs.map(job => bakeImage(job)),
+            images: bakeImages(imageJobs),
             fonts: bakedFonts,
           })
         : undefined,
