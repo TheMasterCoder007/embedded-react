@@ -15,6 +15,7 @@
  */
 
 #include "er_host.h"
+#include "renderer_internal.h"
 #include "rrect.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -880,6 +881,43 @@ int main(void)
             return fail("AA fringe: produced out-of-bounds fills");
     }
 #endif
+
+    /* --- the straight sides of a translucent ring and box are a few rects, and the same pixels as row by row --- */
+    {
+        static uint32_t whole[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
+        const int box_width = 90;
+        const int box_height = 110;
+        int whole_fills = 0;
+        test_context.blend = true;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            reset(&test_context);
+            er_rrect_fill(0xFF406080U, 0, 0, FRAMEBUFFER_WIDTH, FRAMEBUFFER_HEIGHT, 0);
+            test_context.fills = 0;
+            /* The second pass draws through a clip of one row at a time, which cuts every rect into rows. */
+            for (int row = 0; row < (pass == 0 ? 1 : box_height); row++)
+            {
+                if (pass == 1)
+                    er_push_clip_rect(0, 6 + row, FRAMEBUFFER_WIDTH, 1);
+                er_rrect_fill_ring(0x80E0E0E0U, 6, 6, box_width, box_height, 12, 12, 12, 12, 2);
+                er_rrect_fill_corners(0x80FFFFFFU, 8, 8, box_width - 4, box_height - 4, 10, 10, 4, 0);
+                if (pass == 1)
+                    er_pop_clip_rect();
+            }
+            if (pass == 0)
+            {
+                whole_fills = test_context.fills;
+                memcpy(whole, framebuffer, sizeof(whole));
+                continue;
+            }
+            if (memcmp(whole, framebuffer, sizeof(whole)) != 0)
+                return fail("translucent ring: drawn whole it differs from drawn a row at a time");
+            /* 86 straight rows of two sides and 92 of the box become three rects. */
+            if (test_context.fills - whole_fills < 2 * 86 + 92 - 3)
+                return fail("translucent ring: the straight rows were filled a row at a time");
+        }
+        test_context.blend = false;
+    }
 
     return EXIT_SUCCESS;
 }

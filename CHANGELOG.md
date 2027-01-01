@@ -141,6 +141,7 @@ See [Releasing](https://embedded-react.dev/internals/releasing) for the release 
 - The `esp32-lcd` backend takes no lock per blit, which saves about 0.9 µs a blit on the ESP32-S3.
 - A `Dial` whose angles change, or whose band moves at both ends, repaints only the ends that moved.
   The ESP32-S3 example sets `ERUI_MAX_VECTOR_ROW=1536` and `ERUI_VECTOR_CACHE_NODES=12`.
+- A translucent border or rounded box draws its straight sides in fewer calls, with the same pixels.
 - `dev --device` starts with a shorter banner. `--verbose` prints the rest.
 - `dev --device` prints a load that worked in green and one that failed in red.
 - The ESP32-S3 example logs its `alive:` line only when built with `ER_BOARD_PERF_DETAIL=1`.
