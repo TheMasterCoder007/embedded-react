@@ -50,7 +50,7 @@
 #define ER_BOARD_ARENA_BYTES (32 * 1024)
 #endif
 #ifndef ER_BOARD_FONT_COUNT
-#define ER_BOARD_FONT_COUNT 16
+#define ER_BOARD_FONT_COUNT 64
 #endif
 #define ERROR_MESSAGE_BYTES 160
 

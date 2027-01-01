@@ -394,7 +394,7 @@ export interface FontUse {
   importPath: string | null;
   /** The sizes known at build time, ascending. */
   sizes: number[];
-  /** Some text in the family takes its size from state, so the sizes above are not all of them. */
+  /** Some text in the family takes a size the build can't know, so the sizes above are not all of them. */
   openSizes: boolean;
 }
 

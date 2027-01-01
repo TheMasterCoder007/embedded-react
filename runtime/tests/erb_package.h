@@ -315,7 +315,7 @@ typedef struct
     const char* debug_strings[4];
     uint32_t debug_string_count;
 
-    uint8_t assets[1024];
+    uint8_t assets[8192];
     uint32_t assets_length;
     bool assets_by_reference;       /**< Leave the pack out, and name it in an assets reference section. */
     uint32_t assets_reference_crc;  /**< 0: the pack's own. */

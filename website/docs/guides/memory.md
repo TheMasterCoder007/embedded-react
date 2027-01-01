@@ -62,6 +62,7 @@ full transforms stay off until you turn them on. `engine/include/er_pools.h` hol
 | `ERUI_MAX_ANIMATIONS`, `_ANIMATION_VALUES`, `_ANIMATION_GROUPS` | 16, 8, 4 | 64, 16, 8   | 64, 64, 8 | Running animations, animated values and parallel or sequence groups                                                                                 |
 | `ERUI_MAX_VALUE_BINDINGS`                                       | 4        | 4           | 16        | Node properties one animated value drives at once, 88 bytes each for every value in the pool. Past it a binding is refused and its node stays still |
 | `ERUI_MAX_IMAGE_REGISTRY`                                       | 8        | 128         | 128       | Registered images, about 80 bytes each. Past the limit an image is refused and does not draw, so keep it at or above the asset count                |
+| `ERUI_MAX_FONT_FAMILIES`, `ERUI_MAX_FONT_SIZES`                 | 8, 16    | 16, 64      | 32, 128   | Imported fonts registered at once, and the sizes of each. A font takes 36 bytes, plus 4 for each size it can hold                                   |
 | `ERUI_FONT_POOL_BYTES`                                          | 0        | 0           | 1 MB      | A static pool for fonts loaded at runtime; 0 disables `er_font_load`                                                                                |
 
 Flags no profile sets:
@@ -78,7 +79,6 @@ Flags no profile sets:
 | `ERUI_MAX_DISPLAY_BUFFERS`                                                   | 4                        | Framebuffers a page-flipping backend may cycle through, one damage record each                                          |
 | `ERUI_MAX_LAYOUT_ANIMATIONS`                                                 | 16                       | Layout animations running at once                                                                                       |
 | `ERUI_MAX_GROUP_ENTRIES`                                                     | 8                        | Animations in one parallel or sequence group                                                                            |
-| `ERUI_MAX_FONT_FAMILIES`, `ERUI_MAX_FONT_SIZES`                              | 8, 16                    | Font families registered at once, and the sizes of each                                                                 |
 | `ERUI_MAX_CLIP_DEPTH`                                                        | 8                        | Clips nested inside one another                                                                                         |
 | `ERUI_ERROR_SCREEN_LINE_BYTES`, `ERUI_ERROR_SCREEN_DETAIL_BYTES`             | 128, 512                 | The longest line and detail the error screen keeps                                                                      |
 | `ERUI_FAULT_STACK_WORDS`                                                     | 32                       | Words of the stack a fault record keeps                                                                                 |

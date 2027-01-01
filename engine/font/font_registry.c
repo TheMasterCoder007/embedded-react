@@ -37,7 +37,7 @@ typedef struct
 {
     char name[FONT_NAME_MAX + 1];                     /**< Null-terminated family name. */
     const ERBitmapFont* sizes[FONT_FAMILY_MAX_SIZES]; /**< Registered sizes for this family. */
-    uint8_t size_count;                               /**< Number of valid entries in sizes[]. */
+    uint16_t size_count;                              /**< Number of valid entries in sizes[]. */
     bool in_use;                                      /**< True when this slot holds an active family. */
 } RegistryEntry;
 
@@ -180,7 +180,7 @@ bool er_font_registry_add(const char* name, const ERBitmapFont* font)
     /* Replace in place when a size entry with the same pixel_size already exists, so that
      * re-registering the same (name, size) is idempotent rather than creating a duplicate
      * entry that would make pick_closest() ambiguous and waste a size slot. */
-    for (uint8_t slot = 0; slot < entry->size_count; slot++)
+    for (uint16_t slot = 0; slot < entry->size_count; slot++)
     {
         if (entry->sizes[slot] != NULL && entry->sizes[slot]->pixel_size == font->pixel_size)
         {
@@ -213,7 +213,7 @@ const ERBitmapFont* er_font_registry_get_exact(const char* name, uint16_t pixel_
     {
         if (s_entries[family_index].in_use && strncmp(s_entries[family_index].name, name, FONT_NAME_MAX) == 0)
         {
-            for (uint8_t size_index = 0; size_index < s_entries[family_index].size_count; size_index++)
+            for (uint16_t size_index = 0; size_index < s_entries[family_index].size_count; size_index++)
             {
                 if (s_entries[family_index].sizes[size_index] != NULL
                     && s_entries[family_index].sizes[size_index]->pixel_size == pixel_size)

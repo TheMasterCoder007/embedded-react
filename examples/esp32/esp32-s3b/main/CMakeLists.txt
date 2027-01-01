@@ -26,7 +26,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${
 include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
 idf_component_get_property(engine_lib engine COMPONENT_LIB)
 idf_component_get_property(runtime_lib erb-runtime COMPONENT_LIB)
-er_board_limits(${COMPONENT_LIB} ${engine_lib} ${runtime_lib} ARENA_BYTES 32768 FONT_COUNT 16)
+er_board_limits(${COMPONENT_LIB} ${engine_lib} ${runtime_lib} ARENA_BYTES 32768 FONT_COUNT 64)
 
 # Whole-screen rotation, clockwise: 0, 90, 180 or 270. 90 and 270 give a portrait UI on the landscape panel.
 er_flags(${COMPONENT_LIB} PRIVATE ER_BOARD_ROTATION=0)

@@ -184,10 +184,19 @@ package. Image pixels, glyph tables and glyph bitmaps take no RAM, since the eng
 place.
 
 The compiler knows which family draws each text, so Flow B bakes a font only at the sizes its own
-text uses, and leaves out a font no text reaches. Each family and size takes one small struct (about
+text uses, and leaves out a font no text reaches. A size picked by `screen.width` or by state, such as
+`fontSize: wide ? 40 : 24`, is baked at each one it can pick. A size the compiler can't know, such as a number
+held in state, bakes its font at every `fontSize` in the source. Each family and size takes one small struct (about
 24 bytes) in storage the firmware reserves, `ErbConfig::fonts`. The board examples size it with
-`ER_BOARD_FONT_COUNT` in their `main` file, 16 by default. A package with more fonts is rejected at boot,
-with both counts on the error screen.
+`ER_BOARD_FONT_COUNT`: 64 on the ESP32-S3 and ESP32-P4, 16 on the smaller boards. A package with more fonts is
+rejected at boot, with both counts on the error screen.
+
+How many imported fonts a firmware holds, and how many sizes of each, comes from its
+[profile](../guides/memory.md#the-engines-pools): 8 and 16 on `MCU`, 16 and 64 on `MCU_PSRAM`, 32 and 128 on
+`DESKTOP`. Raise `ERUI_MAX_FONT_FAMILIES` and `ERUI_MAX_FONT_SIZES` to hold more. An app past the `MCU` numbers
+still builds, in both flows, with a warning that names the flags to raise. Flow B's `--limits` checks the app against what
+[your firmware has](../guides/memory.md#checking-an-app-against-a-firmware) instead. The simulators hold 64 fonts at
+every size.
 
 Either way the engine holds each image in a registry slot (`ERUI_MAX_IMAGE_REGISTRY`, 128 by
 default, about 80 bytes each). Past the limit, registration is refused and the image simply does not

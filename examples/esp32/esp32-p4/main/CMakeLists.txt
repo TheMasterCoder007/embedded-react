@@ -23,7 +23,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE ER_BOARD_HOTRELOAD=$<BOOL:${
 include("${EMBEDDED_REACT_SRC_DIR}/examples/er_flags.cmake")
 idf_component_get_property(engine_lib engine COMPONENT_LIB)
 idf_component_get_property(runtime_lib erb-runtime COMPONENT_LIB)
-er_board_limits(${COMPONENT_LIB} ${engine_lib} ${runtime_lib} ARENA_BYTES 32768 FONT_COUNT 16)
+er_board_limits(${COMPONENT_LIB} ${engine_lib} ${runtime_lib} ARENA_BYTES 32768 FONT_COUNT 64)
 
 # A log line for each drawn frame saying where its time went (../../common/frame_log.h):
 # `idf.py -DER_BOARD_FRAME_LOG=1`, or `-DER_BOARD_FRAME_LOG_BLITS=1` to time the backend's draw calls too.
