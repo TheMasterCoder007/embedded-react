@@ -1567,12 +1567,7 @@ static void expand_for_shadow(const ERNode* node, int* x, int* y, int* width, in
     if (!(node->type == ER_NODE_VIEW || node->type == ER_NODE_SCROLL_VIEW || node->type == ER_NODE_PRESSABLE
           || (node->type == ER_NODE_MODAL && node->modal_visible)))
         return;
-    if (!(node->props.view.shadow_opacity > 0.0f || node->props.view.elevation > 0))
-        return;
-    const int radius = (int)node->props.view.shadow_radius;
-    const int offset_x = (int)(fabsf(node->props.view.shadow_offset_x) + 0.5f);
-    const int offset_y = (int)(fabsf(node->props.view.shadow_offset_y) + 0.5f);
-    const int reach = radius + (offset_x > offset_y ? offset_x : offset_y);
+    const int reach = er_shadow_reach(&node->props.view);
     *x -= reach;
     *y -= reach;
     *width += 2 * reach;

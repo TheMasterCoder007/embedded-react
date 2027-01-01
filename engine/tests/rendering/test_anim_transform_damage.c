@@ -470,10 +470,11 @@ static int run_falling_cards(TestCtx* test_context)
  * shadow back over the dot.
  *
  * @param[in,out] test_context  TestCtx owning the framebuffer.
+ * @param[in]     by_elevation  Cast the shadow from `elevation` alone, not the explicit shadow props.
  *
  * @return EXIT_SUCCESS on pass, EXIT_FAILURE on the first failed assertion.
  */
-static int run_shadow_edge(TestCtx* test_context)
+static int run_shadow_edge(TestCtx* test_context, bool by_elevation)
 {
     static uint32_t incremental[FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT];
 
@@ -506,11 +507,18 @@ static int run_shadow_edge(TestCtx* test_context)
     card_props.width = 60;
     card_props.height = 50;
     card_props.background_color = 0xFFFFFFFFU;
-    card_props.shadow_color = 0xFF000000U;
-    card_props.shadow_opacity = 0.8f;
-    card_props.shadow_radius = 8;
-    card_props.shadow_offset_x = 4;
-    card_props.shadow_offset_y = 4;
+    if (by_elevation)
+    {
+        card_props.elevation = 12;
+    }
+    else
+    {
+        card_props.shadow_color = 0xFF000000U;
+        card_props.shadow_opacity = 0.8f;
+        card_props.shadow_radius = 8;
+        card_props.shadow_offset_x = 4;
+        card_props.shadow_offset_y = 4;
+    }
     er_node_set_props(card, &card_props);
 
     er_tree_append_child(root, dot);
@@ -713,7 +721,9 @@ int main(void)
     if (run_falling_cards(&test_context) != EXIT_SUCCESS)
         return EXIT_FAILURE;
 #if ERUI_SHADOWS
-    if (run_shadow_edge(&test_context) != EXIT_SUCCESS)
+    if (run_shadow_edge(&test_context, false) != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    if (run_shadow_edge(&test_context, true) != EXIT_SUCCESS)
         return EXIT_FAILURE;
 #endif
 #if ERUI_TRANSFORMS_FULL
